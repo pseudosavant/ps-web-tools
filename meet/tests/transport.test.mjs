@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createInvite, importOrganizerKeys, newSigningKeys, newToken, readInvite } from '../invite.js'
 import { callCredential } from '../lobby-privacy.js'
-import { connectMeeting, prepareLobby, privateCallRendezvous } from '../transport.js'
+import { connectMeeting, lobbyRelays, prepareLobby, prepareVideoEncoder, privateCallRendezvous } from '../transport.js'
 import { prepareRoomKeys } from '../vendor/trystero-0.27.0.js'
 
 const page = 'https://example.test/meet/'
@@ -16,17 +16,38 @@ function useGlobal(t, name, value) {
   })
 }
 
-test('preview prepares only the local lobby derivation and can discard it', async t => {
+test('lobby discovery uses seven distinct secure endpoints and can find first-beta peers', () => {
+  const shared = ['relay.mostro.network', 'yabu.me', 'fanfares.nostr1.com', 'nostr.overmind.lol', 'relay.snort.social']
+  assert.equal(lobbyRelays.length, 7)
+  assert.equal(new Set(lobbyRelays.map(url => new URL(url).hostname)).size, 7)
+  assert.ok(lobbyRelays.every(url => new URL(url).protocol === 'wss:'))
+  assert.ok(shared.every(host => lobbyRelays.includes('wss://' + host)))
+  assert.ok(lobbyRelays.includes('wss://relay.ditto.pub'))
+  assert.ok(lobbyRelays.includes('wss://relay.primal.net'))
+})
+
+test('preview prepares lobby keys and a single local encoder check without starting discovery', async t => {
   const invite = readInvite((await createInvite({}, page)).guestUrl)
   const rendezvous = `${invite.roomId}:${invite.mode}:${invite.organizerKey}`
   const prepare = () => prepareRoomKeys(invite.secret, 'ps-web-tools.meeting.lobby.v2', rendezvous)
   let contacts = 0
   class UnexpectedConnection { constructor() { contacts++ } }
+  const check = t.mock.fn(async () => { throw new Error('Codec unavailable') })
+  useGlobal(t, 'navigator', { userAgent: 'Mobile', mediaDevices: { getUserMedia() { contacts++ } } })
+  useGlobal(t, 'VideoEncoder', { isConfigSupported: check })
+  prepareVideoEncoder()
+  assert.equal(check.mock.callCount(), 0)
+  navigator.userAgent = 'Windows NT 10.0'
   useGlobal(t, 'WebSocket', UnexpectedConnection)
   useGlobal(t, 'RTCPeerConnection', UnexpectedConnection)
   useGlobal(t, 'sessionStorage', { getItem() { contacts++ }, setItem() { contacts++ } })
   const derive = t.mock.method(crypto.subtle, 'deriveBits', async () => new ArrayBuffer(32))
   const discard = prepareLobby(invite)
+  prepareVideoEncoder()
+  assert.equal(check.mock.callCount(), 1)
+  assert.deepEqual(check.mock.calls[0].arguments, [{
+    codec: 'vp8', width: 640, height: 360, bitrate: 500_000, framerate: 15,
+  }])
   assert.equal(await prepare(), undefined)
   assert.equal(derive.mock.callCount(), 1)
   const [algorithm] = derive.mock.calls[0].arguments

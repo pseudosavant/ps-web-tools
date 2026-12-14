@@ -76,8 +76,33 @@ test('ICE timing comes from the first verified peer rather than an earlier unsuc
   peers.verify('second-peer', second)
   now = 80
   peers.verify('first-peer', first)
-  assert.deepEqual(timing.read(), { lobbyVerified: 68, lobbyNegotiation: 40, lobbyIce: 61 })
+  assert.deepEqual(timing.read(), { lobbyVerified: 68, lobbyNegotiation: 40, lobbyConstructed: 40, lobbyIce: 61 })
   assert.equal(peers.listeners.size, 0)
+})
+
+test('cold browser setup is measured separately from ICE and ignored for unsuccessful attempts', t => {
+  let now = 0
+  const timing = createStartupTiming(() => now)
+  t.after(() => timing.stop())
+  class ColdConnection extends Connection {
+    constructor() {
+      super()
+      now += 1900
+    }
+  }
+  const lobby = observeRoomStartup(timing, 'lobby', ColdConnection)
+  const peers = verifiedPeers()
+  lobby.watch(peers)
+  now = 250
+  const peer = new lobby.Connection()
+  now = 2210
+  peer.changeState('connected')
+  assert.deepEqual(timing.read(), {})
+  now = 2230
+  peers.verify('lobby-peer', peer)
+  assert.deepEqual(timing.read(), {
+    lobbyNegotiation: 250, lobbyConstructed: 2150, lobbyIce: 2210, lobbyVerified: 2230,
+  })
 })
 
 test('records a later ICE transition without substituting a timestamp when ICE was not observed', t => {
@@ -105,7 +130,8 @@ test('records a later ICE transition without substituting a timestamp when ICE w
   now = 72
   callConnection.changeState('completed')
   assert.deepEqual(timing.read(), {
-    lobbyVerified: 40, lobbyNegotiation: 0, callVerified: 70, callNegotiation: 50, callIce: 72,
+    lobbyVerified: 40, lobbyNegotiation: 0, lobbyConstructed: 0,
+    callVerified: 70, callNegotiation: 50, callConstructed: 50, callIce: 72,
   })
   assert.equal(callPeers.listeners.size, 0)
 })

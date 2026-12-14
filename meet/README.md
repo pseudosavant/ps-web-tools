@@ -16,7 +16,7 @@ From this directory, run `npm start`, then open `http://127.0.0.1:4173/meet/`. T
 
 Run `npm test` for the invite, admission, media, chat, and transfer tests. The application itself loads as static HTML, CSS, and JavaScript. The connection code uses a local copy of [Trystero 0.27.0](https://github.com/dmotz/trystero/releases/tag/0.27.0) with [third-party notices](vendor/LICENSE.txt). Invite QR codes use the bundled QR Code Generator. [QR Code Generator license](vendor/qrcode-generator.LICENSE.txt)
 
-Open **People → Connections → Startup timing** to see how long it took to find a discovery relay, connect to and verify the first peer in each room, enter the call, and play remote media. Each value is elapsed time since choosing to join. The tab keeps these values in memory and clears them when you leave.
+Open **People → Connections → Startup timing** to see how long it took to find a discovery relay, connect to and verify the first peer in each room, enter the call, and play remote media. Each value is elapsed time since choosing to join. The time from **connection attempted** to **WebRTC connection created** measures browser setup. The interval from creation to **ICE connected** also includes negotiating with the other browser. The tab keeps these values in memory and clears them when you leave.
 
 ### Before releasing an update
 
@@ -36,12 +36,25 @@ The default is five trials per room type. Each trial opens a fresh room, waits 5
 | `RUNS` | Number of fresh calls per mode |
 | `MODES` | Comma-separated list of `open`, `automatic` or `organizer`. Organizer approval includes the automated approval click. |
 | `PREVIEW_MS` | Time on the preview before Join |
+| `COLD_GUEST=1` | Launch a fresh guest browser per trial. Use `GUEST_PATH` to test Edge or another Chromium executable. Compare short and long previews to see how much browser setup overlaps with preview. |
 | `RELAY_MS` | Delay added to each simulated relay delivery. Direct WebRTC stays local. |
 | `LOBBY_ONLY=1` | Drop relay traffic once the lobby connects |
 | `RELAY_ONLY=1` | Disable direct call signaling to test public discovery fallback |
 | `MEETING_ROOT`, `GUEST_ROOT` | Optional paths to a different build of the tool for both clients or just the guest |
 
 In a local Chrome 158 comparison, we alternated builds for six open rooms and six organizer-controlled rooms with automatic admission per build. The original build reached playback in nine trials and timed out in three. The updated build reached playback in all 12. Among completed trials, median Join to remote video fell from 2,195 ms to 1,455 ms. The separate call connection took 382 ms from discovery to verification, down from 905 ms. These measurements used simulated relays with no added delay. Real networks and devices will vary.
+
+#### First join on Windows
+
+We compared beta 1 and beta 2 on one Windows PC using real public discovery and STUN. Each call used a Chrome organizer and a separate Edge or Chrome guest with automatic admission. The site files were served locally. Both builds used the same startup observer. We measured from the guest's Join click to the first playback of the organizer's synthetic camera and checked that frames kept arriving.
+
+| Guest browser and pause after entering a name | Calls per build | Beta 1 median | Beta 2 median |
+| --- | ---: | ---: | ---: |
+| Fresh process, 0.5 seconds | 3 | 3,272 ms | 2,071 ms |
+| Fresh process, 3 seconds | 3 | 2,323 ms | 1,328 ms |
+| Repeat in an existing process | 3 | 1,113 ms | 1,164 ms |
+
+All nine calls per build connected. Across the six fresh launches, median browser setup fell from 1,571 ms to 172 ms. The following interval to lobby ICE connectivity was 207 ms and 231 ms respectively. Most of the improvement came from allowing local encoder discovery to run during preview. Both new lobby relays carried messages in both directions in all nine trials. The two replaced relays did so in zero of nine. This small sample measures startup on this PC and network. It cannot establish long-term relay uptime or connectivity across different networks.
 
 ### Measure video and background processing
 
@@ -52,6 +65,12 @@ Both benchmarks use the same Playwright and Chrome options as the join benchmark
 
 #### Local benchmark results
 
+Two isolated Edge 159 sessions sent moving 1080p test patterns to each other on one Windows PC. The receiving tiles measured 1617 × 908 pixels. Both directions used VP8 over native WebRTC with simulated discovery. The first beta delivered 853 × 480 at 23.8 fps and about 0.78 Mbps per sender. Beta 2 delivered 1920 × 1080 at 29.9 fps and about 3.49 Mbps per sender. Both receivers also switched to 960 × 540 at 15 fps on request and returned to 1080p on Auto. These rates describe the synthetic scene. A physical camera pointed at a still subject may use much less bandwidth.
+
+In two Chrome 158 trials with three desktop viewers, the 720p canvas benchmark delivered 1280 × 720 to every receiver. The medians were 24 fps per viewer and 3.58 Mbps total upload. The higher quality costs more upload and encoding time. This test sampled 6.5 seconds after warmup.
+
+#### Earlier group and effects benchmarks
+
 Chrome 158 sent a 720p test scene to local WebRTC receivers. The table shows medians from alternating five-second samples. The six-viewer normal camera test ran three rounds per build. The other tests ran two. Upload is the sum of video payloads sent by one publisher. Encoder time sums WebRTC's reported encoding time across senders, which can work in parallel.
 
 | Viewers and requested video | Upload before → after | Encoder ms per second | Average fps per viewer |
@@ -61,7 +80,7 @@ Chrome 158 sent a 720p test scene to local WebRTC receivers. The table shows med
 | 6 viewers, camera thumbnail | 1.38 → 0.51 Mbps | 200 → 81 | 12 → 7.4 |
 | 6 viewers, pinned screen share | 13.99 → 6.04 Mbps | 1,924 → 662 | 30 → 12 |
 
-The two-viewer cap stayed at 800 kbps per viewer. The six pinned screen receivers kept the source's 1280 × 720 resolution. Actual rates depend on the scene, browser, device and connection.
+This earlier comparison used the first beta's 800 kbps cap for two viewers. The six pinned screen receivers kept the source's 1280 × 720 resolution. Actual rates depend on the scene, browser, device and connection.
 
 For mobile effects, the final comparison used a local 30 fps webcam clip and the bundled MediaPipe CPU worker. Each build ran twice per orientation and effect, with four seconds of sampling per trial. Mean processing time per second fell from 376 to 204 ms for blur and from 364 to 204 ms for replacement. Mean delivered video fell from 19.4 to 13.3 fps for blur and from 21.5 to 13.7 fps for replacement. These are elapsed times in mobile emulation. Physical phone performance and battery use require device testing.
 
@@ -77,7 +96,7 @@ Room settings on a saved link apply when that link starts a fresh call. The priv
 
 Trystero uses up to seven public Nostr relays for lobby discovery. The room identifier, random 256-bit lobby secret, and organizer credentials are carried in the URL fragment. The static page request omits the fragment. Treat the full link as a credential when you share it. Trystero encrypts setup messages and verifies peer keys against their WebRTC connections. Room to Meet verifies organizer credentials before connecting. [Trystero signaling](https://trystero.dev/docs/signaling-strategies/) · [Trystero peer verification](https://trystero.dev/guides/self-certifying-identity/)
 
-Opening an invite prepares lobby keys locally while you choose your name and devices. Room to Meet waits until you join to contact discovery relays or start WebRTC. **Meet now** creates a fresh room immediately. Saved links allow time to find a call already in progress.
+Opening an invite prepares lobby keys locally while you choose your name and devices. On Windows, opening a valid invite or the create form also gives the browser a head start on video encoder setup. Room to Meet waits until you join to contact discovery relays or start WebRTC. **Meet now** creates a fresh room immediately. Saved links allow time to find a call already in progress.
 
 In organizer-controlled rooms, the lobby sends signed waiting status and the proof needed to verify it. A waiting applicant shares their name with verified approvers. The full roster and a fresh call secret go to admitted participants and to organizers who prove they hold the private organizer key. Open rooms admit invite holders automatically. The secret stays in memory and creates a separate discovery topic and WebRTC room for the call. Room to Meet checks current lobby admission and the authenticated call connection before exchanging audio, video, chat, or files.
 
@@ -95,7 +114,9 @@ Switching tabs keeps your call active. Leaving the meeting or navigating away st
 
 When a camera fails to start temporarily, Room to Meet waits 350 ms and tries once more with a lower resolution. It skips the retry if access was denied, no device was found or you left the meeting. Check the preview or **Settings → Camera** for recovery suggestions.
 
-With three or more video viewers, Room to Meet adjusts each sender as the number of requested camera and screen streams grows. Pinned tiles get priority. Screen sharing reduces motion first to preserve text detail. A connection with two consecutive signs of strain can step down further. It recovers after five healthy readings. This uses the existing 1.5 second connection checks even when tile metrics are hidden. Your outgoing settings remain upper limits.
+With one or two desktop viewers, an unpinned camera in Auto can send up to 1080p at 30 fps and 3.5 Mbps per viewer. Pinning raises the ceiling to 4.5 Mbps. You can change outgoing camera limits during the call. Mobile devices and thumbnails use smaller automatic budgets. The camera, effects, browser and available bandwidth all affect what arrives.
+
+With three or more viewers, Room to Meet counts every outgoing camera and screen copy. With three to five copies, a normal desktop camera targets up to 720p at 24 fps and 1.2 Mbps per viewer. Six or more copies use smaller budgets. Pinned tiles get priority. Screen sharing reduces motion first to preserve text detail. Each connection can step down independently under sustained strain and recover after five healthy readings. The app checks every 1.5 seconds even when tile metrics are hidden.
 
 Hold **Space** during a call to temporarily turn on an off microphone. Release it to turn the microphone off again. A soft outline appears around a participant's tile when their microphone audio comes through above the speaking threshold.
 

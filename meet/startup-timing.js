@@ -2,10 +2,12 @@ const milestoneLabels = {
   lobbyStart: 'Lobby discovery started',
   relayReady: 'Discovery relay available',
   lobbyNegotiation: 'Lobby connection attempted',
+  lobbyConstructed: 'Lobby WebRTC connection created',
   lobbyIce: 'Lobby ICE connected',
   lobbyVerified: 'Lobby peer verified',
   callStart: 'Call discovery started',
   callNegotiation: 'Call connection attempted',
+  callConstructed: 'Call WebRTC connection created',
   callIce: 'Call ICE connected',
   callVerified: 'Call peer verified',
   admitted: 'Entered the call',
@@ -13,8 +15,8 @@ const milestoneLabels = {
 }
 
 const roomMilestones = {
-  lobby: ['lobbyNegotiation', 'lobbyIce', 'lobbyVerified'],
-  call: ['callNegotiation', 'callIce', 'callVerified'],
+  lobby: ['lobbyNegotiation', 'lobbyConstructed', 'lobbyIce', 'lobbyVerified'],
+  call: ['callNegotiation', 'callConstructed', 'callIce', 'callVerified'],
 }
 
 const relaySampleMs = 100
@@ -91,7 +93,7 @@ export function observeDiscoveryRelay(timing, relaySockets) {
 // Trystero exposes peer connections to room listeners after verification.
 // Its per-room constructor hook lets us observe ICE without replacing any browser globals.
 export function observeRoomStartup(timing, phase, NativeConnection = globalThis.RTCPeerConnection) {
-  const [negotiation, ice, verified] = roomMilestones[phase]
+  const [negotiation, constructed, ice, verified] = roomMilestones[phase]
   const observations = new WeakMap()
   const listeners = new Set()
   let active = true
@@ -118,7 +120,9 @@ export function observeRoomStartup(timing, phase, NativeConnection = globalThis.
     if (!active || typeof connection.addEventListener !== 'function' ||
         typeof connection.removeEventListener !== 'function') return connection
     try {
-      const observation = { started }
+      // A browser's first native constructor can block before ICE starts.
+      // Retain its completion time only for the eventual verified peer.
+      const observation = { started, created: timing.elapsed() }
       const removeListener = () => {
         connection.removeEventListener('iceconnectionstatechange', checkIce)
         listeners.delete(removeListener)
@@ -157,6 +161,7 @@ export function observeRoomStartup(timing, phase, NativeConnection = globalThis.
         const observation = connection && observations.get(connection)
         if (observation) {
           timing.mark(negotiation, observation.started)
+          timing.mark(constructed, observation.created)
           if (observation.ice === undefined && connection.iceConnectionState !== 'failed' &&
               connection.iceConnectionState !== 'closed') {
             // Some browsers report ICE connectivity after Trystero verifies the peer.

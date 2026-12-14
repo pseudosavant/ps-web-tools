@@ -14,11 +14,13 @@ assert.ok(Number.isSafeInteger(count) && count > 0 && delay >= 0 && preview >= 0
 const modes = (process.env.MODES || 'open,automatic').split(',')
 assert.ok(modes.every(mode => ['open', 'automatic', 'organizer'].includes(mode)))
 assert.ok(!process.env.LOBBY_ONLY || !process.env.RELAY_ONLY, 'Choose one discovery failure to simulate')
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH || undefined,
+const coldGuest = process.env.COLD_GUEST === '1'
+const launch = executablePath => chromium.launch({
+  executablePath: executablePath || undefined,
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
     '--disable-features=WebRtcHideLocalIpsWithMdns'],
 })
+const browser = await launch(process.env.CHROME_PATH)
 const joined = new WeakSet()
 const rows = []
 const errors = []
@@ -63,8 +65,8 @@ function relay(route) {
   })
 }
 
-async function makePage(root) {
-  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'en-US', viewport: { width: 800, height: 660 } })
+async function makePage(root, client = browser) {
+  const context = await client.newContext({ serviceWorkers: 'block', locale: 'en-US', viewport: { width: 800, height: 660 } })
   const page = await context.newPage()
   page.setDefaultTimeout(15000)
   page.on('pageerror', error => errors.push(error.message))
@@ -125,9 +127,9 @@ async function load(page, url) {
   }
 }
 
-async function run(mode) {
+async function run(mode, guestClient) {
   offline = false
-  const [host, guest] = await Promise.all([makePage(root), makePage(resolve(process.env.GUEST_ROOT || root))])
+  const [host, guest] = await Promise.all([makePage(root), makePage(resolve(process.env.GUEST_ROOT || root), guestClient)])
   try {
     await load(host, home)
     await host.click('#open-create')
@@ -182,7 +184,12 @@ async function run(mode) {
     assert.equal(result.connected, 2)
     assert.ok(result.callVerified >= result.lobbyVerified && result.playback >= result.callVerified)
     assert.deepEqual(errors, [])
-    return { mode, created, ...result, relayHosts: relays.size }
+    const phases = {}
+    if (Number.isFinite(result.lobbyConstructed)) {
+      phases.lobbyConstructorMs = result.lobbyConstructed - result.lobbyNegotiation
+      if (Number.isFinite(result.lobbyIce)) phases.lobbyToIceMs = result.lobbyIce - result.lobbyConstructed
+    }
+    return { mode, created, ...result, ...phases, relayHosts: relays.size }
   } finally {
     await Promise.all([host.context().close(), guest.context().close()])
     relays.clear()
@@ -190,16 +197,22 @@ async function run(mode) {
 }
 
 try {
-  console.log(JSON.stringify({ browser: browser.version(), count, delay, preview }))
+  console.log(JSON.stringify({ browser: browser.version(), count, delay, preview, coldGuest }))
   for (let n = 0; n < count; n++) {
     for (const mode of modes) {
       let result
-      try { result = await run(mode) }
+      // An isolated context can still reuse the organizer's process-wide
+      // encoder capabilities, hiding the first join cost on Windows.
+      const guestClient = coldGuest ? await launch(process.env.GUEST_PATH || process.env.CHROME_PATH) : browser
+      if (coldGuest && n === 0 && mode === modes[0]) console.log(JSON.stringify({ guestBrowser: guestClient.version() }))
+      try { result = await run(mode, guestClient) }
       catch (err) {
         if (err.name !== 'TimeoutError') throw err
         process.exitCode = 1
         console.log(JSON.stringify({ mode, timeout: true }))
         continue
+      } finally {
+        if (coldGuest) await guestClient.close()
       }
       rows.push(result)
       console.log(JSON.stringify(result))

@@ -11,7 +11,7 @@ This review covers the application's access checks and its use of the bundled pe
 
 ## Checks before sharing
 
-1. Preview can prepare lobby keys locally. The transport starts on Join. An organizer's signing key must match the public key in the invite before discovery starts.
+1. Preview can prepare lobby keys locally. On Windows, opening the create form or preview can also start one asynchronous [WebCodecs capability check](https://www.w3.org/TR/webcodecs/#codec-feature-fingerprinting) for a fixed VP8 configuration. The app discards the result. This check opens no device, peer connection or network socket. The transport starts on Join. An organizer's signing key must match the public key in the invite before discovery starts.
 2. The lobby and active call use separate Trystero connections. Controlled rooms use an organizer-signed policy. Waiting guests receive a signed summary and proof of the sender's admission. The application withholds the full roster and active call secret. Approval requests reveal the guest's name to eligible approvers.
 3. Admission grants bind the recipient, issuer and delegation key to a specific room, call, signed policy revision and credential commitment. A returning organizer must answer a fresh connection challenge. A new transport must establish presence again.
 4. The active room verifies the local identity. Each outgoing target must have both a current, admitted lobby identity and a corresponding direct call connection. Media, chat and files use this second room. The direct signaling path checks current admission and the receiving connection's challenge.
@@ -25,6 +25,8 @@ A browser seeing a newer signed commitment without the corresponding grant leave
 There is no central account or revocation service. A network partition can delay signed updates. Isolated peers can continue communicating until they receive an update or disconnect. Removal cannot erase data already received. Someone can return under a new identity and request admission. Keep approval enabled or lock entry when restricting access. A guest who possesses a private organizer link still has organizer authority.
 
 ## Exposure and retention
+
+The lobby sends redundant encrypted setup messages through seven public relays. Any one responsive relay can carry discovery and the encrypted connection offers and answers. The browsers establish their secure WebRTC channel directly. The random 256-bit invitation secret stays out of these messages. Collecting traffic from multiple relays does not supply that secret. Public relays can share observers, so the design does not rely on their independence. The active call uses a separate secret shared with admitted peers. See [Trystero signaling](https://trystero.dev/docs/signaling-strategies/) and [peer authentication](https://trystero.dev/guides/self-certifying-identity/).
 
 Discovery uses public Nostr relays and STUN. Services can observe network addresses and connection timing. Peer browsers can learn each other's network addresses during connection setup, including in the lobby. No TURN fallback is configured. Some networks cannot connect directly. See [WebRTC privacy considerations](https://www.rfc-editor.org/rfc/rfc8827.html#section-6.4).
 

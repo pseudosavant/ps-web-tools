@@ -2,7 +2,7 @@ import { createInvite, inviteLinks, isToken, newToken, readInvite } from './invi
 import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
 import { clearGuestQr, renderGuestQr } from './invite-qr.js'
 import { createSession } from './session.js'
-import { connectMeeting, clearMeetingIdentity, prepareLobby, relayStatus } from './transport.js'
+import { connectMeeting, clearMeetingIdentity, prepareLobby, prepareVideoEncoder, relayStatus } from './transport.js'
 import { MeetingMedia } from './media.js'
 import { backgroundLimits } from './mobile.js'
 import { createTransfers } from './transfers.js'
@@ -14,7 +14,7 @@ import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.1'
+const version = '0.1.0-beta.2'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -1003,7 +1003,10 @@ function saveBackgroundImage(image, revision) {
   })
 }
 
-id('open-create').addEventListener('click', () => openEntryStep('create', 'create-heading'))
+id('open-create').addEventListener('click', () => {
+  openEntryStep('create', 'create-heading')
+  prepareVideoEncoder()
+})
 id('open-join').addEventListener('click', () => openEntryStep('invite', 'invite-input'))
 id('back-from-create').addEventListener('click', () => openEntryStep('home', 'open-create'))
 id('back-from-invite').addEventListener('click', () => openEntryStep('home', 'open-join'))

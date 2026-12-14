@@ -53,11 +53,18 @@ function qualityValue(value, min, max) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.max(min, Math.min(max, parsed)) : null
 }
 
-async function setEncodingLimits(sender, limits) {
+async function setEncodingLimits(sender, limits, preference) {
   const parameters = sender.getParameters()
   if (!parameters.encodings?.length) return false
   for (const encoding of parameters.encodings) Object.assign(encoding, limits)
-  await sender.setParameters(parameters)
+  if (preference) parameters.degradationPreference = preference
+  try {
+    await sender.setParameters(parameters)
+  } catch (error) {
+    // An unsupported hint should never cost us the resolution or fps caps.
+    if (preference) return setEncodingLimits(sender, limits)
+    throw error
+  }
   return true
 }
 
@@ -230,7 +237,8 @@ export class MeetingMedia extends EventTarget {
   #pushToTalk = null
   #receiving = { camera: true, screen: true }
   #quality = { camera: automaticQuality(), screen: automaticQuality() }
-  #adaptive = new AdaptiveVideoQuality()
+  #mobile = isMobileDevice()
+  #adaptive = new AdaptiveVideoQuality({ mobile: this.#mobile })
   #modeProcessing = { meeting: preferences(true), music: preferences(false) }
   #music = false
   #ownCaptureKnown = false
@@ -403,6 +411,9 @@ export class MeetingMedia extends EventTarget {
       sources: Object.fromEntries(kinds.map(kind => [kind, record.sent[kind]?.ready ? record.sent[kind].stream.id : null])),
       microphoneOn: microphoneOn(this.#local.audio)
     }
+    // Ask for a smaller stream without sending device or display details.
+    // Older peers ignore the optional hint and still understand the profile.
+    if (this.#mobile && state.wants.camera !== 'off') state.wants.compactCamera = true
     const next = JSON.stringify(state)
     if (!request && next === record.lastProfile) return
     record.lastProfile = next
@@ -424,11 +435,13 @@ export class MeetingMedia extends EventTarget {
         (data.microphoneOn !== undefined && typeof data.microphoneOn !== 'boolean') ||
         (data.request !== undefined && typeof data.request !== 'boolean')) return
     record.remoteSequence = data.sequence
-    const demandChanged = videoKinds.some(kind => record.requests?.[kind] !== data.wants[kind])
+    const compactCamera = data.wants.compactCamera === true
+    const demandChanged = videoKinds.some(kind => record.requests?.[kind] !== data.wants[kind]) ||
+      record.requests?.compactCamera !== compactCamera
     const unchanged = !demandChanged &&
       kinds.every(kind => record.active[kind] === data.sources[kind]) && record.active.microphoneOn === data.microphoneOn
     if (!unchanged) {
-      record.requests = { camera: data.wants.camera, screen: data.wants.screen }
+      record.requests = { camera: data.wants.camera, screen: data.wants.screen, compactCamera }
       record.active = { audio: data.sources.audio, camera: data.sources.camera, screen: data.sources.screen, microphoneOn: data.microphoneOn }
       // Stop capture bytes immediately while the targeted negotiation removes the stream.
       for (const kind of videoKinds) if (record.requests[kind] === 'off') this.#unpublish(record, kind)
@@ -571,16 +584,29 @@ export class MeetingMedia extends EventTarget {
     const track = published.stream.getVideoTracks()[0]
     const sender = record.connection.getSenders().find(item => item.track === track)
     if (!sender) return
-    const height = track.getSettings().height ?? cap.height
+    const settings = track.getSettings()
+    const height = settings.height ?? cap.height
+    // A static screen, thumbnail or intentionally slow camera can have
+    // very few outgoing frames without indicating congestion.
+    published.motionCameraId = kind === 'camera' && Math.min(settings.frameRate ?? cap.frameRate, cap.frameRate) > 12
+      ? track.id : null
     const limit = {
       scaleResolutionDownBy: Math.max(1, height / cap.height),
       maxFramerate: cap.frameRate, maxBitrate: cap.bitrate * 1000
     }
-    const key = JSON.stringify(limit)
+    // Without a preference Edge can spend most of the first minute at
+    // half resolution, even on a fast local connection. Restore balanced
+    // adaptation when a smaller or congested stream replaces the HD one.
+    const detail = kind === 'camera' && this.#adaptive.preferDetail(record, Math.min(height, cap.height), cap.bitrate)
+    const key = JSON.stringify([limit, detail])
     const retry = published.limitRetry
     if (published.limit === key || (retry?.key === key && retry.until > Date.now())) return
     try {
-      if (await setEncodingLimits(sender, limit)) published.limit = key
+      const preference = detail ? 'maintain-resolution' : published.detail ? 'balanced' : null
+      if (await setEncodingLimits(sender, limit, preference)) {
+        published.limit = key
+        published.detail = detail
+      }
     } catch {
       // Some browsers implement bitrate limits without the video scaling controls.
       try {
@@ -604,7 +630,7 @@ export class MeetingMedia extends EventTarget {
   }
 
   #cameraSettings(fallback = false) {
-    const mobileEffect = this.#background.mode !== 'off' && isMobileDevice()
+    const mobileEffect = this.#background.mode !== 'off' && this.#mobile
     const { height, frameRate } = this.#quality.camera
     const rows = fallback ? Math.min(height ?? 480, 480) : height ?? (mobileEffect ? 720 : 1080)
     const fps = fallback ? Math.min(frameRate ?? 24, 24) : frameRate ?? 30
@@ -945,7 +971,16 @@ export class MeetingMedia extends EventTarget {
     }
     if (kind === 'camera' && this.#cameraInput &&
         (previous.height !== this.#quality.camera.height || previous.frameRate !== this.#quality.camera.frameRate)) {
-      try { await this.#cameraInput.getVideoTracks()[0].applyConstraints(this.#cameraSettings()) } catch { /* Apply per-peer encoding limits instead. */ }
+      // Clones keep independent constraints. Update them too so a live
+      // quality increase reaches the sender. Never reconfigure effect outputs.
+      const tracks = this.#cameraInput.getVideoTracks()
+      if (this.#local.camera === this.#cameraInput) {
+        for (const record of this.#records.values()) {
+          if (record.sent.camera) tracks.push(...record.sent.camera.stream.getVideoTracks())
+        }
+      }
+      const constraints = this.#cameraSettings()
+      await Promise.allSettled(tracks.map(async track => track.applyConstraints(constraints)))
     }
     for (const record of this.#records.values()) this.#schedule(record)
     this.#change()
@@ -1099,7 +1134,9 @@ export class MeetingMedia extends EventTarget {
       const reports = await record.connection.getStats()
       if (!this.#canShare(record)) return
       record.stats = connectionStats(record, reports)
-      if (this.#adaptive.sample(record, reports, this.shouldPauseTransfer(record.peerId))) this.#schedule(record)
+      const audioStressed = this.shouldPauseTransfer(record.peerId)
+      const camera = record.sent.camera
+      if (this.#adaptive.sample(record, reports, audioStressed, camera?.motionCameraId, camera?.detail)) this.#schedule(record)
       const metrics = this.#videoMetrics
       if (metrics) {
         await Promise.all(videoKinds.flatMap(kind => [

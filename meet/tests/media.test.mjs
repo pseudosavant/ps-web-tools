@@ -51,10 +51,10 @@ class Stream extends EventTarget {
 
 const untilIdle = () => new Promise(resolve => setImmediate(resolve))
 
-function environment(t, { screenAudioSafe = false, beforePublish, initialSessionId = 'session-one', getUserMedia, senderLimitsUnsupported = false, backgroundEffect } = {}) {
+function environment(t, { screenAudioSafe = false, beforePublish, initialSessionId = 'session-one', getUserMedia, senderLimitsUnsupported = false, backgroundEffect, mobile = false } = {}) {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   const originalStream = Object.getOwnPropertyDescriptor(globalThis, 'MediaStream')
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: {
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgentData: { mobile }, mediaDevices: {
     getSupportedConstraints: () => ({ restrictOwnAudio: true }),
     getUserMedia: getUserMedia ?? (async ({ audio }) => new Stream([audio ? new Track('audio') : new Track('video', { width: 1920, height: 1080, frameRate: 30 })])),
     getDisplayMedia: async ({ audio }) => new Stream([
@@ -168,7 +168,7 @@ test('each receiving choice controls the actual outgoing streams per viewer', as
   assert.equal(peers.waiting.sent.size, 0)
   assert.equal(peers.alice.sent.size, 3)
   assert.equal(peers.alice.sent.get('camera').senders[0].parameters.encodings[0].maxBitrate, 230_000)
-  assert.equal(peers.bob.sent.get('camera').senders[0].parameters.encodings[0].maxBitrate, 2_400_000)
+  assert.equal(peers.bob.sent.get('camera').senders[0].parameters.encodings[0].maxBitrate, 4_500_000)
   assert.equal(peers.alice.sent.get('screen').stream.getAudioTracks().length, 1)
 
   const camera = peers.alice.sent.get('camera').stream.getVideoTracks()[0]
@@ -190,6 +190,84 @@ test('each receiving choice controls the actual outgoing streams per viewer', as
   assert.ok(updates.every(update => update.data.wants.camera === 'off' && update.data.wants.screen === 'normal'))
 })
 
+test('small calls send normal camera tiles at full HD and follow live settings on every clone', async t => {
+  const { media, peers, profile } = environment(t)
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  profile('bob', 1, { camera: 'thumbnail', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const sender = peers.alice.sent.get('camera').senders[0]
+  const other = peers.bob.sent.get('camera').senders[0]
+  const encoding = () => sender.getParameters().encodings[0]
+  const full = { maxBitrate: 3_500_000, maxFramerate: 30, scaleResolutionDownBy: 1 }
+  assert.deepEqual(encoding(), full)
+  assert.equal(sender.getParameters().degradationPreference, 'maintain-resolution')
+  assert.equal(other.getParameters().degradationPreference, undefined)
+  assert.deepEqual(other.getParameters().encodings[0], { maxBitrate: 230_000, maxFramerate: 12, scaleResolutionDownBy: 6 })
+
+  const tracks = [sender.track, other.track, media.getState().local.camera.getVideoTracks()[0]]
+  await media.setQuality('camera', { height: 540, frameRate: 15, bitrate: 500 })
+  await untilIdle()
+  assert.deepEqual(encoding(), { maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 1 })
+  assert.equal(sender.getParameters().degradationPreference, 'balanced')
+  assert.ok(tracks.every(track => track.getSettings().height === 540 && track.getSettings().frameRate === 15))
+  assert.equal(other.getParameters().encodings[0].scaleResolutionDownBy, 3)
+
+  await media.setQuality('camera', { height: 1440, frameRate: 60, bitrate: 5000 })
+  await untilIdle()
+  assert.deepEqual(encoding(), { maxBitrate: 5_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 })
+  assert.equal(sender.getParameters().degradationPreference, 'maintain-resolution')
+  assert.ok(tracks.every(track => track.getSettings().height === 1440 && track.getSettings().frameRate === 60))
+  assert.equal(other.getParameters().encodings[0].scaleResolutionDownBy, 8)
+  await media.setQuality('camera')
+  await untilIdle()
+  assert.deepEqual(encoding(), full)
+  assert.ok(tracks.every(track => track.getSettings().height === 1080 && track.getSettings().frameRate === 30))
+  assert.equal(peers.alice.sent.get('camera').senders[0], sender)
+})
+
+test('an unsupported resolution preference still allows camera limits', async t => {
+  const { media, peers, profile } = environment(t, {
+    beforePublish(peerId, { kind }) {
+      const sender = peers[peerId].sent.get(kind).senders[0]
+      sender.setParameters = async parameters => {
+        if (parameters.degradationPreference) throw new DOMException('No preference', 'NotSupportedError')
+        sender.parameters = parameters
+      }
+    }
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const sender = peers.alice.sent.get('camera').senders[0]
+  assert.deepEqual(sender.getParameters().encodings[0], { maxBitrate: 3_500_000, maxFramerate: 30, scaleResolutionDownBy: 1 })
+})
+
+test('mobile viewers ask for compact camera delivery with the existing profile names', t => {
+  const { media, statusMessages } = environment(t, { mobile: true })
+  assert.deepEqual(statusMessages.at(-1).data.wants, { camera: 'normal', screen: 'normal', compactCamera: true })
+  media.setReceiving('camera', false)
+  assert.deepEqual(statusMessages.at(-1).data.wants, { camera: 'off', screen: 'normal' })
+})
+
+test('a compact camera request changes only that viewer and can be withdrawn', async t => {
+  const { media, peers, profile } = environment(t)
+  const wants = { camera: 'normal', screen: 'off' }
+  profile('alice', 1, wants)
+  profile('bob', 1, wants)
+  await media.toggleCamera()
+  await untilIdle()
+  const sender = peers.alice.sent.get('camera').senders[0]
+  const encoding = () => sender.getParameters().encodings[0]
+  profile('alice', 2, { ...wants, compactCamera: true })
+  await untilIdle()
+  assert.deepEqual(encoding(), { maxBitrate: 800_000, maxFramerate: 24, scaleResolutionDownBy: 2.25 })
+  assert.equal(peers.bob.sent.get('camera').senders[0].getParameters().encodings[0].scaleResolutionDownBy, 1)
+  profile('alice', 3, wants)
+  await untilIdle()
+  assert.equal(encoding().scaleResolutionDownBy, 1)
+})
+
 test('active viewers resize existing encoders without replacing tracks or sending to observers', async t => {
   const { media, peers, admitted, profile } = environment(t)
   const wants = { camera: 'normal', screen: 'pinned' }
@@ -199,34 +277,37 @@ test('active viewers resize existing encoders without replacing tracks or sendin
   await untilIdle()
   const sender = peers.alice.sent.get('camera').senders[0]
   const encoding = () => sender.getParameters().encodings[0]
-  assert.equal(encoding().maxBitrate, 800_000)
+  assert.equal(encoding().maxBitrate, 3_500_000)
   admitted.add('waiting')
   media.syncPeers()
   await untilIdle()
-  assert.equal(encoding().maxBitrate, 800_000)
+  assert.equal(encoding().maxBitrate, 3_500_000)
   profile('waiting', 1, wants)
   await untilIdle()
-  assert.deepEqual(encoding(), { maxBitrate: 533_000, maxFramerate: 19, scaleResolutionDownBy: 3 })
+  assert.deepEqual(encoding(), { maxBitrate: 1_200_000, maxFramerate: 24, scaleResolutionDownBy: 1.5 })
+  assert.equal(sender.getParameters().degradationPreference, 'maintain-resolution')
   await media.toggleScreen()
   await untilIdle()
   assert.equal(encoding().maxBitrate, 360_000)
+  assert.equal(sender.getParameters().degradationPreference, 'balanced')
   assert.equal(peers.alice.sent.get('screen').senders[0].getParameters().encodings[0].maxFramerate, 12)
   await media.toggleScreen()
   await untilIdle()
-  assert.equal(encoding().maxBitrate, 533_000)
+  assert.equal(encoding().maxBitrate, 1_200_000)
   profile('waiting', 2, { ...wants, camera: 'off' })
   await untilIdle()
-  assert.equal(encoding().maxBitrate, 800_000)
+  assert.equal(encoding().maxBitrate, 3_500_000)
   assert.equal(peers.waiting.sent.size, 0)
   profile('waiting', 3, wants)
   await untilIdle()
-  assert.equal(encoding().maxBitrate, 533_000)
+  assert.equal(encoding().maxBitrate, 1_200_000)
   admitted.delete('waiting')
   media.syncPeers()
   await untilIdle()
-  assert.equal(encoding().maxBitrate, 800_000)
+  assert.equal(encoding().maxBitrate, 3_500_000)
   assert.equal(peers.alice.sent.get('camera').senders[0], sender)
   assert.equal(sender.track.readyState, 'live')
+  assert.equal(sender.getParameters().degradationPreference, 'maintain-resolution')
 })
 
 test('a struggling viewer adapts using the existing poll and recovers with metrics hidden', async t => {
@@ -250,15 +331,15 @@ test('a struggling viewer adapts using the existing poll and recovers with metri
   }
   const cap = peer => peer.sent.get('camera').senders[0].getParameters().encodings[0].maxBitrate
   await poll()
-  assert.equal(cap(peers.bob), 533_000)
+  assert.equal(cap(peers.bob), 1_200_000)
   await poll()
-  assert.equal(cap(peers.bob), 360_000)
-  assert.equal(cap(peers.alice), 533_000)
+  assert.equal(cap(peers.bob), 800_000)
+  assert.equal(cap(peers.alice), 1_200_000)
   reason = 'none'
   for (let i = 0; i < 4; i++) await poll()
-  assert.equal(cap(peers.bob), 360_000)
+  assert.equal(cap(peers.bob), 800_000)
   await poll()
-  assert.equal(cap(peers.bob), 533_000)
+  assert.equal(cap(peers.bob), 1_200_000)
   assert.equal(reads, 7)
 })
 
@@ -783,6 +864,7 @@ test('enabling background blur revokes even a negotiating raw camera without cha
   assert.equal(raw.getSettings().height, 720)
   assert.equal(raw.getSettings().frameRate, 24)
   assert.equal(filtered.getSettings().height, undefined)
+  assert.equal(peers.alice.sent.get('camera').senders[0].track.getSettings().height, undefined)
   await media.setBackground({ mode: 'off' })
   await untilIdle()
   assert.equal(filtered.readyState, 'ended')

@@ -9,6 +9,55 @@ const audience = count => Array.from({ length: count }, () => ({ requests: { cam
 const outbound = reason => ({ type: 'outbound-rtp', kind: 'video', qualityLimitationReason: reason })
 const healthy = [outbound('none')]
 
+test('mobile cameras keep conservative defaults and a pinned view can still use full HD', () => {
+  const quality = new AdaptiveVideoQuality({ mobile: true })
+  const [viewer] = audience(1)
+  quality.updateAudience([viewer], camera)
+  assert.deepEqual(quality.limits(viewer, 'camera'), { height: 480, frameRate: 24, bitrate: 800 })
+  viewer.requests.camera = 'pinned'
+  assert.deepEqual(quality.limits(viewer, 'camera'), { height: 1080, frameRate: 30, bitrate: 2400 })
+  assert.deepEqual(quality.limits(viewer, 'screen'), profiles.screen.pinned)
+})
+
+test('three to five desktop copies use an intermediate budget and six keep their existing group limit', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = audience(5)
+  const [normal, pinned, compact] = peers
+  pinned.requests.camera = 'pinned'
+  compact.requests.compactCamera = true
+  quality.updateAudience(peers, camera)
+  const high = { height: 1440, frameRate: 60, bitrate: 5000 }
+  assert.deepEqual(quality.limits(normal, 'camera', high), { height: 720, frameRate: 24, bitrate: 1200 })
+  assert.deepEqual(quality.limits(pinned, 'camera', high), { height: 900, frameRate: 24, bitrate: 1800 })
+  assert.deepEqual(quality.limits(compact, 'camera', high), { height: 360, frameRate: 19, bitrate: 533 })
+  for (const viewer of [normal, pinned]) {
+    quality.sample(viewer, [outbound('cpu')])
+    quality.sample(viewer, [outbound('cpu')])
+  }
+  assert.deepEqual(quality.limits(normal, 'camera'), { height: 540, frameRate: 19, bitrate: 800 })
+  assert.deepEqual(quality.limits(pinned, 'camera'), { height: 676, frameRate: 19, bitrate: 1200 })
+  peers.push(...audience(1))
+  quality.updateAudience(peers, camera)
+  assert.deepEqual(quality.limits(peers[5], 'camera', high), { height: 240, frameRate: 16, bitrate: 360 })
+})
+
+test('a smooth 720p camera can ramp up in a group and steps down if motion suffers', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = audience(3)
+  const [viewer] = peers
+  quality.updateAudience(peers, camera)
+  const reports = fps => new Map([
+    ['source', { type: 'media-source', trackIdentifier: 'camera' }],
+    ['out', { ...outbound('bandwidth'), mediaSourceId: 'source', framesPerSecond: fps }],
+  ])
+  assert.equal(quality.preferDetail(viewer, 720, 1200), true)
+  for (let i = 0; i < 4; i++) assert.equal(quality.sample(viewer, reports(24), false, 'camera', true), false)
+  assert.equal(quality.sample(viewer, reports(6), false, 'camera', true), false)
+  assert.equal(quality.sample(viewer, reports(7), false, 'camera', true), true)
+  assert.equal(quality.preferDetail(viewer, 720, 1200), false)
+  assert.equal(quality.limits(viewer, 'camera').height, 540)
+})
+
 test('only live, requested video counts toward the audience', () => {
   const quality = new AdaptiveVideoQuality()
   const peers = audience(2)
@@ -40,7 +89,8 @@ test('each outgoing copy adds work, screen text stays sharp and manual caps win'
   assert.equal(screen.height, profiles.screen.pinned.height)
   assert.ok(screen.frameRate < profiles.screen.pinned.frameRate)
   const pinned = quality.limits(first, 'camera')
-  assert.ok(pinned.height < profiles.camera.pinned.height)
+  assert.deepEqual(pinned, { height: 900, frameRate: 24, bitrate: 1800 })
+  assert.deepEqual(quality.limits(second, 'camera'), { height: 720, frameRate: 24, bitrate: 1200 })
   assert.ok(pinned.bitrate > quality.limits(second, 'camera').bitrate)
   assert.ok(quality.limits(second, 'camera').bitrate > quality.limits(third, 'camera').bitrate)
   third.requests.screen = 'pinned'
@@ -54,6 +104,31 @@ test('each outgoing copy adds work, screen text stays sharp and manual caps win'
   assert.ok(quality.limits(first, 'camera').bitrate < sixCopies.bitrate)
   const low = { height: 120, frameRate: 1, bitrate: 64 }
   assert.deepEqual(quality.limits(third, 'camera', low), low)
+})
+
+test('HD tolerates startup bandwidth estimates but protects motion and audio under pressure', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = audience(2)
+  const [first, second] = peers
+  quality.updateAudience(peers, camera)
+  const bandwidth = (framesPerSecond, trackIdentifier = 'camera') => new Map([
+    ['source', { type: 'media-source', trackIdentifier }],
+    ['sender', { ...outbound('bandwidth'), framesPerSecond, mediaSourceId: 'source' }]
+  ])
+  for (let i = 0; i < 4; i++) assert.equal(quality.sample(first, bandwidth(26), false, 'camera'), false)
+  for (let i = 0; i < 4; i++) assert.equal(quality.sample(first, bandwidth(3, 'screen'), false, 'camera'), false)
+  for (let i = 0; i < 4; i++) assert.equal(quality.sample(first, bandwidth(10), false, null), false)
+  assert.equal(quality.sample(first, bandwidth(7), false, 'camera'), false)
+  assert.equal(quality.sample(first, bandwidth(8), false, 'camera'), false)
+  assert.equal(quality.sample(first, bandwidth(5), false, 'camera'), true)
+  assert.deepEqual(quality.limits(first, 'camera'), { height: 810, frameRate: 24, bitrate: 2333 })
+  assert.deepEqual(quality.limits(second, 'camera'), profiles.camera.normal)
+  assert.equal(quality.sample(second, healthy, true), false)
+  assert.equal(quality.sample(second, healthy, true), true)
+  assert.ok(quality.limits(second, 'camera').height < profiles.camera.normal.height)
+  for (let i = 0; i < 4; i++) assert.equal(quality.sample(first, healthy), false)
+  assert.equal(quality.sample(first, healthy), true)
+  assert.deepEqual(quality.limits(first, 'camera'), profiles.camera.normal)
 })
 
 test('per-connection pressure needs sustained evidence, then recovers gradually', () => {

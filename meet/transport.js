@@ -9,7 +9,18 @@ import { observeDiscoveryRelay, observeRoomStartup } from './startup-timing.js'
 const lobbyAppId = 'ps-web-tools.meeting.lobby.v2'
 const callAppId = 'ps-web-tools.meeting.call.v2'
 const identityPrefix = 'ps-meeting-identity-v1:'
-const redundancy = 7
+// Keep five rendezvous points shared with the first beta. The separate
+// deferred call fallback still uses Trystero's call-specific relay pool.
+export const lobbyRelays = Object.freeze([
+  'wss://relay.mostro.network',
+  'wss://yabu.me',
+  'wss://relay.ditto.pub',
+  'wss://fanfares.nostr1.com',
+  'wss://nostr.overmind.lol',
+  'wss://relay.primal.net',
+  'wss://relay.snort.social',
+])
+const redundancy = lobbyRelays.length
 const encoder = new TextEncoder()
 const stun = [
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -61,9 +72,25 @@ export function clearMeetingIdentity(roomId) {
 
 const lobbyRendezvous = invite => `${invite.roomId}:${invite.mode}:${invite.organizerKey ?? ''}`
 
+let encoderCheckStarted = false
+
+// On Windows the first WebRTC constructor can block the UI for seconds
+// while Media Foundation discovers encoders. Start that same work locally
+// during setup. Never wait for, store or transmit a capability result.
+export function prepareVideoEncoder() {
+  if (encoderCheckStarted || !/Windows/.test(globalThis.navigator?.userAgent)) return
+  encoderCheckStarted = true
+  try {
+    void globalThis.VideoEncoder?.isConfigSupported?.({
+      codec: 'vp8', width: 640, height: 360, bitrate: 500_000, framerate: 15,
+    }).catch(() => {})
+  } catch { /* WebCodecs is optional. Joining does not depend on this hint. */ }
+}
+
 // Only the invite's lobby keys can be prepared locally. No sockets, ICE,
 // identity reservation, device access, or call credentials before Join.
 export function prepareLobby(invite) {
+  prepareVideoEncoder()
   const rendezvous = lobbyRendezvous(invite)
   const password = invite.secret
   void prepareRoomKeys(password, lobbyAppId, rendezvous).catch(() => {
@@ -107,7 +134,7 @@ function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, d
       password,
       identity,
       discovery,
-      relayConfig: { redundancy },
+      relayConfig: phase === 'lobby' ? { urls: lobbyRelays, redundancy } : { redundancy },
       rtcConfig: { iceServers: stun, iceTransportPolicy: 'all' },
       ...(startup?.Connection ? { rtcPolyfill: startup.Connection } : {}),
       maxReceiveBytes: 4 * 1024 * 1024,
