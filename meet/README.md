@@ -1,0 +1,118 @@
+# Room to Meet
+
+Free private video calls. No ads, subscriptions, or apps to install.
+
+The unlisted [public beta](https://pseudosavant.github.io/ps-web-tools/meet/) is available directly by URL. You can use it without an account.
+
+New meetings use an organizer's private start link and a reusable guest invite. By default, guests join automatically once the organizer starts the call. We recommend fewer than 10 people. There is no participant cap. The first time you use the app, experimental music mode, background effects and GPU acceleration are off.
+
+Open **Privacy & help** on the home page or in Settings for information on invitations, browser support and connection problems. **Diagnostics and saved data** lets you save a local connection report or clear this tool's saved data. See the [beta security review](SECURITY.md) for the scope and limits of these protections.
+
+Room to Meet starts in the first supported language from the browser’s preferences. Open **Settings → General** to choose a language. Settings is in the page header before a call and in the toolbar during one. **Browser default** follows the browser again. English, Spanish, Brazilian Portuguese, French, German, Arabic, Hindi, Simplified Chinese, and Japanese are available. A language pack is cached when you use it.
+
+## Run locally
+
+From this directory, run `npm start`, then open `http://127.0.0.1:4173/meet/`. The command uses Python's static server. Chrome, Edge, Firefox, and Safari can open the published HTTPS app directly. Use a published HTTPS URL to test a phone or another machine. A loopback address only works on the machine serving it.
+
+Run `npm test` for the invite, admission, media, chat, and transfer tests. The application itself loads as static HTML, CSS, and JavaScript. The connection code uses a local copy of [Trystero 0.27.0](https://github.com/dmotz/trystero/releases/tag/0.27.0) with [third-party notices](vendor/LICENSE.txt). Invite QR codes use the bundled QR Code Generator. [QR Code Generator license](vendor/qrcode-generator.LICENSE.txt)
+
+Open **People → Connections → Startup timing** to see how long it took to find a discovery relay, connect to and verify the first peer in each room, enter the call, and play remote media. Each value is elapsed time since choosing to join. The tab keeps these values in memory and clears them when you leave.
+
+### Before releasing an update
+
+1. Update the beta version in `package.json` and `app.js`. Increment the cache version in `sw.js` when shipping app changes. Keep the manifest, service worker and links relative to the tool folder.
+2. Run the tests and the join benchmark. Check the [removal and rejoin scenario](SECURITY.md#regression-checks). Test a fresh install and an update during a call. The new worker takes over after all tabs using the old one close.
+3. Check the hosted HTTPS build from a laptop and from Safari on iPhone or iPad. Try the guest QR code, a saved private start link, permissions, camera recovery, a file transfer, background effects and reconnecting after a lock or app switch.
+4. Repeat on separate connections using home Wi-Fi and a phone hotspot. Check audio and video in both directions. Public discovery and direct connections need a real network test. The offline cache only makes the interface and previously used resources available.
+
+### Measure join speed
+
+Run `npm run bench:join` with Playwright and Chromium available. Set `PLAYWRIGHT_PATH` to an existing Playwright installation and `CHROME_PATH` to a Chrome executable if needed. The benchmark opens two isolated browser contexts, serves local files through Playwright and simulates discovery relays. It disables external STUN for these tests. It uses real WebRTC, the app's normal encryption, and a synthetic 360p camera at 15 fps.
+
+The default is five trials per room type. Each trial opens a fresh room, waits 500 ms on the guest preview and then measures Join through first remote video playback. The output includes the host's time from Meet now to seeing the call, the guest's startup milestones, and median times in milliseconds. It reports timeouts separately. The lobby key calculation can start during preview, so its duration can overlap or precede the measured join.
+
+| Environment variable | Effect |
+| --- | --- |
+| `RUNS` | Number of fresh calls per mode |
+| `MODES` | Comma-separated list of `open`, `automatic` or `organizer`. Organizer approval includes the automated approval click. |
+| `PREVIEW_MS` | Time on the preview before Join |
+| `RELAY_MS` | Delay added to each simulated relay delivery. Direct WebRTC stays local. |
+| `LOBBY_ONLY=1` | Drop relay traffic once the lobby connects |
+| `RELAY_ONLY=1` | Disable direct call signaling to test public discovery fallback |
+| `MEETING_ROOT`, `GUEST_ROOT` | Optional paths to a different build of the tool for both clients or just the guest |
+
+In a local Chrome 158 comparison, we alternated builds for six open rooms and six organizer-controlled rooms with automatic admission per build. The original build reached playback in nine trials and timed out in three. The updated build reached playback in all 12. Among completed trials, median Join to remote video fell from 2,195 ms to 1,455 ms. The separate call connection took 382 ms from discovery to verification, down from 905 ms. These measurements used simulated relays with no added delay. Real networks and devices will vary.
+
+### Measure video and background processing
+
+Both benchmarks use the same Playwright and Chrome options as the join benchmark. They run locally without opening a physical camera or contacting discovery relays. Set `BASELINE_ROOT` to an earlier copy of the Room to Meet folder for alternating comparisons. `RUNS` and `DURATION_MS` control the number of rounds and the length of each measurement.
+
+- `npm run bench:video` sends a moving 720p canvas through Room to Meet's publisher and one WebRTC connection per viewer. It measures outgoing video payload, summed encoder time and average encoded fps. All receivers must keep playing. Defaults are six viewers, three rounds and five seconds of sampling after warmup. Try `VIEWERS=2`, `PROFILE=thumbnail`, or `SOURCE=screen` with `PROFILE=pinned`.
+- `npm run bench:effects` exercises blur and replacement in portrait and landscape using Chrome's Pixel 7 emulation. Set `CAMERA_CLIP` to a local video file to replace the moving test shape. Use `DESKTOP=1` for desktop, `GPU=1` to request acceleration or `LOCAL=1` to test without a worker. The reported processing time sums elapsed time from each captured frame to its matching composite. It includes worker and scheduling delays.
+
+#### Local benchmark results
+
+Chrome 158 sent a 720p test scene to local WebRTC receivers. The table shows medians from alternating five-second samples. The six-viewer normal camera test ran three rounds per build. The other tests ran two. Upload is the sum of video payloads sent by one publisher. Encoder time sums WebRTC's reported encoding time across senders, which can work in parallel.
+
+| Viewers and requested video | Upload before → after | Encoder ms per second | Average fps per viewer |
+| --- | --- | --- | --- |
+| 2 viewers, normal camera | 1.47 → 1.59 Mbps | 136 → 129 | 24 → 23.9 |
+| 6 viewers, normal camera | 4.78 → 1.66 Mbps | 518 → 252 | 24 → 14 |
+| 6 viewers, camera thumbnail | 1.38 → 0.51 Mbps | 200 → 81 | 12 → 7.4 |
+| 6 viewers, pinned screen share | 13.99 → 6.04 Mbps | 1,924 → 662 | 30 → 12 |
+
+The two-viewer cap stayed at 800 kbps per viewer. The six pinned screen receivers kept the source's 1280 × 720 resolution. Actual rates depend on the scene, browser, device and connection.
+
+For mobile effects, the final comparison used a local 30 fps webcam clip and the bundled MediaPipe CPU worker. Each build ran twice per orientation and effect, with four seconds of sampling per trial. Mean processing time per second fell from 376 to 204 ms for blur and from 364 to 204 ms for replacement. Mean delivered video fell from 19.4 to 13.3 fps for blur and from 21.5 to 13.7 fps for replacement. These are elapsed times in mobile emulation. Physical phone performance and battery use require device testing.
+
+## Invites and sessions
+
+Choose **Create a meeting** to set up a room. **Meet now** opens a call and shows its invite. **Create invite** prepares a link you can use whenever you are ready. Guests can follow the link, scan the QR code, or paste the link after choosing **Join a meeting**. Keep the organizer's private start link for starting and managing the room on another device.
+
+Anyone with an open-room link can start a call. An organizer-controlled room waits for its private start link. Automatic admission is the default. The organizer can also choose to approve people or let any admitted participant approve them. Returning guests can rejoin an active session from the same browser tab. Room to Meet remembers the last display name you used in this browser. An organizer can remove a guest, lock entry, leave the call running, or end it for everyone. A removal during automatic admission switches the room to organizer approval. This lets the organizer review new requests made with the same invite.
+
+Room settings on a saved link apply when that link starts a fresh call. The private invite panel's **Create revised links** action opens a new room with the updated settings. In-call moderation applies to the current call. Presence, chat, access decisions, and in-progress transfers clear when the call ends. Downloaded files belong to their recipients. Existing connections and their locally cached state can persist during a network partition until reachable peers receive the signed end message or leave.
+
+## Connections and privacy
+
+Trystero uses up to seven public Nostr relays for lobby discovery. The room identifier, random 256-bit lobby secret, and organizer credentials are carried in the URL fragment. The static page request omits the fragment. Treat the full link as a credential when you share it. Trystero encrypts setup messages and verifies peer keys against their WebRTC connections. Room to Meet verifies organizer credentials before connecting. [Trystero signaling](https://trystero.dev/docs/signaling-strategies/) · [Trystero peer verification](https://trystero.dev/guides/self-certifying-identity/)
+
+Opening an invite prepares lobby keys locally while you choose your name and devices. Room to Meet waits until you join to contact discovery relays or start WebRTC. **Meet now** creates a fresh room immediately. Saved links allow time to find a call already in progress.
+
+In organizer-controlled rooms, the lobby sends signed waiting status and the proof needed to verify it. A waiting applicant shares their name with verified approvers. The full roster and a fresh call secret go to admitted participants and to organizers who prove they hold the private organizer key. Open rooms admit invite holders automatically. The secret stays in memory and creates a separate discovery topic and WebRTC room for the call. Room to Meet checks current lobby admission and the authenticated call connection before exchanging audio, video, chat, or files.
+
+Admitted peers use the verified lobby connection to exchange encrypted setup messages for the call. The call still establishes and authenticates its own WebRTC connection. If direct setup takes over 1.2 seconds, Trystero also tries the call's separate discovery topic on a second pool of up to seven public relays. A peer running the previous version of Room to Meet without direct setup support triggers that fallback immediately. Reload all tabs for the latest video negotiation fixes.
+
+The bundled Trystero file has local changes. Keep the pending media negotiation fix, local key preparation and eviction helpers, and [topic strategy](https://trystero.dev/docs/signaling-strategies/#custom-signaling-strategies) adapter with deferred socket cleanup when updating it. Rerun the negotiation tests and both discovery failure scenarios after an upgrade.
+
+Public Cloudflare and Google STUN servers help browsers find direct paths. WebRTC can choose a local route when both devices can reach it. People with the invite can learn peer network addresses during direct lobby connections. Discovery relays can observe the IP addresses and timing of their own connections. Open **Connections** in the **People** panel to check discovery, peer connections, and startup timings measured locally for your join. [WebRTC security architecture](https://www.rfc-editor.org/rfc/rfc8827.html#section-6.4)
+
+Each participant uploads a stream to every viewer who requests it. Expect the best experience in small groups. Disable camera or screen reception to stop the corresponding outgoing stream to your browser. Resize the group, lower outgoing quality, or turn cameras off when audio or video quality drops.
+
+## Video and audio
+
+Switching tabs keeps your call active. Leaving the meeting or navigating away stops your camera, microphone, and screen capture. If the browser temporarily pauses the camera, the preview or your tile shows its status. If the camera stops completely, use the camera control to start it again.
+
+When a camera fails to start temporarily, Room to Meet waits 350 ms and tries once more with a lower resolution. It skips the retry if access was denied, no device was found or you left the meeting. Check the preview or **Settings → Camera** for recovery suggestions.
+
+With three or more video viewers, Room to Meet adjusts each sender as the number of requested camera and screen streams grows. Pinned tiles get priority. Screen sharing reduces motion first to preserve text detail. A connection with two consecutive signs of strain can step down further. It recovers after five healthy readings. This uses the existing 1.5 second connection checks even when tile metrics are hidden. Your outgoing settings remain upper limits.
+
+Hold **Space** during a call to temporarily turn on an off microphone. Release it to turn the microphone off again. A soft outline appears around a participant's tile when their microphone audio comes through above the speaking threshold.
+
+In **Settings → Camera**, choose **Blur** or **Replace with image**. You can use the built-in background or choose a JPG, PNG, or WebP image from your device. Room to Meet keeps your effect, GPU preference, and chosen image in this browser. Background processing runs on the device and uses locally bundled assets that load on first use. GPU acceleration is off by default. Turning it on uses the GPU when supported and falls back to CPU processing if needed. Room to Meet waits for a processed frame before it shares video. If processing fails, it turns the camera off and shows the reason in Settings. Use **Retry camera** when available.
+
+On phones and touch-first tablets, background effects process up to 480p at 15 fps to reduce work. Desktop effects use up to 720p at 30 fps. Each output frame uses its own foreground mask.
+
+Press **?** to see the toolbar shortcuts. **Settings → General** has the shortcut list and **Live caption help**. The help links show how to enable captions for meeting audio on your own device. You can turn shortcuts off for this browser.
+
+Use **Fullscreen** in the toolbar to expand the call. Each video tile has a fullscreen control of its own. **Pin** keeps a tile prominent alongside the others. New incoming screen shares pin automatically by default. **Settings → Display** has the auto-pin option and **Show video metrics on tiles**. Camera tiles use a centered crop. Use the tile's frame control to show the full picture. A crossed-out microphone on a participant's tile means they aren't sending mic audio.
+
+Where screen capture is available, share a separate tab for tab audio. Room to Meet sends system audio when the browser can apply its own-audio exclusion to the capture. Wear headphones when speakers would feed sound back through the microphone. [W3C Screen Capture](https://www.w3.org/TR/screen-capture/#dom-mediatrackconstraintset-restrictownaudio)
+
+Music mode starts with camera and screen sharing off and exposes the microphone's speech-processing controls. Measure one-way sound delay by recording a test click at the sending microphone and the receiving wired headphone output on the same recorder. Keep the devices close enough to record both signals and try both a local network and two distinct internet connections such as home Wi-Fi and a hotspot. Record the browser and headset used with the result. The round-trip network time in **Connections** is a separate diagnostic.
+
+## Chat and files
+
+Open **Formatting help** in Chat for examples of bold, italic, underline, inline code, quotes, fenced code blocks, and lists. Web addresses and HTML appear as text. Press Shift+Enter for a new line with a keyboard.
+
+Under **Files**, choose an audience and select **Offer file** to pick and share a file in one step. The default is everyone currently connected. A badge on **Files** shows pending offers. Accept a file to download it automatically when the transfer finishes. Use **Download** in the transfer list to save another copy. The sender and recipient can cancel transfers. A normal browser download supports up to 50 MiB per file. Larger transfers use a browser save picker to write the file incrementally. Transfers negotiate up to four chunks in flight per recipient and pause further sends when call audio degrades.

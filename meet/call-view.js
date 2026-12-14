@@ -1,0 +1,954 @@
+import { renderChatMarkdown } from './chat-markdown.js'
+import { locale, t } from './i18n.js'
+
+const byId = id => document.getElementById(id)
+
+const fileStatus = {
+  paused: 'Paused to protect call audio', declined: 'Declined', canceled: 'Canceled', failed: 'Transfer failed',
+}
+const cameraRatios = [1, 3 / 2, 16 / 9]
+const tileGap = 10
+const minTileWidth = 125
+const minTileHeight = 92
+const fileProgressStatuses = new Set(['transferring', 'paused', 'finalizing'])
+
+function fileStatusText(row) {
+  const incoming = row.direction === 'receive'
+  if (row.preparing) return t('Choosing where to save')
+  if (row.status === 'offered') return incoming ? '' : t('Waiting for acceptance')
+  if (row.status === 'transferring') return t(incoming ? 'Receiving' : 'Sending')
+  if (row.status === 'finalizing') return t(incoming ? 'Finishing download' : 'Confirming receipt')
+  if (row.status === 'completed') return t(incoming ? (row.saved ? 'Saved to this device' : 'Received. Use Download if needed.') : 'Delivered')
+  return t(fileStatus[row.status])
+}
+
+function el(tag, className, text) {
+  const element = document.createElement(tag)
+  if (className) element.className = className
+  if (text !== undefined) element.textContent = text
+  return element
+}
+
+function action(label, kind, id, danger = false) {
+  const button = el('button', `button ${danger ? 'button-danger' : 'button-secondary'}`, t(label))
+  button.type = 'button'
+  button.dataset.action = kind
+  button.dataset.id = id
+  return button
+}
+
+function personAction(label, kind, person, danger = false) {
+  const button = action(label, kind, person.peerId, danger)
+  button.setAttribute('aria-label', t('{action} ({name})', { action: button.textContent, name: person.name }))
+  return button
+}
+
+function stageIcon(name) {
+  const span = el('span', `stage-icon stage-icon-${name}`)
+  span.setAttribute('aria-hidden', 'true')
+  return span
+}
+
+function fitTile(width, height, ratio) {
+  const fittedWidth = Math.min(width, height * ratio)
+  return { width: fittedWidth, height: fittedWidth / ratio }
+}
+
+function screenRatio(tile) {
+  if (!tile.classList.contains('tile-screen')) return null
+  const video = tile.querySelector('video')
+  if (video.videoWidth && video.videoHeight) return video.videoWidth / video.videoHeight
+  const settings = video.srcObject?.getVideoTracks()[0]?.getSettings()
+  return settings?.width && settings.height ? settings.width / settings.height : 16 / 9
+}
+
+function stageLayout(width, height, ratios) {
+  const largestGrid = Math.min(ratios.length, Math.max(1, Math.floor((width + tileGap) / (minTileWidth + tileGap))))
+  let best = { columns: 1, width, height, ratio: cameraRatios[0], area: -1 }
+  for (let columns = 1; columns <= largestGrid; columns++) {
+    const rows = Math.ceil(ratios.length / columns)
+    const cellWidth = (width - tileGap * (columns - 1)) / columns
+    const cellHeight = (height - tileGap * (rows - 1)) / rows
+    if (cellHeight <= 0) continue
+    for (const ratio of cameraRatios) {
+      const area = ratios.reduce((sum, shareRatio) => {
+        const size = fitTile(cellWidth, cellHeight, shareRatio ?? ratio)
+        return sum + size.width * size.height
+      }, 0)
+      if (area > best.area) best = { columns, width: cellWidth, height: cellHeight, ratio, area }
+    }
+  }
+  return best
+}
+
+export function initials(name) {
+  return name.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]?.toLocaleUpperCase() || '').join('') || 'G'
+}
+
+function sizeText(bytes) {
+  if (!Number.isFinite(bytes)) return ''
+  if (bytes < 1024) return t('{value} B', { value: bytes })
+  if (bytes < 1024 ** 2) return t('{value} KB', { value: Math.round(bytes / 1024) })
+  if (bytes < 1024 ** 3) return t('{value} MB', { value: Math.round(bytes / 1024 ** 2 * 10) / 10 })
+  return t('{value} GB', { value: Math.round(bytes / 1024 ** 3 * 100) / 100 })
+}
+
+function chatTime(date) {
+  return date.toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' })
+}
+
+function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text
+}
+
+export function setControlTitle(button, label, note = '') {
+  const shortcut = button.getAttribute('aria-keyshortcuts')?.split(' ').at(-1)
+  button.title = `${label}${shortcut ? ` (${shortcut})` : ''}${note ? `. ${note}` : ''}`
+}
+
+function qualityText(quality, video, stream) {
+  if (!stream) return ''
+  const current = video.srcObject === stream
+  const width = quality?.width ?? (current && video.videoWidth)
+  const height = quality?.height ?? (current && video.videoHeight)
+  const { fps, kbps } = quality ?? {}
+  return [width && height ? t('{width}×{height}', { width, height }) : '', Number.isFinite(fps) ? t('{value} fps', { value: Math.round(fps) }) : '',
+    Number.isFinite(kbps) ? t('{value} kbps', { value: Math.round(kbps) }) : ''].filter(Boolean).join(' · ')
+}
+
+function showCount(id, count) {
+  const elem = byId(id)
+  elem.hidden = !count
+  elem.textContent = count > 99 ? t('{count}+', { count: 99 }) : new Intl.NumberFormat(locale()).format(count)
+}
+
+export class CallView {
+  #tiles = new Map()
+  #audio = new Map()
+  #blockedPlayback = new Set()
+  #playAttempts = new WeakMap()
+  #pinned = null
+  #autoPinShares = true
+  #visibleShares = new Set()
+  #automaticPins = []
+  #pinBeforeShares = null
+  #fullscreen = []
+  #fullscreenRequest = null
+  #fullscreenInert = new Set()
+  #videoMetrics = false
+  #redrawStage
+  #layoutFrame = 0
+  #panel = null
+  #unread = 0
+  #peopleKey = ''
+  #renderNames = new Map()
+  #fileRows = new Map()
+  #latestFileRows = []
+  #fileRecipient = 'everyone'
+
+  constructor({ onPin, onPersonAction, onFileAction }) {
+    this.#redrawStage = onPin
+    byId('stage').addEventListener('click', event => {
+      const control = event.target.closest('button[data-pin], button[data-tile-fit], button[data-tile-fullscreen]')
+      if (!control) return
+      const { pin, tileFit, tileFullscreen } = control.dataset
+      if (pin) {
+        this.#pinned = this.#pinned === pin ? null : pin
+        this.#clearAutomaticPins()
+      } else if (tileFit) {
+        const tile = this.#tiles.get(tileFit)
+        if (!tile) return
+        tile.fullFrame = !(tile.fullFrame ?? (tileFit === this.fullscreenTile))
+      } else {
+        const tile = this.#tiles.get(tileFullscreen)
+        if (tile && (tile.pendingStream || tileFullscreen === this.fullscreenTile)) {
+          void this.#toggleFullscreen(tile.element, control, tileFullscreen)
+        }
+        return
+      }
+      this.#redrawStage()
+    })
+    byId('fullscreen-call').addEventListener('click', event => {
+      if (this.fullscreenTile) this.#leaveFullscreen()
+      else void this.#toggleFullscreen(document.documentElement, event.currentTarget)
+    })
+    document.addEventListener('fullscreenchange', () => this.#nativeFullscreenChanged())
+    document.addEventListener('keydown', event => this.#fullscreenKey(event))
+    window.addEventListener('resize', () => this.#scheduleLayout())
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(() => this.#scheduleLayout())
+      for (const element of [byId('stage'), byId('side-panel'), document.querySelector('.topbar'), byId('call').querySelector('.dock')]) {
+        observer.observe(element)
+      }
+    }
+    byId('panel-people').addEventListener('click', event => {
+      const button = event.target.closest('button[data-action]')
+      if (button) onPersonAction(button.dataset.action, button.dataset.id)
+    })
+    byId('panel-files').addEventListener('click', event => {
+      const button = event.target.closest('button[data-action]')
+      if (button) onFileAction(button.dataset.action, button.dataset.id)
+    })
+    byId('file-recipient').addEventListener('change', event => {
+      this.#fileRecipient = event.target.value
+      this.#updateFileSubmit()
+    })
+    byId('enable-playback').addEventListener('click', () => {
+      for (const media of this.#blockedPlayback) this.#play(media)
+    })
+  }
+
+  get panel() { return this.#panel }
+  get pinned() { return this.#pinned }
+  get fullscreenTile() { return this.#fullscreen.at(-1)?.key ?? null }
+
+  refreshLanguage() {
+    this.#peopleKey = ''
+    this.#reflectFullscreen()
+    this.#updateChatCount()
+    this.renderFiles(this.#latestFileRows)
+    for (const time of byId('chat-log').querySelectorAll('time[datetime]')) setText(time, chatTime(new Date(time.dateTime)))
+    for (const author of byId('chat-log').querySelectorAll('[data-own-chat]')) setText(author, t('You'))
+    this.#scheduleLayout()
+  }
+
+  autoPinScreenShares(enabled) {
+    this.#autoPinShares = Boolean(enabled)
+    if (!this.#autoPinShares) this.#clearAutomaticPins()
+  }
+
+  #clearAutomaticPins() {
+    this.#automaticPins = []
+    this.#pinBeforeShares = null
+  }
+
+  #updatePin(descriptors, visible) {
+    const shares = new Set(descriptors.filter(tile => tile.kind === 'screen' && !tile.self).map(tile => tile.key))
+    const started = [...shares].filter(key => !this.#visibleShares.has(key))
+    this.#visibleShares = shares
+
+    const hadAutomaticPin = this.#automaticPins.length > 0
+    this.#automaticPins = this.#automaticPins.filter(key => shares.has(key))
+    if (this.#autoPinShares && started.length) {
+      if (!hadAutomaticPin) this.#pinBeforeShares = this.#pinned
+      this.#automaticPins.push(...started)
+    }
+    if (this.#automaticPins.length) this.#pinned = this.#automaticPins.at(-1)
+    else if (hadAutomaticPin) {
+      this.#pinned = this.#pinBeforeShares
+      this.#clearAutomaticPins()
+    }
+    if (!visible.has(this.#pinned)) this.#pinned = null
+  }
+
+  showVideoMetrics(enabled) {
+    if (this.#videoMetrics === Boolean(enabled)) return
+    this.#videoMetrics = Boolean(enabled)
+    this.#redrawStage()
+  }
+
+  #fullscreenLabel(button, label, expanded) {
+    button.setAttribute('aria-pressed', String(expanded))
+    setControlTitle(button, label)
+    button.firstElementChild.classList.toggle('stage-icon-expand', !expanded)
+    button.firstElementChild.classList.toggle('stage-icon-collapse', expanded)
+  }
+
+  #reflectFullscreen() {
+    const expanded = this.#fullscreen.some(item => !item.key)
+    this.#fullscreenLabel(byId('fullscreen-call'), expanded ? t('Exit fullscreen') : t('Fullscreen meeting'), expanded)
+    document.body.classList.toggle('meeting-fullscreen-active', this.#fullscreen.length > 0)
+    this.#scopeFullscreenTile()
+    this.#scheduleLayout()
+  }
+
+  #scopeFullscreenTile() {
+    const top = this.#fullscreen.at(-1)
+    if (!top?.key && !this.#fullscreenInert.size) return
+    const outside = new Set()
+    for (let branch = top?.key ? top.target : null; branch && branch !== document.body; branch = branch.parentElement) {
+      for (const sibling of branch.parentElement?.children ?? []) {
+        if (sibling !== branch && !sibling.matches('dialog')) outside.add(sibling)
+      }
+    }
+    for (const element of this.#fullscreenInert) {
+      if (outside.has(element)) continue
+      element.inert = false
+      this.#fullscreenInert.delete(element)
+    }
+    for (const element of outside) {
+      if (element.inert) continue
+      element.inert = true
+      this.#fullscreenInert.add(element)
+    }
+  }
+
+  async #toggleFullscreen(target, control, key = null) {
+    const current = this.#fullscreen.at(-1)
+    if (this.#fullscreenRequest || byId('call').hidden || target.closest('[hidden]')) return
+    if (current?.target === target) {
+      this.#leaveFullscreen()
+      return
+    }
+    if (current && !current.target.contains(target)) return
+
+    const item = { target, control, key, fallback: true }
+    // A tile can fill the viewport within a fullscreen call. A separate browser request would consume the click again.
+    if (!current && document.fullscreenEnabled && typeof target.requestFullscreen === 'function') {
+      this.#fullscreenRequest = item
+      try {
+        await target.requestFullscreen()
+        item.fallback = document.fullscreenElement !== target
+      } catch { /* Fullscreen is restricted in some browsers and embedded documents. */ }
+      if (this.#fullscreenRequest !== item) {
+        this.#exitNativeFullscreen(target)
+        return
+      }
+      this.#fullscreenRequest = null
+    }
+
+    if (!target.isConnected || byId('call').hidden || target.closest('[hidden]') || (key && this.#tiles.get(key)?.element !== target)) {
+      this.#exitNativeFullscreen(target)
+      return
+    }
+    this.#fullscreen.push(item)
+    if (item.fallback) target.classList.add('meeting-fullscreen-fallback')
+    this.#reflectFullscreen()
+    this.#redrawStage()
+    control.focus({ preventScroll: true })
+  }
+
+  #exitNativeFullscreen(target) {
+    if (target === document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+  }
+
+  #leaveFullscreen({ all = false, redraw = true, restoreFocus = true } = {}) {
+    if (all) this.#fullscreenRequest = null
+    const first = all ? 0 : Math.max(0, this.#fullscreen.length - 1)
+    const closing = this.#fullscreen.splice(first)
+    if (!closing.length) return
+    for (const { target, fallback } of closing) {
+      if (fallback) target.classList.remove('meeting-fullscreen-fallback')
+      else this.#exitNativeFullscreen(target)
+    }
+    this.#reflectFullscreen()
+    if (redraw) this.#redrawStage()
+    if (restoreFocus) queueMicrotask(() => {
+      const control = closing[0].control
+      if (control.isConnected && !control.closest('[hidden]')) control.focus({ preventScroll: true })
+      else if (!byId('call').hidden) byId('fullscreen-call').focus({ preventScroll: true })
+    })
+  }
+
+  #nativeFullscreenChanged() {
+    const native = this.#fullscreen.find(item => !item.fallback)
+    if (native && native.target !== document.fullscreenElement) this.#leaveFullscreen({ all: true })
+  }
+
+  #fullscreenKey(event) {
+    const item = this.#fullscreen.at(-1)
+    if (!item || (!item.fallback && !item.key) || document.querySelector('dialog[open]')) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      this.#leaveFullscreen()
+    } else if (event.key === 'Tab') {
+      const controls = [...item.target.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
+        .filter(control => !control.disabled && control.tabIndex >= 0 && !control.closest('[hidden], [inert]') && control.getClientRects().length)
+      const boundary = event.shiftKey ? controls[0] : controls.at(-1)
+      if (!boundary || (document.activeElement !== boundary && controls.includes(document.activeElement))) return
+      event.preventDefault()
+      const next = event.shiftKey ? controls.at(-1) : controls[0]
+      next?.focus({ preventScroll: true })
+    }
+  }
+
+  setPanel(name, { enter = false } = {}) {
+    const openingFiles = name === 'files' && this.#panel !== 'files'
+    this.#panel = name
+    byId('side-panel').hidden = !name
+    for (const panel of ['chat', 'people', 'files']) {
+      const selected = name === panel
+      document.querySelector(`[data-panel="${panel}"]`).setAttribute('aria-pressed', String(selected))
+      byId(`panel-${panel}`).hidden = !selected
+      byId(`dock-${panel}`).setAttribute('aria-expanded', String(selected))
+    }
+    if (name === 'chat') {
+      const log = byId('chat-log')
+      log.scrollTop = log.scrollHeight
+      this.#unread = 0
+      this.#updateChatCount()
+    }
+    this.#scheduleLayout()
+    if (openingFiles) byId('panel-files').scrollTop = 0
+    if (!enter || !name) return
+    const first = name === 'chat' ? 'chat-log' : name === 'people' ? 'panel-people' :
+      byId('incoming-files').hidden ? 'file-share-heading' : 'incoming-files-heading'
+    byId(first).focus()
+  }
+
+  #updateChatCount() {
+    showCount('unread', this.#unread)
+    showCount('dock-unread', this.#unread)
+    setText(byId('unread-description'), this.#unread ? t({
+      one: 'One unread message', other: '{count} unread messages'
+    }, { count: this.#unread }) : '')
+  }
+
+  addChat(name, message, own = false) {
+    const log = byId('chat-log')
+    const nearEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 70
+    const now = new Date()
+    const label = el('div', 'chat-byline')
+    const author = el('bdi', '', own ? t('You') : name)
+    if (own) author.dataset.ownChat = ''
+    label.append(author)
+    const time = el('time', '', chatTime(now))
+    time.dateTime = now.toISOString()
+    label.append(time)
+    const entry = el('article', 'chat-entry')
+    const body = el('div', 'chat-message')
+    body.dir = 'auto'
+    body.append(renderChatMarkdown(message))
+    entry.append(label, body)
+    byId('chat-empty').hidden = true
+    log.append(entry)
+    if (log.childElementCount > 201) log.children[1].remove()
+    if (own || nearEnd) log.scrollTop = log.scrollHeight
+    if (!own && this.#panel !== 'chat') this.#unread++
+    this.#updateChatCount()
+  }
+
+  #play(media) {
+    const stream = media.srcObject
+    if (!stream || this.#playAttempts.get(media) === stream) return
+    this.#playAttempts.set(media, stream)
+    media.play().then(() => {
+      if (media.srcObject !== stream) return
+      this.#blockedPlayback.delete(media)
+      this.#reflectPlayback()
+    }).catch(error => {
+      if (!media.isConnected || media.srcObject !== stream || media.muted || error.name !== 'NotAllowedError') return
+      this.#blockedPlayback.add(media)
+      this.#reflectPlayback()
+    }).finally(() => {
+      if (this.#playAttempts.get(media) === stream) this.#playAttempts.delete(media)
+    })
+  }
+
+  #reflectPlayback() {
+    const button = byId('enable-playback')
+    const focused = document.activeElement === button
+    button.toggleAttribute('hidden', !this.#blockedPlayback.size)
+    setText(byId('audio-announcement'), button.hidden ? '' : t('Select Play audio to hear the meeting.'))
+    if (focused && button.hidden && !byId('call').hidden && !this.fullscreenTile) byId('dock-chat').focus()
+  }
+
+  #stream(media, stream, muted) {
+    const changed = media.srcObject !== stream || media.muted !== muted
+    if (media.srcObject !== stream) media.srcObject = stream
+    if (media.muted !== muted) media.muted = muted
+    if (changed) this.#blockedPlayback.delete(media)
+    if (stream && (changed || (media.paused && !this.#blockedPlayback.has(media)))) this.#play(media)
+  }
+
+  #tile(key, peerId, kind) {
+    let tile = this.#tiles.get(key)
+    if (tile) return tile
+    const element = el('article', 'tile')
+    const video = el('video')
+    video.autoplay = true
+    video.playsInline = true
+    video.muted = true
+    video.addEventListener('resize', () => {
+      if (element.classList.contains('tile-screen')) this.#scheduleLayout()
+      if (this.#videoMetrics) this.#redrawStage()
+    })
+    const avatar = el('span', 'avatar')
+    avatar.setAttribute('aria-hidden', 'true')
+    const meta = el('div', 'tile-meta')
+    const nameLabel = el('span', 'tile-name')
+    const name = el('span', 'tile-display-name')
+    const microphone = el('span', 'icon icon-mic-off tile-mic-status')
+    microphone.setAttribute('role', 'img')
+    name.dir = 'auto'
+    nameLabel.append(microphone, name)
+    const detail = el('span', 'tile-detail')
+    const speaking = el('span', 'visually-hidden')
+    meta.append(nameLabel, detail, speaking)
+    const controls = el('div', 'tile-controls')
+    const pin = el('button', 'icon-button tile-pin')
+    pin.type = 'button'
+    pin.dataset.pin = key
+    pin.append(stageIcon('pin'))
+    const fit = el('button', 'icon-button tile-fit')
+    fit.type = 'button'
+    fit.dataset.tileFit = key
+    fit.append(stageIcon('frame'))
+    const fullscreen = el('button', 'icon-button tile-fullscreen')
+    fullscreen.type = 'button'
+    fullscreen.dataset.tileFullscreen = key
+    fullscreen.append(stageIcon('expand'))
+    controls.append(fit, pin, fullscreen)
+    element.append(video, avatar, meta, controls)
+    tile = { peerId, kind, element, video, avatar, name, microphone, detail, speaking, pin, fit, fullscreen, fullFrame: null }
+    this.#tiles.set(key, tile)
+    return tile
+  }
+
+  #labelTile(tile, name, pinned, expanded, fullFrame) {
+    const { self, kind, labels } = tile
+    const language = locale()
+    if (labels?.language === language && labels.name === name && labels.self === self &&
+        labels.pinned === pinned && labels.expanded === expanded && labels.fullFrame === fullFrame) return
+    tile.labels = { language, name, self, pinned, expanded, fullFrame }
+    const display = self ? t('{name} (you)', { name }) : name
+    const title = kind === 'screen' ? t('{name} · screen share', { name: display }) : display
+    setText(tile.name, title)
+    tile.name.title = title
+    setText(tile.avatar, initials(name))
+    setText(tile.speaking, t('Speaking'))
+    tile.microphone.setAttribute('aria-label', t('Microphone muted'))
+    tile.microphone.title = t('Microphone muted')
+    tile.pin.title = t(pinned ? 'Unpin {title}' : 'Pin {title}', { title })
+    tile.pin.setAttribute('aria-label', t('Pin {title}', { title }))
+    tile.pin.setAttribute('aria-pressed', String(pinned))
+    tile.fit.setAttribute('aria-label', t('Show full frame for {title}', { title }))
+    tile.fit.setAttribute('aria-pressed', String(fullFrame))
+    tile.fit.title = t(fullFrame ? 'Crop to fill' : 'Show full frame')
+    tile.fullscreen.setAttribute('aria-label', t('Fullscreen for {title}', { title }))
+    this.#fullscreenLabel(tile.fullscreen, t(expanded ? 'Exit fullscreen for {title}' : 'Fullscreen for {title}', { title }), expanded)
+  }
+
+  // Speaker and stats events never need to move a tile or reattach a stream.
+  renderSpeaking(speaking) {
+    for (const tile of this.#tiles.values()) {
+      const active = tile.kind === 'camera' && !tile.self && !tile.microphoneMuted && Boolean(speaking?.has(tile.peerId))
+      if (active === tile.speakingActive) continue
+      tile.speakingActive = active
+      tile.element.classList.toggle('tile-speaking', active)
+      tile.speaking.toggleAttribute('hidden', !active)
+    }
+  }
+
+  #renderDetail(tile, media) {
+    let detail = tile.status
+    if (this.#videoMetrics && tile.pendingStream) {
+      const quality = tile.self ? media.localVideoQuality?.[tile.kind] : media.remote.get(tile.peerId)?.[tile.kind]?.quality
+      const metrics = qualityText(quality, tile.video, tile.pendingStream)
+      if (metrics) detail = detail ? `${detail} · ${metrics}` : metrics
+    }
+    setText(tile.detail, detail)
+    tile.detail.toggleAttribute('hidden', !detail)
+  }
+
+  renderMetrics(media) {
+    if (!this.#videoMetrics) return
+    for (const tile of this.#tiles.values()) this.#renderDetail(tile, media)
+  }
+
+  renderTiles(session, media) {
+    const normal = byId('tiles')
+    const focus = byId('focus-tile')
+    const activeElement = document.activeElement
+    const focusedControl = byId('stage').contains(activeElement) && activeElement?.closest('.tile-controls button')
+    const descriptors = []
+    const ids = new Set()
+    for (const person of session.participants) {
+      const self = person.isSelf || person.peerId === session.selfPeerId
+      const remote = self ? null : media.remote.get(person.peerId)
+      ids.add(person.peerId)
+      const microphoneMuted = person.muted || person.connected === false || !(self ? media.localMicrophoneOn : remote?.microphoneOn)
+      descriptors.push({ key: `${person.peerId}/camera`, person, self, kind: 'camera', microphoneMuted,
+        stream: self ? media.local.camera : remote?.camera?.stream })
+      const screen = self ? media.local.screen : remote?.screen?.stream
+      if (screen) descriptors.push({ key: `${person.peerId}/screen`, person, self, kind: 'screen',
+        stream: screen, hasAudio: remote?.screen?.hasAudio })
+      if (self || !remote?.audio?.stream) continue
+      let audio = this.#audio.get(person.peerId)
+      if (!audio) {
+        audio = el('audio', 'media-audio')
+        audio.autoplay = true
+        document.body.append(audio)
+        this.#audio.set(person.peerId, audio)
+      }
+      this.#stream(audio, remote.audio.stream, Boolean(person.muted || media.outputMuted.has(person.peerId)))
+    }
+
+    for (const [peerId, audio] of this.#audio) {
+      if (ids.has(peerId) && media.remote.get(peerId)?.audio?.stream) continue
+      this.#stream(audio, null, true)
+      audio.remove()
+      this.#audio.delete(peerId)
+    }
+
+    const visible = new Set(descriptors.map(tile => tile.key))
+    let layoutChanged = false
+    this.#updatePin(descriptors, visible)
+    if (this.fullscreenTile && !visible.has(this.fullscreenTile)) {
+      this.#leaveFullscreen({ redraw: false })
+    }
+    const normalChildren = []
+    const focusChildren = []
+
+    for (const { key, person, self, kind, stream, hasAudio, microphoneMuted } of descriptors) {
+      const tile = this.#tile(key, person.peerId, kind)
+      const screen = kind === 'screen'
+      tile.self = self
+      tile.microphoneMuted = microphoneMuted
+      tile.pendingStream = stream || null
+      tile.pendingMute = Boolean(self || !screen || !hasAudio || media.outputMuted.has(person.peerId))
+      const pinned = key === this.#pinned
+      const expanded = key === this.fullscreenTile
+      const fullFrame = tile.fullFrame ?? expanded
+      const paused = self && media.interrupted?.has(kind)
+      const backgroundStatus = self && !screen ? media.background.status : null
+      tile.status = backgroundStatus === 'error' ? t('Background effect failed. Camera off.') :
+        backgroundStatus === 'loading' ? t('Starting background effect…') :
+        paused ? t(screen ? 'Share paused' : 'Camera paused') :
+        person.connected === false ? t('Reconnecting') : ''
+      this.#labelTile(tile, person.name, pinned, expanded, fullFrame)
+      this.#renderDetail(tile, media)
+      tile.microphone.toggleAttribute('hidden', !microphoneMuted)
+      tile.avatar.toggleAttribute('hidden', !!stream)
+      tile.video.toggleAttribute('hidden', !stream)
+      tile.element.classList.toggle('tile-self', self)
+      tile.element.classList.toggle('tile-screen', screen)
+      tile.element.classList.toggle('tile-full-frame', !screen && fullFrame)
+      tile.pin.toggleAttribute('hidden', expanded)
+      tile.fit.toggleAttribute('hidden', screen || !stream)
+      tile.fullscreen.toggleAttribute('hidden', !stream && !expanded)
+      const destination = pinned ? focusChildren : normalChildren
+      destination.push(tile.element)
+      if (screen && tile.video.srcObject !== tile.pendingStream) layoutChanged = true
+    }
+
+    for (const [key, tile] of this.#tiles) {
+      if (!visible.has(key)) {
+        this.#stream(tile.video, null, true)
+        tile.element.remove()
+        this.#tiles.delete(key)
+        layoutChanged = true
+      }
+    }
+    const normalChanged = this.#arrange(normal, normalChildren)
+    const focusChanged = this.#arrange(focus, focusChildren)
+    this.renderSpeaking(media.speaking)
+    focus.toggleAttribute('hidden', !focus.firstElementChild)
+    byId('stage').classList.toggle('has-focus', Boolean(this.#pinned))
+    this.#scopeFullscreenTile()
+    if (focusedControl) {
+      if (focusedControl.isConnected && !focusedControl.closest('[hidden], [inert]')) {
+        if (document.activeElement !== focusedControl) focusedControl.focus({ preventScroll: true })
+      } else if (!this.fullscreenTile) {
+        byId('dock-people').focus()
+      }
+    }
+    for (const tile of this.#tiles.values()) this.#stream(tile.video, tile.pendingStream, tile.pendingMute)
+    if (layoutChanged || normalChanged || focusChanged) this.#scheduleLayout()
+    this.#reflectPlayback()
+  }
+
+  #arrange(parent, children) {
+    let changed = false
+    children.forEach((child, index) => {
+      if (parent.children[index] === child || child === this.#fullscreen.at(-1)?.target) return
+      parent.insertBefore(child, parent.children[index] || null)
+      changed = true
+    })
+    return changed
+  }
+
+  #scheduleLayout() {
+    if (this.#layoutFrame) return
+    this.#layoutFrame = requestAnimationFrame(() => {
+      this.#layoutFrame = 0
+      this.#layoutStage()
+    })
+  }
+
+  #layoutStage() {
+    const stage = byId('stage')
+    const call = byId('call')
+    const overview = byId('tiles')
+    const focused = byId('focus-tile').firstElementChild
+    const tiles = [...overview.children]
+    const width = stage.clientWidth
+    if (call.hidden || !width || !(tiles.length || focused)) return
+    document.documentElement.style.setProperty('--meeting-dock-height', `${call.querySelector('.dock').offsetHeight}px`)
+
+    const layout = stage.parentElement.getBoundingClientRect()
+    const shell = call.getBoundingClientRect()
+    const headerHeight = document.querySelector('.topbar').getBoundingClientRect().height
+    const panel = byId('side-panel').getBoundingClientRect()
+    const stacked = panel.height && panel.top > layout.top + 1
+    const panelGap = stacked ? parseFloat(getComputedStyle(stage.parentElement).rowGap) || 0 : 0
+    const shellSpace = layout.top - shell.top + shell.bottom - layout.bottom
+    const space = Math.floor(window.innerHeight - headerHeight - shellSpace - (stacked ? panel.height + panelGap : 0))
+    const height = Math.max(focused ? 215 : minTileHeight, space)
+
+    stage.dataset.stageSized = ''
+    stage.style.setProperty('--stage-space', `${height}px`)
+    const ratios = tiles.map(screenRatio)
+    if (focused) {
+      const scrollbarSpace = 12
+      const stripHeight = Math.min(144, Math.max(minTileHeight, Math.round(height * .23)))
+      const focusHeight = Math.max(minTileHeight, height - (tiles.length ? stripHeight + tileGap + scrollbarSpace : 0))
+      const shareRatio = screenRatio(focused)
+      const ratio = stageLayout(width, focusHeight, [shareRatio]).ratio
+      stage.style.setProperty('--stage-focus-height', `${focusHeight}px`)
+      stage.style.setProperty('--stage-strip-height', `${stripHeight + scrollbarSpace}px`)
+      this.#sizeTile(focused, width, focusHeight, shareRatio ?? ratio)
+      tiles.forEach((tile, index) => this.#sizeTile(tile, Math.min(250, width), stripHeight, ratios[index] ?? 3 / 2))
+      return
+    }
+
+    const grid = stageLayout(width, height, ratios)
+    const cellHeight = Math.max(minTileHeight, grid.height)
+    const sizes = tiles.map((tile, index) => this.#sizeTile(tile, grid.width, cellHeight, ratios[index] ?? grid.ratio))
+    stage.style.setProperty('--stage-columns', grid.columns)
+    stage.style.setProperty('--stage-column-size', `${Math.max(...sizes.map(size => size.width))}px`)
+    stage.style.setProperty('--stage-row-size', `${Math.max(...sizes.map(size => size.height))}px`)
+  }
+
+  #sizeTile(tile, width, height, ratio) {
+    const size = fitTile(width, height, ratio)
+    tile.style.setProperty('--stage-tile-width', `${size.width}px`)
+    tile.style.setProperty('--stage-tile-ratio', ratio)
+    return size
+  }
+
+  renderPeople(state, media) {
+    const signature = JSON.stringify([locale(), state.participants, state.waiting, state.canApprove, state.isOrganizer, [...media.outputMuted]])
+    if (signature === this.#peopleKey) return
+    this.#peopleKey = signature
+    const people = byId('people-list')
+    const waiting = byId('waiting-people')
+    const focused = document.activeElement?.closest('button[data-action]')
+    const wasWaiting = waiting.contains(focused)
+    const restoreFocus = wasWaiting || people.contains(focused)
+    people.replaceChildren()
+    waiting.replaceChildren()
+    byId('waiting-list').hidden = !state.canApprove || !state.waiting.length
+    const waitingCount = state.canApprove ? state.waiting.length : 0
+    showCount('waiting-count', waitingCount)
+    showCount('dock-waiting', waitingCount)
+    setText(byId('waiting-announcement'), waitingCount ? t({
+      one: 'One person is waiting to join.', other: '{count} people are waiting to join.'
+    }, { count: waitingCount }) : '')
+    this.#renderNames.clear()
+
+    for (const person of state.participants) {
+      this.#renderNames.set(person.peerId, person.name)
+      const self = person.isSelf || person.peerId === state.selfPeerId
+      const row = el('li', 'person')
+      const name = el('div', 'person-name')
+      name.append(el('strong', '', self ? t('{name} (you)', { name: person.name }) : person.name))
+      name.firstElementChild.dir = 'auto'
+      const note = [person.isOrganizer ? t('Organizer') : '', person.connected === false ? t('Reconnecting') : '',
+        person.muted ? t('Muted') : ''].filter(Boolean).join(' · ')
+      if (note) name.append(el('span', '', note))
+      row.append(name)
+      if (!self && person.connected !== false) {
+        const controls = el('div', 'row-actions')
+        controls.append(personAction(media.outputMuted.has(person.peerId) ? 'Unmute for me' : 'Mute for me', 'playback', person))
+        if (!person.muted) controls.append(personAction('Mute for everyone', 'mute', person))
+        if (state.isOrganizer && !person.isOrganizer) controls.append(personAction('Remove', 'remove', person, true))
+        row.append(controls)
+      }
+      people.append(row)
+    }
+    if (state.canApprove) {
+      for (const person of state.waiting) {
+        const row = el('li', 'person')
+        const name = el('strong', 'person-name', person.name)
+        name.dir = 'auto'
+        row.append(name)
+        const controls = el('div', 'row-actions')
+        controls.append(personAction('Admit', 'admit', person), personAction('Decline', 'decline', person))
+        row.append(controls)
+        waiting.append(row)
+      }
+    }
+    if (restoreFocus) {
+      const { action, id } = focused.dataset
+      const otherActions = Array.from(byId('panel-people').querySelectorAll('button[data-action]'))
+        .filter(button => button.dataset.id === id)
+      const fallback = byId(wasWaiting && waitingCount ? 'waiting-list-heading' : 'people-list-heading')
+      const replacement = otherActions.find(button => button.dataset.action === action) ?? otherActions[0] ?? fallback
+      replacement.focus({ preventScroll: replacement !== fallback })
+    }
+  }
+
+  setFileRecipients(people) {
+    const select = byId('file-recipient')
+    const next = people.map(person => ({ value: person.peerId, text: person.name }))
+    if (people.length) next.unshift({ value: 'everyone', text: t('Everyone connected ({count})', { count: people.length }) })
+    // Keep a disconnected individual selection from silently becoming a room-wide offer.
+    const available = next.some(option => option.value === this.#fileRecipient)
+    if (!available) next.unshift({ value: '', text: t(people.length ? 'Choose a recipient' : 'Nobody connected yet') })
+    if (JSON.stringify(next) !== select.dataset.options) {
+      select.dataset.options = JSON.stringify(next)
+      select.replaceChildren(...next.map(({ value, text }) => new Option(text, value)))
+    }
+    select.value = available ? this.#fileRecipient : ''
+    select.disabled = !people.length
+    this.#updateFileSubmit()
+  }
+
+  #updateFileSubmit() {
+    byId('file-submit').disabled = !byId('file-recipient').value
+  }
+
+  #updateFileOffers(count) {
+    showCount('file-count', count)
+    showCount('dock-file-count', count)
+    const pending = t({ one: '{count} incoming file offer', other: '{count} incoming file offers' }, { count })
+    const label = count ? t('Files, {pending}', { pending }) : t('Files')
+    byId('tab-files').setAttribute('aria-label', label)
+    byId('dock-files').setAttribute('aria-label', label)
+    byId('dock-files').classList.toggle('has-file-offers', count > 0)
+    setText(byId('file-announcement'), count ? t('{pending}. Open Files to review.', { pending }) : '')
+  }
+
+  renderFiles(rows) {
+    this.#latestFileRows = rows
+    const list = byId('file-list')
+    const pendingList = byId('file-offers')
+    const visible = new Set()
+    let restoreFocus = false
+    for (const row of rows) {
+      visible.add(row.id)
+      const incoming = row.direction === 'receive'
+      const pending = row.status === 'offered'
+      const peer = this.#renderNames.get(row.peerId) || t('A participant')
+      const destination = incoming && pending ? pendingList : list
+      let item = this.#fileRows.get(row.id)
+      if (!item) {
+        const element = el('li', 'file-row')
+        element.tabIndex = -1
+        const description = el('p', 'file-description')
+        const detail = el('p', 'file-detail')
+        const error = el('p', 'file-error')
+        const progress = el('progress')
+        const controls = el('div', 'row-actions')
+        controls.setAttribute('role', 'group')
+        const filename = el('strong', '', row.name)
+        filename.dir = 'auto'
+        element.append(filename, description, detail, error, progress, controls)
+        item = { element, description, detail, error, progress, controls, mode: '' }
+        this.#fileRows.set(row.id, item)
+      }
+      const focused = item.element.contains(document.activeElement)
+      const focusedAction = focused ? document.activeElement.dataset.action : null
+      if (item.element.parentNode !== destination) {
+        destination.append(item.element)
+        destination.parentElement.hidden = false
+      }
+      item.progress.setAttribute('aria-label', t(incoming ? 'Receiving {file}' : 'Sending {file}', { file: row.name }))
+      item.controls.setAttribute('aria-label', t('Actions for {file}', { file: row.name }))
+      setText(item.description, [t(incoming ? 'From {name}' : 'To {name}', { name: peer }), sizeText(row.size)].filter(Boolean).join(' · '))
+      const inProgress = row.size > 0 && fileProgressStatuses.has(row.status)
+      const status = fileStatusText(row)
+      const progressText = inProgress ? new Intl.NumberFormat(locale(), { style: 'percent' }).format(row.bytes / row.size) : ''
+      setText(item.detail, [status, progressText].filter(Boolean).join(' · '))
+      item.detail.hidden = !status && !inProgress
+      setText(item.error, t(row.error))
+      item.error.hidden = !row.error
+      item.progress.hidden = !inProgress
+      item.progress.max = row.size || 1
+      item.progress.value = row.bytes
+      const mode = `${row.status}:${row.downloadUrl}:${Boolean(row.preparing)}:${locale()}`
+      if (item.mode === mode) continue
+      item.mode = mode
+      item.controls.replaceChildren()
+      let automaticDownload = null
+      if (incoming && pending) {
+        const accept = action('Accept', 'accept', row.id)
+        accept.className = 'button button-primary'
+        accept.disabled = row.preparing
+        item.controls.append(accept, action('Decline', 'decline', row.id))
+      } else if (pending || ['transferring', 'paused'].includes(row.status)) {
+        item.controls.append(action('Cancel', 'cancel', row.id))
+      } else if (row.status !== 'finalizing') {
+        if (row.downloadUrl) {
+          const save = el('a', 'button button-primary', t('Download'))
+          save.href = row.downloadUrl
+          save.download = row.name
+          item.controls.append(save)
+          if (incoming && row.status === 'completed' && !item.downloadAttempted) {
+            item.downloadAttempted = true
+            automaticDownload = save
+          }
+        }
+        item.controls.append(action('Clear', 'remove', row.id))
+      }
+      item.controls.hidden = !item.controls.childElementCount
+      if (focused && this.#panel === 'files') {
+        const actions = [...item.controls.querySelectorAll('button:not(:disabled), a')]
+        const control = actions.find(button => button.dataset.action === focusedAction)
+        const target = control ?? actions[0] ?? item.element
+        target.focus({ preventScroll: true })
+      }
+      automaticDownload?.click()
+    }
+    for (const [id, item] of this.#fileRows) {
+      if (!visible.has(id)) {
+        restoreFocus ||= item.element.contains(document.activeElement)
+        item.element.remove()
+        this.#fileRows.delete(id)
+      }
+    }
+    const count = pendingList.childElementCount
+    byId('incoming-files').hidden = !count
+    byId('file-transfers').hidden = !list.childElementCount
+    this.#updateFileOffers(count)
+    if (restoreFocus && this.#panel === 'files') {
+      byId(count ? 'incoming-files-heading' : 'file-share-heading').focus({ preventScroll: true })
+    }
+  }
+
+  reset() {
+    this.#leaveFullscreen({ all: true, redraw: false, restoreFocus: false })
+    delete byId('stage').dataset.stageSized
+    for (const tile of this.#tiles.values()) {
+      this.#stream(tile.video, null, true)
+      tile.element.remove()
+    }
+    for (const audio of this.#audio.values()) {
+      this.#stream(audio, null, true)
+      audio.remove()
+    }
+    this.#tiles.clear()
+    this.#audio.clear()
+    this.#blockedPlayback.clear()
+    this.#reflectPlayback()
+    this.#renderNames.clear()
+    this.#pinned = null
+    this.#visibleShares.clear()
+    this.#clearAutomaticPins()
+    this.#peopleKey = ''
+    byId('people-list').replaceChildren()
+    byId('waiting-people').replaceChildren()
+    byId('waiting-list').hidden = true
+    showCount('waiting-count', 0)
+    showCount('dock-waiting', 0)
+    byId('notices').replaceChildren()
+    setText(byId('call-status'), '')
+    setText(byId('call-title'), '')
+    byId('call-title').removeAttribute('title')
+    setText(byId('waiting-announcement'), '')
+    this.#unread = 0
+    this.#updateChatCount()
+    this.setPanel(null)
+    byId('chat-log').replaceChildren(byId('chat-empty'))
+    byId('chat-empty').hidden = false
+    byId('chat-form').reset()
+    byId('file-form').reset()
+    this.#fileRecipient = 'everyone'
+    this.setFileRecipients([])
+    this.renderFiles([])
+    byId('focus-tile').hidden = true
+    byId('stage').classList.remove('has-focus')
+    byId('enable-playback').hidden = true
+  }
+}

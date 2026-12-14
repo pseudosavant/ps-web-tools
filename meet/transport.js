@@ -1,0 +1,167 @@
+import {
+  createTopicStrategy, createUserIdentity, deferredNostrRelays, exportUserIdentity, forgetRoomKeys, getRelaySockets,
+  importUserIdentity, joinRoom, nostrTopics, prepareRoomKeys,
+} from './vendor/trystero-0.27.0.js'
+import { CallDiscovery } from './call-discovery.js'
+import { importOrganizerKeys, isToken, toToken } from './invite.js'
+import { observeDiscoveryRelay, observeRoomStartup } from './startup-timing.js'
+
+const lobbyAppId = 'ps-web-tools.meeting.lobby.v2'
+const callAppId = 'ps-web-tools.meeting.call.v2'
+const identityPrefix = 'ps-meeting-identity-v1:'
+const redundancy = 7
+const encoder = new TextEncoder()
+const stun = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.l.google.com:19302' },
+]
+
+async function storedIdentity(roomId) {
+  try {
+    const serialized = sessionStorage.getItem(identityPrefix + roomId)
+    if (serialized) return await importUserIdentity(serialized)
+  } catch {
+    // Storage can be denied in a private browser or stale after an interrupted update.
+  }
+  return null
+}
+
+// A new window can inherit a copy of the opener's session storage. Keep one
+// live connection per saved identity so the two windows can see each other.
+function reserveIdentity(roomId, identity) {
+  const locks = globalThis.navigator?.locks
+  if (!locks) return Promise.resolve(() => {})
+  return new Promise(resolve => {
+    const name = `${identityPrefix}${roomId}:${identity.userId}`
+    locks.request(name, { ifAvailable: true }, lock => {
+      if (!lock) { resolve(null); return }
+      return new Promise(release => resolve(release))
+    }).catch(() => resolve(() => {}))
+  })
+}
+
+async function loadIdentity(roomId, signal) {
+  const saved = await storedIdentity(roomId)
+  signal?.throwIfAborted()
+  if (saved) {
+    const release = await reserveIdentity(roomId, saved)
+    if (release) return { identity: saved, release }
+  }
+
+  signal?.throwIfAborted()
+  const identity = await createUserIdentity()
+  signal?.throwIfAborted()
+  const release = await reserveIdentity(roomId, identity)
+  return { identity, release, fresh: true }
+}
+
+export function clearMeetingIdentity(roomId) {
+  try { sessionStorage.removeItem(identityPrefix + roomId) } catch {}
+}
+
+const lobbyRendezvous = invite => `${invite.roomId}:${invite.mode}:${invite.organizerKey ?? ''}`
+
+// Only the invite's lobby keys can be prepared locally. No sockets, ICE,
+// identity reservation, device access, or call credentials before Join.
+export function prepareLobby(invite) {
+  const rendezvous = lobbyRendezvous(invite)
+  const password = invite.secret
+  void prepareRoomKeys(password, lobbyAppId, rendezvous).catch(() => {
+    // Trystero evicts failed derivations and will retry when joining.
+  })
+  return () => forgetRoomKeys(password, lobbyAppId, rendezvous)
+}
+
+export async function privateCallRendezvous(roomId, { id, secret } = {}) {
+  if (!isToken(roomId, 16) || !isToken(id, 16) || !isToken(secret, 32)) {
+    throw new Error('Invalid active call credential')
+  }
+  // The signed admission policy exposes the session ID and a different commitment.
+  const input = encoder.encode(JSON.stringify(['meeting-call-rendezvous/2', roomId, id, secret]))
+  return toToken(new Uint8Array(await crypto.subtle.digest('SHA-256', input)))
+}
+
+// The same Trystero peer manager, encrypted signals and verification serve
+// both the admitted lobby route and the public discovery fallback.
+const joinWithLobby = createTopicStrategy({
+  init: config => [config.discovery, ...deferredNostrRelays(config, config.discovery.fallback)],
+  subscribeTopic: (client, topic, receive, context) => client instanceof CallDiscovery
+    ? client.subscribe(topic, receive)
+    : nostrTopics.subscribeTopic(client, topic, receive, context),
+  publishTopic: (client, topic, payload, context) => client instanceof CallDiscovery
+    ? client.publish(topic, payload, context)
+    : nostrTopics.publishTopic(client, topic, payload, context),
+})
+
+function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, discovery, signal) {
+  // A provisional open call may lose the room election on a slow lobby.
+  // Keep the original start time but observe the replacement transport too.
+  timing?.mark(`${phase}Start`)
+  const startup = timing && !Object.hasOwn(timing.read(), `${phase}Verified`) ? observeRoomStartup(timing, phase) : null
+  if (startup) signal?.addEventListener('abort', startup.stop, { once: true })
+  let room
+  try {
+    const join = discovery ? joinWithLobby : joinRoom
+    room = join({
+      appId,
+      password,
+      identity,
+      discovery,
+      relayConfig: { redundancy },
+      rtcConfig: { iceServers: stun, iceTransportPolicy: 'all' },
+      ...(startup?.Connection ? { rtcPolyfill: startup.Connection } : {}),
+      maxReceiveBytes: 4 * 1024 * 1024,
+    }, rendezvous)
+  } catch (error) {
+    startup?.stop()
+    throw error
+  }
+  // A diagnostic observer must not turn a working connection into a failed join.
+  try {
+    startup?.watch(room)
+    if (timing && phase === 'lobby') observeDiscoveryRelay(timing, () => Object.values(getRelaySockets()))
+  } catch {
+    startup?.stop()
+  }
+  return room
+}
+
+export async function connectMeeting(invite, { signal, timing } = {}) {
+  signal?.throwIfAborted()
+  // Verify the invite locally before signaling opens connections to the discovery relays.
+  const organizerKeys = await importOrganizerKeys(invite)
+  signal?.throwIfAborted()
+  const { identity, release, fresh } = await loadIdentity(invite.roomId, signal)
+  try {
+    signal?.throwIfAborted()
+    const rendezvous = lobbyRendezvous(invite)
+    const room = joinMeetingRoom(lobbyAppId, rendezvous, invite.secret, identity, timing, 'lobby')
+    if (fresh) {
+      try { sessionStorage.setItem(identityPrefix + invite.roomId, exportUserIdentity(identity)) } catch {}
+    }
+    return {
+      room, organizerKeys, releaseIdentity() {
+        forgetRoomKeys(invite.secret, lobbyAppId, rendezvous)
+        release?.()
+      },
+      async joinCall({ id, secret } = {}, { signal: callSignal, discovery } = {}) {
+        signal?.throwIfAborted()
+        callSignal?.throwIfAborted()
+        const rendezvous = await privateCallRendezvous(invite.roomId, { id, secret })
+        signal?.throwIfAborted()
+        callSignal?.throwIfAborted()
+        const activeRoom = joinMeetingRoom(callAppId, rendezvous, secret, identity, timing, 'call', discovery, callSignal)
+        callSignal?.addEventListener('abort', () => forgetRoomKeys(secret, callAppId, rendezvous), { once: true })
+        return activeRoom
+      },
+    }
+  } catch (error) {
+    release?.()
+    throw error
+  }
+}
+
+export function relayStatus() {
+  const states = Object.values(getRelaySockets())
+  return { ready: states.filter(socket => socket?.readyState === 1).length, total: states.length || redundancy }
+}

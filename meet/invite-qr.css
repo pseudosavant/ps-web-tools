@@ -1,0 +1,12 @@
+.invite-qr { margin-block-start: 10px; }
+.invite-qr > summary { width: fit-content; padding-block: 8px; color: var(--accent-strong); cursor: pointer; font-size: .87rem; font-weight: 650; }
+.invite-qr > figure { display: grid; justify-items: center; gap: 7px; margin: 4px 0 0; text-align: center; }
+.invite-qr canvas {
+  display: block;
+  /* Keep whole CSS pixels per module for small codes on narrow screens. */
+  width: min(100%, calc(var(--qr-grid-size, 100px) * 2));
+  width: round(down, min(100%, 20rem), var(--qr-grid-size, 100px));
+  height: auto;
+  background: white;
+  image-rendering: pixelated;
+}

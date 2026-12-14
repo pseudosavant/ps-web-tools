@@ -1,0 +1,49 @@
+# Room to Meet security review
+
+This review covers the application's access checks and its use of the bundled peer transport. It is an internal review for the first public beta. It does not certify the transport library, cryptography, browser, hosting platform or public discovery services.
+
+## What a link grants
+
+- A guest link contains a reusable room secret. Anyone who receives it can look for the lobby. Automatic admission lets invite holders join a running call without another prompt. In an open room they can also start the call.
+- The private start link additionally contains the organizer signing key. A person with a copy can take control from another browser. Use **Copy guest link** when inviting others. A display name is a label chosen by a participant.
+- Both links store their credentials in the URL fragment. Treat the entire URL, QR code, clipboard contents and browser history as sensitive. Avoid putting links in public bug reports. A replacement invite opens a different room. The old invitation still works independently.
+- The unlisted app URL is public. Access to a meeting depends on its invitation and admission settings. The organizer's address bar can contain the private start link. Send guests the invite from **Copy guest link** or its QR code.
+
+## Checks before sharing
+
+1. Preview can prepare lobby keys locally. The transport starts on Join. An organizer's signing key must match the public key in the invite before discovery starts.
+2. The lobby and active call use separate Trystero connections. Controlled rooms use an organizer-signed policy. Waiting guests receive a signed summary and proof of the sender's admission. The application withholds the full roster and active call secret. Approval requests reveal the guest's name to eligible approvers.
+3. Admission grants bind the recipient, issuer and delegation key to a specific room, call, signed policy revision and credential commitment. A returning organizer must answer a fresh connection challenge. A new transport must establish presence again.
+4. The active room verifies the local identity. Each outgoing target must have both a current, admitted lobby identity and a corresponding direct call connection. Media, chat and files use this second room. The direct signaling path checks current admission and the receiving connection's challenge.
+
+## Removal and reconnection
+
+Removal excludes the current identity from the signed policy. Automatic admission switches to organizer approval. The organizer generates a new active call secret and retires the old call transport. Remaining members exchange the new credential over verified lobby connections. The meeting ID and invitation stay the same. Video can pause briefly while the browsers reconnect. A file transfer may need to be offered again.
+
+A browser seeing a newer signed commitment without the corresponding grant leaves the old transport and requests a fresh decision. A signed end closes the current call. Reusing its link starts a new call with a fresh ID and secret.
+
+There is no central account or revocation service. A network partition can delay signed updates. Isolated peers can continue communicating until they receive an update or disconnect. Removal cannot erase data already received. Someone can return under a new identity and request admission. Keep approval enabled or lock entry when restricting access. A guest who possesses a private organizer link still has organizer authority.
+
+## Exposure and retention
+
+Discovery uses public Nostr relays and STUN. Services can observe network addresses and connection timing. Peer browsers can learn each other's network addresses during connection setup, including in the lobby. No TURN fallback is configured. Some networks cannot connect directly. See [WebRTC privacy considerations](https://www.rfc-editor.org/rfc/rfc8827.html#section-6.4).
+
+Room to Meet keeps the active call secret in memory. Browser session storage holds a room-specific identity and delegation key for reconnection. Preferences, a display name and an optional replacement background can persist locally. Other pages hosted on the same origin share the browser's origin trust boundary. See [MDN on session storage](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage). Protect the hosting account and review all scripts served on that origin.
+
+The app serves scripts, icons, translations and background models from the same site. It contains no analytics or advertising scripts. The site host can observe normal web requests. The browser omits the fragment from those requests. See [MDN on URI fragments](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment).
+
+Both copy actions rebuild the link from the invite and discard query parameters. Leaving the paste screen clears the input. Leaving a call clears the participant list, waiting list, notices, chat and transfer controls. The current invite remains available on the preview screen for rejoining.
+
+**Save diagnostics** downloads a local JSON file. It includes the app version, browser family, rounded startup measurements, connection counts and network quality summaries. It excludes identity keys, names, invitation links, IP addresses, messages, file names and raw error logs. The app does not upload reports.
+
+**Clear saved data** removes the saved name, preferences, background, cached language packs and this tab's rejoin credentials. Close other meeting tabs to discard their own session data. The offline app files remain installed. The action cannot erase history, clipboard contents, saved reports or downloaded files.
+
+## Content from other participants
+
+Chat uses a limited set of formatting elements and treats HTML and URLs as text. Large formatting trees fall back to plain text. File transfers require the recipient to accept an offer. Transfer checks bind the offer to the sender and the current peer connection, check chunk sizes and limit buffering. File contents are not scanned. Only accept files from people you trust.
+
+## Regression checks
+
+Run `npm test` in this folder. The transport, lobby, active call, discovery and session tests check invalid invites, ownership proofs, stale grants, replaced connections, delayed revocation, key rotation, missed grants, rejoining and ending calls. Media and transfer tests cover cancellation and sender revocation.
+
+For each release, test a controlled meeting in four isolated browsers. Send video from the organizer, remove one guest, and confirm fresh video reaches both retained guests. Exchange chat between them. Reopen the invite in the removed browser and verify it receives no call media before approval. End the meeting and check that the waiting browser and both retained guests exit.

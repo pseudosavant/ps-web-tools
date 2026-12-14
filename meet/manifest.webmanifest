@@ -1,0 +1,14 @@
+{
+  "name": "Room to Meet",
+  "short_name": "Room to Meet",
+  "description": "Free private video calls. No ads, subscriptions, or apps to install.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eef8ff",
+  "theme_color": "#0d2b46",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

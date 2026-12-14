@@ -1,0 +1,1126 @@
+import { t } from './i18n.js'
+import { isMobileDevice } from './mobile.js'
+import { AdaptiveVideoQuality, profiles } from './video-quality.js'
+
+const kinds = ['audio', 'camera', 'screen']
+const videoKinds = ['camera', 'screen']
+const processingKeys = ['echoCancellation', 'noiseSuppression', 'autoGainControl']
+const captureHandle = 'ps-web-tools-meeting'
+const captureLabels = { audio: 'microphone', camera: 'camera', screen: 'screen sharing' }
+const backgroundModes = ['off', 'blur', 'replace']
+const backgroundErrors = new Set(['unavailable', 'camera-frame', 'model', 'image', 'processing'])
+const gpuBackgroundBackends = new Set(['mediapipe-gpu', 'longpipe-webgl'])
+const backgroundStartupDeadline = 45_000
+const cameraRetryDelay = 350
+const retryableCameraErrors = new Set([
+  'NotReadableError', 'TrackStartError', 'AbortError', 'OverconstrainedError', 'ConstraintNotSatisfiedError'
+])
+const senderLimitRetryDelay = 10_000
+const speakerInterval = 180
+const speakerHold = 460
+const speakerStartLevel = 0.018
+const speakerKeepLevel = 0.012
+let profileSequence = 0
+
+function cameraFailure(error) {
+  if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)) {
+    return 'Camera access is blocked. Check your browser and device permissions.'
+  }
+  if (['NotFoundError', 'DevicesNotFoundError'].includes(error.name)) {
+    return 'No camera found. Check the connection and try again.'
+  }
+  return 'The camera couldn’t start. Close other apps or tabs using it and try again.'
+}
+
+const preferences = enabled => Object.fromEntries(processingKeys.map(key => [key, enabled]))
+const automaticQuality = () => ({ height: null, frameRate: null, bitrate: null })
+const currentTracks = stream => stream?.getTracks().filter(track => track.readyState === 'live') ?? []
+const mainTracks = (stream, kind) => (kind === 'audio' ? stream?.getAudioTracks() : stream?.getVideoTracks()) ?? []
+const microphoneOn = stream => mainTracks(stream, 'audio').some(track => track.readyState === 'live' && track.enabled && !track.muted)
+const stopTracks = stream => stream?.getTracks().forEach(track => track.stop())
+const serialId = value => typeof value === 'string' && value.length > 0 && value.length <= 128
+const number = value => Number.isFinite(value) ? value : null
+
+async function loadBackgroundEffect(source, settings) {
+  const { createBackgroundEffect } = await import('./background-effects.js').catch(() => {
+    throw Object.assign(new Error('Background effect code could not load'), { code: 'model' })
+  })
+  return createBackgroundEffect(source, settings)
+}
+
+function qualityValue(value, min, max) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.max(min, Math.min(max, parsed)) : null
+}
+
+async function setEncodingLimits(sender, limits) {
+  const parameters = sender.getParameters()
+  if (!parameters.encodings?.length) return false
+  for (const encoding of parameters.encodings) Object.assign(encoding, limits)
+  await sender.setParameters(parameters)
+  return true
+}
+
+function canUseScreenAudio(video, audio, identifyOwnTab) {
+  const handle = video.getCaptureHandle?.()?.handle
+  if (handle === captureHandle) return false
+  if (audio.getSettings().restrictOwnAudio === true) return true
+  return identifyOwnTab && video.getSettings().displaySurface === 'browser' && typeof video.getCaptureHandle === 'function'
+}
+
+const pixels = (width, height) => (width || 0) * (height || 0)
+
+function largestVideoReport(reports, type, matches = () => true) {
+  let chosen
+  for (const report of reports?.values() ?? []) {
+    const kind = report.kind ?? report.mediaType
+    if (report.type !== type || (kind && kind !== 'video') || report.active === false || !matches(report)) continue
+    if (!chosen || pixels(report.frameWidth, report.frameHeight) > pixels(chosen.frameWidth, chosen.frameHeight)) chosen = report
+  }
+  return chosen
+}
+
+async function videoReport(reports, track, connection, sending) {
+  const side = sending ? 'sender' : 'receiver'
+  const type = sending ? 'outbound-rtp' : 'inbound-rtp'
+  const transceiver = connection.getTransceivers?.().find(item => item[side]?.track === track)
+  const direct = largestVideoReport(reports, type, report => {
+    const trackId = sending ? reports.get(report.mediaSourceId)?.trackIdentifier : report.trackIdentifier
+    return trackId ? trackId === track.id : transceiver?.mid != null && report.mid === transceiver.mid
+  })
+  if (direct) return direct
+
+  const endpoint = transceiver?.[side] ?? (sending ? connection.getSenders() : connection.getReceivers()).find(item => item.track === track)
+  return largestVideoReport(await endpoint?.getStats?.(), type)
+}
+
+function difference(previous, report, key) {
+  if (!Number.isFinite(previous?.[key]) || !Number.isFinite(report[key])) return null
+  const delta = report[key] - previous[key]
+  return delta >= 0 ? delta : null
+}
+
+function receivedMicReport(reports, track) {
+  for (const report of reports?.values() ?? []) {
+    const kind = report.kind ?? report.mediaType
+    if (report.type === 'inbound-rtp' && (!kind || kind === 'audio') &&
+        (!report.trackIdentifier || report.trackIdentifier === track.id)) return report
+  }
+  return null
+}
+
+function receivedMicLevel(previous, report) {
+  if (!report) return 0
+  if (previous?.id !== report.id) previous = null
+  const duration = difference(previous, report, 'totalSamplesDuration')
+  const energy = difference(previous, report, 'totalAudioEnergy')
+  if (duration > 0 && energy !== null) return Math.sqrt(energy / duration)
+  if (duration === 0 || difference(previous, report, 'packetsReceived') === 0 ||
+      difference(previous, report, 'timestamp') === 0) return 0
+  return number(report.audioLevel) ?? 0
+}
+
+function recentMicLevel(receiver, now) {
+  try {
+    // The receiver returns the newest source first, but retains old packets for up to 10 seconds.
+    const source = receiver?.getSynchronizationSources?.()[0]
+    if (!Number.isFinite(source?.timestamp) || !Number.isFinite(source.audioLevel) ||
+        source.audioLevel < 0 || source.audioLevel > 1) return null
+    const age = now - source.timestamp
+    if (age < -speakerInterval || age > 10_000) return null // Incompatible timestamp clock.
+    return age < speakerInterval ? source.audioLevel : 0
+  } catch {
+    return null
+  }
+}
+
+function updateSpeaking(speaker, level, now) {
+  const wasSpeaking = speaker.until > now
+  if (level < (wasSpeaking ? speakerKeepLevel : speakerStartLevel)) return false
+  speaker.until = now + speakerHold
+  return !wasSpeaking
+}
+
+function measuredQuality(previous, report, sending) {
+  const elapsed = difference(previous, report, 'timestamp')
+  const bytes = difference(previous, report, sending ? 'bytesSent' : 'bytesReceived')
+  const frames = difference(previous, report, sending ? 'framesEncoded' : 'framesDecoded')
+  return {
+    width: number(report.frameWidth), height: number(report.frameHeight),
+    fps: number(report.framesPerSecond) ?? (elapsed > 0 && frames !== null ? frames * 1000 / elapsed : null),
+    kbps: elapsed > 0 && bytes !== null ? bytes * 8 / elapsed : null
+  }
+}
+
+function captureQuality(stream) {
+  const settings = stream?.getVideoTracks()[0]?.getSettings()
+  if (!settings) return null
+  return { width: number(settings.width), height: number(settings.height), fps: number(settings.frameRate), kbps: null }
+}
+
+async function updateVideoQuality(metrics, connection, reports, entry, sending) {
+  const track = entry?.stream.getVideoTracks()[0]
+  if (!track || track.readyState !== 'live') return
+  try {
+    const report = await videoReport(reports, track, connection, sending)
+    if (!report) return metrics.delete(entry)
+    const previous = metrics.get(entry)?.report
+    const quality = measuredQuality(previous?.id === report.id ? previous : null, report, sending)
+    metrics.set(entry, { report, quality })
+  } catch { /* Stats may be unavailable for a track during negotiation or disconnect. */ }
+}
+
+function connectionStats(record, reports) {
+  const { connection } = record
+  let selected
+  let nominated
+  let received = 0
+  let lost = 0
+  let jitter = 0
+  // Keep just the counters needed for loss estimates between polls.
+  const audioSamples = new Map()
+  for (const report of reports.values()) {
+    if (report.type === 'transport') selected ??= reports.get(report.selectedCandidatePairId)
+    if (report.type === 'candidate-pair' && report.nominated && report.state === 'succeeded') nominated ??= report
+    if ((report.type !== 'inbound-rtp' && report.type !== 'remote-inbound-rtp') ||
+        (report.kind ?? report.mediaType) !== 'audio') continue
+    const sample = record.audioSamples?.get(report.id)
+    received += difference(sample, report, 'packetsReceived') ?? 0
+    lost += difference(sample, report, 'packetsLost') ?? 0
+    jitter = Math.max(jitter, number(report.jitter) ?? 0)
+    audioSamples.set(report.id, { packetsReceived: report.packetsReceived, packetsLost: report.packetsLost })
+  }
+  record.audioSamples = audioSamples
+  const pair = selected ?? nominated
+  const local = reports.get(pair?.localCandidateId)?.candidateType ?? null
+  const remote = reports.get(pair?.remoteCandidateId)?.candidateType ?? null
+  return {
+    state: connection.connectionState, iceState: connection.iceConnectionState,
+    route: local === 'relay' || remote === 'relay' ? 'relay' : local && remote ? 'direct' : null,
+    localCandidateType: local, remoteCandidateType: remote,
+    rttMs: Number.isFinite(pair?.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null,
+    audioJitterMs: audioSamples.size ? jitter * 1000 : null,
+    audioLossPct: received + lost > 0 ? lost * 100 / (received + lost) : null
+  }
+}
+
+export class MeetingMedia extends EventTarget {
+  #isAdmitted
+  #getSessionId
+  #createBackgroundEffect
+  #sessionId = null
+  #room = null
+  #action = null
+  #unsubscribes = []
+  #pollTimer = null
+  #speakerTimer = null
+  #statsChangeTimer = null
+  #videoMetrics = new WeakMap()
+  #disposed = false
+  #records = new Map()
+  #tilePreferences = new Map()
+  #outputMuted = new Set()
+  #local = { audio: null, camera: null, screen: null }
+  #cameraInput = null
+  #cameraError = null
+  #background = { mode: 'off', gpu: false, image: null }
+  #backgroundStatus = { status: 'idle', backend: null }
+  #backgroundWork = null
+  #pending = new Map()
+  #pushToTalk = null
+  #receiving = { camera: true, screen: true }
+  #quality = { camera: automaticQuality(), screen: automaticQuality() }
+  #adaptive = new AdaptiveVideoQuality()
+  #modeProcessing = { meeting: preferences(true), music: preferences(false) }
+  #music = false
+  #ownCaptureKnown = false
+
+  constructor({ isAdmitted = () => false, getSessionId = () => null, backgroundEffect = loadBackgroundEffect } = {}) {
+    super()
+    this.#isAdmitted = isAdmitted
+    this.#getSessionId = getSessionId
+    this.#createBackgroundEffect = backgroundEffect
+    this.#markMeetingTab()
+  }
+
+  #change() { this.dispatchEvent(new Event('change')) }
+
+  #notice(message) { this.dispatchEvent(new CustomEvent('notice', { detail: message })) }
+
+  getState() {
+    const remote = new Map()
+    const connections = new Map()
+    const speaking = new Set()
+    const localVideoQuality = {}
+    const sessionId = this.#getSessionId()
+    const now = Date.now()
+    for (const [peerId, record] of this.#records) {
+      if (!this.#canShare(record, sessionId)) continue
+      const streams = {}
+      for (const kind of kinds) {
+        const entry = record.incoming[kind]?.get(record.active?.[kind])
+        if (!entry || (kind !== 'audio' && !this.#receiving[kind])) continue
+        if (!mainTracks(entry.stream, kind).some(track => track.readyState === 'live')) continue
+        streams[kind] = {
+          stream: entry.stream, quality: this.#videoMetrics?.get(entry)?.quality ?? null,
+          hasAudio: entry.stream.getAudioTracks().some(track => track.readyState === 'live')
+        }
+      }
+      streams.microphoneOn = Boolean(record.active?.audio && record.active.microphoneOn !== false &&
+        (!record.incoming.audio?.has(record.active.audio) || streams.audio))
+      if (this.#isSpeaking(record, now)) speaking.add(peerId)
+      remote.set(peerId, streams)
+      connections.set(peerId, record.stats)
+      if (!this.#videoMetrics) continue
+      for (const kind of videoKinds) {
+        const quality = this.#videoMetrics.get(record.sent[kind])?.quality
+        const current = localVideoQuality[kind]
+        if (quality && (!current || pixels(quality.width, quality.height) > pixels(current.width, current.height))) {
+          localVideoQuality[kind] = quality
+        }
+      }
+    }
+    if (this.#videoMetrics) {
+      for (const kind of videoKinds) localVideoQuality[kind] ??= captureQuality(this.#local[kind])
+    }
+    return {
+      local: { ...this.#local }, localVideoQuality, remote, connections, speaking,
+      cameraOn: Boolean(this.#cameraInput),
+      cameraError: this.#cameraError,
+      background: { mode: this.#background.mode, gpu: this.#background.gpu, ...this.#backgroundStatus },
+      receiving: { ...this.#receiving },
+      quality: { camera: { ...this.#quality.camera }, screen: { ...this.#quality.screen } },
+      processing: { ...this.#processing },
+      actualProcessing: this.#local.audio?.getAudioTracks()[0]?.getSettings() ?? {},
+      localMicrophoneOn: microphoneOn(this.#local.audio),
+      pushToTalkActive: Boolean(this.#pushToTalk && (this.#local.audio || this.#pending.has('audio'))),
+      music: this.#music,
+      screenAvailable: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === 'function',
+      screenAudio: Boolean(this.#local.screen?.getAudioTracks().length),
+      interrupted: new Set(kinds.filter(kind => mainTracks(this.#captured(kind), kind).some(track => track.readyState === 'live' && track.muted))),
+      pending: new Set(this.#pending.keys()), outputMuted: new Set(this.#sessionId === sessionId ? this.#outputMuted : [])
+    }
+  }
+
+  setRoom(room) {
+    if (this.#disposed || this.#room === room) return
+    clearInterval(this.#pollTimer)
+    for (const unsubscribe of this.#unsubscribes.splice(0)) unsubscribe()
+    this.#resetPeers()
+    this.#sessionId = null
+    this.#room = room
+    this.#action = room?.makeAction('meeting-media-v1') ?? null
+    if (room) {
+      const stopGate = this.#action.onReceive?.(({ peerId, byteLength }) => {
+        const record = this.#records.get(peerId)
+        return Boolean(this.#room === room && record && byteLength <= 4096 && this.#canShare(record))
+      })
+      if (stopGate) this.#unsubscribes.push(stopGate)
+      this.#unsubscribes.push(
+        this.#action.onMessage((data, { peerId }) => {
+          if (this.#room === room) this.#onProfile(peerId, data)
+        }),
+        room.onPeerStream((stream, context) => {
+          if (this.#room === room) this.#onStream(stream, context)
+        }),
+        room.onPeerJoin(() => this.syncPeers()),
+        room.onPeerLeave(() => this.syncPeers())
+      )
+      this.#pollTimer = setInterval(() => void this.#poll(), 1500)
+    }
+    this.syncPeers()
+  }
+
+  syncPeers() {
+    const candidate = this.#room ? this.#getSessionId() : null
+    const sessionId = serialId(candidate) ? candidate : null
+    let changed = this.#sessionId !== sessionId
+    if (changed) {
+      this.#resetPeers()
+      this.#sessionId = sessionId
+    }
+    const peers = sessionId ? this.#room.getPeers() : {}
+    const added = new Set()
+    for (const [peerId, record] of this.#records) {
+      if (!Object.hasOwn(peers, peerId) || !this.#isAdmitted(peerId) || record.connection !== peers[peerId].connection) {
+        this.#forget(record)
+        changed = true
+      }
+    }
+    for (const [peerId, peer] of Object.entries(peers)) {
+      if (!peer.connection || !this.#isAdmitted(peerId) || this.#records.has(peerId)) continue
+      const record = {
+        peerId, sessionId, connection: peer.connection, room: this.#room,
+        sent: {}, incoming: {}, active: null, requests: null,
+        remoteSequence: -1, lastProfile: '', applying: false, dirty: false,
+        audioSamples: null, stats: { state: peer.connection.connectionState }
+      }
+      this.#records.set(peerId, record)
+      this.#publishProfile(record, true)
+      this.#schedule(record)
+      changed = true
+      added.add(peerId)
+    }
+    if (added.size) {
+      // Authentication is asynchronous. A stream may already exist when this peer becomes admitted.
+      const stopReplay = this.#room.onPeerStream((stream, context) => {
+        if (added.has(context.peerId)) this.#onStream(stream, context)
+      }, { replay: true })
+      stopReplay()
+    }
+    if (changed || !this.#room) {
+      this.#updateAudience()
+      this.#refreshSpeakers()
+      this.#change()
+    }
+  }
+
+  #canShare(record, sessionId = this.#getSessionId()) {
+    return record.sessionId === sessionId && this.#records.get(record.peerId) === record && this.#isAdmitted(record.peerId)
+  }
+
+  #resetPeers() {
+    clearTimeout(this.#statsChangeTimer)
+    this.#statsChangeTimer = null
+    for (const record of this.#records.values()) this.#forget(record)
+    this.#tilePreferences.clear()
+    this.#outputMuted.clear()
+  }
+
+  #forget(record) {
+    this.#records.delete(record.peerId)
+    for (const kind of kinds) {
+      for (const entry of record.incoming[kind]?.values() ?? []) entry.events.abort()
+      this.#unpublish(record, kind)
+    }
+  }
+
+  #publishProfile(record, request = false) {
+    if (!this.#canShare(record)) return
+    const preferences = this.#tilePreferences.get(record.peerId) ?? {}
+    const state = {
+      wants: Object.fromEntries(videoKinds.map(kind => [kind, this.#receiving[kind] ? (preferences[kind] ?? 'normal') : 'off'])),
+      sources: Object.fromEntries(kinds.map(kind => [kind, record.sent[kind]?.ready ? record.sent[kind].stream.id : null])),
+      microphoneOn: microphoneOn(this.#local.audio)
+    }
+    const next = JSON.stringify(state)
+    if (!request && next === record.lastProfile) return
+    record.lastProfile = next
+    // A new local controller can resume on a live transport whose remote sequence watermark persists.
+    this.#action.send({ ...state, sessionId: record.sessionId, sequence: ++profileSequence, request }, { target: record.peerId }).catch(() => {
+      if (record.lastProfile === next) record.lastProfile = ''
+    })
+  }
+
+  #onProfile(peerId, data) {
+    const record = this.#records.get(peerId)
+    if (!record || !this.#canShare(record) || data?.sessionId !== record.sessionId ||
+        !Number.isSafeInteger(data.sequence) || data.sequence <= record.remoteSequence) return
+    if (!data.wants || !data.sources || !videoKinds.every(kind => {
+      const mode = data.wants[kind]
+      return typeof mode === 'string' && (mode === 'off' || Object.hasOwn(profiles[kind], mode))
+    })) return
+    if (!kinds.every(kind => data.sources[kind] === null || serialId(data.sources[kind])) ||
+        (data.microphoneOn !== undefined && typeof data.microphoneOn !== 'boolean') ||
+        (data.request !== undefined && typeof data.request !== 'boolean')) return
+    record.remoteSequence = data.sequence
+    const demandChanged = videoKinds.some(kind => record.requests?.[kind] !== data.wants[kind])
+    const unchanged = !demandChanged &&
+      kinds.every(kind => record.active[kind] === data.sources[kind]) && record.active.microphoneOn === data.microphoneOn
+    if (!unchanged) {
+      record.requests = { camera: data.wants.camera, screen: data.wants.screen }
+      record.active = { audio: data.sources.audio, camera: data.sources.camera, screen: data.sources.screen, microphoneOn: data.microphoneOn }
+      // Stop capture bytes immediately while the targeted negotiation removes the stream.
+      for (const kind of videoKinds) if (record.requests[kind] === 'off') this.#unpublish(record, kind)
+    }
+    if (data.request) {
+      record.lastProfile = ''
+      this.#publishProfile(record)
+    }
+    if (unchanged) return
+    if (demandChanged) this.#updateAudience({ changedViewer: record })
+    this.#refreshSpeakers()
+    this.#change()
+  }
+
+  #onStream(stream, { peerId, metadata }) {
+    const record = this.#records.get(peerId)
+    const kind = metadata?.kind
+    if (!record || !this.#canShare(record) || metadata?.sessionId !== record.sessionId || !kinds.includes(kind) || metadata.source !== stream.id) return
+    const tracks = stream.getTracks()
+    if (kind === 'audio' && (tracks.length !== 1 || tracks[0].kind !== 'audio')) return
+    if (kind === 'camera' && (tracks.length !== 1 || tracks[0].kind !== 'video')) return
+    if (kind === 'screen' && (stream.getVideoTracks().length !== 1 || stream.getAudioTracks().length > 1)) return
+    const incoming = record.incoming[kind] ??= new Map()
+    if (incoming.get(stream.id)?.stream !== stream) {
+      incoming.get(stream.id)?.events.abort()
+      const events = new AbortController()
+      incoming.set(stream.id, { stream, events })
+      // Keep the tile current even if a track ends before its profile update arrives.
+      const ended = () => {
+        if (record.active?.[kind] !== stream.id || !this.#canShare(record)) return
+        if (kind === 'audio') this.#refreshSpeakers()
+        this.#change()
+      }
+      for (const track of tracks) track.addEventListener('ended', ended, { once: true, signal: events.signal })
+      stream.addEventListener('removetrack', ended, { signal: events.signal })
+    }
+    // The profile and the native track event can arrive in either order. Keep the selected source while a new one arrives.
+    for (const source of incoming.keys()) {
+      if (incoming.size <= 3) break
+      if (source !== stream.id && source !== record.active?.[kind]) {
+        incoming.get(source).events.abort()
+        incoming.delete(source)
+      }
+    }
+    this.#applyReceiverLatency(record)
+    if (kind === 'audio') this.#refreshSpeakers()
+    this.#change()
+  }
+
+  #desired(record, kind) {
+    if (kind !== 'audio' && (!record.requests || record.requests[kind] === 'off')) return []
+    return currentTracks(this.#local[kind])
+  }
+
+  #schedule(record) {
+    record.dirty = true
+    if (!record.applying) void this.#apply(record)
+  }
+
+  #updateAudience({ changedViewer, sourceChanged = false } = {}) {
+    const tierChanged = this.#adaptive.updateAudience(this.#records.values(), this.#local)
+    if (tierChanged || sourceChanged) {
+      for (const record of this.#records.values()) this.#schedule(record)
+    } else if (changedViewer) this.#schedule(changedViewer)
+  }
+
+  async #apply(record) {
+    record.applying = true
+    try {
+      while (record.dirty && this.#canShare(record)) {
+        record.dirty = false
+        for (const kind of kinds) {
+          if (!this.#canShare(record)) break
+          const tracks = this.#desired(record, kind)
+          const signature = tracks.map(track => track.id).join(' ')
+          if (record.sent[kind]?.signature !== signature) {
+            this.#unpublish(record, kind)
+            if (tracks.length) await this.#publish(record, kind, tracks, signature)
+          }
+          if (kind !== 'audio') await this.#applySenderLimit(record, kind)
+        }
+        this.#publishProfile(record)
+      }
+    } finally {
+      record.applying = false
+    }
+  }
+
+  async #publish(record, kind, tracks, signature) {
+    const clones = []
+    let published
+    try {
+      for (const track of tracks) {
+        const clone = track.clone()
+        clones.push(clone)
+        if ('contentHint' in clone) clone.contentHint = track.contentHint
+        clone.enabled = false
+      }
+      const stream = new MediaStream(clones)
+      published = { stream, signature, ready: false, limit: '' }
+      record.sent[kind] = published
+      await record.room.addStream(stream, { target: record.peerId, metadata: { kind, source: stream.id, sessionId: record.sessionId } })
+      if (kind !== 'audio' && this.#canShare(record)) await this.#applySenderLimit(record, kind)
+      const desired = this.#desired(record, kind).map(track => track.id).join(' ')
+      if (this.#canShare(record) && record.sent[kind] === published && desired === signature) {
+        for (const track of clones) track.enabled = true
+        published.ready = true
+      } else {
+        this.#removePublication(record, published)
+      }
+    } catch {
+      if (this.#canShare(record) && record.sent[kind] === published) {
+        delete record.sent[kind]
+        this.#notice(t('A direct {source} connection could not be opened.', { source: t(captureLabels[kind]) }))
+      }
+      if (published) this.#removePublication(record, published)
+      else for (const track of clones) track.stop()
+    }
+  }
+
+  #unpublish(record, kind) {
+    const published = record.sent[kind]
+    if (!published) return
+    delete record.sent[kind]
+    this.#removePublication(record, published)
+  }
+
+  #removePublication(record, published) {
+    stopTracks(published.stream)
+    try {
+      Promise.resolve(record.room.removeStream(published.stream, { target: record.peerId })).catch(() => {})
+    } catch { /* The transport can close before media is removed. */ }
+  }
+
+  async #applySenderLimit(record, kind) {
+    const published = record.sent[kind]
+    if (!published || !this.#canShare(record)) return
+    const cap = this.#adaptive.limits(record, kind, this.#quality[kind])
+    if (!cap) return
+    const track = published.stream.getVideoTracks()[0]
+    const sender = record.connection.getSenders().find(item => item.track === track)
+    if (!sender) return
+    const height = track.getSettings().height ?? cap.height
+    const limit = {
+      scaleResolutionDownBy: Math.max(1, height / cap.height),
+      maxFramerate: cap.frameRate, maxBitrate: cap.bitrate * 1000
+    }
+    const key = JSON.stringify(limit)
+    const retry = published.limitRetry
+    if (published.limit === key || (retry?.key === key && retry.until > Date.now())) return
+    try {
+      if (await setEncodingLimits(sender, limit)) published.limit = key
+    } catch {
+      // Some browsers implement bitrate limits without the video scaling controls.
+      try {
+        if (await setEncodingLimits(sender, { maxBitrate: limit.maxBitrate })) published.limit = key
+      } catch {
+        // Keep streaming and give a busy or incompatible sender time before trying the same settings again.
+        published.limitRetry = { key, until: Date.now() + senderLimitRetryDelay }
+      }
+    }
+  }
+
+  get #processing() { return this.#modeProcessing[this.#music ? 'music' : 'meeting'] }
+
+  #audioSettings() {
+    const desired = { ...this.#processing }
+    if (this.#music) {
+      desired.latency = { ideal: 0.01 }
+      desired.channelCount = { ideal: 2 }
+    }
+    return desired
+  }
+
+  #cameraSettings(fallback = false) {
+    const mobileEffect = this.#background.mode !== 'off' && isMobileDevice()
+    const { height, frameRate } = this.#quality.camera
+    const rows = fallback ? Math.min(height ?? 480, 480) : height ?? (mobileEffect ? 720 : 1080)
+    const fps = fallback ? Math.min(frameRate ?? 24, 24) : frameRate ?? 30
+    return { width: { ideal: Math.round(rows * (fallback ? 4 / 3 : 16 / 9)) }, height: { ideal: rows }, frameRate: { ideal: fps } }
+  }
+
+  async #openCamera(token) {
+    const devices = globalThis.navigator?.mediaDevices
+    if (!devices?.getUserMedia) throw new DOMException('Camera unavailable', 'SecurityError')
+    let deviceId
+    try {
+      const stream = await devices.getUserMedia({ audio: false, video: this.#cameraSettings() })
+      const track = stream.getVideoTracks()[0]
+      if (track?.readyState === 'live') return stream
+      stopTracks(stream)
+      deviceId = track?.getSettings?.().deviceId
+    } catch (error) {
+      if (!retryableCameraErrors.has(error.name)) throw error
+    }
+    // A driver may still be releasing a previous capture. Retry once within this request.
+    await new Promise(resolve => setTimeout(resolve, cameraRetryDelay))
+    if (this.#pending.get('camera') !== token || this.#disposed) return null
+    const video = this.#cameraSettings(true)
+    if (deviceId) video.deviceId = { exact: deviceId }
+    return devices.getUserMedia({ audio: false, video })
+  }
+
+  #markMeetingTab() {
+    try {
+      const devices = globalThis.navigator?.mediaDevices
+      if (devices?.setCaptureHandleConfig) {
+        devices.setCaptureHandleConfig({ handle: captureHandle, permittedOrigins: [location.origin] })
+        this.#ownCaptureKnown = true
+      }
+    } catch { this.#ownCaptureKnown = false }
+  }
+
+  #captured(kind) { return kind === 'camera' ? this.#cameraInput : this.#local[kind] }
+
+  async #capture(kind, getStream, prepare) {
+    if (this.#disposed) return false
+    if (this.#captured(kind) || this.#pending.has(kind)) {
+      this.#release([kind])
+      return false
+    }
+    const token = Symbol(kind)
+    if (kind === 'camera') this.#cameraError = null
+    this.#pending.set(kind, token)
+    this.#change()
+    let stream
+    try {
+      stream = await getStream(token)
+      if (this.#pending.get(kind) !== token || this.#disposed) {
+        stopTracks(stream)
+        return false
+      }
+      if (kind === 'camera' && stream?.getVideoTracks()[0]?.readyState !== 'live') {
+        throw new Error('No live camera track')
+      }
+      if (kind === 'camera') this.#cameraInput = stream
+      else this.#local[kind] = stream
+      prepare?.(stream)
+      for (const track of mainTracks(stream, kind)) {
+        const updated = () => {
+          if (this.#captured(kind) !== stream) return
+          if (kind === 'audio') {
+            for (const record of this.#records.values()) this.#publishProfile(record)
+          }
+          this.#change()
+        }
+        track.addEventListener('mute', updated)
+        track.addEventListener('unmute', updated)
+        track.addEventListener('ended', () => {
+          if (this.#captured(kind) !== stream) return
+          this.#release([kind])
+          const label = captureLabels[kind]
+          this.#notice(kind === 'screen' ? 'Screen sharing stopped.' : t('The {source} stopped. You can turn it on again when the device is available.', { source: t(label) }))
+        }, { once: true })
+      }
+      if (kind === 'camera') void this.#refreshCamera()
+      else this.#updateAudience({ sourceChanged: true })
+      return true
+    } catch (error) {
+      stopTracks(stream)
+      if (this.#captured(kind) === stream) {
+        if (kind === 'camera') this.#cameraInput = null
+        else this.#local[kind] = null
+      }
+      if (this.#pending.get(kind) === token) {
+        const label = captureLabels[kind]
+        const denied = ['NotAllowedError', 'PermissionDeniedError'].includes(error.name)
+        if (kind === 'camera') {
+          this.#cameraError = cameraFailure(error)
+          this.#notice(t(this.#cameraError))
+        } else {
+          this.#notice(t(denied ? 'Permission for {source} was canceled or blocked.' : 'This device could not start {source}.', { source: t(label) }))
+        }
+      }
+      return false
+    } finally {
+      if (this.#pending.get(kind) === token) this.#pending.delete(kind)
+      this.#change()
+    }
+  }
+
+  #release(captures) {
+    for (const kind of captures) {
+      if (kind === 'audio') this.#pushToTalk = null
+      this.#pending.delete(kind)
+      const stream = this.#captured(kind)
+      this.#local[kind] = null
+      if (kind === 'camera') {
+        this.#cameraInput = null
+        this.#cameraError = null
+        this.#stopBackground()
+        this.#backgroundStatus = { status: 'idle', backend: null }
+      }
+      stopTracks(stream)
+    }
+    for (const record of this.#records.values()) {
+      for (const kind of captures) this.#unpublish(record, kind)
+      this.#publishProfile(record)
+    }
+    this.#updateAudience()
+    this.#change()
+  }
+
+  releaseCapture() { this.#release(kinds) }
+
+  #stopBackground() {
+    const work = this.#backgroundWork
+    this.#backgroundWork = null
+    clearTimeout(work?.startupTimer)
+    work?.controller.abort()
+    try { work?.effect?.stop?.() } catch { /* Still release the physical camera if pipeline cleanup fails. */ }
+  }
+
+  #hideCamera() {
+    this.#local.camera = null
+    for (const record of this.#records.values()) {
+      this.#unpublish(record, 'camera')
+      this.#publishProfile(record)
+    }
+    this.#updateAudience()
+  }
+
+  #backgroundFailed(work, error) {
+    if (this.#backgroundWork !== work) return
+    const reason = backgroundErrors.has(error?.code) ? error.code : 'processing'
+    if (this.#backgroundStatus.status === 'active' && reason === 'processing' &&
+        gpuBackgroundBackends.has(work.effect?.backend) && !work.cpuOnly) {
+      void this.#refreshCamera({ cpuOnly: true })
+      return
+    }
+
+    this.#hideCamera()
+    this.#stopBackground()
+    const source = this.#cameraInput
+    this.#cameraInput = null
+    stopTracks(source)
+    this.#backgroundStatus = { status: 'error', backend: null, error: reason }
+    this.#change()
+    this.#notice('Background effect failed. Camera off.')
+  }
+
+  async #refreshCamera({ cpuOnly = false } = {}) {
+    const source = this.#cameraInput
+    if (this.#backgroundWork) this.#hideCamera()
+    this.#stopBackground()
+    if (!source || this.#background.mode === 'off') {
+      this.#backgroundStatus = { status: 'idle', backend: null }
+      if (this.#local.camera !== source) {
+        this.#local.camera = source
+        this.#updateAudience({ sourceChanged: true })
+      }
+      this.#change()
+      return
+    }
+
+    // Revoke every copy synchronously so a delayed negotiation cannot send raw frames.
+    if (this.#local.camera) this.#hideCamera()
+    const work = { controller: new AbortController(), effect: null, cpuOnly }
+    this.#backgroundWork = work
+    this.#backgroundStatus = { status: 'loading', backend: null }
+    const settings = {
+      ...this.#background,
+      gpu: this.#background.gpu && !cpuOnly,
+      signal: work.controller.signal,
+      onError: error => this.#backgroundFailed(work, error)
+    }
+    this.#change()
+
+    try {
+      if (this.#backgroundWork !== work) return
+      const input = source.getVideoTracks()[0]
+      if (input?.readyState !== 'live') {
+        this.#backgroundFailed(work, { code: 'camera-frame' })
+        return
+      }
+      work.startupTimer = setTimeout(() => this.#backgroundFailed(work, { code: 'model' }), backgroundStartupDeadline)
+      const effect = await this.#createBackgroundEffect(input, settings)
+      if (this.#backgroundWork !== work) {
+        effect.stop()
+        return
+      }
+      work.effect = effect
+      if (effect.track === input || effect.track?.kind !== 'video' || effect.track.readyState !== 'live') {
+        throw new Error('Processed camera unavailable')
+      }
+      effect.track.addEventListener('ended', settings.onError, { once: true })
+      this.#local.camera = new MediaStream([effect.track])
+      this.#backgroundStatus = { status: 'active', backend: effect.backend ?? null }
+      this.#updateAudience({ sourceChanged: true })
+      this.#change()
+    } catch (error) {
+      this.#backgroundFailed(work, error)
+    } finally {
+      clearTimeout(work.startupTimer)
+    }
+  }
+
+  setBackground({ mode = 'off', gpu = false, image = null } = {}) {
+    if (this.#disposed || !backgroundModes.includes(mode)) return
+    const next = { mode, gpu: Boolean(gpu), image }
+    const previous = this.#background
+    if (next.mode === previous.mode && next.gpu === previous.gpu && next.image === previous.image) return
+    this.#background = next
+    return this.#refreshCamera()
+  }
+
+  toggleMicrophone() {
+    return this.#capture('audio', () => navigator.mediaDevices.getUserMedia({ audio: this.#audioSettings(), video: false }), stream => {
+      const track = stream.getAudioTracks()[0]
+      if ('contentHint' in track) track.contentHint = this.#music ? 'music' : 'speech'
+    })
+  }
+
+  async startPushToTalk() {
+    if (this.#disposed || this.#local.audio || this.#pending.has('audio')) return false
+    const hold = Symbol('push-to-talk')
+    this.#pushToTalk = hold
+    const started = await this.toggleMicrophone()
+    // An earlier permission request must not affect a new hold after release.
+    if (this.#pushToTalk !== hold) return false
+    if (!started) this.#pushToTalk = null
+    return started
+  }
+
+  stopPushToTalk() {
+    if (this.#pushToTalk) this.#release(['audio'])
+  }
+
+  toggleCamera() {
+    return this.#capture('camera', token => this.#openCamera(token))
+  }
+
+  retryBackground() {
+    if ((!this.#cameraError && this.#backgroundStatus.status !== 'error') || this.#cameraInput || this.#pending.has('camera')) {
+      return Promise.resolve(false)
+    }
+    return this.toggleCamera()
+  }
+
+  toggleScreen({ audio = false } = {}) {
+    const devices = globalThis.navigator?.mediaDevices
+    if (typeof devices?.getDisplayMedia !== 'function') {
+      this.#notice('Screen sharing is unavailable in this browser. You can still use the camera, microphone, chat and files.')
+      return Promise.resolve(false)
+    }
+    return this.#capture('screen', () => {
+      if (!this.#ownCaptureKnown) this.#markMeetingTab()
+      const ownAudioRestriction = devices.getSupportedConstraints?.()?.restrictOwnAudio === true
+      return devices.getDisplayMedia({
+        video: { frameRate: { ideal: this.#quality.screen.frameRate ?? 30 } },
+        audio: audio ? (ownAudioRestriction ? { restrictOwnAudio: true } : true) : false,
+        selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
+        systemAudio: audio && ownAudioRestriction ? 'include' : 'exclude',
+        windowAudio: audio && ownAudioRestriction ? 'system' : 'exclude'
+      })
+    }, stream => {
+      const video = stream.getVideoTracks()[0]
+      if ('contentHint' in video) video.contentHint = 'detail'
+      const removeAudio = (tracks, notify) => {
+        if (this.#local.screen !== stream) return
+        for (const track of tracks) {
+          track.stop()
+          stream.removeTrack(track)
+        }
+        if (tracks.length) {
+          for (const record of this.#records.values()) {
+            this.#unpublish(record, 'screen')
+            this.#schedule(record)
+          }
+          if (notify) this.#notice('The browser could not exclude the call from shared audio. Screen video is still sharing.')
+          this.#change()
+        }
+      }
+      const verifyAudio = () => removeAudio(stream.getAudioTracks().filter(track => !audio || !canUseScreenAudio(video, track, this.#ownCaptureKnown)), audio)
+      video.addEventListener('capturehandlechange', verifyAudio)
+      for (const track of stream.getAudioTracks()) {
+        track.addEventListener('configurationchange', verifyAudio)
+        track.addEventListener('ended', () => removeAudio([track], false), { once: true })
+      }
+      verifyAudio()
+    })
+  }
+
+  setReceiving(kind, enabled) {
+    if (!videoKinds.includes(kind) || this.#receiving[kind] === Boolean(enabled)) return
+    this.#receiving[kind] = Boolean(enabled)
+    for (const record of this.#records.values()) this.#publishProfile(record)
+    this.#change()
+  }
+
+  setVideoMetrics(enabled) {
+    // A late stats read can only update the cache it started with.
+    if (enabled) this.#videoMetrics ??= new WeakMap()
+    else this.#videoMetrics = null
+  }
+
+  setTileQuality(peerId, kind, quality) {
+    if (!videoKinds.includes(kind) || !Object.hasOwn(profiles[kind], quality)) return
+    const prior = this.#tilePreferences.get(peerId) ?? {}
+    if (prior[kind] === quality) return
+    this.#tilePreferences.set(peerId, { ...prior, [kind]: quality })
+    const record = this.#records.get(peerId)
+    if (record) this.#publishProfile(record)
+  }
+
+  async setQuality(kind, settings = {}) {
+    if (!videoKinds.includes(kind)) return
+    const previous = this.#quality[kind]
+    const value = settings ?? {}
+    this.#quality[kind] = {
+      height: qualityValue(value.height, 120, 2160),
+      frameRate: qualityValue(value.frameRate, 1, 60),
+      bitrate: qualityValue(value.bitrate, 64, 12000)
+    }
+    if (kind === 'camera' && this.#cameraInput &&
+        (previous.height !== this.#quality.camera.height || previous.frameRate !== this.#quality.camera.frameRate)) {
+      try { await this.#cameraInput.getVideoTracks()[0].applyConstraints(this.#cameraSettings()) } catch { /* Apply per-peer encoding limits instead. */ }
+    }
+    for (const record of this.#records.values()) this.#schedule(record)
+    this.#change()
+  }
+
+  async #applyAudioSettings() {
+    const track = this.#local.audio?.getAudioTracks()[0]
+    if (track) {
+      const copies = Array.from(this.#records.values()).flatMap(record => record.sent.audio?.stream.getAudioTracks() ?? [])
+      const settings = this.#audioSettings()
+      const hint = this.#music ? 'music' : 'speech'
+      const updates = [track, ...copies].map(async current => {
+        if ('contentHint' in current) current.contentHint = hint
+        await current.applyConstraints(settings)
+      })
+      if ((await Promise.allSettled(updates))[0].status === 'rejected') this.#notice('The microphone could not apply all requested audio settings.')
+    }
+    this.#change()
+  }
+
+  #applyReceiverLatency(record) {
+    for (const receiver of record.connection.getReceivers()) {
+      if (receiver.track.kind !== 'audio') continue
+      try {
+        if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = this.#music ? 20 : null
+        else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = this.#music ? 0.02 : null
+      } catch { /* The browser controls its own playout buffer. */ }
+    }
+  }
+
+  async setMusicMode(enabled) {
+    if (this.#music === Boolean(enabled)) return
+    this.#music = Boolean(enabled)
+    if (this.#music) this.#release(videoKinds)
+    for (const record of this.#records.values()) this.#applyReceiverLatency(record)
+    await this.#applyAudioSettings()
+  }
+
+  async setProcessing(name, enabled) {
+    if (!processingKeys.includes(name)) return
+    this.#processing[name] = Boolean(enabled)
+    await this.#applyAudioSettings()
+  }
+
+  applyRoomMute() { this.#release(['audio']) }
+
+  setOutputMuted(peerId, enabled) {
+    if (enabled) this.#outputMuted.add(peerId)
+    else this.#outputMuted.delete(peerId)
+    this.#refreshSpeakers()
+    this.#change()
+  }
+
+  #speakerTrack(record) {
+    if (!record.active?.audio || record.active.microphoneOn === false || this.#outputMuted.has(record.peerId) ||
+        !this.#canShare(record) || ['disconnected', 'failed', 'closed'].includes(record.connection.connectionState)) return null
+    const track = record.incoming.audio?.get(record.active.audio)?.stream.getAudioTracks()[0]
+    return track?.readyState === 'live' ? track : null
+  }
+
+  #isSpeaking(record, now) {
+    const speaker = record.speaker
+    return speaker?.until > now && speaker.track === this.#speakerTrack(record) &&
+      speaker.track.enabled && !speaker.track.muted
+  }
+
+  #speakingChanged() {
+    const now = Date.now()
+    const speaking = new Set()
+    for (const [peerId, record] of this.#records) if (this.#isSpeaking(record, now)) speaking.add(peerId)
+    this.dispatchEvent(new CustomEvent('speakingchange', { detail: speaking }))
+  }
+
+  #refreshSpeakers(sample = false) {
+    const now = Date.now()
+    let observe = false
+    let changed = false
+    for (const record of this.#records.values()) {
+      const track = this.#speakerTrack(record)
+      observe ||= Boolean(track || (record.active?.audio && record.connection.connectionState === 'disconnected'))
+      if (record.speaker && (track !== record.speaker.track || track.muted || !track.enabled)) {
+        changed ||= Boolean(record.speaker.until)
+        record.speaker = null
+      }
+      if (!track || track.muted || !track.enabled) continue
+      const first = !record.speaker
+      const speaker = record.speaker ??= { track, report: null, until: 0, pending: false }
+      if (speaker.until && speaker.until <= now) {
+        speaker.until = 0
+        changed = true
+      }
+      // Trust the interval tick. Checking a second wall-clock deadline skips samples on small timer jitter.
+      if (!speaker.pending && (first || sample)) {
+        let receiver
+        try { receiver = record.connection.getReceivers().find(item => item.track === track) } catch { continue }
+        const level = recentMicLevel(receiver, now)
+        if (level === null) {
+          void this.#readSpeakerStats(record, speaker, receiver, now)
+        } else {
+          speaker.report = null
+          if (updateSpeaking(speaker, level, now)) changed = true
+        }
+      }
+    }
+    if (observe && this.#speakerTimer === null) {
+      this.#speakerTimer = setInterval(() => { if (this.#refreshSpeakers(true)) this.#speakingChanged() }, speakerInterval)
+    } else if (!observe && this.#speakerTimer !== null) {
+      clearInterval(this.#speakerTimer)
+      this.#speakerTimer = null
+    }
+    return changed
+  }
+
+  async #readSpeakerStats(record, speaker, receiver, requestedAt) {
+    speaker.pending = true
+    let report
+    try {
+      report = receivedMicReport(await receiver?.getStats?.(), speaker.track)
+    } catch { /* Audio level stats can disappear during track changes. */ }
+    speaker.pending = false
+
+    const now = Date.now()
+    if (now - requestedAt > speakerHold || record.speaker !== speaker || speaker.track !== this.#speakerTrack(record) ||
+        speaker.track.muted || !speaker.track.enabled) return
+    const level = receivedMicLevel(speaker.report, report)
+    speaker.report = report
+    if (updateSpeaking(speaker, level, now)) this.#speakingChanged()
+  }
+
+  shouldPauseTransfer(peerId) {
+    const record = this.#records.get(peerId)
+    if (!record || !this.#canShare(record)) return false
+    const { stats } = record
+    return ['failed', 'disconnected'].includes(stats.state) ||
+      stats.audioLossPct > (this.#music ? 2 : 5) || stats.audioJitterMs > (this.#music ? 25 : 55)
+  }
+
+  #poll() {
+    if (!this.#room) return
+    this.syncPeers()
+    for (const record of this.#records.values()) {
+      if (!record.requests) this.#publishProfile(record, true)
+      this.#schedule(record)
+      if (!record.readingStats) void this.#readStats(record)
+    }
+  }
+
+  async #readStats(record) {
+    record.readingStats = true
+    try {
+      const reports = await record.connection.getStats()
+      if (!this.#canShare(record)) return
+      record.stats = connectionStats(record, reports)
+      if (this.#adaptive.sample(record, reports, this.shouldPauseTransfer(record.peerId))) this.#schedule(record)
+      const metrics = this.#videoMetrics
+      if (metrics) {
+        await Promise.all(videoKinds.flatMap(kind => [
+          this.#receiving[kind] && updateVideoQuality(metrics, record.connection, reports, record.incoming[kind]?.get(record.active?.[kind]), false),
+          record.sent[kind]?.ready && updateVideoQuality(metrics, record.connection, reports, record.sent[kind], true)
+        ]))
+      }
+      if (this.#canShare(record) && this.#statsChangeTimer === null) {
+        this.#statsChangeTimer = setTimeout(() => {
+          this.#statsChangeTimer = null
+          this.dispatchEvent(new Event('statschange'))
+        }, 0)
+      }
+    } catch { /* Connection statistics are optional and can disappear during a disconnect. */ }
+    finally { record.readingStats = false }
+  }
+
+  dispose() {
+    if (this.#disposed) return
+    this.setRoom(null)
+    this.#disposed = true
+    this.releaseCapture()
+  }
+}

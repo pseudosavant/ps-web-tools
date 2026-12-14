@@ -1,0 +1,220 @@
+// Run with a locally available Playwright installation. No public signaling or STUN traffic.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { resolve, sep } from 'node:path'
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
+const home = 'http://127.0.0.1:4173/meet/'
+const count = Number(process.env.RUNS || 5)
+const delay = Number(process.env.RELAY_MS || 0)
+const preview = Number(process.env.PREVIEW_MS ?? 500)
+assert.ok(Number.isSafeInteger(count) && count > 0 && delay >= 0 && preview >= 0)
+const modes = (process.env.MODES || 'open,automatic').split(',')
+assert.ok(modes.every(mode => ['open', 'automatic', 'organizer'].includes(mode)))
+assert.ok(!process.env.LOBBY_ONLY || !process.env.RELAY_ONLY, 'Choose one discovery failure to simulate')
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_PATH || undefined,
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+    '--disable-features=WebRtcHideLocalIpsWithMdns'],
+})
+const joined = new WeakSet()
+const rows = []
+const errors = []
+const relays = new Map()
+let offline = false
+
+function matches(event, filters) {
+  return filters.some(filter =>
+    (!filter.kinds || filter.kinds.includes(event.kind)) &&
+    (!filter.since || event.created_at >= filter.since) &&
+    Object.entries(filter).filter(([key]) => key.startsWith('#')).every(([key, values]) =>
+      event.tags.some(([tag, value]) => tag === key.slice(1) && values.includes(value))))
+}
+
+function relay(route) {
+  const host = new URL(route.url()).host
+  if (!relays.has(host)) relays.set(host, new Set())
+  const group = relays.get(host)
+  const client = { route, subscriptions: new Map() }
+  group.add(client)
+  route.onClose(() => group.delete(client))
+  const send = (target, data) => {
+    const deliver = () => { if (group.has(target)) target.route.send(JSON.stringify(data)) }
+    if (delay) setTimeout(deliver, delay)
+    else deliver()
+  }
+  route.onMessage(data => {
+    const [type, id, ...filters] = JSON.parse(String(data))
+    if (type === 'REQ') {
+      client.subscriptions.set(id, filters)
+      send(client, ['EOSE', id])
+    } else if (type === 'CLOSE') client.subscriptions.delete(id)
+    else if (type === 'EVENT') {
+      if (offline) return
+      send(client, ['OK', id.id, true, ''])
+      for (const target of group) {
+        for (const [key, rules] of target.subscriptions) {
+          if (matches(id, rules)) send(target, ['EVENT', key, id])
+        }
+      }
+    }
+  })
+}
+
+async function makePage(root) {
+  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'en-US', viewport: { width: 800, height: 660 } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/*', async route => {
+    const url = route.request().url()
+    if (!url.startsWith(home)) return route.abort()
+    const path = resolve(root, url.slice(home.length).split(/[?#]/)[0] || 'index.html')
+    if (!path.startsWith(root + sep)) return route.abort()
+    await route.fulfill({ path })
+  })
+  await page.routeWebSocket(/.*/, route => {
+    assert.ok(joined.has(page), 'A relay opened before Join')
+    relay(route)
+  })
+  if (process.env.LOBBY_ONLY) {
+    await page.exposeFunction('stopRelayTraffic', () => { offline = true })
+  }
+  await page.addInitScript(() => {
+    window.pcs = []
+    window.kdf = []
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(config) {
+        super({ ...config, iceServers: [] })
+        window.pcs.push(this)
+        if (window.stopRelayTraffic) this.addEventListener('connectionstatechange', () => {
+          if (this.connectionState === 'connected') void window.stopRelayTraffic()
+        })
+      }
+    }
+    const derive = crypto.subtle.deriveBits.bind(crypto.subtle)
+    crypto.subtle.deriveBits = async (...args) => {
+      const start = performance.now()
+      const result = await derive(...args)
+      if (args[0].name === 'PBKDF2') window.kdf.push([start, performance.now()])
+      return result
+    }
+    document.addEventListener('click', e => {
+      if (e.target.closest('#join-button, #create-form button[value=now]')) window.clickTime = performance.now()
+    }, true)
+    document.addEventListener('playing', e => {
+      if (e.target.matches('.tile:not(.tile-self) video')) window.playback ??= performance.now() - window.clickTime
+    }, true)
+    new MutationObserver(() => {
+      if (window.clickTime && document.querySelector('#call:not([hidden])')) window.entered ??= performance.now() - window.clickTime
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['hidden'] })
+  })
+  return page
+}
+
+async function load(page, url) {
+  await page.goto(url)
+  if (process.env.RELAY_ONLY) {
+    // Simulate an unavailable direct signaling route in both clients.
+    await page.evaluate(async () => {
+      const { CallDiscovery } = await import('./call-discovery.js')
+      CallDiscovery.prototype.receive = () => {}
+    })
+  }
+}
+
+async function run(mode) {
+  offline = false
+  const [host, guest] = await Promise.all([makePage(root), makePage(resolve(process.env.GUEST_ROOT || root))])
+  try {
+    await load(host, home)
+    await host.click('#open-create')
+    if (mode === 'open') await host.check('[name=room-type][value=open]')
+    else {
+      await host.check('[name=room-type][value=controlled]')
+      await host.selectOption('#default-admission', mode)
+    }
+    joined.add(host)
+    await host.click('#create-form button[value=now]')
+    await host.waitForSelector('#links-dialog[open]')
+    const link = await host.inputValue('#guest-link')
+    await host.click('#links-dialog [data-close=links-dialog]')
+    await host.waitForFunction(() => window.entered)
+    const created = await host.evaluate(() => Math.round(window.entered))
+    // Limit software video encoding and compositing on headless test machines.
+    await host.evaluate(() => {
+      for (const [key, value] of [['height', '360'], ['frameRate', '15']]) {
+        const select = document.querySelector('[data-quality="camera"] [data-quality-key="' + key + '"]')
+        select.value = value
+        select.dispatchEvent(new Event('change'))
+      }
+    })
+    await host.click('#camera-button')
+    await host.waitForFunction(() => document.querySelector('.tile-self video')?.videoWidth > 0)
+    await load(guest, link)
+    await guest.fill('#display-name', 'Guest')
+    if (preview) await guest.waitForTimeout(preview)
+    assert.equal(await guest.evaluate(() => window.pcs.length), 0)
+    joined.add(guest)
+    await guest.click('#join-button')
+    if (mode === 'organizer') {
+      await host.click('#dock-people')
+      await host.waitForSelector('#waiting-people [data-action=admit]')
+      assert.equal(await guest.evaluate(() => window.pcs.some(pc => pc.getReceivers().length > 0)), false)
+      await host.click('#waiting-people [data-action=admit]')
+    }
+    await guest.waitForFunction(() => window.playback && [...document.querySelectorAll('.tile:not(.tile-self) video')].some(el => el.videoWidth > 0))
+    await guest.click('#dock-people')
+    await guest.click('#people-connections summary')
+    await guest.waitForFunction(() => document.querySelector('#startup-timing dl').dataset.timing?.includes('mediaPlaying'))
+    const result = await guest.evaluate(() => {
+      const timing = Object.fromEntries(JSON.parse(document.querySelector('#startup-timing dl').dataset.timing)[1])
+      const lobby = window.kdf.at(0)
+      const call = window.kdf.at(-1)
+      const [lobbyKdf, callKdf] = [lobby, call].map(([start, end]) => Math.round(end - start))
+      return { playback: Math.round(window.playback), ...timing, lobbyKdf, callKdf,
+        connected: window.pcs.filter(pc => pc.connectionState === 'connected').length }
+    })
+    if (process.env.LOBBY_ONLY) assert.ok(offline, 'Lobby relay cutoff did not activate')
+    if (process.env.RELAY_ONLY) assert.ok(relays.size > 7, 'The public fallback did not start')
+    assert.equal(result.connected, 2)
+    assert.ok(result.callVerified >= result.lobbyVerified && result.playback >= result.callVerified)
+    assert.deepEqual(errors, [])
+    return { mode, created, ...result, relayHosts: relays.size }
+  } finally {
+    await Promise.all([host.context().close(), guest.context().close()])
+    relays.clear()
+  }
+}
+
+try {
+  console.log(JSON.stringify({ browser: browser.version(), count, delay, preview }))
+  for (let n = 0; n < count; n++) {
+    for (const mode of modes) {
+      let result
+      try { result = await run(mode) }
+      catch (err) {
+        if (err.name !== 'TimeoutError') throw err
+        process.exitCode = 1
+        console.log(JSON.stringify({ mode, timeout: true }))
+        continue
+      }
+      rows.push(result)
+      console.log(JSON.stringify(result))
+    }
+  }
+  for (const mode of modes) {
+    const sample = rows.filter(row => row.mode === mode)
+    if (!sample.length) continue
+    const medians = {}
+    for (const key of Object.keys(sample[0]).filter(k => k !== 'mode')) {
+      const times = sample.map(row => row[key]).sort((a, b) => a - b)
+      medians[key] = (times[Math.floor(times.length / 2)] + times[Math.floor((times.length - 1) / 2)]) / 2
+    }
+    console.log(JSON.stringify({ mode, medians, successful: sample.length }))
+  }
+} finally {
+  await browser.close()
+}

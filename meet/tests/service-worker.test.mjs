@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict'
+import { readFile, stat } from 'node:fs/promises'
+import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
+
+const source = await readFile(new URL('../sw.js', import.meta.url), 'utf8')
+const scope = 'https://example.test/ps-web-tools/meet/'
+const modelRoot = scope + 'vendor/background-effects/mediapipe/'
+
+function worker({ waiting = null } = {}) {
+  const listeners = new Map()
+  const entries = new Map()
+  const network = new Map()
+  const pending = []
+  const cache = {
+    addAll: async requests => {
+      for (const request of requests) {
+        assert.equal(request.cache, 'reload')
+        assert.ok(request.url.startsWith(scope))
+        const path = request.url.slice(scope.length)
+        assert.ok((await stat(new URL('../' + path, import.meta.url))).isFile(), path)
+        entries.set(request.url, new Response(path))
+      }
+    },
+    match: async request => entries.get(request.url)?.clone(),
+    delete: async request => entries.delete(request.url),
+    put: async (request, response) => entries.set(request.url, response)
+  }
+  runInNewContext(source, {
+    URL,
+    Request,
+    Response,
+    caches: { open: async () => cache },
+    self: {
+      registration: { scope, waiting },
+      location: { origin: new URL(scope).origin },
+      addEventListener: (type, listener) => listeners.set(type, listener)
+    },
+    fetch: async request => {
+      const response = network.get(request.url)
+      if (!response) throw new Error('Offline')
+      return response.clone()
+    }
+  })
+  return {
+    entries,
+    network,
+    pending,
+    install() {
+      let installation
+      listeners.get('install')({ waitUntil: value => { installation = value } })
+      return installation
+    },
+    request(url, options) {
+      let response
+      const request = new Request(url, options?.mode === 'navigate' ? undefined : options)
+      if (options?.mode === 'navigate') Object.defineProperty(request, 'mode', { value: 'navigate' })
+      listeners.get('fetch')({
+        request,
+        waitUntil: value => pending.push(value),
+        respondWith: value => { response = value }
+      })
+      return response
+    }
+  }
+}
+
+test('the nested Pages install has a separate app identity and a complete local shell', async () => {
+  const app = worker()
+  await app.install()
+  const manifest = JSON.parse(await readFile(new URL('../manifest.webmanifest', import.meta.url), 'utf8'))
+  const start = new URL(manifest.start_url, scope)
+  assert.equal(start.href, scope)
+  assert.equal(new URL(manifest.scope, scope).href, scope)
+  assert.equal(manifest.id ? new URL(manifest.id, start.origin).href : start.href, scope)
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  assert.equal(manifest.name, 'Room to Meet')
+  assert.equal(manifest.short_name, manifest.name)
+  assert.match(html, /<meta name="robots" content="noindex, nofollow">/)
+  assert.match(html, /<meta name="referrer" content="no-referrer">/)
+  assert.ok(html.includes(`<meta name="description" content="${manifest.description}">`))
+  const paths = [...html.matchAll(/<(?:link|script|img)\b[^>]*(?:href|src)="([^"]+)"/g)].map(match => match[1])
+  for (const path of [...paths, ...manifest.icons.map(icon => icon.src)]) {
+    assert.ok(app.entries.has(new URL(path, scope).href), path)
+  }
+  for (const url of app.entries.keys()) {
+    if (!url.endsWith('.js') || url.startsWith(scope + 'vendor/')) continue
+    const code = await readFile(new URL('../' + url.slice(scope.length), import.meta.url), 'utf8')
+    for (const [, path] of code.matchAll(/(?:\bfrom\s+|\bimport\s*\(?\s*)['"](\.\.?\/[^'"]+\.js)['"]/g)) {
+      if (path.startsWith('./vendor/background-effects/')) continue
+      assert.ok(app.entries.has(new URL(path, url).href), path)
+    }
+  }
+  assert.equal(await (await app.request(scope, { mode: 'navigate' })).text(), 'index.html')
+})
+
+test('a missing shell is restored on navigation without caching invite details or competing with an update', async () => {
+  for (const waiting of [null, {}]) {
+    const app = worker({ waiting })
+    app.network.set(scope + 'index.html', new Response('network'))
+    const response = await app.request(scope + '?source=private#meeting=secret', { mode: 'navigate' })
+    assert.equal(await response.text(), 'network')
+    await Promise.all(app.pending)
+    assert.equal(app.entries.has(scope + 'app.js'), !waiting)
+    assert.ok([...app.entries.keys()].every(url => !url.includes('?') && !url.includes('#')))
+  }
+})
+
+test('a live release stays consistent and unrelated URLs never replace the installed shell', async () => {
+  const app = worker()
+  const navigation = { mode: 'navigate' }
+  app.entries.set(scope + 'index.html', new Response('installed'))
+  app.entries.set(scope + 'media.js', new Response('current media'))
+  app.network.set(scope + 'media.js', new Response('next media'))
+  assert.equal(await (await app.request(scope + '?temporary=1#meeting=secret', navigation)).text(), 'installed')
+  assert.equal(await (await app.request(scope + 'media.js')).text(), 'current media')
+  assert.equal(app.request(scope + 'README.md', navigation), undefined)
+  assert.equal(app.request(scope + 'media.js?secret=sensitive'), undefined)
+  assert.equal(app.request(modelRoot + 'unrelated.html'), undefined)
+  assert.equal(app.entries.size, 2)
+})
+
+test('model requests recover from invalid cached responses and keep the working module offline', async () => {
+  const app = worker()
+  const url = modelRoot + 'vision_bundle.js'
+  const code = 'export const ImageSegmenter = true'
+  app.entries.set(url, new Response(code, { headers: { 'Content-Type': 'text/plain' } }))
+  app.network.set(url, new Response('<h1>Missing</h1>', { headers: { 'Content-Type': 'text/html' } }))
+
+  assert.equal((await app.request(url)).headers.get('Content-Type'), 'text/html')
+  assert.equal(app.entries.has(url), false)
+
+  app.network.set(url, new Response(code, { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } }))
+  assert.equal(await (await app.request(url)).text(), code)
+  app.network.clear()
+  assert.equal(await (await app.request(url)).text(), code)
+})
+
+test('only complete binary model downloads enter the offline cache', async () => {
+  const app = worker()
+  const url = modelRoot + 'wasm/vision_wasm_internal.wasm'
+  const headers = { 'Content-Type': 'application/wasm' }
+  app.network.set(url, new Response('partial', { headers, status: 206 }))
+  await app.request(url)
+  assert.equal(app.entries.has(url), false)
+
+  app.network.set(url, new Response('complete', { headers }))
+  await app.request(url)
+  app.network.clear()
+  assert.equal(await (await app.request(url)).text(), 'complete')
+  assert.equal(app.request(url, { headers: { Range: 'bytes=0-10' } }), undefined)
+})
