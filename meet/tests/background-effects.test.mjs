@@ -4,8 +4,9 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { createBackgroundEffect } from '../background-effects.js'
 
 // Drive the real frame scheduler and compositor with a deterministic camera and worker.
-async function camera(t, { mobile = true, gpu = false, mode = 'blur' } = {}) {
+async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel, filter = false } = {}) {
   const frames = []
+  const blurs = []
   const errors = []
   const source = Object.assign(new EventTarget(), {
     kind: 'video', readyState: 'live', frameRate: 30,
@@ -24,8 +25,15 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur' } = {}) {
   }
   class Canvas {
     getContext() {
+      const canvas = this
       return {
-        drawImage() {}, fillRect() {}, putImageData() {},
+        ...(filter ? { filter: 'none' } : {}),
+        drawImage() {
+          if (this.imageSmoothingQuality === 'high') {
+            blurs.push({ size: [canvas.width, canvas.height], filter: this.filter })
+          }
+        },
+        fillRect() {}, putImageData() {},
         createLinearGradient: () => ({ addColorStop() {} }),
         createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) })
       }
@@ -64,9 +72,9 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur' } = {}) {
       else delete globalThis[name]
     })
   }
-  effect = await createBackgroundEffect(source, { mode, gpu, onError: error => errors.push(error.code) })
+  effect = await createBackgroundEffect(source, { mode, gpu, blurLevel, onError: error => errors.push(error.code) })
   return {
-    source, video, frames, effect, errors,
+    source, video, frames, blurs, effect, errors,
     outputSize: () => [output.width, output.height],
     async tick(now) {
       nextFrame(now)
@@ -74,6 +82,35 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur' } = {}) {
     }
   }
 }
+
+for (const gpu of [false, true]) {
+  test('live blur changes keep the same ' + (gpu ? 'GPU' : 'CPU') + ' model and output track', async t => {
+    const { effect, blurs, frames, tick } = await camera(t, { filter: true, gpu, mobile: !gpu, blurLevel: 'low' })
+    const track = effect.track
+    assert.equal(effect.backend, gpu ? 'mediapipe-gpu' : 'mediapipe-cpu')
+    effect.setBlurLevel('medium')
+    await tick(0)
+    effect.setBlurLevel('high')
+    await tick(67)
+    assert.deepEqual(blurs.map(blur => blur.filter), gpu
+      ? ['blur(1.2px)', 'blur(4.4px)', 'blur(8px)']
+      : ['blur(0.75px)', 'blur(2.75px)', 'blur(5px)'])
+    assert.deepEqual(frames, [[256, 144], [256, 144], [256, 144]])
+    assert.equal(effect.track, track)
+    assert.equal(track.readyState, 'live')
+  })
+}
+
+test('three blur levels also work without Canvas filter support', async t => {
+  const { effect, blurs, tick } = await camera(t)
+  effect.setBlurLevel('high')
+  await tick(0)
+  effect.setBlurLevel('low')
+  await tick(67)
+  effect.setBlurLevel('invalid')
+  await tick(134)
+  assert.deepEqual(blurs.map(blur => blur.size), [[39, 22], [21, 12], [142, 80], [39, 22]])
+})
 
 test('mobile effects limit inference as well as output, and resize on rotation', async t => {
   const { source, effect, frames, video, outputSize, tick, errors } = await camera(t)

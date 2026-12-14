@@ -1,9 +1,11 @@
 import { backgroundLimits } from './mobile.js'
+import { normalizeBlurLevel } from './background-settings.js'
 
 const modelDeadline = 30_000
 const frameDeadline = 5_000
 const cameraDeadline = 10_000
 const startupDeadline = 40_000
+const blurStrength = { low: 0.15, medium: 0.55, high: 1 }
 
 function effectError(code, message, cause) {
   const error = new Error(message, { cause })
@@ -106,17 +108,19 @@ function makeCompositor(mode, image, limits) {
     mask.context.putImageData(alphaPixels, 0, 0)
   }
 
-  function drawBlur(width, height) {
+  function drawBlur(width, height, strength) {
     const ctx = background.context
     const hasFilter = 'filter' in ctx
     // Resampling a very small image gives older Canvas implementations a soft blur too.
-    const scale = hasFilter ? 4 : 40
+    const scale = hasFilter ? 4 : Math.round(40 * strength)
     const w = Math.max(2, Math.round(width / scale))
     const h = Math.max(2, Math.round(height / scale))
     resize(background.canvas, w, h)
     ctx.globalCompositeOperation = 'copy'
     ctx.imageSmoothingQuality = 'high'
-    const radius = hasFilter ? Math.max(2, Math.round(Math.min(w, h) / 24)) : 0
+    // High matches the original effect. Scale after rounding to keep all
+    // three levels distinct even for a low-resolution mobile camera.
+    const radius = hasFilter ? Math.max(2, Math.round(Math.min(w, h) / 24)) * strength : 0
     const padding = radius * 2
     if (hasFilter) ctx.filter = 'blur(' + radius + 'px)'
     ctx.drawImage(snapshot.canvas, -padding, -padding, w + padding * 2, h + padding * 2)
@@ -144,7 +148,7 @@ function makeCompositor(mode, image, limits) {
     return canvas
   }
 
-  function render(result) {
+  function render(result, strength) {
     const { width, height } = snapshot.canvas
     prepareMask(result)
     prepareOutput()
@@ -152,7 +156,7 @@ function makeCompositor(mode, image, limits) {
     if (mode === 'blur') {
       ctx.fillStyle = '#31435e'
       ctx.fillRect(0, 0, width, height)
-      drawBlur(width, height)
+      drawBlur(width, height, strength)
     } else {
       ctx.globalCompositeOperation = 'copy'
       ctx.drawImage(replacementBackground(width, height), 0, 0)
@@ -305,7 +309,7 @@ async function openImage(file, signal) {
  * Capture a locally composited camera track. The input track belongs to the caller.
  * A requested effect never returns the input track, including while loading or after a failure.
  */
-export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, signal, onError, onBackend } = {}) {
+export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, blurLevel, signal, onError, onBackend } = {}) {
   if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
   if (sourceTrack?.kind !== 'video' || sourceTrack.readyState !== 'live') {
     throw effectError('camera-frame', 'No camera track is available')
@@ -317,6 +321,11 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, si
 
   // Pace segmentation itself. Limiting canvas capture alone still processes every source frame.
   const limits = backgroundLimits()
+  // Only the final composite changes. Keep the model, worker and track alive.
+  let strength = blurStrength[normalizeBlurLevel(blurLevel)]
+  function setBlurLevel(level) {
+    strength = blurStrength[normalizeBlurLevel(level)]
+  }
   const maxOutputFrameRate = limits.frameRate
   const startupEnds = performance.now() + startupDeadline
   function startupRemaining(maximum) {
@@ -427,7 +436,7 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, si
     lastFrameAt = now
     try {
       const result = await adapter.segment(compositor.capture(video, adapter.backend))
-      if (!lifetime.aborted) compositor.render(result)
+      if (!lifetime.aborted) compositor.render(result, strength)
     } catch (error) {
       fail(effectError('processing', 'The background effect stopped processing frames', error))
     } finally {
@@ -484,12 +493,12 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, si
     if (!outputTrack || outputTrack.readyState !== 'live') {
       throw effectError('unavailable', 'The processed camera track is unavailable')
     }
-    compositor.render(firstMask)
+    compositor.render(firstMask, strength)
     outputTrack.requestFrame?.()
     onBackend?.(adapter.backend)
     lifetime.throwIfAborted()
     schedule()
-    return { track: outputTrack, stop, backend: adapter.backend }
+    return { track: outputTrack, stop, backend: adapter.backend, setBlurLevel }
   } catch (error) {
     stop(error)
     throw error?.code ? error : effectError('processing', 'The background effect could not start', error)

@@ -1,8 +1,31 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readBackgroundImage, rememberBackgroundImage } from '../background-settings.js'
+import { readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from '../background-settings.js'
 
 const image = { name: 'mountain.png', blob: new Blob(['processed pixels'], { type: 'image/jpeg' }) }
+
+test('blur strength defaults to medium, retains existing blur and persists independently of effect mode', t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const items = new Map()
+  const storage = { getItem: key => items.get(key) ?? null, setItem: (key, value) => items.set(key, value) }
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  })
+  assert.deepEqual(readBackgroundPreference(), { mode: 'off', gpu: false, blurLevel: 'medium' })
+  const key = 'ps-web-tools-meeting-camera-background'
+  storage.setItem(key, JSON.stringify({ mode: 'blur', gpu: true }))
+  assert.deepEqual(readBackgroundPreference(), { mode: 'blur', gpu: true, blurLevel: 'high' })
+  storage.setItem(key, JSON.stringify({ mode: 'replace', gpu: true }))
+  assert.equal(readBackgroundPreference().blurLevel, 'medium')
+  for (const mode of ['blur', 'off', 'replace']) {
+    rememberBackgroundPreference({ mode, gpu: false, blurLevel: 'low' })
+    assert.deepEqual(readBackgroundPreference(), { mode, gpu: false, blurLevel: 'low' })
+  }
+  storage.setItem(key, JSON.stringify({ mode: 'blur', gpu: false, blurLevel: 'invalid' }))
+  assert.equal(readBackgroundPreference().blurLevel, 'medium')
+})
 
 // Exercise both failure paths. Some engines reject a Blob before cloning
 // and others report an error later while committing the transaction.

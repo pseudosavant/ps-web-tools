@@ -1,5 +1,6 @@
 import { t } from './i18n.js'
 import { isMobileDevice } from './mobile.js'
+import { normalizeBlurLevel } from './background-settings.js'
 import { AdaptiveVideoQuality, profiles } from './video-quality.js'
 
 const kinds = ['audio', 'camera', 'screen']
@@ -230,7 +231,8 @@ export class MeetingMedia extends EventTarget {
   #local = { audio: null, camera: null, screen: null }
   #cameraInput = null
   #cameraError = null
-  #background = { mode: 'off', gpu: false, image: null }
+  #inputDevices = { audio: '', camera: '' }
+  #background = { mode: 'off', gpu: false, image: null, blurLevel: 'medium' }
   #backgroundStatus = { status: 'idle', backend: null }
   #backgroundWork = null
   #pending = new Map()
@@ -291,15 +293,21 @@ export class MeetingMedia extends EventTarget {
     if (this.#videoMetrics) {
       for (const kind of videoKinds) localVideoQuality[kind] ??= captureQuality(this.#local[kind])
     }
+    const actualProcessing = this.#local.audio?.getAudioTracks()[0]?.getSettings() ?? {}
     return {
       local: { ...this.#local }, localVideoQuality, remote, connections, speaking,
+      inputDevices: { ...this.#inputDevices },
+      activeInputDevices: {
+        audio: actualProcessing.deviceId ?? '',
+        camera: this.#cameraInput?.getVideoTracks()[0]?.getSettings().deviceId ?? ''
+      },
       cameraOn: Boolean(this.#cameraInput),
       cameraError: this.#cameraError,
-      background: { mode: this.#background.mode, gpu: this.#background.gpu, ...this.#backgroundStatus },
+      background: { mode: this.#background.mode, gpu: this.#background.gpu, blurLevel: this.#background.blurLevel, ...this.#backgroundStatus },
       receiving: { ...this.#receiving },
       quality: { camera: { ...this.#quality.camera }, screen: { ...this.#quality.screen } },
       processing: { ...this.#processing },
-      actualProcessing: this.#local.audio?.getAudioTracks()[0]?.getSettings() ?? {},
+      actualProcessing,
       localMicrophoneOn: microphoneOn(this.#local.audio),
       pushToTalkActive: Boolean(this.#pushToTalk && (this.#local.audio || this.#pending.has('audio'))),
       music: this.#music,
@@ -518,8 +526,12 @@ export class MeetingMedia extends EventTarget {
           const tracks = this.#desired(record, kind)
           const signature = tracks.map(track => track.id).join(' ')
           if (record.sent[kind]?.signature !== signature) {
-            this.#unpublish(record, kind)
-            if (tracks.length) await this.#publish(record, kind, tracks, signature)
+            if (record.sent[kind]?.replacing && tracks.length === 1) {
+              await this.#replaceInput(record, kind, tracks[0])
+            } else {
+              this.#unpublish(record, kind)
+              if (tracks.length) await this.#publish(record, kind, tracks, signature)
+            }
           }
           if (kind !== 'audio') await this.#applySenderLimit(record, kind)
         }
@@ -527,6 +539,40 @@ export class MeetingMedia extends EventTarget {
       }
     } finally {
       record.applying = false
+    }
+  }
+
+  async #replaceInput(record, kind, source) {
+    // Preserve the remote stream and its sender so that both ends can
+    // switch devices simultaneously without overlapping renegotiations.
+    const published = record.sent[kind]
+    const previous = published.stream.getTracks()[0]
+    let clone
+    try {
+      clone = source.clone()
+      clone.enabled = false
+      if ('contentHint' in clone) clone.contentHint = source.contentHint
+      // Keep the replacement in the stream while pending so mute, removal
+      // and leave can revoke the new clone immediately.
+      published.stream.addTrack(clone)
+      published.stream.removeTrack(previous)
+      await record.room.replaceTrack(previous, clone, { target: record.peerId })
+      if (!this.#canShare(record) || record.sent[kind] !== published) return
+      if (!record.connection.getSenders().some(sender => sender.track === clone)) throw new Error('Sender unavailable')
+      published.signature = source.id
+      if (kind === 'camera') await this.#applySenderLimit(record, kind)
+      if (this.#canShare(record) && record.sent[kind] === published && this.#desired(record, kind)[0] === source) {
+        published.replacing = false
+        clone.enabled = true
+      }
+    } catch {
+      clone?.stop()
+      if (this.#canShare(record) && record.sent[kind] === published) {
+        // Browsers can reject a different capture format. Publish normally
+        // on the next pass, rechecking current admission and camera state.
+        this.#unpublish(record, kind)
+        record.dirty = true
+      }
     }
   }
 
@@ -637,18 +683,19 @@ export class MeetingMedia extends EventTarget {
     return { width: { ideal: Math.round(rows * (fallback ? 4 / 3 : 16 / 9)) }, height: { ideal: rows }, frameRate: { ideal: fps } }
   }
 
-  async #openCamera(token) {
+  async #openCamera(token, deviceId) {
     const devices = globalThis.navigator?.mediaDevices
     if (!devices?.getUserMedia) throw new DOMException('Camera unavailable', 'SecurityError')
-    let deviceId
     try {
-      const stream = await devices.getUserMedia({ audio: false, video: this.#cameraSettings() })
+      const video = this.#cameraSettings()
+      if (deviceId) video.deviceId = { exact: deviceId }
+      const stream = await devices.getUserMedia({ audio: false, video })
       const track = stream.getVideoTracks()[0]
       if (track?.readyState === 'live') return stream
       stopTracks(stream)
-      deviceId = track?.getSettings?.().deviceId
+      deviceId ||= track?.getSettings?.().deviceId
     } catch (error) {
-      if (!retryableCameraErrors.has(error.name)) throw error
+      if (!retryableCameraErrors.has(error.name) || error.constraint === 'deviceId') throw error
     }
     // A driver may still be releasing a previous capture. Retry once within this request.
     await new Promise(resolve => setTimeout(resolve, cameraRetryDelay))
@@ -670,15 +717,50 @@ export class MeetingMedia extends EventTarget {
 
   #captured(kind) { return kind === 'camera' ? this.#cameraInput : this.#local[kind] }
 
-  async #capture(kind, getStream, prepare) {
+  async setInputDevice(kind, deviceId) {
+    if (this.#disposed || !Object.hasOwn(this.#inputDevices, kind) || typeof deviceId !== 'string' ||
+        this.#pending.has(kind)) return false
+    if (this.#inputDevices[kind] === deviceId) return true
+    const stream = this.#captured(kind)
+    // Choosing a source is never permission to turn on a muted or idle device.
+    if (!stream || (deviceId && mainTracks(stream, kind)[0]?.getSettings().deviceId === deviceId)) {
+      this.#inputDevices[kind] = deviceId
+      if (kind === 'camera') this.#cameraError = null
+      this.#change()
+      return true
+    }
+    return this.#startInput(kind, deviceId)
+  }
+
+  #startInput(kind, replacement) {
+    const deviceId = replacement ?? this.#inputDevices[kind]
+    if (kind === 'camera') return this.#capture(kind, token => this.#openCamera(token, deviceId), null, replacement)
+    return this.#capture(kind, () => {
+      const audio = this.#audioSettings()
+      if (deviceId) audio.deviceId = { exact: deviceId }
+      return navigator.mediaDevices.getUserMedia({ audio, video: false })
+    }, stream => {
+      const track = stream.getAudioTracks()[0]
+      if ('contentHint' in track) track.contentHint = this.#music ? 'music' : 'speech'
+    }, replacement)
+  }
+
+  async #capture(kind, getStream, prepare, replacement) {
     if (this.#disposed) return false
-    if (this.#captured(kind) || this.#pending.has(kind)) {
+    if (replacement === undefined && (this.#captured(kind) || this.#pending.has(kind))) {
       this.#release([kind])
       return false
     }
     const token = Symbol(kind)
     if (kind === 'camera') this.#cameraError = null
     this.#pending.set(kind, token)
+    // Phones may only allow a single physical camera at a time. Elsewhere,
+    // keep the current input live until the new one has actually opened.
+    if (replacement !== undefined && kind === 'camera' && this.#mobile) {
+      this.#retireCapture(kind)
+      for (const record of this.#records.values()) this.#publishProfile(record)
+      this.#updateAudience()
+    }
     this.#change()
     let stream
     try {
@@ -687,12 +769,23 @@ export class MeetingMedia extends EventTarget {
         stopTracks(stream)
         return false
       }
-      if (kind === 'camera' && stream?.getVideoTracks()[0]?.readyState !== 'live') {
-        throw new Error('No live camera track')
+      if (kind !== 'screen') {
+        const track = mainTracks(stream, kind)[0]
+        if (track?.readyState !== 'live') throw new Error('No live input track')
+        const requested = replacement ?? this.#inputDevices[kind]
+        const actual = track.getSettings().deviceId
+        if (requested && actual && requested !== actual && !['default', 'communications'].includes(requested)) {
+          throw new DOMException('Selected input unavailable', 'NotFoundError')
+        }
+        prepare?.(stream)
+        if (replacement !== undefined) {
+          if (this.#captured(kind)) this.#retireCapture(kind, kind === 'audio' || this.#background.mode === 'off')
+          this.#inputDevices[kind] = replacement
+        }
       }
       if (kind === 'camera') this.#cameraInput = stream
       else this.#local[kind] = stream
-      prepare?.(stream)
+      if (kind === 'screen') prepare(stream)
       for (const track of mainTracks(stream, kind)) {
         const updated = () => {
           if (this.#captured(kind) !== stream) return
@@ -723,8 +816,9 @@ export class MeetingMedia extends EventTarget {
         const label = captureLabels[kind]
         const denied = ['NotAllowedError', 'PermissionDeniedError'].includes(error.name)
         if (kind === 'camera') {
-          this.#cameraError = cameraFailure(error)
-          this.#notice(t(this.#cameraError))
+          const message = cameraFailure(error)
+          if (!this.#cameraInput) this.#cameraError = message
+          this.#notice(t(message))
         } else {
           this.#notice(t(denied ? 'Permission for {source} was canceled or blocked.' : 'This device could not start {source}.', { source: t(label) }))
         }
@@ -736,24 +830,32 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
+  #retireCapture(kind, replacing = false) {
+    const stream = this.#captured(kind)
+    this.#local[kind] = null
+    if (kind === 'camera') {
+      this.#cameraInput = null
+      this.#cameraError = null
+      this.#stopBackground()
+      this.#backgroundStatus = { status: 'idle', backend: null }
+    }
+    stopTracks(stream)
+    for (const record of this.#records.values()) {
+      const published = record.sent[kind]
+      if (replacing && published?.ready && record.room.replaceTrack) {
+        published.replacing = true
+        stopTracks(published.stream)
+      } else this.#unpublish(record, kind)
+    }
+  }
+
   #release(captures) {
     for (const kind of captures) {
       if (kind === 'audio') this.#pushToTalk = null
       this.#pending.delete(kind)
-      const stream = this.#captured(kind)
-      this.#local[kind] = null
-      if (kind === 'camera') {
-        this.#cameraInput = null
-        this.#cameraError = null
-        this.#stopBackground()
-        this.#backgroundStatus = { status: 'idle', backend: null }
-      }
-      stopTracks(stream)
+      this.#retireCapture(kind)
     }
-    for (const record of this.#records.values()) {
-      for (const kind of captures) this.#unpublish(record, kind)
-      this.#publishProfile(record)
-    }
+    for (const record of this.#records.values()) this.#publishProfile(record)
     this.#updateAudience()
     this.#change()
   }
@@ -812,6 +914,7 @@ export class MeetingMedia extends EventTarget {
 
     // Revoke every copy synchronously so a delayed negotiation cannot send raw frames.
     if (this.#local.camera) this.#hideCamera()
+    else for (const record of this.#records.values()) this.#publishProfile(record)
     const work = { controller: new AbortController(), effect: null, cpuOnly }
     this.#backgroundWork = work
     this.#backgroundStatus = { status: 'loading', backend: null }
@@ -840,6 +943,9 @@ export class MeetingMedia extends EventTarget {
       if (effect.track === input || effect.track?.kind !== 'video' || effect.track.readyState !== 'live') {
         throw new Error('Processed camera unavailable')
       }
+      if (settings.mode === 'blur' && settings.blurLevel !== this.#background.blurLevel) {
+        effect.setBlurLevel?.(this.#background.blurLevel)
+      }
       effect.track.addEventListener('ended', settings.onError, { once: true })
       this.#local.camera = new MediaStream([effect.track])
       this.#backgroundStatus = { status: 'active', backend: effect.backend ?? null }
@@ -852,21 +958,22 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  setBackground({ mode = 'off', gpu = false, image = null } = {}) {
+  setBackground({ mode = 'off', gpu = false, image = null, blurLevel = 'medium' } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
-    const next = { mode, gpu: Boolean(gpu), image }
+    const next = { mode, gpu: Boolean(gpu), image, blurLevel: normalizeBlurLevel(blurLevel) }
     const previous = this.#background
-    if (next.mode === previous.mode && next.gpu === previous.gpu && next.image === previous.image) return
     this.#background = next
+    if (next.mode === previous.mode && next.gpu === previous.gpu && next.image === previous.image) {
+      if (next.blurLevel !== previous.blurLevel) {
+        if (mode === 'blur') this.#backgroundWork?.effect?.setBlurLevel?.(next.blurLevel)
+        this.#change()
+      }
+      return
+    }
     return this.#refreshCamera()
   }
 
-  toggleMicrophone() {
-    return this.#capture('audio', () => navigator.mediaDevices.getUserMedia({ audio: this.#audioSettings(), video: false }), stream => {
-      const track = stream.getAudioTracks()[0]
-      if ('contentHint' in track) track.contentHint = this.#music ? 'music' : 'speech'
-    })
-  }
+  toggleMicrophone() { return this.#startInput('audio') }
 
   async startPushToTalk() {
     if (this.#disposed || this.#local.audio || this.#pending.has('audio')) return false
@@ -883,9 +990,7 @@ export class MeetingMedia extends EventTarget {
     if (this.#pushToTalk) this.#release(['audio'])
   }
 
-  toggleCamera() {
-    return this.#capture('camera', token => this.#openCamera(token))
-  }
+  toggleCamera() { return this.#startInput('camera') }
 
   retryBackground() {
     if ((!this.#cameraError && this.#backgroundStatus.status !== 'error') || this.#cameraInput || this.#pending.has('camera')) {

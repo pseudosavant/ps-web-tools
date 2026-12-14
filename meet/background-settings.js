@@ -6,16 +6,26 @@ const acceptedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const maxImageBytes = 20 * 1024 * 1024
 const maxImageSide = 1600
 
+export function normalizeBlurLevel(level) {
+  return ['low', 'medium', 'high'].includes(level) ? level : 'medium'
+}
+
 export function readBackgroundPreference() {
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey))
-    if (saved && ['off', 'blur', 'replace'].includes(saved.mode)) return { mode: saved.mode, gpu: saved.gpu === true }
+    if (saved && ['off', 'blur', 'replace'].includes(saved.mode)) {
+      // Preserve the strength of a blur that was enabled before levels existed.
+      const blurLevel = saved.mode === 'blur' && saved.blurLevel === undefined ? 'high' : normalizeBlurLevel(saved.blurLevel)
+      return { mode: saved.mode, gpu: saved.gpu === true, blurLevel }
+    }
   } catch { /* The default also works without storage. */ }
-  return { mode: 'off', gpu: false }
+  return { mode: 'off', gpu: false, blurLevel: 'medium' }
 }
 
-export function rememberBackgroundPreference({ mode, gpu }) {
-  try { localStorage.setItem(preferenceKey, JSON.stringify({ mode, gpu })) } catch { /* This call still uses the preference. */ }
+export function rememberBackgroundPreference({ mode, gpu, blurLevel }) {
+  try {
+    localStorage.setItem(preferenceKey, JSON.stringify({ mode, gpu, blurLevel: normalizeBlurLevel(blurLevel) }))
+  } catch { /* This call still uses the preference. */ }
 }
 
 function openImageStore() {

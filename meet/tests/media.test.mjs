@@ -43,6 +43,7 @@ class Stream extends EventTarget {
   getTracks() { return [...this.tracks] }
   getVideoTracks() { return this.tracks.filter(track => track.kind === 'video') }
   getAudioTracks() { return this.tracks.filter(track => track.kind === 'audio') }
+  addTrack(track) { this.tracks.push(track) }
   removeTrack(track) {
     this.tracks = this.tracks.filter(candidate => candidate !== track)
     this.dispatchEvent(new Event('removetrack'))
@@ -51,7 +52,7 @@ class Stream extends EventTarget {
 
 const untilIdle = () => new Promise(resolve => setImmediate(resolve))
 
-function environment(t, { screenAudioSafe = false, beforePublish, initialSessionId = 'session-one', getUserMedia, senderLimitsUnsupported = false, backgroundEffect, mobile = false } = {}) {
+function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace, initialSessionId = 'session-one', getUserMedia, senderLimitsUnsupported = false, backgroundEffect, mobile = false } = {}) {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   const originalStream = Object.getOwnPropertyDescriptor(globalThis, 'MediaStream')
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgentData: { mobile }, mediaDevices: {
@@ -112,6 +113,11 @@ function environment(t, { screenAudioSafe = false, beforePublish, initialSession
       }))
       peers[target].sent.set(metadata.kind, { stream, senders, metadata })
       await beforePublish?.(target, metadata)
+    },
+    async replaceTrack(previous, track, { target }) {
+      const sender = peers[target].connection.getSenders().find(item => item.track === previous)
+      await beforeReplace?.(target, track)
+      sender.track = track
     },
     removeStream(stream, { target }) {
       for (const [kind, publication] of peers[target].sent) {
@@ -444,6 +450,93 @@ test('microphone status follows publication and device mute independently of pla
   assert.equal(announced().sources.audio, null)
 })
 
+test('choosing idle inputs makes no capture request and constrains only the requested kind on start', async t => {
+  const requests = []
+  const { media, statusMessages } = environment(t, { getUserMedia: async options => {
+    requests.push(options)
+    const deviceId = (options.video || options.audio).deviceId?.exact ?? 'automatic'
+    return new Stream([new Track(options.video ? 'video' : 'audio', { deviceId })])
+  } })
+  assert.equal(await media.setInputDevice('screen', 'display'), false)
+  assert.equal(await media.setInputDevice('audio', null), false)
+  assert.equal(await media.setInputDevice('audio', 'private-mic'), true)
+  assert.equal(await media.setInputDevice('camera', 'private-camera'), true)
+  const selected = { audio: 'private-mic', camera: 'private-camera' }
+  assert.deepEqual(media.getState().inputDevices, selected)
+  assert.deepEqual(media.getState().activeInputDevices, { audio: '', camera: '' })
+  assert.equal(requests.length, 0)
+  await media.toggleMicrophone()
+  await media.toggleCamera()
+  assert.equal(requests[0].video, false)
+  assert.deepEqual(requests[0].audio.deviceId, { exact: selected.audio })
+  assert.equal(requests[1].audio, false)
+  assert.deepEqual(requests[1].video.deviceId, { exact: selected.camera })
+  assert.deepEqual(media.getState().activeInputDevices, selected)
+  assert.equal(await media.setInputDevice('camera', selected.camera), true)
+  media.applyRoomMute()
+  assert.equal(await media.setInputDevice('audio', ''), true)
+  assert.equal(media.getState().localMicrophoneOn, false)
+  assert.equal(requests.length, 2)
+  await media.toggleMicrophone()
+  assert.equal(requests[2].audio.deviceId, undefined)
+  assert.equal(media.getState().activeInputDevices.audio, 'automatic')
+  await untilIdle()
+  assert.doesNotMatch(JSON.stringify(statusMessages), /private-mic|private-camera/)
+})
+
+test('a live mic switch preserves music settings and the push-to-talk release stops the new tracks', async t => {
+  const requests = []
+  const { media, peers } = environment(t, { getUserMedia: async ({ audio }) => {
+    requests.push(audio)
+    return new Stream([new Track('audio', { deviceId: audio.deviceId?.exact ?? 'first' })])
+  } })
+  await media.setMusicMode(true)
+  await media.setProcessing('echoCancellation', true)
+  await media.startPushToTalk()
+  await untilIdle()
+  const sent = () => peers.alice.sent.get('audio').senders[0].track
+  const local = () => media.getState().local.audio.getAudioTracks()[0]
+  const previous = [local(), sent()]
+  const publication = peers.alice.sent.get('audio')
+  assert.equal(await media.setInputDevice('audio', 'second'), true)
+  await untilIdle()
+  assert.ok(previous.every(track => track.readyState === 'ended'))
+  assert.equal(media.getState().pushToTalkActive, true)
+  assert.deepEqual(requests[1], { ...requests[0], deviceId: { exact: 'second' } })
+  assert.equal(requests[1].echoCancellation, true)
+  assert.equal(requests[1].noiseSuppression, false)
+  const current = [local(), sent()]
+  assert.equal(peers.alice.sent.get('audio'), publication)
+  assert.ok(current.every(track => track.getSettings().deviceId === 'second' && track.contentHint === 'music'))
+  media.stopPushToTalk()
+  assert.ok(current.every(track => track.readyState === 'ended'))
+  assert.equal(media.getState().localMicrophoneOn, false)
+})
+
+test('a delayed microphone replacement cannot undo a mute or a later microphone request', async t => {
+  const ready = Promise.withResolvers()
+  const { media, peers } = environment(t, { getUserMedia: async ({ audio }) =>
+    audio.deviceId ? ready.promise : new Stream([new Track('audio', { deviceId: 'first' })])
+  })
+  await media.toggleMicrophone()
+  const change = media.setInputDevice('audio', 'pending')
+  assert.equal(media.getState().pending.has('audio'), true)
+  assert.equal(media.getState().localMicrophoneOn, true)
+  assert.equal(await media.setInputDevice('audio', 'third'), false)
+  media.applyRoomMute()
+  assert.equal(media.getState().pending.has('audio'), false)
+  assert.equal(media.getState().local.audio, null)
+  await media.toggleMicrophone()
+  await untilIdle()
+  const current = peers.alice.sent.get('audio')
+  const late = new Track('audio', { deviceId: 'pending' })
+  ready.resolve(new Stream([late]))
+  assert.equal(await change, false)
+  assert.equal(late.readyState, 'ended')
+  assert.equal(media.getState().inputDevices.audio, '')
+  assert.equal(peers.alice.sent.get('audio'), current)
+})
+
 test('push-to-talk leaves the regular microphone toggle in control of its own capture', async t => {
   const { media } = environment(t)
   const opening = media.toggleMicrophone()
@@ -665,6 +758,148 @@ test('remote track removal and end refresh active tiles without relying on stati
   media.syncPeers()
   video.endFromDevice()
   assert.equal(updates.length, 3, 'retired streams no longer drive the display')
+})
+
+test('a rejected sender replacement republishes only for that viewer', async t => {
+  const { media, profile, peers } = environment(t, {
+    beforeReplace: peer => {
+      if (peer === 'bob') throw new DOMException('Requires renegotiation', 'InvalidModificationError')
+    }
+  })
+  for (const peer of ['alice', 'bob']) profile(peer, 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const first = peers.alice.sent.get('camera')
+  const second = peers.bob.sent.get('camera')
+  const previous = [first.senders[0].track, second.senders[0].track]
+  assert.equal(await media.setInputDevice('camera', 'next'), true)
+  await untilIdle()
+  assert.equal(peers.alice.sent.get('camera'), first)
+  assert.notEqual(peers.bob.sent.get('camera'), second)
+  assert.ok(previous.every(track => track.readyState === 'ended'))
+  assert.ok([first, peers.bob.sent.get('camera')].every(p => p.senders[0].track.enabled))
+})
+
+test('revocation and switching on blur revoke even pending replacement clones', async t => {
+  const gate = Promise.withResolvers()
+  const pending = new Map()
+  const { media, profile, peers, admitted } = environment(t, {
+    beforeReplace(peer, clone) {
+      pending.set(peer, clone)
+      return gate.promise
+    },
+    backgroundEffect: async () => {
+      const track = new Track('video', { processed: true })
+      return { track, stop: () => track.stop() }
+    }
+  })
+  for (const peer of ['alice', 'bob']) profile(peer, 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  await media.setInputDevice('camera', 'next')
+  await untilIdle()
+  assert.equal(pending.size, 2)
+  assert.ok([...pending.values()].every(track => !track.enabled))
+  admitted.delete('alice')
+  media.syncPeers()
+  assert.equal(pending.get('alice').readyState, 'ended')
+  await media.setBackground({ mode: 'blur' })
+  assert.equal(pending.get('bob').readyState, 'ended')
+  gate.resolve()
+  await untilIdle()
+  assert.ok([...pending.values()].every(track => !track.enabled))
+  assert.ok(peers.bob.sent.get('camera').senders[0].track.getSettings().processed)
+  assert.equal(peers.alice.sent.size, 0)
+})
+
+test('a failed desktop camera switch keeps the original source and never publishes a substituted device', async t => {
+  const fallback = new Track('video', { deviceId: 'different' })
+  const original = new Track('video', { deviceId: 'first' })
+  const requests = []
+  const { media, profile, peers } = environment(t, { getUserMedia: async ({ video }) => {
+    requests.push(video)
+    if (video.deviceId?.exact === 'denied') throw new DOMException('Blocked', 'NotAllowedError')
+    return new Stream([video.deviceId ? fallback : original])
+  } })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const published = peers.alice.sent.get('camera')
+  assert.equal(await media.setInputDevice('camera', 'first'), true)
+  assert.equal(requests.length, 1)
+  assert.equal(await media.setInputDevice('camera', 'denied'), false)
+  assert.equal(await media.setInputDevice('camera', 'missing'), false)
+  assert.equal(fallback.readyState, 'ended')
+  assert.equal(original.readyState, 'live')
+  assert.equal(media.getState().inputDevices.camera, 'first')
+  assert.equal(media.getState().cameraError, null)
+  assert.equal(peers.alice.sent.get('camera'), published)
+})
+
+test('a mobile camera switch frees the old hardware and retries only the chosen camera', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const front = new Track('video', { deviceId: 'front' })
+  const back = new Track('video', { deviceId: 'back' })
+  const requests = []
+  const { media, profile, peers } = environment(t, { mobile: true, getUserMedia: async ({ video }) => {
+    requests.push(video)
+    if (requests.length === 1) return new Stream([front])
+    if (requests.length === 2) throw new DOMException('Still releasing', 'NotReadableError')
+    return new Stream([back])
+  } })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const copy = peers.alice.sent.get('camera').senders[0].track
+  const change = media.setInputDevice('camera', 'back')
+  await untilIdle()
+  assert.equal(front.readyState, 'ended')
+  assert.equal(copy.readyState, 'ended')
+  assert.equal(media.getState().pending.has('camera'), true)
+  t.mock.timers.tick(400)
+  assert.equal(await change, true)
+  assert.deepEqual(requests.slice(1).map(r => r.deviceId), [{ exact: 'back' }, { exact: 'back' }])
+  assert.equal(requests[2].height.ideal, 480)
+  assert.equal(media.getState().activeInputDevices.camera, 'back')
+})
+
+test('changing cameras and moving between blur levels never shares an unprocessed frame', async t => {
+  const jobs = []
+  const { media, peers, profile } = environment(t, {
+    getUserMedia: async ({ video }) => new Stream([new Track('video', { deviceId: video.deviceId?.exact ?? 'first' })]),
+    backgroundEffect: (input, settings) => new Promise(resolve => {
+      const track = new Track('video', { processed: true })
+      const levels = [settings.blurLevel]
+      const finish = () => resolve({ track, setBlurLevel: value => levels.push(value), stop: () => track.stop() })
+      jobs.push({ input, settings, track, levels, finish })
+    })
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  const blur = blurLevel => media.setBackground({ mode: 'blur', blurLevel, gpu: true })
+  await blur('low')
+  await media.toggleCamera()
+  await blur('medium')
+  jobs[0].finish()
+  await untilIdle()
+  const published = () => peers.alice.sent.get('camera')?.senders[0].track
+  const copy = published()
+  assert.ok(copy.getSettings().processed)
+  await blur('high')
+  assert.deepEqual(jobs[0].levels, ['low', 'medium', 'high'])
+  assert.equal(published(), copy)
+  assert.equal(jobs.length, 1)
+  assert.equal(await media.setInputDevice('camera', 'second'), true)
+  assert.equal(media.getState().activeInputDevices.camera, 'second')
+  assert.ok([jobs[0].input, jobs[0].track, copy].every(track => track.readyState === 'ended'))
+  assert.equal(jobs[0].settings.signal.aborted, true)
+  assert.equal(published(), undefined)
+  assert.equal(media.getState().local.camera, null)
+  assert.equal(jobs[1].settings.gpu, true)
+  assert.equal(jobs[1].settings.blurLevel, 'high')
+  jobs[1].finish()
+  await untilIdle()
+  assert.ok(published().getSettings().processed)
+  assert.equal(media.getState().local.camera.getVideoTracks()[0], jobs[1].track)
 })
 
 test('leaving capture stops a local webcam and all sender copies immediately', async t => {

@@ -32,6 +32,8 @@ Discovery uses public Nostr relays and STUN. Services can observe network addres
 
 Room to Meet keeps the active call secret in memory. Browser session storage holds a room-specific identity and delegation key for reconnection. Preferences, a display name and an optional replacement background can persist locally. Other pages hosted on the same origin share the browser's origin trust boundary. See [MDN on session storage](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage). Protect the hosting account and review all scripts served on that origin.
 
+The input selectors read the list of cameras and microphones locally. Device names and identifiers stay on the page and are excluded from signaling, saved preferences and diagnostics. If permission is needed, **Show devices** requests temporary access to the selected input type. This separate stream is never published. The page stops its tracks after enumeration, on cancellation or after a short timeout.
+
 The app serves scripts, icons, translations and background models from the same site. It contains no analytics or advertising scripts. The site host can observe normal web requests. The browser omits the fragment from those requests. See [MDN on URI fragments](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment).
 
 Both copy actions rebuild the link from the invite and discard query parameters. Leaving the paste screen clears the input. Leaving a call clears the participant list, waiting list, notices, chat and transfer controls. The current invite remains available on the preview screen for rejoining.

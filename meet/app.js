@@ -4,6 +4,7 @@ import { clearGuestQr, renderGuestQr } from './invite-qr.js'
 import { createSession } from './session.js'
 import { connectMeeting, clearMeetingIdentity, prepareLobby, prepareVideoEncoder, relayStatus } from './transport.js'
 import { MeetingMedia } from './media.js'
+import { createInputPicker } from './input-picker.js'
 import { backgroundLimits } from './mobile.js'
 import { createTransfers } from './transfers.js'
 import { CallView, initials, setControlTitle } from './call-view.js'
@@ -14,7 +15,7 @@ import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.2'
+const version = '0.1.0-beta.3'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -71,6 +72,14 @@ const view = new CallView({
   onPersonAction: performPersonAction,
   onFileAction: performFileAction,
 })
+const inputPicker = createInputPicker({
+  getMedia: () => media,
+  showDialogue,
+  openSettings(kind) {
+    openSettings(id(kind + '-settings-tab'))
+    if (kind === 'camera') id('background-mode').focus()
+  },
+})
 
 function text(element, value) {
   if (element.textContent !== value) element.textContent = value
@@ -116,11 +125,16 @@ function setFeedback(message = '', reason = '', values = {}) {
 
 function freshMedia() {
   releasePushToTalk()
+  const choices = media?.getState().inputDevices
   media?.dispose()
   media = new MeetingMedia({
     isAdmitted: peerId => active?.session?.activeCall.canShare(peerId) === true,
     getSessionId: () => active?.session?.sessionId,
   })
+  // Carry choices through a rejoin in this tab. Device IDs never need storage.
+  for (const [kind, choice] of Object.entries(choices ?? {})) {
+    if (choice) void media.setInputDevice(kind, choice)
+  }
   media.addEventListener('notice', event => {
     // Camera errors already have a live status in the preview and camera settings.
     if (event.target !== media) return
@@ -778,14 +792,14 @@ function renderMedia() {
 
   for (const button of [id('preview-mic'), id('mic-button')]) {
     setPressed(button, microphone, microphone ? 'mic' : 'mic-off')
-    setCaptureBusy(button, data.pending.has('audio'))
+    setCaptureBusy(button, data.pending.has('audio') && !microphone)
   }
   const micButton = id('mic-button')
   if (data.pushToTalkActive) micButton.title = t('Release Space to mute.')
   else setControlTitle(micButton, t('Toggle mic'), shortcutsEnabled.checked ? t('Hold Space to talk.') : '')
   for (const button of [id('preview-camera'), id('camera-button')]) {
     setPressed(button, camera, camera ? 'camera' : 'camera-off')
-    setCaptureBusy(button, data.pending.has('camera'))
+    setCaptureBusy(button, data.pending.has('camera') && !camera)
   }
   setControlTitle(id('camera-button'), t(camera ? 'Turn off camera' : 'Turn on camera'))
   text(id('preview-avatar'), initials(meetingName()))
@@ -813,6 +827,7 @@ function renderMedia() {
     .map(([key, label]) => t(data.actualProcessing[key] ? '{setting} on' : '{setting} off', { setting: t(label) }))
   text(id('audio-settings-actual'), actual.length ? t('The browser is using {settings}.', { settings: new Intl.ListFormat(locale()).format(actual) }) : '')
   renderBackground(data.background, data.cameraError)
+  inputPicker.render(data)
 
   const state = callState(active?.session)
   if (state?.phase !== 'active') return
@@ -947,24 +962,24 @@ function selectSettingsTab(selected) {
     id(tab.getAttribute('aria-controls')).hidden = !activeTab
   }
   id('settings-body').scrollTop = 0
+  inputPicker.show(selected === id('camera-settings-tab') ? 'camera' : selected === id('audio-settings-tab') ? 'audio' : null)
   selected.focus()
 }
 
-function settingsClick(event) {
+function openSettings(selected) {
   const data = media.getState()
   for (const field of document.querySelectorAll('[data-quality-key]')) {
     const kind = field.closest('[data-quality]').dataset.quality
     field.value = data.quality[kind]?.[field.dataset.qualityKey] || ''
   }
   showDialogue('settings-dialog')
-  const selected = event.currentTarget === id('entry-settings')
-    ? settingsTabs[0]
-    : settingsTabs.find(tab => tab.getAttribute('aria-selected') === 'true')
   selectSettingsTab(selected)
 }
 
-function renderBackground({ mode, gpu, status, backend, error }, cameraError) {
+function renderBackground({ mode, gpu, blurLevel, status, backend, error }, cameraError) {
   id('background-mode').value = mode
+  id('blur-options').hidden = mode !== 'blur'
+  for (const option of document.querySelectorAll('[name="blur-level"]')) option.checked = option.value === blurLevel
   id('background-gpu').checked = gpu
   id('background-gpu-options').hidden = mode === 'off'
   id('background-output-limit').hidden = mode === 'off'
@@ -991,8 +1006,8 @@ function renderBackground({ mode, gpu, status, backend, error }, cameraError) {
 }
 
 function applyBackground() {
-  const { mode, gpu } = backgroundPreference
-  media?.setBackground({ mode, gpu, image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
+  const { mode, gpu, blurLevel } = backgroundPreference
+  media?.setBackground({ mode, gpu, blurLevel, image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
 }
 
 function saveBackgroundImage(image, revision) {
@@ -1144,8 +1159,8 @@ id('start-share').addEventListener('click', () => {
   id('share-dialog').close()
   void media.toggleScreen({ audio: id('share-audio').checked })
 })
-id('settings-button').addEventListener('click', settingsClick)
-id('entry-settings').addEventListener('click', settingsClick)
+id('settings-button').addEventListener('click', () => openSettings(settingsTabs.find(tab => tab.getAttribute('aria-selected') === 'true')))
+id('entry-settings').addEventListener('click', () => openSettings(settingsTabs[0]))
 function showHelp() {
   id('clear-data').hidden = Boolean(active || closing)
   id('clear-after-leave').hidden = !id('clear-data').hidden
@@ -1216,6 +1231,11 @@ id('settings-tabs').addEventListener('keydown', event => {
 })
 id('background-mode').addEventListener('change', event => {
   backgroundPreference.mode = event.target.value
+  rememberBackgroundPreference(backgroundPreference)
+  applyBackground()
+})
+id('blur-options').addEventListener('change', event => {
+  backgroundPreference.blurLevel = event.target.value
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })

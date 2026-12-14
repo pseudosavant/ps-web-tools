@@ -110,6 +110,10 @@ Each participant uploads a stream to every viewer who requests it. Expect the be
 
 ## Video and audio
 
+Use the arrows beside **Mic** and **Camera** in the preview or call to choose an input. The same choices are in **Settings → Audio** and **Settings → Camera**. Choosing a device leaves a muted mic or disabled camera off. If the browser hides the list, **Show devices** briefly opens just that input to reveal the names. The temporary stream stays on your device. Device choices last for this page, including a rejoin. Reloading restores the browser defaults.
+
+The camera arrow also opens **Camera background**. With **Blur** selected, choose **Low**, **Medium** or **High**. The new default is Medium. If you previously used blur, High preserves the original strength. Adjusting strength updates the picture without restarting the camera. Room to Meet remembers your choice on this browser.
+
 Switching tabs keeps your call active. Leaving the meeting or navigating away stops your camera, microphone, and screen capture. If the browser temporarily pauses the camera, the preview or your tile shows its status. If the camera stops completely, use the camera control to start it again.
 
 When a camera fails to start temporarily, Room to Meet waits 350 ms and tries once more with a lower resolution. It skips the retry if access was denied, no device was found or you left the meeting. Check the preview or **Settings → Camera** for recovery suggestions.
@@ -123,6 +127,8 @@ Hold **Space** during a call to temporarily turn on an off microphone. Release i
 In **Settings → Camera**, choose **Blur** or **Replace with image**. You can use the built-in background or choose a JPG, PNG, or WebP image from your device. Room to Meet keeps your effect, GPU preference, and chosen image in this browser. Background processing runs on the device and uses locally bundled assets that load on first use. GPU acceleration is off by default. Turning it on uses the GPU when supported and falls back to CPU processing if needed. Room to Meet waits for a processed frame before it shares video. If processing fails, it turns the camera off and shows the reason in Settings. Use **Retry camera** when available.
 
 On phones and touch-first tablets, background effects process up to 480p at 15 fps to reduce work. Desktop effects use up to 720p at 30 fps. Each output frame uses its own foreground mask.
+
+Both blur paths use the MediaPipe selfie model and the same blur filter. For replacement, GPU acceleration tries Longpipe first. Its more detailed foreground mask can improve edges around hair and clothing. If Longpipe is unavailable, the app tries MediaPipe on the GPU and then the CPU.
 
 Press **?** to see the toolbar shortcuts. **Settings → General** has the shortcut list and **Live caption help**. The help links show how to enable captions for meeting audio on your own device. You can turn shortcuts off for this browser.
 
