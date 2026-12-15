@@ -2,6 +2,10 @@ const assetRoot = new URL('./vendor/background-effects/', import.meta.url)
 let mediaPipeLibrary
 let mediaPipeAttempts = 0
 
+// Longpipe Small uses the same weights at both sizes. Keep the standard
+// 384 x 224 network for mobile, main-thread inference and older clients.
+export const detailedMatte = { w: 448, h: 256 }
+
 function loadMediaPipeLibrary(signal) {
   if (!mediaPipeLibrary) {
     const url = new URL('mediapipe/vision_bundle.js', assetRoot)
@@ -99,18 +103,28 @@ async function createLongpipeModel(signal) {
   const weights = loadWeightsFromBinary(await response.arrayBuffer())
   const config = TIER_CONFIG.small
   let variant
-  function forOrientation(portrait) {
-    if (variant && variant.portrait === portrait) return variant
+
+  function release() {
+    if (variant?.fence) variant.gpu.gl.deleteSync(variant.fence)
     variant?.gpu.destroy()
     variant = undefined
-    const width = portrait ? config.canvasRes.h : config.canvasRes.w
-    const height = portrait ? config.canvasRes.w : config.canvasRes.h
+  }
+
+  function forFrame(frame, bitmapMasks) {
+    const portrait = frame.height > frame.width
+    const detailed = bitmapMasks && Math.max(frame.width, frame.height) === detailedMatte.w &&
+      Math.min(frame.width, frame.height) === detailedMatte.h
+    const size = detailed ? detailedMatte : config.canvasRes
+    const width = portrait ? size.h : size.w
+    const height = portrait ? size.w : size.h
+    if (variant && variant.width === width && variant.height === height) return variant
+    release()
     const canvas = createInferenceCanvas(width, height)
     const gpu = WebGLBackend.create({ canvas, dtype: 'f16' })
     try {
       const input = gpu.ops.Input(height, width)
       const network = new TierModel(gpu, input.output, weights.base, weights.wrapper, config.wrapper, config.base)
-      variant = { portrait, width, height, gpu, input, network }
+      variant = { width, height, gpu, input, network }
       return variant
     } catch (error) {
       gpu.destroy()
@@ -119,16 +133,45 @@ async function createLongpipeModel(signal) {
   }
 
   return {
-    async segment(frame) {
-      const { gpu, input, network, width, height } = forOrientation(frame.height > frame.width)
-      if (gpu.gl.isContextLost()) throw new Error('The graphics context was lost')
+    async segment(frame, bitmapMasks = false) {
+      const { gpu, input, network, width, height } = forFrame(frame, bitmapMasks)
+      const { gl } = gpu
+      if (gl.isContextLost()) throw new Error('The graphics context was lost')
+      // ImageBitmap transfer can finish before the GPU does. Check once at
+      // the next frame and wait only if the previous inference is still busy.
+      if (variant.fence) {
+        const status = gl.clientWaitSync(variant.fence, 0, 0)
+        gl.deleteSync(variant.fence)
+        variant.fence = null
+        if (status === gl.TIMEOUT_EXPIRED) await gpu.sync()
+        if (status === gl.WAIT_FAILED || gl.isContextLost()) throw new Error('The graphics context was lost')
+      }
       const bitmap = frame instanceof ImageBitmap ? frame : await createImageBitmap(frame)
       try {
         input.setSource(bitmap)
         input.run()
         network.run()
+        if (bitmapMasks && variant.matte !== null) {
+          // Draw only the alpha texture. CompositeMatte flips WebGL's Y axis
+          // and writes premultiplied white for the compositor's destination-in.
+          let mask
+          try {
+            if (variant.matte || (gpu.canvas.transferToImageBitmap && gl.getContextAttributes()?.alpha)) {
+              variant.matte ??= gpu.presenters.CompositeMatte(network.output)
+              variant.matte.run()
+              variant.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+              mask = gpu.canvas.transferToImageBitmap()
+              if (!gl.isContextLost() && mask.width === width && mask.height === height) {
+                return { width, height, bitmap: mask }
+              }
+            }
+          } catch { /* Fall back to reading this same inference result. */ }
+          mask?.close()
+          variant.matte = null
+          if (gl.isContextLost()) throw new Error('The graphics context was lost')
+        }
         const rgba = await gpu.readback(network.output)
-        if (gpu.gl.isContextLost() || rgba.length !== width * height * 4) {
+        if (gl.isContextLost() || rgba.length !== width * height * 4) {
           throw new Error('No foreground mask was returned')
         }
         const alpha = new Float32Array(width * height)
@@ -138,10 +181,7 @@ async function createLongpipeModel(signal) {
         if (bitmap !== frame) bitmap.close()
       }
     },
-    close() {
-      variant?.gpu.destroy()
-      variant = undefined
-    }
+    close: release
   }
 }
 

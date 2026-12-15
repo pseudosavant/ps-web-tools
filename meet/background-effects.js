@@ -1,5 +1,6 @@
 import { backgroundLimits } from './mobile.js'
 import { normalizeBlurLevel } from './background-settings.js'
+import { detailedMatte, loadForegroundModel } from './background-models.js'
 
 const modelDeadline = 30_000
 const frameDeadline = 5_000
@@ -59,8 +60,10 @@ function drawCover(context, image, width, height) {
 }
 
 function validateMask(mask) {
-  const { width, height, alpha } = mask || {}
-  if (!width || !height || alpha?.length !== width * height) throw new Error('Invalid foreground mask')
+  const { width, height, alpha, bitmap } = mask || {}
+  if (!width || !height || (bitmap
+    ? bitmap.width !== width || bitmap.height !== height
+    : alpha?.length !== width * height)) throw new Error('Invalid foreground mask')
   return mask
 }
 
@@ -77,14 +80,20 @@ function makeCompositor(mode, image, limits) {
     resize(output.canvas, snapshot.canvas.width, snapshot.canvas.height)
   }
 
-  function capture(video, backend) {
+  function capture(video, backend, bitmapMasks = true) {
     const { width, height } = outputSize(video.videoWidth, video.videoHeight, limits.height)
-    const longpipe = backend === 'longpipe-webgl'
-    // Limit the MediaPipe mask's longer edge on phones, including after rotation.
-    const portraitMask = limits.mobile && !longpipe && width < height
-    const modelWidth = longpipe ? (width < height ? 224 : 384)
-      : portraitMask ? Math.max(1, Math.round(width * 256 / height)) : 256
-    const modelHeight = portraitMask ? 256 : Math.min(384, Math.max(1, Math.round(height * modelWidth / width)))
+    let modelWidth, modelHeight
+    if (backend === 'longpipe-webgl') {
+      // Resize straight to the network's input shape, including after rotation.
+      const size = bitmapMasks && !limits.mobile ? detailedMatte : { w: 384, h: 224 }
+      modelWidth = width < height ? size.h : size.w
+      modelHeight = width < height ? size.w : size.h
+    } else {
+      // Limit the MediaPipe mask's longer edge on phones.
+      const portraitMask = limits.mobile && width < height
+      modelWidth = portraitMask ? Math.max(1, Math.round(width * 256 / height)) : 256
+      modelHeight = portraitMask ? 256 : Math.min(384, Math.max(1, Math.round(height * modelWidth / width)))
+    }
     resize(snapshot.canvas, width, height)
     resize(input.canvas, modelWidth, modelHeight)
     snapshot.context.globalCompositeOperation = 'copy'
@@ -95,7 +104,8 @@ function makeCompositor(mode, image, limits) {
   }
 
   function prepareMask(result) {
-    const { width, height, alpha, soft } = validateMask(result)
+    const { width, height, alpha, soft, bitmap } = validateMask(result)
+    if (bitmap) return bitmap
     if (!alphaPixels || alphaPixels.width !== width || alphaPixels.height !== height) {
       resize(mask.canvas, width, height)
       alphaPixels = mask.context.createImageData(width, height)
@@ -106,6 +116,7 @@ function makeCompositor(mode, image, limits) {
       pixels[i * 4 + 3] = soft ? alpha[i] * 255 : (alpha[i] - 0.2) * 425
     }
     mask.context.putImageData(alphaPixels, 0, 0)
+    return mask.canvas
   }
 
   function drawBlur(width, height, strength) {
@@ -150,7 +161,7 @@ function makeCompositor(mode, image, limits) {
 
   function render(result, strength) {
     const { width, height } = snapshot.canvas
-    prepareMask(result)
+    const matte = prepareMask(result)
     prepareOutput()
     const ctx = output.context
     if (mode === 'blur') {
@@ -163,7 +174,7 @@ function makeCompositor(mode, image, limits) {
       ctx.globalCompositeOperation = 'source-over'
     }
     snapshot.context.globalCompositeOperation = 'destination-in'
-    snapshot.context.drawImage(mask.canvas, 0, 0, width, height)
+    snapshot.context.drawImage(matte, 0, 0, width, height)
     ctx.drawImage(snapshot.canvas, 0, 0)
   }
 
@@ -178,10 +189,8 @@ async function startLocalModel(backend, signal, deadline) {
   const setup = new AbortController()
   let canceled = false
   let currentFrame
-  const starting = import('./background-models.js').then(({ loadForegroundModel }) => {
-    signal.throwIfAborted()
-    return loadForegroundModel(backend, setup.signal)
-  })
+  signal.throwIfAborted()
+  const starting = loadForegroundModel(backend, setup.signal)
     .then(model => {
       if (canceled) safeClose(model)
       return model
@@ -189,6 +198,7 @@ async function startLocalModel(backend, signal, deadline) {
   try {
     const model = await withDeadline(starting, signal, deadline, 'The background model took too long to load')
     return {
+      bitmapMasks: false,
       segment(frame, timeout = frameDeadline) {
         signal.throwIfAborted()
         currentFrame = Promise.resolve().then(() => model.segment(frame)).finally(() => { currentFrame = null })
@@ -211,8 +221,9 @@ async function startWorkerModel(backend, signal, deadline) {
   let pending
   let failure
   worker.addEventListener('message', event => {
-    if (event.data.error) pending?.reject(effectError(event.data.code, event.data.error))
-    else pending?.resolve(event.data)
+    if (!pending || signal.aborted) event.data.mask?.bitmap?.close()
+    else if (event.data.error) pending.reject(effectError(event.data.code, event.data.error))
+    else pending.resolve(event.data)
   })
   function workerFailed(message) {
     failure = new Error(message)
@@ -235,8 +246,11 @@ async function startWorkerModel(backend, signal, deadline) {
   }
 
   try {
-    await exchange({ backend }, [], deadline, 'The background worker took too long to load')
+    const bitmapMasks = backend === 'longpipe-webgl' &&
+      typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
+    await exchange({ backend, bitmapMasks }, [], deadline, 'The background worker took too long to load')
     return {
+      bitmapMasks,
       async segment(frame, timeout = frameDeadline) {
         const bitmap = await createImageBitmap(frame)
         try {
@@ -434,12 +448,14 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
       return
     }
     lastFrameAt = now
+    let result
     try {
-      const result = await adapter.segment(compositor.capture(video, adapter.backend))
+      result = await adapter.segment(compositor.capture(video, adapter.backend, adapter.bitmapMasks))
       if (!lifetime.aborted) compositor.render(result, strength)
     } catch (error) {
       fail(effectError('processing', 'The background effect stopped processing frames', error))
     } finally {
+      result?.bitmap?.close()
       schedule()
     }
   }
@@ -447,6 +463,7 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
   signal?.addEventListener('abort', stopOnAbort, { once: true })
   sourceTrack.addEventListener('ended', sourceEnded, { once: true })
   document.addEventListener('visibilitychange', visibilityChanged)
+  let firstMask
   try {
     video.srcObject = new MediaStream([sourceTrack])
     const [, background] = await Promise.all([
@@ -454,26 +471,32 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
       openImage(mode === 'replace' ? image : null, lifetime)
     ])
     compositor = makeCompositor(mode, background, limits)
-    const backends = gpu
-      ? mode === 'replace' ? ['longpipe-webgl', 'mediapipe-gpu', 'mediapipe-cpu'] : ['mediapipe-gpu', 'mediapipe-cpu']
-      : ['mediapipe-cpu']
+    const backends = gpu ? ['longpipe-webgl', 'mediapipe-gpu', 'mediapipe-cpu'] : ['mediapipe-cpu']
     const canUseWorker = typeof Worker === 'function' && typeof OffscreenCanvas === 'function' &&
       typeof createImageBitmap === 'function'
     const factories = canUseWorker ? [startWorkerModel, startLocalModel] : [startLocalModel]
     let lastError
-    let firstMask
     for (const backend of backends) {
+      const fastBlur = backend === 'longpipe-webgl' && mode === 'blur'
       for (const makeAdapter of factories) {
+        // With a full GPU readback, MediaPipe is faster for blur. Keep the
+        // existing Longpipe fallback for replacement on these devices.
+        if (fastBlur && (makeAdapter !== startWorkerModel ||
+            typeof OffscreenCanvas.prototype.transferToImageBitmap !== 'function')) continue
         const deadline = startupRemaining(modelDeadline)
         try {
           lifetime.throwIfAborted()
           adapter = await makeAdapter(backend, lifetime, deadline)
           lifetime.throwIfAborted()
-          firstMask = validateMask(await adapter.segment(compositor.capture(video, backend), startupRemaining(frameDeadline)))
+          firstMask = await adapter.segment(compositor.capture(video, backend, adapter.bitmapMasks), startupRemaining(frameDeadline))
+          validateMask(firstMask)
+          if (fastBlur && !firstMask.bitmap) throw new Error('Fast mask transfer is unavailable')
           lifetime.throwIfAborted()
           adapter.backend = backend
           break
         } catch (error) {
+          firstMask?.bitmap?.close()
+          firstMask = undefined
           if (adapter) safeClose(adapter)
           adapter = undefined
           lifetime.throwIfAborted()
@@ -502,5 +525,7 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
   } catch (error) {
     stop(error)
     throw error?.code ? error : effectError('processing', 'The background effect could not start', error)
+  } finally {
+    firstMask?.bitmap?.close()
   }
 }

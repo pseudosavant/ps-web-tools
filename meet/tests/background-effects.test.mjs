@@ -4,10 +4,11 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { createBackgroundEffect } from '../background-effects.js'
 
 // Drive the real frame scheduler and compositor with a deterministic camera and worker.
-async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel, filter = false } = {}) {
+async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel, filter = false, makeMask } = {}) {
   const frames = []
   const blurs = []
   const errors = []
+  const mattes = []
   const source = Object.assign(new EventTarget(), {
     kind: 'video', readyState: 'live', frameRate: 30,
     getSettings() { return { frameRate: this.frameRate } }
@@ -24,11 +25,13 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel,
     cancelVideoFrameCallback() { nextFrame = null }
   }
   class Canvas {
+    transferToImageBitmap() {}
     getContext() {
       const canvas = this
       return {
         ...(filter ? { filter: 'none' } : {}),
-        drawImage() {
+        drawImage(image) {
+          if (this.globalCompositeOperation === 'destination-in') mattes.push(image)
           if (this.imageSmoothingQuality === 'high') {
             blurs.push({ size: [canvas.width, canvas.height], filter: this.filter })
           }
@@ -45,9 +48,15 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel,
     }
   }
   class Worker extends EventTarget {
-    postMessage({ frame }) {
+    postMessage({ frame, backend, bitmapMasks }) {
+      if (backend) {
+        this.backend = backend
+        this.bitmapMasks = bitmapMasks
+      }
       if (frame) frames.push([frame.width, frame.height])
-      const mask = { width: 1, height: 1, alpha: [1] }
+      const mask = frame && makeMask ? makeMask(this, frames.length) : this.bitmapMasks
+        ? { width: 1, height: 1, bitmap: { width: 1, height: 1, close() {} } }
+        : { width: 1, height: 1, alpha: [1] }
       const data = frame ? { mask } : { ready: true }
       this.dispatchEvent(new MessageEvent('message', { data }))
     }
@@ -74,7 +83,7 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel,
   }
   effect = await createBackgroundEffect(source, { mode, gpu, blurLevel, onError: error => errors.push(error.code) })
   return {
-    source, video, frames, blurs, effect, errors,
+    source, video, frames, blurs, effect, errors, mattes,
     outputSize: () => [output.width, output.height],
     async tick(now) {
       nextFrame(now)
@@ -87,7 +96,7 @@ for (const gpu of [false, true]) {
   test('live blur changes keep the same ' + (gpu ? 'GPU' : 'CPU') + ' model and output track', async t => {
     const { effect, blurs, frames, tick } = await camera(t, { filter: true, gpu, mobile: !gpu, blurLevel: 'low' })
     const track = effect.track
-    assert.equal(effect.backend, gpu ? 'mediapipe-gpu' : 'mediapipe-cpu')
+    assert.equal(effect.backend, gpu ? 'longpipe-webgl' : 'mediapipe-cpu')
     effect.setBlurLevel('medium')
     await tick(0)
     effect.setBlurLevel('high')
@@ -95,11 +104,33 @@ for (const gpu of [false, true]) {
     assert.deepEqual(blurs.map(blur => blur.filter), gpu
       ? ['blur(1.2px)', 'blur(4.4px)', 'blur(8px)']
       : ['blur(0.75px)', 'blur(2.75px)', 'blur(5px)'])
-    assert.deepEqual(frames, [[256, 144], [256, 144], [256, 144]])
+    assert.deepEqual(frames, Array(3).fill(gpu ? [448, 256] : [256, 144]))
     assert.equal(effect.track, track)
     assert.equal(track.readyState, 'live')
   })
 }
+
+test('GPU blur draws each transferred mask once and closes it even on invalid output', async t => {
+  const images = []
+  const closed = []
+  const { effect, mattes, errors, tick } = await camera(t, {
+    gpu: true,
+    makeMask(worker, index) {
+      assert.equal(worker.bitmapMasks, true)
+      const bitmap = { width: 2, height: 1, close() { closed.push(index) } }
+      images.push(bitmap)
+      return { width: index === 3 ? 0 : 2, height: 1, bitmap }
+    }
+  })
+  assert.deepEqual(closed, [1])
+  await tick(0)
+  assert.deepEqual(mattes, images)
+  await tick(67)
+  assert.equal(mattes.length, 2)
+  assert.deepEqual(errors, ['processing'])
+  assert.deepEqual(closed, [1, 2, 3])
+  assert.equal(effect.track.readyState, 'ended')
+})
 
 test('three blur levels also work without Canvas filter support', async t => {
   const { effect, blurs, tick } = await camera(t)
@@ -110,6 +141,14 @@ test('three blur levels also work without Canvas filter support', async t => {
   effect.setBlurLevel('invalid')
   await tick(134)
   assert.deepEqual(blurs.map(blur => blur.size), [[39, 22], [21, 12], [142, 80], [39, 22]])
+})
+
+test('GPU blur uses MediaPipe when a worker can only return floating-point masks', async t => {
+  const { effect, frames } = await camera(t, {
+    gpu: true, mobile: false, makeMask: () => ({ width: 1, height: 1, alpha: [1] })
+  })
+  assert.equal(effect.backend, 'mediapipe-gpu')
+  assert.deepEqual(frames, [[448, 256], [256, 144]])
 })
 
 test('mobile effects limit inference as well as output, and resize on rotation', async t => {
@@ -142,12 +181,22 @@ test('mobile effects limit inference as well as output, and resize on rotation',
 test('GPU replacement keeps the Longpipe input shape on mobile', async t => {
   const { effect, frames, video, tick, outputSize } = await camera(t, { gpu: true, mode: 'replace' })
   assert.equal(effect.backend, 'longpipe-webgl')
-  assert.deepEqual(frames, [[384, 216]])
+  assert.deepEqual(frames, [[384, 224]])
   video.videoWidth = 720
   video.videoHeight = 1280
   await tick(0)
   assert.deepEqual(frames.at(-1), [224, 384])
   assert.deepEqual(outputSize(), [480, 852])
+})
+
+test('desktop GPU effects rotate the detailed matte and keep the camera aspect ratio', async t => {
+  const { frames, video, tick, outputSize } = await camera(t, { gpu: true, mobile: false, mode: 'replace' })
+  assert.deepEqual(frames, [[448, 256]])
+  video.videoWidth = 900
+  video.videoHeight = 1200
+  await tick(0)
+  assert.deepEqual(frames.at(-1), [256, 448])
+  assert.deepEqual(outputSize(), [720, 960])
 })
 
 test('desktop keeps the 720p ceiling and 30 fps cadence', async t => {

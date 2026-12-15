@@ -1,6 +1,9 @@
 // Run in headless Chromium. The default input is a moving shape at 720p.
 // CAMERA_CLIP can point to a local talking-head video. Only local files are served.
 // BASELINE_ROOT can point to a previous Room to Meet folder for alternating comparisons.
+// Use MODE=blur or replace, LANDSCAPE=1 or PORTRAIT=1, GPU=1 and DESKTOP=1 to narrow runs.
+// PROBE=1 adds a frame number to the output and reads it at playback. Run separately
+// from throughput tests because the pixel read itself can slow down the browser.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -34,7 +37,7 @@ async function measure(version, mode, portrait) {
     await route.fulfill({ path })
   })
   await page.goto(home)
-  const result = await page.evaluate(async ({ mode, portrait, duration, clip, gpu, local }) => {
+  const result = await page.evaluate(async ({ mode, portrait, duration, clip, gpu, local, probe, blurLevel }) => {
     const { createBackgroundEffect } = await import('./background-effects.js')
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
     const source = document.createElement('canvas')
@@ -69,6 +72,10 @@ async function measure(version, mode, portrait) {
     // Measure capture through the matching foreground composite, including worker round trips.
     let snapshot, output, start, error
     const samples = []
+    const ages = []
+    const starts = new Map()
+    const reader = probe && document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    let sequence = 0
     const { drawImage } = CanvasRenderingContext2D.prototype
     CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
       if (image instanceof HTMLVideoElement && this.canvas !== source) {
@@ -76,7 +83,17 @@ async function measure(version, mode, portrait) {
         start = performance.now()
       }
       drawImage.call(this, image, ...args)
-      if (image === snapshot && this.canvas === output) samples.push(performance.now() - start)
+      if (image === snapshot && this.canvas === output) {
+        samples.push(performance.now() - start)
+        if (probe) {
+          sequence = (sequence + 1) & 4095
+          starts.set(sequence, start)
+          for (let i = 0; i < 12; i++) {
+            this.fillStyle = sequence & (1 << i) ? '#fff' : '#000'
+            this.fillRect(i * 8, 0, 8, 8)
+          }
+        }
+      }
     }
     const { captureStream } = HTMLCanvasElement.prototype
     HTMLCanvasElement.prototype.captureStream = function (...args) {
@@ -84,14 +101,21 @@ async function measure(version, mode, portrait) {
       return captureStream.apply(this, args)
     }
     let worker = false
+    let mask
     if (local) globalThis.Worker = undefined
     else globalThis.Worker = class extends Worker {
       constructor(...args) {
         super(...args)
-        this.addEventListener('message', event => { if (event.data.mask) worker = true })
+        this.addEventListener('message', event => {
+          const result = event.data.mask
+          if (!result) return
+          worker = true
+          mask = [result.width, result.height, result.bitmap ? 'bitmap' : 'float']
+        })
       }
     }
-    const effect = await createBackgroundEffect(camera, { mode, gpu, onError: cause => { error = cause.message } })
+    const setup = performance.now()
+    const effect = await createBackgroundEffect(camera, { mode, gpu, blurLevel, onError: cause => { error = cause.message } })
     const player = document.createElement('video')
     player.muted = player.playsInline = true
     player.srcObject = new MediaStream([effect.track])
@@ -100,14 +124,26 @@ async function measure(version, mode, portrait) {
       player.play(),
       wait(10_000).then(() => { throw new Error(error || 'No processed frame arrived') })
     ])
+    const startupMs = performance.now() - setup
     let frames = 0
     function frame() {
       frames++
+      if (probe) {
+        const now = performance.now()
+        drawImage.call(reader, player, 0, 0, 96, 8, 0, 0, 96, 8)
+        const data = reader.getImageData(0, 4, 96, 1).data
+        let id = 0
+        for (let i = 0; i < 12; i++) if (data[i * 32 + 16] > 127) id |= 1 << i
+        if (starts.has(id)) {
+          ages.push(now - starts.get(id))
+          starts.delete(id)
+        }
+      }
       player.requestVideoFrameCallback(frame)
     }
     player.requestVideoFrameCallback(frame)
     await wait(750)
-    samples.length = frames = 0
+    samples.length = ages.length = frames = 0
     const started = performance.now()
     await wait(duration)
     const seconds = (performance.now() - started) / 1000
@@ -121,27 +157,33 @@ async function measure(version, mode, portrait) {
     }
     camera.stop()
     samples.sort((a, b) => a - b)
+    ages.sort((a, b) => a - b)
+    if (probe && ages.length < frames * 0.9) throw new Error('Too few matched playback timestamps')
     const round = value => Number(value.toFixed(2))
     return {
-      backend: effect.backend, worker, width, height,
+      backend: effect.backend, worker, mask, width, height, startupMs: round(startupMs),
+      ...(probe ? { measured: ages.length, playbackMs: round(ages[Math.floor(ages.length * 0.5)]),
+        playbackP95Ms: round(ages[Math.floor(ages.length * 0.95)]) } : {}),
       rendered: samples.length, delivered: frames, fps: round(frames / seconds),
       medianMs: round(samples[Math.floor(samples.length * 0.5)]),
       p95Ms: round(samples[Math.floor(samples.length * 0.95)]),
       // Wall time includes scheduling and worker waits.
       processingMsPerSecond: round(samples.reduce((sum, value) => sum + value, 0) / seconds)
     }
-  }, { mode, portrait, duration, clip: !!clip, gpu: !!process.env.GPU, local: !!process.env.LOCAL })
+  }, { mode, portrait, duration, clip: !!clip, gpu: !!process.env.GPU, local: !!process.env.LOCAL,
+    probe: !!process.env.PROBE, blurLevel: process.env.BLUR_LEVEL })
   assert.ok(result.delivered > 0 && result.rendered > 0)
   console.log(JSON.stringify({ version, mode, portrait, ...result }))
   await context.close()
 }
 
 try {
-  console.log(JSON.stringify({ browser: browser.version(), duration, runs,
+  const { gpu } = await (await browser.newBrowserCDPSession()).send('SystemInfo.getInfo')
+  console.log(JSON.stringify({ browser: browser.version(), duration, runs, renderer: gpu.auxAttributes.glRenderer,
     device: process.env.DESKTOP ? 'desktop' : 'Pixel 7 emulation', input: clip ? 'local clip' : 'synthetic' }))
   for (let i = 0; i < runs; i++) {
-    for (const portrait of process.env.PORTRAIT ? [true] : [true, false]) {
-      for (const mode of ['blur', 'replace']) {
+    for (const portrait of process.env.PORTRAIT ? [true] : process.env.LANDSCAPE ? [false] : [true, false]) {
+      for (const mode of process.env.MODE ? [process.env.MODE] : ['blur', 'replace']) {
         const versions = baseline ? ['before', 'after'] : ['current']
         for (const version of i % 2 ? versions.reverse() : versions) await measure(version, mode, portrait)
       }
