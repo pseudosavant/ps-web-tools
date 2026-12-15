@@ -7,8 +7,21 @@ self.addEventListener('message', async event => {
   try {
     if (backend) {
       const { loadForegroundModel } = await import('./background-models.js')
-      model = await loadForegroundModel(backend)
+      model = await loadForegroundModel(backend, undefined, event.data.adaptive)
       bitmapMasks = backend === 'longpipe-webgl' && event.data.bitmapMasks === true
+      const { warmup } = event.data
+      if (warmup) {
+        const canvas = new OffscreenCanvas(warmup.w, warmup.h)
+        canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height)
+        const blank = canvas.transferToImageBitmap()
+        try {
+          const test = await model.segment(blank, bitmapMasks, true)
+          if (!test.bitmap) throw new Error('Fast mask transfer is unavailable')
+          test.bitmap.close()
+        } finally {
+          blank.close()
+        }
+      }
       self.postMessage({ ready: true })
       return
     }

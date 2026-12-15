@@ -61,7 +61,7 @@ All nine calls per build connected. Across the six fresh launches, median browse
 Both benchmarks use the same Playwright and Chrome options as the join benchmark. They run locally without opening a physical camera or contacting discovery relays. Set `BASELINE_ROOT` to an earlier copy of the Room to Meet folder for alternating comparisons. `RUNS` and `DURATION_MS` control the number of rounds and the length of each measurement.
 
 - `npm run bench:video` sends a moving 720p canvas through Room to Meet's publisher and one WebRTC connection per viewer. It measures outgoing video payload, summed encoder time and average encoded fps. All receivers must keep playing. Defaults are six viewers, three rounds and five seconds of sampling after warmup. Try `VIEWERS=2`, `PROFILE=thumbnail`, or `SOURCE=screen` with `PROFILE=pinned`.
-- `npm run bench:effects` exercises blur and replacement in portrait and landscape using Chrome's Pixel 7 emulation. Set `CAMERA_CLIP` to a local video file to replace the moving test shape. Use `DESKTOP=1` for desktop, `GPU=1` to request acceleration or `LOCAL=1` to test without a worker. The reported processing time sums elapsed time from each captured frame to its matching composite. It includes worker and scheduling delays.
+- `npm run bench:effects` exercises blur and replacement in portrait and landscape using Chrome's Pixel 7 emulation. Set `CAMERA_CLIP` to a local video file to replace the moving test shape. Use `DESKTOP=1` for desktop, `GPU=1` to request acceleration or `LOCAL=1` to test without a worker. The results include mask sizes, change times and gaps between frames at playback. The reported processing time sums elapsed time from each captured frame to its matching composite. It includes worker and scheduling delays.
 - Use `MODE=blur` or `MODE=replace` with `LANDSCAPE=1` or `PORTRAIT=1` to isolate one case. Set `BASELINE_ROOT` to an older copy of the tool to alternate builds. Run `PROBE=1` separately to measure the time from capture to local playback. Reading the frame numbers adds work. GPU commands can still be running when the compositor submits a frame.
 - `npm run bench:quality` compares each effect with the same compositor given a labeled foreground mask. Set `FIXTURES_ROOT` to a local folder containing a `manifest.json` array of objects with `image` and `alpha` filenames. Use grayscale alpha images with white for the foreground. Choose `BACKEND` from `longpipe-webgl`, `mediapipe-gpu` or `mediapipe-cpu`. The report gives mean absolute errors for the whole image and within 12 pixels of the person’s outline. No sample images are bundled or uploaded.
 
@@ -98,6 +98,20 @@ Edge 159 on integrated AMD Radeon graphics played a [30 fps webcam sample](https
 In two separate runs per build, the median time from frame capture to local blur playback stayed near 33 ms. The 95th percentile fell from 55–64 ms to 33–34 ms. These times exclude WebRTC encoding, network and remote playback.
 
 Quality tests used the first 12 labeled [P3M-500-NP](https://github.com/JizhiziLi/P3M) validation images, including four portraits. Mean absolute opacity error near the outline fell from 12.31% to 8.96% for GPU blur. Compared with the reference composites, RGB error around edges fell 28–30% across all three blur levels and 11% for replacement. These stills cannot measure flicker or fast movement. A 512 × 288 mask improved edges slightly further but delivered fewer frames. A 640 × 384 mask failed badly on some images.
+
+### Background effects in beta 5
+
+The blur pass now excludes the foreground before filtering on browsers with Canvas filter support. Longpipe also uses the previous mask and low-resolution colors in GPU memory to reduce flicker. Only the current frame supplies colors to the call. Smoothing can reduce the current opacity at uncertain edges by up to eight percentage points. A pause of 125 ms or longer clears the influence of earlier frames. The app keeps the original mask if the extra shader cannot start.
+
+Tests used Edge 159 on integrated AMD Radeon graphics. The same local 720p webcam playback test averaged 26.6 fps in beta 4 and 26.7 fps in beta 5 across three alternating five-second trials per build. Results varied across runs. These tests do not establish a speed increase or measure battery use.
+
+| Experiment | Result |
+| --- | --- |
+| Background-aware blur | With 12 labeled subjects on three known backgrounds, mean color spill in the outer 24-pixel band fell 89% on Low and 94% on Medium and High. Each comparison used the same mask and a clean background processed by the same filter. |
+| Temporal stabilization | Across 384 frames generated from labeled stills, stationary edge jitter dropped from 1.674% to 1.395% of the opacity range. The benefit was small in slow pans and negligible in fast pans. All 12 hard cuts matched the original mask. |
+| Adaptive resolution | On the 12 labeled photos, mean edge opacity error measured 9.92%, 8.96% and 8.62% at 384, 448 and 512 pixels on the long edge. With four inference passes per frame to simulate overload, switching down averaged 17.5 fps versus 17.1 fps at a fixed 448. |
+
+These synthetic scenes isolate specific kinds of error. They do not cover all lighting, hair movement or occlusion. Desktop Longpipe checks GPU completion every fourth frame. A size increase requires 12 consecutive samples below 13 ms. The app waits longer before recovering from a slow period. Switching sizes can still cause a brief delay.
 
 ## Invites and sessions
 
@@ -143,7 +157,7 @@ In **Settings → Camera**, choose **Blur** or **Replace with image**. You can u
 
 On phones and touch-first tablets, background effects process up to 480p at 15 fps to reduce work. Desktop effects use up to 720p at 30 fps. Each output frame uses its own foreground mask.
 
-GPU acceleration uses Longpipe Small for blur and replacement where workers can transfer masks as ImageBitmaps. This avoids reading and converting every pixel in JavaScript. Desktop workers process a 448 × 256 mask. Mobile devices use 384 × 224. The dimensions swap for portrait video. Without fast mask transfer, blur uses MediaPipe and replacement can still use Longpipe with floating-point opacity values. If Longpipe is unavailable, the app tries MediaPipe on the GPU and then the CPU. With acceleration off, the app uses MediaPipe on the CPU.
+GPU acceleration uses Longpipe Small for blur and replacement where workers can transfer masks as ImageBitmaps. This avoids reading and converting every pixel in JavaScript. Desktop workers start at 448 × 256. Sustained GPU headroom allows 512 × 288. Repeatedly missing the frame budget can reduce the size to 384 × 224. A second worker prepares the new size before the camera switches. Mobile devices stay at 384 × 224. The dimensions swap for portrait video. Without fast mask transfer, blur uses MediaPipe and replacement can still use Longpipe with floating-point opacity values. If Longpipe is unavailable, the app tries MediaPipe on the GPU and then the CPU. With acceleration off, the app uses MediaPipe on the CPU.
 
 Press **?** to see the toolbar shortcuts. **Settings → General** has the shortcut list and **Live caption help**. The help links show how to enable captions for meeting audio on your own device. You can turn shortcuts off for this browser.
 

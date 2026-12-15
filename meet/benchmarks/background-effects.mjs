@@ -100,8 +100,10 @@ async function measure(version, mode, portrait) {
       output = this
       return captureStream.apply(this, args)
     }
-    let worker = false
+    let worker
     let mask
+    const maskChanges = []
+    const playbackGaps = []
     if (local) globalThis.Worker = undefined
     else globalThis.Worker = class extends Worker {
       constructor(...args) {
@@ -109,14 +111,20 @@ async function measure(version, mode, portrait) {
         this.addEventListener('message', event => {
           const result = event.data.mask
           if (!result) return
-          worker = true
-          mask = [result.width, result.height, result.bitmap ? 'bitmap' : 'float']
+          worker = this
+          const format = result.bitmap ? 'bitmap' : 'float'
+          if (!mask || mask[0] !== result.width || mask[1] !== result.height || mask[2] !== format) {
+            mask = [result.width, result.height, format]
+            maskChanges.push({ timeMs: Math.round(performance.now() - setup), mask })
+          }
         })
       }
       terminate() {
         // A rejected startup mask may be followed by a main-thread fallback.
-        worker = false
-        mask = undefined
+        if (worker === this) {
+          worker = undefined
+          mask = undefined
+        }
         super.terminate()
       }
     }
@@ -132,10 +140,13 @@ async function measure(version, mode, portrait) {
     ])
     const startupMs = performance.now() - setup
     let frames = 0
+    let previous
     function frame() {
       frames++
+      const now = performance.now()
+      if (previous !== undefined) playbackGaps.push(now - previous)
+      previous = now
       if (probe) {
-        const now = performance.now()
         drawImage.call(reader, player, 0, 0, 96, 8, 0, 0, 96, 8)
         const data = reader.getImageData(0, 4, 96, 1).data
         let id = 0
@@ -149,13 +160,14 @@ async function measure(version, mode, portrait) {
     }
     player.requestVideoFrameCallback(frame)
     await wait(750)
-    samples.length = ages.length = frames = 0
+    samples.length = ages.length = frames = playbackGaps.length = 0
+    previous = undefined
     const started = performance.now()
     await wait(duration)
     const seconds = (performance.now() - started) / 1000
     const width = player.videoWidth
     const height = player.videoHeight
-    const processor = { worker, mask }
+    const processor = { worker: !!worker, mask, maskChanges }
     effect.stop()
     clearInterval(interval)
     if (error) throw new Error(error)
@@ -165,10 +177,13 @@ async function measure(version, mode, portrait) {
     camera.stop()
     samples.sort((a, b) => a - b)
     ages.sort((a, b) => a - b)
+    playbackGaps.sort((a, b) => a - b)
     if (probe && ages.length < frames * 0.9) throw new Error('Too few matched playback timestamps')
     const round = value => Number(value.toFixed(2))
     return {
       backend: effect.backend, ...processor, width, height, startupMs: round(startupMs),
+      longestGapMs: round(playbackGaps.at(-1) ?? 0),
+      p95GapMs: round(playbackGaps[Math.floor(playbackGaps.length * 0.95)] ?? 0),
       ...(probe ? { measured: ages.length, playbackMs: round(ages[Math.floor(ages.length * 0.5)]),
         playbackP95Ms: round(ages[Math.floor(ages.length * 0.95)]) } : {}),
       rendered: samples.length, delivered: frames, fps: round(frames / seconds),

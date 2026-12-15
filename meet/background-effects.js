@@ -1,6 +1,6 @@
 import { backgroundLimits } from './mobile.js'
 import { normalizeBlurLevel } from './background-settings.js'
-import { detailedMatte, loadForegroundModel } from './background-models.js'
+import { detailedMatte, matteResolution, loadForegroundModel } from './background-models.js'
 
 const modelDeadline = 30_000
 const frameDeadline = 5_000
@@ -73,6 +73,7 @@ function makeCompositor(mode, image, limits) {
   const input = makeCanvas()
   const mask = makeCanvas()
   const background = makeCanvas()
+  let isolated
   let alphaPixels
   let replacementReady = false
 
@@ -80,12 +81,12 @@ function makeCompositor(mode, image, limits) {
     resize(output.canvas, snapshot.canvas.width, snapshot.canvas.height)
   }
 
-  function capture(video, backend, bitmapMasks = true) {
+  function capture(video, backend, bitmapMasks = true, selectedSize = limits.mobile ? { w: 384, h: 224 } : detailedMatte) {
     const { width, height } = outputSize(video.videoWidth, video.videoHeight, limits.height)
     let modelWidth, modelHeight
     if (backend === 'longpipe-webgl') {
       // Resize straight to the network's input shape, including after rotation.
-      const size = bitmapMasks && !limits.mobile ? detailedMatte : { w: 384, h: 224 }
+      const size = bitmapMasks ? selectedSize : { w: 384, h: 224 }
       modelWidth = width < height ? size.h : size.w
       modelHeight = width < height ? size.w : size.h
     } else {
@@ -119,7 +120,7 @@ function makeCompositor(mode, image, limits) {
     return mask.canvas
   }
 
-  function drawBlur(width, height, strength) {
+  function drawBlur(width, height, strength, matte) {
     const ctx = background.context
     const hasFilter = 'filter' in ctx
     // Resampling a very small image gives older Canvas implementations a soft blur too.
@@ -129,14 +130,35 @@ function makeCompositor(mode, image, limits) {
     resize(background.canvas, w, h)
     ctx.globalCompositeOperation = 'copy'
     ctx.imageSmoothingQuality = 'high'
-    // High matches the original effect. Scale after rounding to keep all
-    // three levels distinct even for a low-resolution mobile camera.
-    const radius = hasFilter ? Math.max(2, Math.round(Math.min(w, h) / 24)) * strength : 0
-    const padding = radius * 2
-    if (hasFilter) ctx.filter = 'blur(' + radius + 'px)'
-    ctx.drawImage(snapshot.canvas, -padding, -padding, w + padding * 2, h + padding * 2)
-    if (hasFilter) ctx.filter = 'none'
-    output.context.drawImage(background.canvas, 0, 0, width, height)
+    if (!hasFilter) {
+      ctx.drawImage(snapshot.canvas, 0, 0, w, h)
+      output.context.drawImage(background.canvas, 0, 0, width, height)
+      return
+    }
+
+    // Exclude the person before blurring. Two passes weight background
+    // samples by (1 - alpha)² to suppress color spill from soft edges.
+    isolated ??= makeCanvas()
+    resize(isolated.canvas, w, h)
+    const layer = isolated.context
+    layer.globalCompositeOperation = 'copy'
+    layer.drawImage(snapshot.canvas, 0, 0, w, h)
+    layer.globalCompositeOperation = 'destination-out'
+    layer.drawImage(matte, 0, 0, w, h)
+    layer.drawImage(matte, 0, 0, w, h)
+    const radius = Math.max(2, Math.round(Math.min(w, h) / 24)) * strength
+    ctx.filter = 'blur(' + radius + 'px)'
+    ctx.drawImage(isolated.canvas, 0, 0)
+    ctx.filter = 'none'
+
+    // Canvas blurs premultiplied color and coverage together. Layering
+    // identical samples on this small surface brings coverage back toward
+    // opaque without pixel readback or enlarging the background.
+    layer.globalCompositeOperation = 'copy'
+    layer.drawImage(background.canvas, 0, 0)
+    layer.globalCompositeOperation = 'source-over'
+    for (let i = 1; i < 10; i++) layer.drawImage(background.canvas, 0, 0)
+    output.context.drawImage(isolated.canvas, 0, 0, width, height)
   }
 
   function replacementBackground(width, height) {
@@ -167,7 +189,7 @@ function makeCompositor(mode, image, limits) {
     if (mode === 'blur') {
       ctx.fillStyle = '#31435e'
       ctx.fillRect(0, 0, width, height)
-      drawBlur(width, height, strength)
+      drawBlur(width, height, strength, matte)
     } else {
       ctx.globalCompositeOperation = 'copy'
       ctx.drawImage(replacementBackground(width, height), 0, 0)
@@ -216,7 +238,7 @@ async function startLocalModel(backend, signal, deadline) {
   }
 }
 
-async function startWorkerModel(backend, signal, deadline) {
+async function startWorkerModel(backend, signal, deadline, { warmup, adaptive = false } = {}) {
   const worker = new Worker(new URL('./background-effects-worker.js', import.meta.url))
   let pending
   let failure
@@ -248,7 +270,7 @@ async function startWorkerModel(backend, signal, deadline) {
   try {
     const bitmapMasks = backend === 'longpipe-webgl' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
-    await exchange({ backend, bitmapMasks }, [], deadline, 'The background worker took too long to load')
+    await exchange({ backend, bitmapMasks, warmup, adaptive }, [], deadline, 'The background worker took too long to load')
     return {
       bitmapMasks,
       async segment(frame, timeout = frameDeadline) {
@@ -371,6 +393,51 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
   const canScheduleVideoFrame = typeof video.requestVideoFrameCallback === 'function' &&
     typeof video.cancelVideoFrameCallback === 'function'
 
+  // Keep camera capture on the current worker until its replacement has
+  // compiled all shaders and finished a blank frame at the target size.
+  const resolution = matteResolution(limits.mobile)
+  let activeSize = resolution.size
+  let standby
+  let warming = false
+  let fixed = limits.mobile
+
+  async function considerResize(result, frameInterval) {
+    if (!result.bitmap || fixed || warming || standby || document.hidden) return
+    const { width, height } = compositor.canvas
+    resolution.sample(result.gpuMs, width, height, frameInterval)
+    const next = resolution.size
+    if (next === activeSize) return
+    const portrait = width < height
+    const size = portrait ? { w: next.h, h: next.w } : next
+    warming = true
+    try {
+      const replacement = await startWorkerModel('longpipe-webgl', lifetime, frameDeadline, { warmup: size, adaptive: true })
+      if (lifetime.aborted) safeClose(replacement)
+      else standby = { replacement, portrait }
+    } catch {
+      // A device without room for a second GPU context can keep the first.
+      fixed = true
+    } finally {
+      warming = false
+    }
+  }
+
+  function switchWhenReady() {
+    if (!standby) return
+    const { replacement, portrait } = standby
+    standby = undefined
+    if (portrait !== (video.videoWidth < video.videoHeight)) {
+      safeClose(replacement)
+      fixed = true
+      return
+    }
+    const previous = adapter
+    adapter = replacement
+    adapter.backend = previous.backend
+    activeSize = resolution.size
+    safeClose(previous)
+  }
+
   function stop(reason) {
     if (lifetime.aborted) return
     controller.abort(reason)
@@ -379,6 +446,8 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
     document.removeEventListener('visibilitychange', visibilityChanged)
     cancelScheduledFrame()
     outputTrack?.stop()
+    if (standby) safeClose(standby.replacement)
+    standby = undefined
     if (adapter) safeClose(adapter)
     adapter = undefined
     compositor = undefined
@@ -450,8 +519,12 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
     lastFrameAt = now
     let result
     try {
-      result = await adapter.segment(compositor.capture(video, adapter.backend, adapter.bitmapMasks))
-      if (!lifetime.aborted) compositor.render(result, strength)
+      switchWhenReady()
+      result = await adapter.segment(compositor.capture(video, adapter.backend, adapter.bitmapMasks, activeSize))
+      if (!lifetime.aborted) {
+        compositor.render(result, strength)
+        if (Number.isFinite(result.gpuMs)) void considerResize(result, frameInterval)
+      }
     } catch (error) {
       fail(effectError('processing', 'The background effect stopped processing frames', error))
     } finally {
@@ -486,7 +559,7 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
         const deadline = startupRemaining(modelDeadline)
         try {
           lifetime.throwIfAborted()
-          adapter = await makeAdapter(backend, lifetime, deadline)
+          adapter = await makeAdapter(backend, lifetime, deadline, { adaptive: !limits.mobile })
           lifetime.throwIfAborted()
           firstMask = await adapter.segment(compositor.capture(video, backend, adapter.bitmapMasks), startupRemaining(frameDeadline))
           validateMask(firstMask)

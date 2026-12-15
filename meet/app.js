@@ -15,7 +15,7 @@ import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.4'
+const version = '0.1.0-beta.5'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']

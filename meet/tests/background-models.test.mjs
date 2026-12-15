@@ -10,7 +10,8 @@ const fixture = source.replace('import.meta.url', JSON.stringify(import.meta.url
   .replace("import(asset('model.js'))", 'library').replaceAll('export ', '') +
   worker.replace("import('./background-models.js')", 'globalThis')
 
-async function start({ bitmapMasks = true, alpha = true, rejectBitmap, invalidSize, loseContext = false, busy = false } = {}) {
+async function start({ bitmapMasks = true, alpha = true, rejectBitmap, invalidSize, loseContext = false,
+  busy = false, probe, warmup, history, clock = performance, adaptive = true } = {}) {
   const counters = { shaders: 0, draws: 0, reads: 0, closedMasks: 0, closedFrames: 0 }
   let receive, result, lost = false
   class ImageBitmap {
@@ -19,7 +20,9 @@ async function start({ bitmapMasks = true, alpha = true, rejectBitmap, invalidSi
     close() { counters.closedFrames++ }
   }
   class OffscreenCanvas {
+    getContext() { return { fillRect() {} } }
     transferToImageBitmap() {
+      if (warmup && counters.draws === 0) return new ImageBitmap()
       lost = loseContext
       return { width: invalidSize ? 0 : 2, height: 1, close() { counters.closedMasks++ } }
     }
@@ -35,12 +38,24 @@ async function start({ bitmapMasks = true, alpha = true, rejectBitmap, invalidSi
       create: ({ canvas }) => ({
         canvas,
         gl: {
+          ...(history && {
+            createProgram: () => ({}), createShader: () => ({}), shaderSource() {}, compileShader() {},
+            attachShader() {}, deleteShader() {}, linkProgram() {}, getProgramParameter: () => true,
+            useProgram() {}, uniform1i() {}, getUniformLocation: (_, name) => name,
+            uniform1f(name, value) { if (name === 'weight') history.push(value) },
+            activeTexture() {}, bindTexture() {}, bindFramebuffer() {}, framebufferTexture2D() {},
+            viewport() {}, bindVertexArray() {}, drawArrays() {}
+          }),
           isContextLost: () => lost, getContextAttributes: () => ({ alpha }),
           TIMEOUT_EXPIRED: 1, WAIT_FAILED: 2,
           fenceSync: () => ({}), deleteSync() {}, clientWaitSync: () => busy ? 1 : 0
         },
-        async sync() { counters.waits = (counters.waits || 0) + 1 },
-        ops: { Input: () => ({ setSource() {}, run() {} }) },
+        async sync() {
+          counters.waits = (counters.waits || 0) + 1
+          await probe?.()
+        },
+        tensor: () => ({ texture: {} }),
+        ops: { Input: () => ({ output: { texture: {} }, setSource() {}, run() {} }) },
         presenters: {
           CompositeMatte() {
             counters.shaders++
@@ -62,8 +77,8 @@ async function start({ bitmapMasks = true, alpha = true, rejectBitmap, invalidSi
     }
   }
   const fetch = async () => ({ ok: true, arrayBuffer() {} })
-  runInNewContext(fixture, { URL, ImageBitmap, OffscreenCanvas, fetch, library, self })
-  await receive({ data: { backend: 'longpipe-webgl', bitmapMasks } })
+  runInNewContext(fixture, { URL, performance: clock, ImageBitmap, OffscreenCanvas, fetch, library, self })
+  await receive({ data: { backend: 'longpipe-webgl', bitmapMasks, warmup, adaptive } })
   assert.equal(result.error, undefined)
   return {
     counters,
@@ -118,4 +133,53 @@ test('a lost graphics context drops the mask and releases both bitmaps', async (
   assert.match(error, /context was lost/)
   assert.equal(counters.closedMasks, 1)
   assert.equal(counters.closedFrames, 1)
+})
+
+test('inference samples a completion fence without waiting to return the matching frame', async () => {
+  let complete
+  const pending = new Promise(resolve => { complete = resolve })
+  const { run, counters } = await start({ probe: () => pending })
+  for (let i = 0; i < 8; i++) assert.equal((await run()).mask.gpuMs, undefined)
+  assert.equal(counters.draws, 8)
+  assert.equal(counters.waits, 1)
+  const next = run()
+  assert.equal(counters.draws, 8)
+  complete()
+  const { mask } = await next
+  assert.ok(Number.isFinite(mask.gpuMs) && mask.gpuMs >= 0)
+  assert.equal(counters.draws, 9)
+})
+
+test('a failed completion probe prevents further GPU inference', async () => {
+  const { run, counters } = await start({ probe: () => Promise.reject(new Error('GPU failed')) })
+  for (let i = 0; i < 8; i++) await run()
+  const { mask, error } = await run()
+  assert.equal(mask, undefined)
+  assert.match(error, /context was lost/)
+  assert.equal(counters.draws, 8)
+  assert.equal(counters.closedFrames, 9)
+})
+
+test('a standby worker finishes a blank frame and discards it before signaling ready', async () => {
+  const { run, counters } = await start({ warmup: { w: 2, h: 1 } })
+  assert.equal(counters.draws, 1)
+  assert.equal(counters.waits, 1)
+  assert.equal(counters.closedMasks, 1)
+  assert.equal(counters.closedFrames, 1)
+  for (let i = 0; i < 7; i++) assert.equal((await run()).mask.gpuMs, undefined)
+  assert.equal(counters.waits, 1)
+})
+
+test('mask smoothing ignores a warmup image and resets after a gap', async () => {
+  let now = 0
+  const history = []
+  const { run } = await start({ warmup: { w: 2, h: 1 }, clock: { now: () => now }, history })
+  for (now of [20, 53, 86, 300]) await run()
+  assert.deepEqual(history, [0, 0, 0.58, 0.58, 0])
+})
+
+test('fixed-size mobile workers skip GPU timing probes', async () => {
+  const { run, counters } = await start({ adaptive: false })
+  for (let i = 0; i < 20; i++) assert.equal((await run()).mask.gpuMs, undefined)
+  assert.equal(counters.waits, undefined)
 })
