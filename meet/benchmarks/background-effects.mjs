@@ -113,6 +113,12 @@ async function measure(version, mode, portrait) {
           mask = [result.width, result.height, result.bitmap ? 'bitmap' : 'float']
         })
       }
+      terminate() {
+        // A rejected startup mask may be followed by a main-thread fallback.
+        worker = false
+        mask = undefined
+        super.terminate()
+      }
     }
     const setup = performance.now()
     const effect = await createBackgroundEffect(camera, { mode, gpu, blurLevel, onError: cause => { error = cause.message } })
@@ -149,6 +155,7 @@ async function measure(version, mode, portrait) {
     const seconds = (performance.now() - started) / 1000
     const width = player.videoWidth
     const height = player.videoHeight
+    const processor = { worker, mask }
     effect.stop()
     clearInterval(interval)
     if (error) throw new Error(error)
@@ -161,7 +168,7 @@ async function measure(version, mode, portrait) {
     if (probe && ages.length < frames * 0.9) throw new Error('Too few matched playback timestamps')
     const round = value => Number(value.toFixed(2))
     return {
-      backend: effect.backend, worker, mask, width, height, startupMs: round(startupMs),
+      backend: effect.backend, ...processor, width, height, startupMs: round(startupMs),
       ...(probe ? { measured: ages.length, playbackMs: round(ages[Math.floor(ages.length * 0.5)]),
         playbackP95Ms: round(ages[Math.floor(ages.length * 0.95)]) } : {}),
       rendered: samples.length, delivered: frames, fps: round(frames / seconds),
