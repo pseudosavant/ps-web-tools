@@ -394,10 +394,23 @@ export class MeetingMedia extends EventTarget {
         packetSamples: null, stats: { state: peer.connection.connectionState }
       }
       this.#records.set(peerId, record)
+      const pc = record.connection
+      // React immediately to an interrupted path, even if stats are unavailable.
+      // Both events can fire for the same transition.
+      let previousState = pc.connectionState
+      let previousIce = pc.iceConnectionState
+      record.connectionChanged = () => {
+        if (!this.#canShare(record) || (pc.connectionState === previousState && pc.iceConnectionState === previousIce)) return
+        previousState = pc.connectionState
+        previousIce = pc.iceConnectionState
+        this.#refreshSpeakers()
+        this.#change()
+      }
+      pc.addEventListener?.('connectionstatechange', record.connectionChanged)
+      pc.addEventListener?.('iceconnectionstatechange', record.connectionChanged)
       // An older camera-only peer may assign video to the first audio slot.
       // With our mic already on, ask for video once they confirm audio-first
       // ordering or the browser finishes negotiating our initial audio.
-      const pc = record.connection
       if (this.#local.audio && pc.getTransceivers?.().length === 0) {
         record.waitForAudio = () => {
           if (pc.signalingState === 'stable') this.#publishProfile(record)
@@ -442,6 +455,8 @@ export class MeetingMedia extends EventTarget {
 
   #forget(record) {
     this.#records.delete(record.peerId)
+    record.connection.removeEventListener?.('connectionstatechange', record.connectionChanged)
+    record.connection.removeEventListener?.('iceconnectionstatechange', record.connectionChanged)
     this.#clearAudioWait(record)
     for (const kind of kinds) {
       for (const entry of record.incoming[kind]?.values() ?? []) entry.events.abort()

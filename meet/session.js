@@ -83,7 +83,7 @@ export async function createSession(room, invite, {
 } = {}) {
   const self = await room.getSelf()
   if (!isUserId(self?.userId) || !isUserId(self?.peerId)) throw new Error('The browser did not initialize a meeting identity.')
-  const myName = peerName(name, invite.isOrganizer ? 'Organizer' : 'Guest')
+  let myName = peerName(name, invite.isOrganizer ? 'Organizer' : 'Guest')
   const controlled = invite.mode === 'controlled'
   const { ownerPublic, ownerPrivate } = organizerKeys ?? await importOrganizerKeys(invite)
   const storageKey = `meeting-grants/${invite.roomId}/${self.userId}`
@@ -252,7 +252,7 @@ export async function createSession(room, invite, {
     const other = [...peers.values()].find(peer => peer.userId === userId && peer.admitted)
     const peer = {
       peerId, userId, connection: transport.connection, connected: true, name: other?.name ?? 'Guest', admitted: Boolean(other),
-      challenge: newToken(), remoteChallenge: null, key: null, ready: null, sent: null, left: false,
+      challenge: newToken(), remoteChallenge: null, key: null, ready: null, sent: null, left: Boolean(other?.left),
       muteRevision: -1, lastSession: other?.lastSession ?? null, ownerVerified: false,
       ownerProof: null, lobbyEvent: null, namedEvent: null, requestedName: null,
     }
@@ -266,10 +266,9 @@ export async function createSession(room, invite, {
   function peerLeft({ peerId }) {
     const peer = peers.get(peerId)
     if (!peer?.connected) return
-    const wasPresent = peer.admitted && !peer.left
+    // Only announce a departure on an explicit leave. A transport can recover.
     peer.connected = false
     peer.ready = null
-    if (wasPresent && !targets().some(id => peers.get(id).userId === peer.userId)) notice('left', peer)
     if (!peer.admitted) peers.delete(peerId)
     changed()
   }
@@ -285,9 +284,9 @@ export async function createSession(room, invite, {
     const wasPresent = [...peers.values()].some(entry => entry !== peer && entry.userId === peer.userId && canShare(entry.peerId))
     peer.ready = event
     peer.admitted = true
-    peer.left = false
     if (phase === 'active' && !seen && !wasPresent) notice('joined', peer)
-    else if (phase === 'active' && !wasPresent && peer.lastSession === event) notice('rejoined', peer)
+    else if (phase === 'active' && !wasPresent && peer.left && peer.lastSession === event) notice('rejoined', peer)
+    peer.left = false
     peer.lastSession = event
   }
 
@@ -307,7 +306,7 @@ export async function createSession(room, invite, {
     const count = controlled ? 0 : new Set([self.userId, ...targets().map(id => peers.get(id).userId)]).size
     const knownMember = controlled && members.has(peer.userId)
     const audience = !controlled || knownMember ? 'call' : peer.ownerVerified ? 'organizer' : 'lobby'
-    const stamp = JSON.stringify([digest, peer.remoteChallenge, audience, audience === 'lobby' ? 0 : selfMuteRevision, count])
+    const stamp = JSON.stringify([digest, peer.remoteChallenge, audience, audience === 'lobby' ? null : [selfMuteRevision, myName], count])
     if (peer.sent === stamp) return
     let message
     if (audience === 'lobby') {
@@ -871,6 +870,18 @@ export async function createSession(room, invite, {
         changed()
         await sendAll({ type: 'mute', sessionId: sessionId(), userId }, targets().map(id => peers.get(id)))
         return true
+      })
+    },
+    rename(value) {
+      return enqueue(() => {
+        const next = peerName(value, '')
+        if (phase !== 'active' || !next) return false
+        if (next !== myName) {
+          myName = next
+          changed()
+          announce()
+        }
+        return myName
       })
     },
     unmuteSelf() {

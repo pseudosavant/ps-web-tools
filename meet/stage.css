@@ -87,6 +87,33 @@
   .tile-meta { inset-inline-end: 32px; flex-wrap: wrap; }
 }
 .tile-detail { min-width: 0; flex: 0 1 auto; text-align: end; overflow-wrap: anywhere; }
+.tile-connecting .tile-meta { flex-wrap: wrap; }
+.tile-connecting video { opacity: .5; }
+.tile-connecting .tile-detail {
+  color: var(--notice-text);
+  background: var(--notice-accent);
+}
+.tile-reaction {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  display: grid;
+  place-items: center;
+  width: 1.7em;
+  aspect-ratio: 1;
+  background: var(--tile-label);
+  font-size: clamp(1.125rem, 9cqi, 2.2rem);
+  border-radius: 50%;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile-reaction { animation: show-reaction 2.6s ease both; }
+  @keyframes show-reaction {
+    0% { transform: translateY(8px) scale(.8); opacity: 0; }
+    10%, 85% { transform: none; opacity: 1; }
+    100% { transform: translateY(-4px); opacity: 0; }
+  }
+}
 
 .stage-icon {
   display: inline-block;

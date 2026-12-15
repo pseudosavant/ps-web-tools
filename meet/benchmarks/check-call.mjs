@@ -1,6 +1,7 @@
 // Optional checks for the join harness. Exercise the two client UIs with no external services.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+export { checkMeetings } from './check-meetings.mjs'
 
 export async function prepare(host, guest) {
   await guest.setViewportSize({ width: 320, height: 700 })
@@ -26,10 +27,16 @@ export async function prepare(host, guest) {
   })
 }
 
-export async function invitation(host) {
+export async function invitation(host, guestUrl) {
+  assert.equal(await host.getAttribute('#camera-button', 'aria-pressed'), 'false')
+  assert.equal(await host.getAttribute('#mic-button', 'aria-pressed'), 'false')
+  assert.equal(await host.locator('#links-dialog #copy-private').count(), 0)
+  assert.equal(await host.isVisible('#guest-copy-field'), false)
   await host.click('#share-guest')
-  assert.ok(await host.evaluate(() => Object.keys(window.shared).length === 1 &&
-    window.shared.url === document.querySelector('#guest-link').value))
+  assert.deepEqual(await host.evaluate(() => window.shared), { url: guestUrl })
+  assert.equal(await host.evaluate(async url => (await import('./invite.js')).readInvite(url).isOrganizer, guestUrl), false)
+  await host.click('#guest-qr summary')
+  await host.waitForSelector('#guest-qr-image:not([hidden])')
 }
 
 export async function preview(guest) {
@@ -106,8 +113,25 @@ export async function inCall(host, guest) {
   assert.match(await guest.innerText('#chat-log'), /Message while reading settings/)
   assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.match(await guest.textContent('#call-time'), /\d\d:\d\d/)
+  await host.click('#reactions-button')
+  await host.click('[data-reaction="heart"]')
+  await guest.waitForFunction(() => document.querySelector('#notices').textContent.includes('❤️'))
+  await guest.click('#reactions-button')
+  await guest.click('#reaction-hand')
+  await guest.waitForSelector('#dock-hand')
+  await host.click('#header-people')
+  await host.click('#rename-button')
+  await host.fill('#rename-input', 'Alex')
+  await host.press('#rename-input', 'Enter')
+  await guest.waitForFunction(() => document.querySelector('#tiles').textContent.includes('Alex'))
+  await host.click('#view-speaker')
+  await host.click('#view-gallery')
   await host.click('#leave-button')
   await host.click('#end-meeting')
   await guest.waitForSelector('#call', { state: 'hidden' })
   assert.equal(await guest.textContent('#call-time'), '')
+  await guest.waitForSelector('#post-call')
+  await guest.click('#post-home')
+  await guest.waitForSelector('#open-create')
+  assert.equal(await guest.isVisible('#saved-button'), false)
 }

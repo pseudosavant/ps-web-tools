@@ -1,3 +1,5 @@
+import { clearSavedMeetings, savePreference } from './saved-meetings.js'
+
 // Only Room to Meet's preferences are in scope on this shared origin.
 const preferences = [
   'ps-web-tools-meeting-display-name',
@@ -8,6 +10,8 @@ const preferences = [
   'ps-web-tools-meeting-hide-self',
   'ps-web-tools-meeting-video-metrics',
   'ps-web-tools-meeting-keyboard-shortcuts',
+  'ps-web-tools-meeting-compact-toolbar',
+  savePreference,
 ]
 const storageTimeout = 3000
 
@@ -51,6 +55,7 @@ export async function clearMeetingData(pendingImageSave) {
     tryClear(() => { for (const key of preferences) localStorage.removeItem(key) }),
     tryClear(clearRejoinData),
     tryClear(() => globalThis.caches?.delete('ps-web-tools-locales-meeting-1')),
+    tryClear(clearSavedMeetings),
     tryClear(() => pendingImageSave),
   ])
   // Keep a queued image write from restoring the background after deletion.

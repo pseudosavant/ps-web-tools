@@ -14,10 +14,21 @@ function stage(t) {
     textContent = ''
     get firstElementChild() { return this.children[0] }
     get hidden() { return this.attributes.has('hidden') }
+    set hidden(value) { this.toggleAttribute('hidden', value) }
     get srcObject() { return this.stream ?? null }
     set srcObject(value) { this.stream = value; writes.streams++ }
-    append(...children) { this.children.push(...children) }
-    insertBefore(child) { this.append(child) }
+    append(...children) { for (const child of children) this.insertBefore(child) }
+    remove() {
+      if (!this.parent) return
+      const siblings = this.parent.children
+      siblings.splice(siblings.indexOf(this), 1)
+      this.parent = null
+    }
+    insertBefore(child, sibling) {
+      child.remove()
+      this.children.splice(sibling ? this.children.indexOf(sibling) : this.children.length, 0, child)
+      child.parent = this
+    }
     contains() { return false }
     find(name) {
       if (this.className?.split(' ').includes(name)) return this
@@ -101,4 +112,93 @@ test('speaker and quality updates preserve streams, controls, pinning and mute i
   assert.equal(camera.classes.has('tile-speaking'), false)
   assert.equal(camera.find('tile-mic-status').hidden, false)
   assert.equal(camera.find('tile-pin').title, 'Pin Ada')
+})
+
+test('speaker view is opt-in, resists short interruptions and yields to screen sharing', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { byId, writes } = stage(t)
+  const session = { participants: [
+    { name: 'Host', isSelf: true, peerId: 'a' }, { name: 'Bob', peerId: 'b' }, { name: 'Cara', peerId: 'c' },
+  ] }
+  const camera = () => ({ microphoneOn: true, camera: { stream: {} } })
+  const remote = new Map([['b', camera()], ['c', camera()]])
+  const data = { local: {}, remote, speaking: new Set(), background: {}, outputMuted: new Set() }
+  const render = () => view.renderTiles(session, data)
+  const view = new CallView({ onPin: render })
+  render()
+  const count = writes.streams
+  data.speaking.add('c')
+  view.renderSpeaking(data.speaking)
+  t.mock.timers.tick(1000)
+  assert.equal(view.focused, null)
+  data.speaking.clear()
+  view.setSpeakerView(true)
+  assert.equal(view.focused, 'b/camera')
+  assert.equal(view.pinned, null)
+  data.speaking.add('c')
+  view.renderSpeaking(data.speaking)
+  t.mock.timers.tick(200)
+  data.speaking.clear()
+  view.renderSpeaking(data.speaking)
+  t.mock.timers.tick(1000)
+  assert.equal(view.focused, 'b/camera')
+  data.speaking.add('c')
+  view.renderSpeaking(data.speaking)
+  t.mock.timers.tick(500)
+  assert.equal(view.focused, 'c/camera')
+  assert.equal(writes.streams, count)
+  assert.equal(byId('tiles').children.length, 2)
+  assert.equal(byId('focus-tile').children.length, 1)
+  assert.equal(byId('focus-tile').find('tile-display-name').textContent, 'Cara')
+  remote.get('b').screen = { stream: {} }
+  render()
+  t.mock.timers.tick(4000)
+  assert.equal(view.focused, 'b/screen')
+  remote.get('b').screen = null
+  render()
+  t.mock.timers.tick(1000)
+  assert.equal(view.focused, 'c/camera')
+  view.setSpeakerView(false)
+  assert.equal(view.focused, null)
+  assert.equal(byId('tiles').children.length, 3)
+})
+
+test('reconnect notices follow the admitted user across peer changes without announcing brief rekeys', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { byId } = stage(t)
+  const peer = { name: 'Bob', userId: 'bob', peerId: 'b', connected: false }
+  const session = { participants: [peer] }
+  const media = { local: {}, remote: new Map(), background: {}, outputMuted: new Set() }
+  const notices = []
+  const render = connections => {
+    view.renderTiles(session, media)
+    view.renderNetwork(connections, note => notices.push(note))
+  }
+  const view = new CallView({ onPin: render })
+  render()
+  assert.equal(byId('tiles').find('tile-detail').textContent, 'Connecting…')
+  assert.equal(view.reconnecting, false)
+  peer.connected = true
+  render()
+  const interrupted = new Map([['b', { iceState: 'disconnected' }]])
+  render(interrupted)
+  assert.equal(byId('tiles').find('tile-detail').textContent, 'Reconnecting')
+  assert.equal(view.reconnecting, true)
+  t.mock.timers.tick(500)
+  render()
+  t.mock.timers.tick(2000)
+  assert.deepEqual(notices, [])
+  peer.connected = false
+  render()
+  t.mock.timers.tick(2000)
+  peer.peerId = 'new-connection'
+  peer.connected = true
+  render()
+  assert.deepEqual(notices, ['Bob is reconnecting.', 'Bob reconnected.'])
+  assert.equal(view.reconnecting, false)
+  assert.equal(byId('tiles').find('tile-detail').hidden, true)
+  view.showReaction(peer.peerId, '👏')
+  assert.equal(byId('tiles').find('tile-reaction').textContent, '👏')
+  t.mock.timers.tick(3000)
+  assert.equal(byId('tiles').find('tile-reaction'), undefined)
 })

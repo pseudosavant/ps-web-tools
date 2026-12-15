@@ -18,7 +18,7 @@ Run `npm test` for the invite, admission, media, chat, and transfer tests. The a
 
 Open **People → Connections → Startup timing** to see how long it took to find a discovery relay, connect to and verify the first peer in each room, enter the call, and play remote media. Each value is elapsed time since choosing to join. The time from **connection attempted** to **WebRTC connection created** measures browser setup. The interval from creation to **ICE connected** also includes negotiating with the other browser. The tab keeps these values in memory and clears them when you leave.
 
-Run `npm run test:call` with the same Playwright setup as the join benchmark. This checks two browser contexts with synthetic devices, a simulated share menu, screen lock and local discovery relays. It starts the organizer's camera and the guest's microphone before they connect. It checks both media directions, hand signals, connection notices, screen sharing, hidden self view, unread chat and multi-file transfers.
+Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
 
 ### Before releasing an update
 
@@ -117,18 +117,30 @@ These synthetic scenes isolate specific kinds of error. They do not cover all li
 
 ## Invites and sessions
 
-Choose **Create a meeting** to set up a room. **Meet now** opens a call and shows its invite. **Create invite** prepares a link you can use whenever you are ready. Guests can follow the link, scan the QR code, or paste the link after choosing **Join a meeting**. Keep the organizer's private start link for starting and managing the room on another device.
+Choose **Meet now** for a new call with your mic and camera off. The pencil next to your name lets you change it, name the next meeting or choose who can start and join. The first person in the room can copy the guest link directly. **Invite** offers guest sharing during the call. Organizers can open **More options → Organizer links** for their private start link.
+
+**Create a link for later** makes a reusable invite without starting a call. Guests can open the link, scan its QR code or paste it under **Join a meeting**. Use **Download my start link** for a private text file if you need to start the meeting on another device. Anyone with this file can act as organizer.
 
 Anyone with an open-room link can start a call. An organizer-controlled room waits for its private start link. Automatic admission is the default. The organizer can also choose to approve people or let any admitted participant approve them. Returning guests can rejoin an active session from the same browser tab. Room to Meet remembers the last display name you used in this browser. An organizer can remove a guest, lock entry, leave the call running, or end it for everyone. A removal during automatic admission switches the room to organizer approval. This lets the organizer review new requests made with the same invite.
 
-Room settings on a saved link apply when that link starts a fresh call. The private invite panel's **Create revised links** action opens a new room with the updated settings. In-call moderation applies to the current call. Presence, chat, access decisions, and in-progress transfers clear when the call ends. Downloaded files belong to their recipients. Existing connections and their locally cached state can persist during a network partition until reachable peers receive the signed end message or leave.
+In-call moderation applies to the current call. Presence, chat, access decisions and in-progress transfers clear when the call ends. Downloaded files belong to their recipients. A network partition can delay a signed end message. After leaving, you can rejoin with devices off, copy the guest link, start another meeting or return home.
 
-On supported devices, **Share guest link** opens the device's share menu with just the guest URL. Pick recipients you trust. The destination app receives the invite, including its secret. Keep the private start link for yourself.
+### Saved meetings and calendars
+
+**Save meetings on this device** is on by default. Turn it off on shared devices. The **Saved meetings** list holds up to 100 rooms created in this browser profile. It excludes meetings you only visited. At capacity, keep your new start link yourself or forget an older room to make space. Turning off saving keeps existing records. **Forget** and **Forget all** remove local records. Previously shared links keep working.
+
+Use **Edit** to change a saved time or duration without changing the link. The name and access rules travel in each invite. Changing them requires **Create new links**, which makes a separate room. Keep or forget the old entry as needed. Send the new guest link to everyone who should use the new room.
+
+Open **Add to calendar** when the invite is ready or from **Saved meetings → Invite**. Choose a date and time in the device's time zone. The schedule is a reminder. It does not limit when the room opens. Download the .ics event for Apple Calendar or another calendar app. Where supported, you can also share the file directly. The buttons for Google Calendar, Outlook.com and Microsoft 365 open a draft with that provider. Save the event there. Later changes in Room to Meet do not update calendar copies.
+
+The share menu, QR code, calendar file and calendar providers get only the guest link. A web calendar also gets the event title and time when you choose it. Only use destinations you trust. If you follow a guest link from your calendar with saving enabled, **Start as organizer** appears when this browser holds the matching saved private link.
 
 ### During a call
 
 - The timer next to the meeting status shows how long you have been in this call. It starts after admission and resets when you leave.
-- Choose **People → Raise hand** or press **Shift+H**. Use the same control to lower your hand. Other participants on beta 6 or later see it in People and on your tile.
+- Use **Reactions** or **Shift+R** for a quick response. The hand control stays raised until you lower it. It is also available in **People** and with **Shift+H**.
+- Open **People** to rename yourself. The new name applies to future messages and is remembered for the next call.
+- Every call starts in **Gallery**. Select **People → Speaker** to follow the person talking. Pinned tiles take priority. Choose **Settings → Display → Compact toolbar** for smaller controls. Press **?** to see the shortcuts.
 - **People → Connections** shows a local estimate for each connection when recent measurements are available. Fair starts at 200 ms round trip or 2% incoming packet loss. Poor starts at 400 ms or 5% loss. Loss includes incoming audio and video and needs at least 20 packets in a sample. The browser's offline and recovery notices describe its network status. A direct call may keep working while offline.
 - **Settings → Display → Hide self view** hides your tile when others are present. It leaves your camera and any screen share running. Use the camera button to stop video.
 - **Keep screen awake during calls** is on by default where supported. The app releases its screen lock when you switch tabs or leave. Battery saving or browser policy can prevent a lock. Both display choices are saved in this browser.
@@ -138,7 +150,7 @@ On supported devices, **Share guest link** opens the device's share menu with ju
 
 Trystero uses up to seven public Nostr relays for lobby discovery. The room identifier, random 256-bit lobby secret, and organizer credentials are carried in the URL fragment. The static page request omits the fragment. Treat the full link as a credential when you share it. Trystero encrypts setup messages and verifies peer keys against their WebRTC connections. Room to Meet verifies organizer credentials before connecting. [Trystero signaling](https://trystero.dev/docs/signaling-strategies/) · [Trystero peer verification](https://trystero.dev/guides/self-certifying-identity/)
 
-Opening an invite prepares lobby keys locally while you choose your name and devices. On Windows, opening a valid invite or the create form also gives the browser a head start on video encoder setup. Room to Meet waits until you join to contact discovery relays or start WebRTC. **Meet now** creates a fresh room immediately. Saved links allow time to find a call already in progress.
+Opening an invite prepares lobby keys locally while you choose your name and devices. On Windows, opening a valid invite or choosing **Meet now** also gives the browser a head start on video encoder setup. Room to Meet waits until you join to contact discovery relays or start WebRTC. **Meet now** creates a fresh room immediately. Saved links allow time to find a call already in progress.
 
 In organizer-controlled rooms, the lobby sends signed waiting status and the proof needed to verify it. A waiting applicant shares their name with verified approvers. The full roster and a fresh call secret go to admitted participants and to organizers who prove they hold the private organizer key. Open rooms admit invite holders automatically. The secret stays in memory and creates a separate discovery topic and WebRTC room for the call. Room to Meet checks current lobby admission and the authenticated call connection before exchanging audio, video, chat, or files.
 

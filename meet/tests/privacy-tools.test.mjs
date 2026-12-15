@@ -109,7 +109,7 @@ function storage(...names) {
 function setupStores(t, databaseOutcome = 'onsuccess') {
   const local = storage(...[
     'display-name', 'language', 'camera-background', 'auto-pin-screen-shares', 'video-metrics', 'keyboard-shortcuts',
-    'keep-awake', 'hide-self',
+    'keep-awake', 'hide-self', 'save-meetings', 'compact-toolbar',
   ].map(key => 'ps-web-tools-meeting-' + key), 'ps-web-tools-other-language', 'ps-web-tools-meeting-unrelated')
   const session = storage('ps-meeting-identity-v1:one', 'meeting-grants/one/user',
     'ps-meeting-identity-v1:two', 'meeting-grants/two/user', 'other:one', 'another-meeting-grants/three')
@@ -135,13 +135,13 @@ test('clear waits for pending image saves and preserves other tools and the offl
   const pending = new Promise(resolve => { finish = resolve })
   const clearing = clearMeetingData(pending)
   await flush()
-  assert.deepEqual(deletions, [])
+  assert.deepEqual(deletions, ['ps-web-tools-meeting-saved'])
   finish()
   assert.equal(await clearing, true)
   assert.deepEqual([...local.keys], ['ps-web-tools-other-language', 'ps-web-tools-meeting-unrelated'])
   assert.deepEqual([...session.keys], ['other:one', 'another-meeting-grants/three'])
   assert.deepEqual([...cache], ['ps-web-tools-meeting-19', 'other-tool'])
-  assert.deepEqual(deletions, ['ps-web-tools-meeting-background'])
+  assert.deepEqual(deletions, ['ps-web-tools-meeting-saved', 'ps-web-tools-meeting-background'])
   assert.equal(await clearMeetingData(), true)
 })
 
@@ -151,7 +151,7 @@ test('disabled browser storage is reported without preventing the other removals
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('Blocked') } })
   assert.equal(await clearMeetingData(), false)
   assert.deepEqual([...session.keys], ['other:one', 'another-meeting-grants/three'])
-  assert.deepEqual(deletions, ['ps-web-tools-meeting-background'])
+  assert.deepEqual(deletions, ['ps-web-tools-meeting-saved', 'ps-web-tools-meeting-background'])
 })
 
 test('blocked and stalled databases do not report success or leave the caller waiting', async t => {

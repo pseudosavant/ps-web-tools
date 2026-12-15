@@ -1,0 +1,33 @@
+#saved-dialog {
+  width: min(510px, calc(100vw - 26px));
+  padding: clamp(14px, 4vw, 22px);
+}
+#saved-dialog .dialog-header {
+  position: sticky;
+  top: -1px;
+  z-index: 1;
+  background: var(--card);
+  padding-block: 4px;
+}
+#saved-content {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+#saved-content > .button { justify-self: end; }
+.saved-list { margin: 0; padding: 0; list-style: none; }
+.saved-row { display: grid; gap: 5px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.saved-row:first-child { padding-block-start: 2px; }
+.saved-row h3 { line-height: 1.35; text-align: start; }
+.saved-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-block-start: 6px; }
+.saved-actions .button { min-height: 40px; font-size: .83rem; padding-inline: 10px; }
+.saved-actions .button-quiet { margin-inline-start: auto; }
+#saved-content .button-quiet { color: var(--leave-icon); }
+@media (max-width: 480px) {
+  .saved-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .saved-actions .button { padding-inline: 5px; hyphens: auto; }
+  .saved-actions .button-quiet { margin-inline-start: 0; }
+}
+@media (pointer: coarse) {
+  .saved-actions .button { min-height: 44px; }
+}

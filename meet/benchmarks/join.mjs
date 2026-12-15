@@ -86,6 +86,7 @@ async function makePage(root, client = browser) {
     await page.exposeFunction('stopRelayTraffic', () => { offline = true })
   }
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text } } })
     window.pcs = []
     window.kdf = []
     window.RTCPeerConnection = class extends RTCPeerConnection {
@@ -105,7 +106,7 @@ async function makePage(root, client = browser) {
       return result
     }
     document.addEventListener('click', e => {
-      if (e.target.closest('#join-button, #create-form button[value=now]')) window.clickTime = performance.now()
+      if (e.target.closest('#join-button, #open-create')) window.clickTime = performance.now()
     }, true)
     document.addEventListener('playing', e => {
       if (e.target.matches('.tile:not(.tile-self) video')) window.playback ??= performance.now() - window.clickTime
@@ -134,17 +135,20 @@ async function run(mode, guestClient) {
   try {
     if (checks) await checks.prepare(host, guest)
     await load(host, home)
-    await host.click('#open-create')
-    if (mode === 'open') await host.check('[name=room-type][value=open]')
-    else {
-      await host.check('[name=room-type][value=controlled]')
-      await host.selectOption('#default-admission', mode)
+    if (checks) await checks.checkMeetings(host)
+    if (mode !== 'automatic') {
+      await host.click('#edit-options')
+      if (mode === 'open') await host.selectOption('#room-type', 'open')
+      else await host.selectOption('#default-admission', mode)
+      await host.click('#create-submit')
     }
     joined.add(host)
-    await host.click('#create-form button[value=now]')
-    await host.waitForSelector('#links-dialog[open]')
-    const link = await host.inputValue('#guest-link')
-    if (checks) await checks.invitation(host)
+    await host.click('#open-create')
+    await host.waitForSelector('#first-invite')
+    await host.click('#invite-button')
+    await host.click('#copy-guest')
+    const link = await host.evaluate(() => window.copied)
+    if (checks) await checks.invitation(host, link)
     await host.click('#links-dialog [data-close=links-dialog]')
     await host.waitForFunction(() => window.entered)
     const created = await host.evaluate(() => Math.round(window.entered))

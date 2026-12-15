@@ -36,11 +36,17 @@ The input selectors read the list of cameras and microphones locally. Device nam
 
 The app serves scripts, icons, translations and background models from the same site. It contains no analytics or advertising scripts. The site host can observe normal web requests. The browser omits the fragment from those requests. See [MDN on URI fragments](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment).
 
-Both copy actions rebuild the link from the invite and discard query parameters. Leaving the paste screen clears the input. Leaving a call clears the participant list, waiting list, notices, chat and transfer controls. The current invite remains available on the preview screen for rejoining.
+The saved meeting library stores the start fragment, creation time and optional calendar time in IndexedDB. Each record uses AES-GCM with a fresh IV per write and a non-extractable browser key. Its identifier is a digest of the room ID. The key lives in the same origin. Anyone using this browser profile or running scripts on this origin can still access the meetings. Storage can be lost. Keep a private backup if the room matters. The library has no server backup or cross-device sync.
+
+The app saves rooms it creates while saving is enabled. Guest visits do not populate the library. To offer **Start as organizer** on a calendar visit, it compares the entire canonical guest link with a locally saved meeting. It checks again after an explicit click. Removing a record does not revoke any links.
+
+Both copy actions rebuild the link from the invite and discard query parameters. Guest sharing, QR codes and calendar exports exclude the organizer key. Choosing a web calendar sends that provider a URL containing the guest credential and event details. The provider and browser may retain them. Opening the calendar panel alone makes no provider request. A downloaded private start file contains the full organizer credential in plain text.
+
+Leaving the paste screen clears the input. Leaving a call clears the participant list, waiting list, reactions, notices, chat and transfer controls. The current invite remains available for rejoining.
 
 **Save diagnostics** downloads a local JSON file. It includes the app version, browser family, rounded startup measurements, connection counts and network quality summaries. It excludes identity keys, names, invitation links, IP addresses, messages, file names and raw error logs. The app does not upload reports.
 
-**Clear saved data** removes the saved name, preferences, background, cached language packs and this tab's rejoin credentials. Close other meeting tabs to discard their own session data. The offline app files remain installed. The action cannot erase history, clipboard contents, saved reports or downloaded files.
+**Clear saved data** removes the meeting library, saved name, preferences, background, cached language packs and this tab's rejoin credentials. Close other meeting tabs to discard their own session data. The offline app files remain installed. The action cannot erase history, clipboard contents, events in another calendar, saved reports or downloaded files.
 
 ## Content from other participants
 

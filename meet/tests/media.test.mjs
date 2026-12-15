@@ -68,12 +68,12 @@ function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace,
   const admitted = new Set(['alice', 'bob'])
   const peers = Object.fromEntries(['alice', 'bob', 'waiting'].map(peerId => {
     const sent = new Map()
-    const connection = {
+    const connection = Object.assign(new EventTarget(), {
       connectionState: 'connected',
       getReceivers: () => [],
       getSenders: () => [...sent.values()].flatMap(publication => publication.senders),
       getStats: async () => new Map()
-    }
+    })
     return [peerId, { connection, sent }]
   }))
   const statusMessages = []
@@ -147,6 +147,24 @@ function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace,
     }
   }
 }
+
+test('connection interruptions and recoveries refresh the call without waiting for a stats poll', t => {
+  const { media, admitted, peers } = environment(t)
+  const states = []
+  media.addEventListener('change', () => states.push(media.getState().connections.get('alice')?.state))
+  const connection = peers.alice.connection
+  connection.connectionState = 'disconnected'
+  connection.dispatchEvent(new Event('connectionstatechange'))
+  connection.dispatchEvent(new Event('iceconnectionstatechange'))
+  connection.connectionState = 'connected'
+  connection.dispatchEvent(new Event('iceconnectionstatechange'))
+  assert.deepEqual(states, ['disconnected', 'connected'])
+  admitted.delete('alice')
+  media.syncPeers()
+  connection.connectionState = 'failed'
+  connection.dispatchEvent(new Event('connectionstatechange'))
+  assert.deepEqual(states, ['disconnected', 'connected', undefined])
+})
 
 test('only current participants can submit bounded video and mic status messages', async t => {
   const { media, admitted, canReceive, profile } = environment(t)

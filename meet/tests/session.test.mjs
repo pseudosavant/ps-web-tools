@@ -212,6 +212,33 @@ test('manual waiting room blocks content until a verified organizer admits the g
   await until(() => bob.controller.state.phase === 'declined', 'Decline did not close the prejoin request')
 })
 
+test('renaming preserves identity and mute state and never shares an admitted name with waiting guests', async t => {
+  const lobby = new InMemoryNetwork()
+  const link = await createInvite({ admission: 'organizer' }, page)
+  const host = await join(t, lobby, link.organizerUrl, 'Host')
+  const guest = await join(t, lobby, link.guestUrl, 'Guest')
+  const waiting = await join(t, lobby, link.guestUrl, 'Waiting')
+  await until(() => host.controller.state.waiting.length === 2, 'Missing waiting guests')
+  assert.equal(await waiting.controller.rename('Invalid'), false)
+  await host.controller.admit(guest.peerId)
+  await until(() => bothReady(host, guest), 'Missing guest')
+  const before = host.controller.state.sessionId
+  await host.controller.mute(guest.peerId)
+  await until(() => guest.controller.state.selfMuted, 'Did not receive mute')
+  const originalNotices = host.notices.length
+  assert.equal(await guest.controller.rename('\u200f '), false)
+  assert.equal(await guest.controller.rename({ name: 'Guest X' }), false)
+  assert.equal(await guest.controller.rename('  G\u0000race 🚀  '), 'Grace 🚀')
+  assert.equal(await host.controller.rename('Ada'), 'Ada')
+  const other = viewer => viewer.controller.state.participants.find(person => !person.isSelf)
+  await until(() => other(host)?.name === 'Grace 🚀' && other(guest)?.name === 'Ada', 'Name did not propagate')
+  assert.ok(other(host).muted && guest.controller.state.selfMuted)
+  assert.equal(other(host).peerId, guest.peerId)
+  assert.equal(host.controller.state.sessionId, before)
+  assert.equal(host.notices.length, originalNotices)
+  assert.equal(lobby.history.some(({ target, message }) => target === 'Waiting' && ['Ada', 'Grace 🚀'].includes(message.name)), false)
+})
+
 test('only admitted peers get the active credential and full roster', async t => {
   const lobby = new InMemoryNetwork()
   const calls = new InMemoryCalls()
@@ -507,6 +534,8 @@ test('a detached page can rejoin and delegate after reload without sending Leave
   assert.ok(savedKey)
   assert.equal([...stored.values()][0], savedKey)
   assert.equal(network.history.some(packet => packet.source === 'Alice' && packet.message.type === 'left'), false)
+  assert.equal(bob.notices.some(event => event.type === 'left' && event.name === 'Alice'), false)
+  assert.equal(bob.notices.some(event => event.type === 'left' && event.name === 'Organizer'), true)
 
   const reloaded = await join(t, network, link.guestUrl, 'Alice', { storage })
   await until(() => bothReady(reloaded, bob), 'Reloaded guest did not keep their admission')
@@ -740,6 +769,9 @@ test('open invites work without an organizer and converge on one live session', 
   const carol = await join(t, network, link.guestUrl, 'Carol')
   await until(() => bothReady(alice, bob) && bothReady(bob, carol) && bothReady(alice, carol), 'Open room did not converge')
   assert.equal(alice.controller.state.sessionId, carol.controller.state.sessionId)
+  assert.equal(await alice.controller.rename('Alice Jones'), 'Alice Jones')
+  await until(() => [bob, carol].every(({ controller }) =>
+    controller.state.participants.some(person => person.name === 'Alice Jones' && person.peerId === alice.peerId)), 'Missing rename in open room')
   assert.equal(await alice.controller.end(), false)
   await alice.controller.leave()
   await until(() => bob.controller.state.participants.length === 2 && bothReady(bob, carol), 'One participant leaving broke the open room')

@@ -1,6 +1,7 @@
-import { createInvite, inviteLinks, isToken, newToken, readInvite } from './invite.js'
+import { inviteLinks, isToken, newToken, readInvite } from './invite.js'
 import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
-import { clearGuestQr, renderGuestQr } from './invite-qr.js'
+import { setupInvitations } from './invitations.js'
+import { setupInCall } from './in-call.js'
 import { createSession } from './session.js'
 import { connectMeeting, clearMeetingIdentity, prepareLobby, prepareVideoEncoder, relayStatus } from './transport.js'
 import { MeetingMedia } from './media.js'
@@ -19,7 +20,7 @@ import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.6'
+const version = '0.1.0-beta.7'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -40,6 +41,7 @@ const backgroundErrors = {
 const toolbarShortcuts = new Map([
   ['m', ['mic-button', 'Toggle microphone']],
   ['v', ['camera-button', 'Toggle camera']],
+  ['r', ['reactions-button', 'Reactions']],
   ['s', ['screen-button', 'Share or stop sharing your screen']],
   ['c', ['dock-chat', 'Chat']],
   ['p', ['dock-people', 'People']],
@@ -61,7 +63,7 @@ let discardPreviewKeys = null
 let entryStep = 'home'
 let active = null
 let links = null
-let displayedLinks = null
+let postPhase = null
 let media = null
 let installPrompt = null
 let closing = null
@@ -77,6 +79,26 @@ const view = new CallView({
   onPersonAction: performPersonAction,
   onFileAction: performFileAction,
 })
+const inCall = setupInCall({ view, getRun: () => active, showDialogue, notify, onRename: rememberName })
+const invitations = setupInvitations({
+  showDialogue, notify, setFeedback, onName: rememberName, prepare: prepareVideoEncoder,
+  canStart: () => !active && !closing && !clearing && !invite && entryStep === 'home',
+  onStart(set, justCreated, keepPrivateUrl = false) {
+    const startUrl = set.organizerUrl || set.guestUrl
+    // Saved starts can recover organizer access locally. Keep the private link out of history.
+    history.replaceState(null, '', keepPrivateUrl ? startUrl : set.guestUrl)
+    links = set
+    invite = readInvite(startUrl)
+    updateEntry()
+    enterMeeting({ justCreated })
+  },
+})
+function rememberName(name) {
+  id('display-name').value = name
+  try { localStorage.setItem(lastDisplayNameKey, name) } catch { /* Use this name in the current tab. */ }
+  invitations.identity()
+}
+
 const audioCheck = createAudioCheck({ isJoiningOrInCall: () => Boolean(active) })
 const setCallSession = createCallLifetime({ timer: id('call-time'), keepAwake: id('keep-awake') })
 const inputPicker = createInputPicker({
@@ -122,7 +144,7 @@ function restoreDialogFocus() {
     target.focus()
   } else if (!id('waiting').hidden) id('waiting-heading').focus()
   else if (!id('join-form').hidden) id('join-heading').focus()
-  else if (!id('create-form').hidden) document.querySelector('#create-form button[value="later"]').focus()
+  else if (postPhase) id('post-title').focus()
   else if (!id('invite-form').hidden) id('invite-input').focus()
   else id('open-join').focus()
 }
@@ -181,6 +203,7 @@ function showCall(visible) {
   id('entry').hidden = visible
   id('call').hidden = !visible
   id('entry-settings').hidden = visible
+  id('brand-name').hidden = visible
   id('call-info').hidden = !visible
   id('call-actions').hidden = !visible
   document.body.classList.toggle('is-in-call', visible)
@@ -189,18 +212,18 @@ function showCall(visible) {
 function updateEntry() {
   showCall(false)
   const home = !invite && entryStep === 'home'
-  id('entry').dataset.step = invite ? 'preview' : entryStep
+  id('entry').dataset.step = postPhase ? 'post' : invite ? 'preview' : entryStep
   id('entry-actions').hidden = !home
-  id('entry-benefits').hidden = !home
-  id('create-form').hidden = !!invite || entryStep !== 'create'
-  updateRoomOptions()
+  invitations.identity()
+  id('post-call').hidden = !postPhase
+  if (postPhase) text(id('post-title'), t(postPhase === 'ended' ? 'Meeting ended' : 'You left the meeting'))
   id('invite-form').hidden = !!invite || entryStep !== 'invite'
-  id('join-form').hidden = !invite
+  id('join-form').hidden = !invite || Boolean(postPhase)
   id('waiting').hidden = true
-  id('join-button').disabled = Boolean(closing)
+  disableStart(Boolean(closing))
   id('manage-invite').hidden = !invite?.isOrganizer
-  text(id('entry-title'), invite ? displayMeetingTitle(invite.title) : t('Free private video calls.'))
-  text(id('entry-description'), !invite
+  text(id('entry-title'), postPhase ? callTitle(invite) : invite ? displayMeetingTitle(invite.title) : t('Free private video calls.'))
+  text(id('entry-description'), !invite || postPhase
     ? t('No ads, subscriptions, or apps to install.')
     : invite.isOrganizer ? t('This private link lets you open and manage the call. Participants connect directly through their browsers.')
       : t('Choose whether to turn on your mic and camera before joining. Audio, video, chat, and files use encrypted, direct connections between browsers.'))
@@ -209,6 +232,16 @@ function updateEntry() {
   id('display-name').placeholder = t(invite?.isOrganizer ? 'Organizer' : 'Guest')
   updatePageTitle(invite)
   renderMedia()
+}
+
+function disableStart(disabled) {
+  for (const button of ['open-create', 'saved-button', 'saved-start', 'join-button', 'rejoin', 'another-meeting']) {
+    id(button).disabled = disabled
+  }
+}
+
+function callTitle(room) {
+  return room.title === 'Meeting' ? id('brand-name').textContent : room.title
 }
 
 function updatePageTitle(room) {
@@ -241,7 +274,8 @@ function loadLocation() {
   discardPreviewKeys = null
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close()
   links = null
-  displayedLinks = null
+  postPhase = null
+  invitations.reset()
   invite = null
   entryStep = 'home'
   setFeedback()
@@ -253,12 +287,45 @@ function loadLocation() {
     setFeedback(error.message)
   }
   try {
-    const name = localStorage.getItem(lastDisplayNameKey) ?? ''
-    for (const field of [id('display-name'), id('creator-name')]) field.value = name.slice(0, field.maxLength)
+    const field = id('display-name')
+    field.value = (localStorage.getItem(lastDisplayNameKey) ?? '').slice(0, field.maxLength)
   } catch { /* Joining and creating also work without storage. */ }
   updateEntry()
   if (invite && globalThis.crypto?.subtle) discardPreviewKeys = prepareLobby(invite)
+  void offerSavedStart()
 }
+
+function showSavedStart(available) {
+  id('saved-start').hidden = !available
+  id('join-button').classList.toggle('button-secondary', available)
+  id('join-button').classList.toggle('button-primary', !available)
+}
+
+// An organizer following their own calendar event can choose to host. Never
+// turn a visit to a guest URL into an automatic use of an organizer key.
+async function offerSavedStart() {
+  const current = links
+  showSavedStart(false)
+  if (invite?.mode !== 'controlled' || invite.isOrganizer) return
+  const match = await invitations.organizerFor(current.guestUrl)
+  if (current === links && !active && match) showSavedStart(true)
+}
+
+id('saved-start').addEventListener('click', async () => {
+  if (!links || active || closing || clearing) return
+  const current = links
+  const match = await invitations.organizerFor(current.guestUrl)
+  if (current !== links || active || closing || clearing) return
+  showSavedStart(false)
+  if (!match) {
+    id('join-button').focus()
+    return
+  }
+  links = match
+  invite = readInvite(links.organizerUrl)
+  updateEntry()
+  enterMeeting()
+})
 
 function meetingName(typed = id('display-name').value.trim()) {
   return typed || t(invite?.isOrganizer ? 'Organizer' : 'Guest')
@@ -267,7 +334,7 @@ function meetingName(typed = id('display-name').value.trim()) {
 function waiting(title, description = '', spinning = true) {
   const first = id('waiting').hidden
   id('entry-actions').hidden = true
-  id('create-form').hidden = true
+  id('post-call').hidden = true
   id('invite-form').hidden = true
   id('join-form').hidden = true
   id('preview-video').srcObject = null
@@ -278,46 +345,6 @@ function waiting(title, description = '', spinning = true) {
   text(id('waiting-description'), t(description))
   text(id('exit-waiting'), t(active ? 'Cancel joining' : 'Go back'))
   if (first && !document.querySelector('dialog[open]')) id('waiting-heading').focus()
-}
-
-function showLinks(saved = false, set = links) {
-  if (!set) return
-  displayedLinks = set
-  text(id('links-title'), t(saved ? 'Meeting link ready' : 'Invite people'))
-  id('guest-link').value = set.guestUrl
-  const share = id('share-guest')
-  share.hidden = true
-  try {
-    share.hidden = !(navigator.share && (!navigator.canShare || navigator.canShare({ url: set.guestUrl })))
-  } catch { /* Copy and QR remain available. */ }
-  renderGuestQr(set.guestUrl, saved)
-  id('private-link-section').hidden = !set.organizerUrl
-  id('private-copy-field').hidden = true
-  id('private-copy-value').value = ''
-  text(id('link-feedback'), '')
-  showDialogue('links-dialog')
-  id('links-dialog').scrollTop = 0
-}
-
-async function copyLink(kind) {
-  const privateLink = kind === 'organizerUrl'
-  const shown = displayedLinks
-  const value = shown?.[kind]
-  if (!value) return
-  try {
-    await navigator.clipboard.writeText(value)
-    if (displayedLinks === shown && id('links-dialog').open) {
-      text(id('link-feedback'), t(privateLink ? 'Private start link copied.' : 'Guest link copied.'))
-    }
-  } catch {
-    if (displayedLinks !== shown || !id('links-dialog').open) return
-    const input = id(privateLink ? 'private-copy-value' : 'guest-link')
-    if (privateLink) id('private-copy-field').hidden = false
-    input.value = value
-    input.focus()
-    input.select()
-    text(id('link-feedback'), t('Copy the selected link.'))
-  }
 }
 
 function formatWait(state) {
@@ -370,7 +397,7 @@ function finishRun(run, phase) {
       run.releaseIdentity?.()
       if (closing === completion) {
         closing = null
-        if (!active) id('join-button').disabled = false
+        if (!active) disableStart(false)
       }
     })
   } else {
@@ -381,6 +408,7 @@ function finishRun(run, phase) {
   }
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close()
   releaseRun(run)
+  postPhase = run.admitted && (phase === 'ended' || (phase === 'left' && run.explicitLeave)) ? phase : null
   updateEntry()
   const messages = {
     ended: 'The organizer ended this call. The invite can be used for the next meeting.',
@@ -388,7 +416,7 @@ function finishRun(run, phase) {
     declined: 'Your request to join was declined.',
   }
   setFeedback(messages[phase])
-  id(invite ? 'join-heading' : 'open-join').focus()
+  id(postPhase ? 'post-title' : invite ? 'join-heading' : 'open-join').focus()
 }
 
 function goBack({ disconnect = false } = {}) {
@@ -452,6 +480,7 @@ function syncCallTransport(run, room) {
   if (room) {
     const chat = room.makeAction('meeting-chat-v1')
     run.chat = chat
+    inCall.bind(run, room)
     run.callUnsubscribers.push(
       room.onError(error => reportRoomError(run, error)),
       chat.onReceive(({ peerId, byteLength }) => byteLength <= 10_000 &&
@@ -522,11 +551,13 @@ function onSessionChange(run, state) {
     view.reset()
   }
   run.sessionId = state.sessionId
+  run.admitted = true
   run.startupTiming.mark('admitted')
   syncCallTransport(run, call.room)
   showCall(true)
-  text(id('call-title'), displayMeetingTitle(run.invite.title))
-  id('call-title').title = displayMeetingTitle(run.invite.title)
+  text(id('call-title'), callTitle(run.invite))
+  id('call-title').title = callTitle(run.invite)
+  id('organizer-links').hidden = !links?.organizerUrl
   id('organizer-controls').hidden = !state.isOrganizer
   id('live-admission').value = state.admission
   id('lock-entry').checked = state.locked
@@ -548,6 +579,7 @@ function enterMeeting({ justCreated = false } = {}) {
     setFeedback('This browser cannot start a WebRTC call. Open the invite in another browser.')
     return
   }
+  postPhase = null
   setFeedback()
   const run = {
     invite, allowed: new Set(), failures: new Map(), recentMessages: new Set(), unsubscribers: [],
@@ -556,7 +588,7 @@ function enterMeeting({ justCreated = false } = {}) {
   }
   const typedName = id('display-name').value.trim()
   const name = meetingName(typedName)
-  try { localStorage.setItem(lastDisplayNameKey, typedName) } catch { /* The current name is still used. */ }
+  rememberName(typedName)
   active = run
   run.unsubscribers.push(watchNetwork(id('network-notice')))
   waiting('Connecting to the meeting', 'Finding the people who opened this link.')
@@ -818,11 +850,16 @@ function renderMedia() {
   for (const note of id('notices').querySelectorAll('[data-raised]')) {
     if (!data.remote.get(note.dataset.raised)?.handRaised) note.remove()
   }
+  if (state.participants.length > 1) active.dismissed = true
+  id('first-invite').hidden = Boolean(active.dismissed || sharing || state.locked || !links ||
+    (!state.isOrganizer && active.invite.mode !== 'open'))
+  text(id('first-policy'), t(state.admission === 'automatic' ? 'Guests join automatically.' : 'Guests need approval.'))
   view.renderTiles(state, data)
   view.renderPeople(state, data)
+  view.renderNetwork(data.connections, notify)
   const stageWidth = id('stage').clientWidth
   const manyTiles = id('tiles').childElementCount > Math.max(2, Math.floor(stageWidth / 230))
-  const focusedTile = view.fullscreenTile || view.pinned
+  const focusedTile = view.fullscreenTile || view.focused
   for (const peerId of active.session.activeCall.targets()) {
     for (const kind of videoKinds) {
       const demand = focusedTile === `${peerId}/${kind}` ? 'pinned' : focusedTile || manyTiles ? 'thumbnail' : 'normal'
@@ -836,7 +873,7 @@ function setConnectionWarning(visible) {
   const warning = id('people-connection-warning')
   warning.hidden = !visible
   id('people-connection-dot').dataset.state = visible ? 'warning' : 'good'
-  for (const control of [id('dock-people'), document.querySelector('[data-panel="people"]')]) {
+  for (const control of [id('dock-people'), id('header-people'), document.querySelector('[data-panel="people"]')]) {
     control.toggleAttribute('data-connection-warning', visible)
     control.setAttribute('aria-describedby', visible ? `waiting-announcement ${warning.id}` : 'waiting-announcement')
   }
@@ -869,7 +906,7 @@ function renderConnections(data, sessionState) {
     if (run.allowed.has(peerId) && connections.get(peerId)?.state === 'connected') run.failures.delete(peerId)
   }
   const callError = run.session?.activeCall.error
-  setConnectionWarning(Boolean(run.discoveryFailed || callError || run.failures.size))
+  setConnectionWarning(Boolean(run.discoveryFailed || callError || run.failures.size || view.reconnecting))
   const feedback = id('connection-feedback')
   feedback.hidden = !run.discoveryFailed && !callError
   text(feedback, callError ? t(callError) :
@@ -877,6 +914,8 @@ function renderConnections(data, sessionState) {
   if (state?.phase === 'active') {
     const count = state.participants.length
     const countLabel = count === 1 ? t('Only you') : t({ one: '{count} person', other: '{count} people' }, { count })
+    text(id('header-count'), t('{count}', { count }))
+    id('header-people').setAttribute('aria-label', t('People') + ', ' + countLabel)
     const connectionLabel = targets ? t({ one: '{count} direct connection', other: '{count} direct connections' }, { count: targets })
       : t(callError || (run.discoveryFailed ? 'Discovery unavailable' : 'Ready for others'))
     const roomMute = state.selfMuted ? t('{name} muted you', { name: state.selfMutedBy || t('A participant') }) : ''
@@ -980,12 +1019,7 @@ function saveBackgroundImage(image, revision) {
   })
 }
 
-id('open-create').addEventListener('click', () => {
-  openEntryStep('create', 'create-heading')
-  prepareVideoEncoder()
-})
 id('open-join').addEventListener('click', () => openEntryStep('invite', 'invite-input'))
-id('back-from-create').addEventListener('click', () => openEntryStep('home', 'open-create'))
 id('back-from-invite').addEventListener('click', () => openEntryStep('home', 'open-join'))
 
 id('invite-input').addEventListener('input', event => {
@@ -1012,46 +1046,6 @@ id('invite-form').addEventListener('submit', event => {
   }
 })
 
-function updateRoomOptions() {
-  const controlled = document.querySelector('[name="room-type"][value="controlled"]').checked
-  id('default-admission-field').hidden = !controlled
-  const automatic = controlled && id('default-admission').value === 'automatic'
-  id('automatic-admission-hint').hidden = !automatic
-  if (automatic) id('default-admission').setAttribute('aria-describedby', 'automatic-admission-hint')
-  else id('default-admission').removeAttribute('aria-describedby')
-  id('creator-name').placeholder = t(controlled ? 'Organizer' : 'Guest')
-}
-id('create-form').addEventListener('change', updateRoomOptions)
-
-id('create-form').addEventListener('submit', async event => {
-  event.preventDefault()
-  if (active || closing || clearing || invite || entryStep !== 'create') return
-  const button = event.submitter
-  const buttons = [...event.currentTarget.querySelectorAll('button[type=submit]')]
-  if (buttons.some(control => control.disabled)) return
-  buttons.forEach(control => { control.disabled = true })
-  setFeedback()
-  try {
-    const type = document.querySelector('[name="room-type"]:checked').value
-    const localPage = new URL('./', location.href)
-    const set = await createInvite({ title: id('meeting-name').value, mode: type, admission: id('default-admission').value }, localPage)
-    if (entryStep !== 'create' || invite || active || clearing) return
-    if (button?.value === 'later') { showLinks(true, set); return }
-    links = set
-    const startUrl = links.organizerUrl || links.guestUrl
-    history.replaceState(null, '', startUrl)
-    invite = readInvite(startUrl)
-    id('display-name').value = id('creator-name').value
-    updateEntry()
-    showLinks(true)
-    void enterMeeting({ justCreated: true })
-  } catch {
-    if (entryStep === 'create' && !invite) setFeedback('A secure invite could not be generated. Open Room to Meet over HTTPS or on localhost.')
-  } finally {
-    buttons.forEach(control => { control.disabled = false })
-  }
-})
-
 id('join-form').addEventListener('submit', event => { event.preventDefault(); void enterMeeting() })
 id('display-name').addEventListener('input', renderMedia)
 id('preview-mic').addEventListener('click', event => {
@@ -1061,60 +1055,34 @@ id('preview-camera').addEventListener('click', event => {
   if (event.currentTarget.getAttribute('aria-disabled') !== 'true') void media.toggleCamera()
 })
 id('exit-waiting').addEventListener('click', () => void goBack())
-id('invite-button').addEventListener('click', () => showLinks())
-id('manage-invite').addEventListener('click', () => showLinks())
-id('copy-guest').addEventListener('click', () => void copyLink('guestUrl'))
-id('share-guest').addEventListener('click', async () => {
-  const shown = displayedLinks
-  if (!shown?.guestUrl || !id('links-dialog').open) return
-  text(id('link-feedback'), '')
-  try {
-    // Never share the address bar. It may contain the private organizer link.
-    await navigator.share({ url: shown.guestUrl })
-  } catch (error) {
-    if (error?.name !== 'AbortError' && displayedLinks === shown && id('links-dialog').open) {
-      text(id('link-feedback'), t('Could not share. Copy the guest link instead.'))
-    }
-  }
+id('invite-button').addEventListener('click', () => invitations.guest(links))
+id('manage-invite').addEventListener('click', () => invitations.organizer(links))
+id('first-copy').addEventListener('click', () => void invitations.copyGuest(links))
+id('dismiss-first').addEventListener('click', () => {
+  if (active) active.dismissed = true
+  id('first-invite').hidden = true
+  id('invite-button').focus()
 })
-id('copy-private').addEventListener('click', () => void copyLink('organizerUrl'))
-id('links-dialog').addEventListener('close', () => {
-  if (id('links-dialog').open) return
-  displayedLinks = null
-  id('guest-link').value = ''
-  id('private-copy-value').value = ''
-  id('private-copy-field').hidden = true
-  clearGuestQr()
+id('more-button').addEventListener('click', () => showDialogue('more-dialog'))
+id('organizer-links').addEventListener('click', () => {
+  id('more-dialog').close()
+  invitations.organizer(links)
 })
-id('revise-invite').addEventListener('click', () => {
-  const prior = displayedLinks?.organizerUrl && readInvite(displayedLinks.organizerUrl)
-  if (!prior) return
-  id('revise-name').value = prior.title === 'Meeting' ? '' : prior.title
-  id('revise-admission').value = prior.admission
-  text(id('revise-feedback'), '')
-  id('links-dialog').close()
-  showDialogue('revise-dialog')
-})
-id('revise-form').addEventListener('submit', async event => {
-  event.preventDefault()
-  const button = event.submitter
-  if (button.disabled) return
-  button.disabled = true
-  const dialog = id('revise-dialog')
-  text(id('revise-feedback'), '')
-  try {
-    const set = await createInvite({
-      title: id('revise-name').value, mode: 'controlled', admission: id('revise-admission').value,
-    }, new URL('./', location.href))
-    if (!dialog.open) return
-    dialog.close()
-    showLinks(true, set)
-  } catch {
-    if (dialog.open) text(id('revise-feedback'), t('A revised invite could not be created.'))
-  } finally {
-    button.disabled = false
-    if (dialog.open && !dialog.contains(document.activeElement)) button.focus()
-  }
+id('more-settings').addEventListener('click', () => { id('more-dialog').close(); openSettings(settingsTabs[0]) })
+id('more-help').addEventListener('click', () => { id('more-dialog').close(); showHelp() })
+id('header-people').addEventListener('click', () => choosePanel('people', true))
+id('rejoin').addEventListener('click', () => enterMeeting())
+id('post-copy').addEventListener('click', () => void invitations.copyGuest(links))
+function returnHome() {
+  if (active || clearing) return
+  history.replaceState(null, '', new URL('./', location.href))
+  loadLocation()
+  id('open-create').focus()
+}
+id('post-home').addEventListener('click', returnHome)
+id('another-meeting').addEventListener('click', () => {
+  returnHome()
+  void invitations.meetNow()
 })
 
 id('mic-button').addEventListener('click', async event => {
@@ -1307,6 +1275,19 @@ for (const setting of ['keep-awake', 'hide-self']) {
   })
 }
 const autoPin = id('auto-pin-screen-shares')
+const compactKey = 'ps-web-tools-meeting-compact-toolbar'
+const compact = id('compact-toolbar')
+try { compact.checked = localStorage.getItem(compactKey) === 'on' } catch { /* Optional preference. */ }
+function compactToolbar() {
+  document.body.classList.toggle('compact-toolbar', compact.checked)
+  renderMedia()
+}
+compact.addEventListener('change', () => {
+  try { localStorage.setItem(compactKey, compact.checked ? 'on' : 'off') } catch { /* Use for this page. */ }
+  compactToolbar()
+})
+document.body.classList.toggle('compact-toolbar', compact.checked)
+
 try { autoPin.checked = localStorage.getItem(autoPinScreenSharesKey) !== 'off' } catch { /* The setting also works without storage. */ }
 view.autoPinScreenShares(autoPin.checked)
 autoPin.addEventListener('change', () => {
@@ -1330,7 +1311,11 @@ for (const panel of ['chat', 'people', 'files']) {
   id(`dock-${panel}`).addEventListener('click', () => choosePanel(panel, true))
   document.querySelector(`[data-panel="${panel}"]`).addEventListener('click', () => choosePanel(panel))
 }
-id('close-panel').addEventListener('click', () => { const panel = view.panel; view.setPanel(null); if (panel) id(`dock-${panel}`).focus() })
+id('close-panel').addEventListener('click', () => {
+  const panel = view.panel
+  view.setPanel(null)
+  if (panel) id(`dock-${panel}`).focus()
+})
 id('chat-form').addEventListener('submit', sendChat)
 id('chat-input').addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 ||
@@ -1412,7 +1397,7 @@ window.addEventListener('meeting-languagechange', () => {
     else waiting('Connecting to the meeting', 'Finding the people who opened this link.')
     renderConnections()
   } else {
-    const title = displayMeetingTitle(active.invite.title)
+    const title = callTitle(active.invite)
     text(id('call-title'), title)
     id('call-title').title = title
     updatePageTitle(active.invite)

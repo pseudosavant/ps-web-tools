@@ -11,6 +11,8 @@ const tileGap = 10
 const minTileWidth = 125
 const minTileHeight = 92
 const fileProgressStatuses = new Set(['transferring', 'paused', 'finalizing'])
+const interruptedPaths = new Set(['failed', 'closed', 'disconnected'])
+const interrupted = stats => interruptedPaths.has(stats?.state) || interruptedPaths.has(stats?.iceState)
 
 function fileStatusText(row) {
   const incoming = row.direction === 'receive'
@@ -129,6 +131,13 @@ export class CallView {
   #blockedPlayback = new Set()
   #playAttempts = new WeakMap()
   #pinned = null
+  #speakerView = false
+  #speaker = null
+  #candidate = null
+  #switchTimer = null
+  #holdUntil = 0
+  #network = new Map()
+  #personStatus = new Map()
   #autoPinShares = true
   #visibleShares = new Set()
   #automaticPins = []
@@ -175,11 +184,11 @@ export class CallView {
       else void this.#toggleFullscreen(document.documentElement, event.currentTarget)
     })
     document.addEventListener('fullscreenchange', () => this.#nativeFullscreenChanged())
-    document.addEventListener('keydown', event => this.#fullscreenKey(event))
+    document.addEventListener('keydown', event => this.#callKey(event))
     window.addEventListener('resize', () => this.#scheduleLayout())
     if (typeof ResizeObserver === 'function') {
       const observer = new ResizeObserver(() => this.#scheduleLayout())
-      for (const element of [byId('stage'), byId('side-panel'), byId('sharing-bar'), byId('network-notice'),
+      for (const element of [byId('stage'), byId('side-panel'), byId('sharing-bar'), byId('network-notice'), byId('first-invite'),
         document.querySelector('.topbar'), byId('call').querySelector('.dock')]) {
         observer.observe(element)
       }
@@ -215,7 +224,69 @@ export class CallView {
 
   get panel() { return this.#panel }
   get pinned() { return this.#pinned }
+  get focused() { return this.#pinned ?? this.#speaker }
   get fullscreenTile() { return this.#fullscreen.at(-1)?.key ?? null }
+  get reconnecting() {
+    for (const entry of this.#network.values()) if (entry.status === 'Reconnecting') return true
+    return false
+  }
+
+  setSpeakerView(enabled) {
+    if (enabled === this.#speakerView) return
+    this.#speakerView = enabled
+    this.#reflectSpeakerView()
+    this.#redrawStage()
+  }
+
+  #reflectSpeakerView() {
+    byId('view-gallery').setAttribute('aria-pressed', String(!this.#speakerView))
+    byId('view-speaker').setAttribute('aria-pressed', String(this.#speakerView))
+    byId('speaker-hint').hidden = !this.#speakerView
+  }
+
+  #cancelSwitch() {
+    clearTimeout(this.#switchTimer)
+    this.#switchTimer = null
+    this.#candidate = null
+  }
+
+  #updateSpeaker(descriptors, media) {
+    if (!this.#speakerView) {
+      this.#cancelSwitch()
+      this.#speaker = null
+      return
+    }
+    const remote = descriptors.filter(tile => !tile.self && tile.kind === 'camera' && tile.person.connected !== false &&
+      !interrupted(media.connections?.get(tile.person.peerId)))
+    if (!remote.some(tile => tile.key === this.#speaker)) {
+      const active = remote.find(tile => !tile.microphoneMuted && media.speaking?.has(tile.person.peerId))
+      this.#speaker = active?.key ?? remote[0]?.key ?? null
+      this.#holdUntil = 0
+    }
+  }
+
+  #followSpeaker() {
+    if (!this.#speaker || this.#pinned || this.fullscreenTile || this.#tiles.get(this.#speaker)?.speakingActive) {
+      this.#cancelSwitch()
+      return
+    }
+    const key = [...this.#tiles].find(([, tile]) => tile.speakingActive)?.[0]
+    if (!key) {
+      this.#cancelSwitch()
+      return
+    }
+    if (key === this.#candidate) return
+    this.#cancelSwitch()
+    this.#candidate = key
+    // Ignore brief interruptions and avoid jumping back and forth in a conversation.
+    this.#switchTimer = setTimeout(() => {
+      this.#cancelSwitch()
+      if (!this.#tiles.get(key)?.speakingActive || this.fullscreenTile || this.#pinned || !this.#speakerView) return
+      this.#speaker = key
+      this.#holdUntil = performance.now() + 1800
+      this.#redrawStage()
+    }, Math.max(400, this.#holdUntil - performance.now()))
+  }
 
   refreshLanguage() {
     this.#peopleKey = ''
@@ -360,9 +431,16 @@ export class CallView {
     if (native && native.target !== document.fullscreenElement) this.#leaveFullscreen({ all: true })
   }
 
-  #fullscreenKey(event) {
+  #callKey(event) {
+    if (event.defaultPrevented || event.isComposing || (event.key !== 'Escape' && event.key !== 'Tab')) return
     const item = this.#fullscreen.at(-1)
-    if (!item || (!item.fallback && !item.key) || document.querySelector('dialog[open]')) return
+    if (document.querySelector('dialog[open]')) return
+    if (!item && this.#panel && event.key === 'Escape') {
+      event.preventDefault()
+      byId('close-panel').click()
+      return
+    }
+    if (!item || (!item.fallback && !item.key)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       this.#leaveFullscreen()
@@ -381,6 +459,7 @@ export class CallView {
     const openingFiles = name === 'files' && this.#panel !== 'files'
     this.#panel = name
     byId('side-panel').hidden = !name
+    byId('header-people').setAttribute('aria-expanded', String(name === 'people'))
     for (const panel of ['chat', 'people', 'files']) {
       const selected = name === panel
       document.querySelector(`[data-panel="${panel}"]`).setAttribute('aria-pressed', String(selected))
@@ -564,7 +643,7 @@ export class CallView {
     this.#fullscreenLabel(tile.fullscreen, t(expanded ? 'Exit fullscreen for {title}' : 'Fullscreen for {title}', { title }), expanded)
   }
 
-  // Speaker and stats events never need to move a tile or reattach a stream.
+  // Gallery mode updates highlights without moving tiles or reattaching streams.
   renderSpeaking(speaking) {
     for (const tile of this.#tiles.values()) {
       const active = tile.kind === 'camera' && !tile.self && !tile.microphoneMuted && Boolean(speaking?.has(tile.peerId))
@@ -573,6 +652,7 @@ export class CallView {
       tile.element.classList.toggle('tile-speaking', active)
       tile.speaking.toggleAttribute('hidden', !active)
     }
+    if (this.#speakerView) this.#followSpeaker()
   }
 
   #renderDetail(tile, media) {
@@ -582,6 +662,12 @@ export class CallView {
       const metrics = qualityText(quality, tile.video, tile.pendingStream)
       if (metrics) detail = detail ? `${detail} · ${metrics}` : metrics
     }
+    tile.detailText = detail
+    this.#updateDetailText(tile)
+  }
+
+  #updateDetailText(tile) {
+    const detail = t(tile.connectionStatus) || tile.detailText
     setText(tile.detail, detail)
     tile.detail.toggleAttribute('hidden', !detail)
   }
@@ -589,6 +675,63 @@ export class CallView {
   renderMetrics(media) {
     if (!this.#videoMetrics) return
     for (const tile of this.#tiles.values()) this.#renderDetail(tile, media)
+  }
+
+  renderNetwork(connections, notify) {
+    const present = new Set()
+    for (const tile of this.#tiles.values()) {
+      if (tile.self || tile.kind !== 'camera') continue
+      const { userId, peerId } = tile
+      present.add(userId)
+      const offline = !tile.connected || interrupted(connections?.get(peerId))
+      const previous = this.#network.get(userId)
+      const status = offline ? (previous?.seen ? 'Reconnecting' : 'Connecting…') : ''
+      if (!previous || previous.status !== status) {
+        clearTimeout(previous?.timer)
+        const entry = { seen: !offline || previous?.seen, status }
+        this.#network.set(userId, entry)
+        // Don't announce the very brief interruptions that can happen during a rekey.
+        if (status === 'Reconnecting') {
+          entry.timer = setTimeout(() => {
+            entry.announced = true
+            notify?.(t('{name} is reconnecting.', { name: tile.labels.name }), 3200)
+          }, 1500)
+        } else if (previous?.announced) {
+          notify?.(t('{name} reconnected.', { name: tile.labels.name }), 3200)
+        }
+      }
+      for (const stream of [tile, this.#tiles.get(`${peerId}/screen`)]) {
+        if (!stream || stream.connectionStatus === status) continue
+        stream.connectionStatus = status
+        stream.element.classList.toggle('tile-connecting', Boolean(status))
+        this.#updateDetailText(stream)
+      }
+      const note = this.#personStatus.get(userId)
+      if (note) {
+        setText(note, t(status))
+        note.toggleAttribute('hidden', !status)
+      }
+    }
+    for (const [id, entry] of this.#network) {
+      if (present.has(id)) continue
+      clearTimeout(entry.timer)
+      this.#network.delete(id)
+    }
+  }
+
+  showReaction(peerId, emoji) {
+    const tile = this.#tiles.get(`${peerId}/camera`)
+    if (!tile) return
+    tile.reaction?.remove()
+    clearTimeout(tile.reactionTimer)
+    const badge = el('span', 'tile-reaction', emoji)
+    badge.setAttribute('aria-hidden', 'true')
+    tile.element.append(badge)
+    tile.reaction = badge
+    tile.reactionTimer = setTimeout(() => {
+      badge.remove()
+      tile.reaction = null
+    }, 2600)
   }
 
   renderTiles(session, media) {
@@ -602,7 +745,8 @@ export class CallView {
       const self = person.isSelf || person.peerId === session.selfPeerId
       const remote = self ? null : media.remote.get(person.peerId)
       ids.add(person.peerId)
-      const microphoneMuted = person.muted || person.connected === false || !(self ? media.localMicrophoneOn : remote?.microphoneOn)
+      const microphoneMuted = person.muted || person.connected === false || interrupted(media.connections?.get(person.peerId)) ||
+        !(self ? media.localMicrophoneOn : remote?.microphoneOn)
       if (!self || !byId('hide-self').checked || session.participants.length === 1) {
         descriptors.push({ key: `${person.peerId}/camera`, person, self, kind: 'camera', microphoneMuted,
           stream: self ? media.local.camera : remote?.camera?.stream })
@@ -631,6 +775,7 @@ export class CallView {
     const visible = new Set(descriptors.map(tile => tile.key))
     let layoutChanged = false
     this.#updatePin(descriptors, visible)
+    this.#updateSpeaker(descriptors, media)
     if (this.fullscreenTile && !visible.has(this.fullscreenTile)) {
       this.#leaveFullscreen({ redraw: false })
     }
@@ -641,6 +786,8 @@ export class CallView {
       const tile = this.#tile(key, person.peerId, kind)
       const screen = kind === 'screen'
       tile.self = self
+      tile.userId = person.userId ?? person.peerId
+      tile.connected = person.connected !== false
       tile.microphoneMuted = microphoneMuted
       tile.pendingStream = stream || null
       tile.pendingMute = Boolean(self || !screen || !hasAudio || media.outputMuted.has(person.peerId))
@@ -651,8 +798,7 @@ export class CallView {
       const backgroundStatus = self && !screen ? media.background.status : null
       tile.status = backgroundStatus === 'error' ? t('Background effect failed. Camera off.') :
         backgroundStatus === 'loading' ? t('Starting background effect…') :
-        paused ? t(screen ? 'Share paused' : 'Camera paused') :
-        person.connected === false ? t('Reconnecting') : ''
+        paused ? t(screen ? 'Share paused' : 'Camera paused') : ''
       this.#labelTile(tile, person.name, pinned, expanded, fullFrame)
       this.#renderDetail(tile, media)
       tile.microphone.toggleAttribute('hidden', !microphoneMuted)
@@ -665,13 +811,14 @@ export class CallView {
       tile.pin.toggleAttribute('hidden', expanded)
       tile.fit.toggleAttribute('hidden', screen || !stream)
       tile.fullscreen.toggleAttribute('hidden', !stream && !expanded)
-      const destination = pinned ? focusChildren : normalChildren
+      const destination = key === this.focused ? focusChildren : normalChildren
       destination.push(tile.element)
       if (screen && tile.video.srcObject !== tile.pendingStream) layoutChanged = true
     }
 
     for (const [key, tile] of this.#tiles) {
       if (!visible.has(key)) {
+        clearTimeout(tile.reactionTimer)
         this.#stream(tile.video, null, true)
         tile.element.remove()
         this.#tiles.delete(key)
@@ -682,7 +829,7 @@ export class CallView {
     const focusChanged = this.#arrange(focus, focusChildren)
     this.renderSpeaking(media.speaking)
     focus.toggleAttribute('hidden', !focus.firstElementChild)
-    byId('stage').classList.toggle('has-focus', Boolean(this.#pinned))
+    byId('stage').classList.toggle('has-focus', Boolean(this.focused))
     this.#scopeFullscreenTile()
     if (focusedControl) {
       if (focusedControl.isConnected && !focusedControl.closest('[hidden], [inert]')) {
@@ -735,7 +882,9 @@ export class CallView {
     const stacked = panel.height && panel.top > layout.top + 1
     const panelGap = stacked ? parseFloat(getComputedStyle(stage.parentElement).rowGap) || 0 : 0
     const shellSpace = layout.top - shell.top + shell.bottom - layout.bottom
-    const space = Math.floor(window.innerHeight - headerHeight - shellSpace - (stacked ? panel.height + panelGap : 0))
+    const inviteHeight = byId('first-invite').offsetHeight
+    const inviteSpace = inviteHeight ? inviteHeight + (parseFloat(getComputedStyle(stage).rowGap) || 0) : 0
+    const space = Math.floor(window.innerHeight - headerHeight - shellSpace - inviteSpace - (stacked ? panel.height + panelGap : 0))
     const height = Math.max(focused ? 215 : minTileHeight, space)
 
     stage.dataset.stageSized = ''
@@ -791,6 +940,7 @@ export class CallView {
       one: 'One person is waiting to join.', other: '{count} people are waiting to join.'
     }, { count: waitingCount }) : '')
     this.#renderNames.clear()
+    this.#personStatus.clear()
 
     for (const person of state.participants) {
       this.#renderNames.set(person.peerId, person.name)
@@ -799,9 +949,15 @@ export class CallView {
       const name = el('div', 'person-name')
       name.append(el('strong', '', self ? t('{name} (you)', { name: person.name }) : person.name))
       name.firstElementChild.dir = 'auto'
-      const note = [raised.has(person.peerId) ? t('Hand raised') : '', person.isOrganizer ? t('Organizer') : '', person.connected === false ? t('Reconnecting') : '',
+      const note = [raised.has(person.peerId) ? t('Hand raised') : '', person.isOrganizer ? t('Organizer') : '',
         person.muted ? t('Muted') : ''].filter(Boolean).join(' · ')
       if (note) name.append(el('span', '', note))
+      if (!self) {
+        const status = el('span', 'person-connection')
+        status.hidden = true
+        name.append(status)
+        this.#personStatus.set(person.userId ?? person.peerId, status)
+      }
       row.append(name)
       if (!self && person.connected !== false) {
         const controls = el('div', 'row-actions')
@@ -964,8 +1120,17 @@ export class CallView {
 
   reset() {
     this.#leaveFullscreen({ all: true, redraw: false, restoreFocus: false })
+    this.#cancelSwitch()
+    this.#speaker = null
+    this.#holdUntil = 0
+    this.#speakerView = false
+    this.#reflectSpeakerView()
+    this.#personStatus.clear()
+    for (const entry of this.#network.values()) clearTimeout(entry.timer)
+    this.#network.clear()
     delete byId('stage').dataset.stageSized
     for (const tile of this.#tiles.values()) {
+      clearTimeout(tile.reactionTimer)
       this.#stream(tile.video, null, true)
       tile.element.remove()
     }

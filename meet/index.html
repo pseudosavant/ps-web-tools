@@ -20,6 +20,10 @@
   <link rel="stylesheet" href="file-offers.css">
   <link rel="stylesheet" href="stage.css">
   <link rel="stylesheet" href="invite-qr.css">
+  <link rel="stylesheet" href="meeting-entry.css">
+  <link rel="stylesheet" href="saved-meetings.css">
+  <link rel="stylesheet" href="calendar.css">
+  <link rel="stylesheet" href="in-call.css">
   <link rel="modulepreload" href="transport.js">
   <link rel="modulepreload" href="vendor/trystero-0.27.0.js">
   <link rel="modulepreload" href="session.js">
@@ -32,13 +36,15 @@
       <strong id="brand-name" translate="no">Room to Meet</strong>
       <div id="call-info" class="call-info" hidden>
         <h1 id="call-title" tabindex="-1">Meeting</h1>
-        <p class="call-summary"><span id="call-status" aria-live="polite"></span><span id="call-time" role="timer" aria-label="Time in call" title="Time in call"></span></p>
+        <span id="call-status" class="visually-hidden" aria-live="polite"></span>
       </div>
     </div>
     <div class="topbar-options">
-      <button id="entry-settings" class="button button-secondary" type="button" aria-haspopup="dialog"><span class="icon icon-settings" aria-hidden="true"></span> Settings</button>
+      <button id="entry-settings" class="icon-button" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog"><span class="icon icon-settings" aria-hidden="true"></span></button>
       <div id="call-actions" class="top-actions" hidden>
-        <button id="install-button" class="button button-secondary" type="button" hidden>Install app</button>
+        <button id="header-people" class="icon-button" type="button" aria-label="People" title="People" aria-controls="panel-people" aria-expanded="false"><span class="icon icon-people" aria-hidden="true"></span><span id="header-count"></span></button>
+        <span id="call-time" role="timer" aria-label="Time in call" title="Time in call"></span>
+        <button id="more-button" class="icon-button" type="button" aria-label="More options" title="More options" aria-haspopup="dialog"><span aria-hidden="true">•••</span></button>
       </div>
     </div>
   </header>
@@ -51,46 +57,35 @@
         <div>
           <h1 id="entry-title">Free private video calls.</h1>
           <p id="entry-description">No ads, subscriptions, or apps to install.</p>
-          <ul id="entry-benefits" class="entry-benefits">
-            <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></svg>Start a call now or save an invite for later.</li>
-            <li><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>Encrypted calls over direct browser connections.</li>
-            <li><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 6.5h.2m3 0h.2"/></svg>No account required.</li>
-          </ul>
           <button id="entry-help" type="button" class="help-link" aria-haspopup="dialog">Privacy &amp; help</button>
         </div>
       </div>
 
       <div class="entry-card">
         <div id="entry-actions" class="entry-actions">
-          <img src="conversation.svg" width="360" height="140" alt="">
-          <button id="open-create" class="button button-primary" type="button"><span class="icon icon-camera" aria-hidden="true"></span> Create a meeting</button>
+          <button id="edit-options" class="identity" type="button" aria-haspopup="dialog" title="Edit name and meeting options">
+            <span id="home-initials" class="avatar" aria-hidden="true"></span>
+            <span><strong id="home-name" dir="auto"></strong><small>Mic and camera off</small></span>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16 16 4a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg>
+            <span class="visually-hidden">Edit name and meeting options</span>
+          </button>
+          <button id="open-create" class="button button-primary" type="button"><span class="icon icon-camera" aria-hidden="true"></span> Meet now</button>
           <button id="open-join" class="button button-secondary" type="button"><span class="icon icon-link" aria-hidden="true"></span> Join a meeting</button>
-          <p class="hint">Best with fewer than 10 people.</p>
-        </div>
-
-        <form id="create-form" hidden>
-          <h2 id="create-heading" tabindex="-1">Create a meeting</h2>
-          <label class="field">Meeting name <span class="optional">Optional</span><input id="meeting-name" maxlength="64" placeholder="Meeting"></label>
-          <fieldset class="room-options">
-            <legend>Room type</legend>
-            <label class="choice"><input type="radio" name="room-type" value="controlled" checked><span><strong>Organizer-controlled</strong><small>Use a private link to start and manage the call.</small></span></label>
-            <label class="choice"><input type="radio" name="room-type" value="open"><span><strong>Open room</strong><small>Anyone with the invite can start or join.</small></span></label>
-          </fieldset>
-          <label id="default-admission-field" class="field">Guest admission
-            <select id="default-admission" aria-describedby="automatic-admission-hint">
-              <option value="automatic">Automatic</option>
-              <option value="organizer">Organizer approval</option>
-              <option value="participants">Any admitted participant can approve</option>
-            </select>
-          </label>
-          <p class="hint" id="automatic-admission-hint">Anyone with the guest link can join once you start the call.</p>
-          <label class="field create-name">Your name for Meet now <span class="optional">Optional</span><input id="creator-name" maxlength="40" autocomplete="nickname" placeholder="Guest"></label>
-          <div class="entry-buttons">
-            <button class="button button-primary" type="submit" value="now"><span class="icon icon-camera" aria-hidden="true"></span> Meet now</button>
-            <button class="button button-secondary" type="submit" value="later"><span class="icon icon-link" aria-hidden="true"></span> Create invite</button>
+          <button id="open-later" class="button button-quiet" type="button" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M9 15h6m-3-3v6"/></svg> Create a link for later</button>
+          <button id="reopen-invite" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Reopen invite</button>
+          <button id="saved-button" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Saved meetings</button>
+          <div class="saving-choice">
+            <label class="check"><input id="save-meetings" type="checkbox" checked aria-describedby="home-save-hint"> Save meetings on this device</label>
+            <p id="home-save-hint" class="hint">Turn off saving on shared devices.</p>
           </div>
-          <button id="back-from-create" class="entry-back button button-quiet" type="button">Back</button>
-        </form>
+        </div>
+        <div id="post-call" class="entry-actions" hidden>
+          <h2 id="post-title" tabindex="-1">You left the meeting</h2>
+          <button id="rejoin" class="button button-primary" type="button">Rejoin</button>
+          <button id="post-copy" class="button button-secondary" type="button">Copy guest link</button>
+          <button id="another-meeting" class="button button-secondary" type="button">Start another meeting</button>
+          <button id="post-home" class="button button-quiet" type="button">Back to home</button>
+        </div>
 
         <form id="invite-form" hidden>
           <h2 id="invite-heading" tabindex="-1">Join a meeting</h2>
@@ -121,6 +116,7 @@
           <div id="preview-audio-check" class="audio-check" hidden></div>
           <label class="field">Your name<input id="display-name" maxlength="40" placeholder="Guest" autocomplete="nickname"></label>
           <div class="entry-buttons">
+            <button id="saved-start" class="button button-primary" type="button" hidden>Start as organizer</button>
             <button id="join-button" class="button button-primary" type="submit">Join meeting</button>
             <button id="manage-invite" class="button button-secondary" type="button" hidden>Invite settings</button>
           </div>
@@ -142,6 +138,11 @@
         <div id="stage" class="stage" role="region" aria-label="Meeting tiles">
           <div id="focus-tile" class="focus-tile" hidden></div>
           <div id="tiles" class="tiles"></div>
+          <div id="first-invite" hidden>
+            <div><strong>You’re the first one here</strong><p id="first-policy"></p></div>
+            <button class="button button-primary" id="first-copy" type="button">Copy guest link</button>
+            <button class="icon-button" id="dismiss-first" aria-label="Dismiss" title="Dismiss" type="button"><span class="icon icon-close" aria-hidden="true"></span></button>
+          </div>
         </div>
         <aside id="side-panel" class="side-panel" aria-label="Meeting panel" hidden>
           <div class="panel-header">
@@ -174,7 +175,15 @@ line two
             </form>
           </section>
           <section id="panel-people" class="panel-body panel-scroll" aria-label="People" tabindex="-1" hidden>
-            <button id="hand-button" type="button" class="button button-secondary" aria-pressed="false"><span aria-hidden="true">✋</span><span id="hand-label">Raise hand</span></button>
+            <div class="people-view" role="group" aria-label="View">
+              <button id="view-gallery" type="button" aria-pressed="true"><span class="view-icon" aria-hidden="true"></span>Gallery</button>
+              <button id="view-speaker" type="button" aria-pressed="false" aria-describedby="speaker-hint"><span class="view-icon" aria-hidden="true"></span>Speaker</button>
+            </div>
+            <p class="hint" id="speaker-hint" hidden>Show the person speaking. Pinned tiles take priority.</p>
+            <div class="people-actions">
+              <button id="hand-button" type="button" class="button button-secondary" aria-pressed="false"><span aria-hidden="true">✋</span><span id="hand-label">Raise hand</span></button>
+              <button id="rename-button" type="button" class="button button-secondary" aria-haspopup="dialog">Rename</button>
+            </div>
             <div id="organizer-controls" class="moderation-box" hidden>
               <label class="field">Guest admission
                 <select id="live-admission">
@@ -242,9 +251,10 @@ line two
           <button id="camera-button" class="dock-button" type="button" aria-pressed="false"><span class="icon icon-camera" aria-hidden="true"></span><span>Camera</span></button>
           <button type="button" class="input-arrow" data-input-options="camera" aria-label="Camera options" title="Camera options" aria-haspopup="dialog" aria-controls="input-dialog" aria-expanded="false"></button>
         </div>
+        <button id="reactions-button" class="dock-button" type="button" aria-haspopup="dialog"><span id="dock-hand" role="img" aria-label="Hand raised" hidden>✋</span><span class="reaction-icon" aria-hidden="true"></span><span>Reactions</span></button>
         <button id="screen-button" class="dock-button" type="button" aria-pressed="false"><span class="icon icon-screen" aria-hidden="true"></span><span>Screen</span></button>
         <button id="dock-chat" class="dock-button" type="button" aria-controls="panel-chat" aria-describedby="unread-description" aria-expanded="false"><span class="icon icon-chat" aria-hidden="true"></span><span>Chat</span><span id="dock-unread" class="count" aria-hidden="true" hidden></span></button>
-        <button id="dock-people" class="dock-button" type="button" aria-controls="panel-people" aria-describedby="waiting-announcement" aria-expanded="false"><span id="dock-hand" role="img" aria-label="Hand raised" hidden>✋</span><span class="icon icon-people" aria-hidden="true"></span><span>People</span><span id="dock-waiting" class="count" aria-hidden="true" hidden></span></button>
+        <button id="dock-people" class="dock-button" type="button" aria-controls="panel-people" aria-describedby="waiting-announcement" aria-expanded="false"><span class="icon icon-people" aria-hidden="true"></span><span>People</span><span id="dock-waiting" class="count" aria-hidden="true" hidden></span></button>
         <button id="dock-files" class="dock-button" type="button" aria-controls="panel-files" aria-expanded="false"><span class="icon icon-file" aria-hidden="true"></span><span>Files</span><span id="dock-file-count" class="count" aria-hidden="true" hidden></span></button>
         <button id="fullscreen-call" class="dock-button" type="button" aria-pressed="false" title="Fullscreen meeting"><span class="stage-icon stage-icon-expand" aria-hidden="true"></span><span>Fullscreen</span></button>
         <button id="settings-button" class="dock-button" type="button" aria-haspopup="dialog"><span class="icon icon-settings" aria-hidden="true"></span><span>Settings</span></button>
@@ -258,49 +268,108 @@ line two
 
   <div id="notices" class="notices" role="status" aria-live="polite" aria-atomic="false"></div>
 
-  <dialog id="links-dialog" aria-labelledby="links-title">
-    <div class="dialog-header"><h2 id="links-title">Invite people</h2><button class="icon-button" type="button" data-close="links-dialog" aria-label="Close invites"><span class="icon icon-close" aria-hidden="true"></span></button></div>
-    <p>Use the guest link in a message or calendar invite. You can reuse it for future calls.</p>
-    <label class="field">Guest invite <input id="guest-link" type="url" dir="ltr" spellcheck="false" readonly></label>
-    <div class="guest-actions">
-      <button id="copy-guest" type="button" class="button button-primary">Copy guest link</button>
-      <button id="share-guest" type="button" class="button button-secondary" hidden>Share guest link</button>
-    </div>
-    <div id="private-link-section" class="private-link" hidden>
-      <h3><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>Private start link</h3>
-      <p>Save this link for yourself. Anyone with it can start and manage the call.</p>
-      <button id="copy-private" type="button" class="button button-secondary">Copy private start link</button>
-      <label id="private-copy-field" class="field" hidden>Private start link <input id="private-copy-value" type="url" dir="ltr" spellcheck="false" readonly></label>
-      <button id="revise-invite" type="button" class="button button-quiet">Create revised links</button>
-    </div>
-    <details id="guest-qr" class="invite-qr">
-      <summary>Guest link QR code</summary>
-      <figure id="guest-qr-image" hidden>
-        <canvas id="guest-qr-canvas" role="img" aria-label="Guest invite QR code" aria-describedby="guest-qr-caption" width="1" height="1"></canvas>
-        <figcaption id="guest-qr-caption" class="hint">Scan with another device to open the guest invite.</figcaption>
-      </figure>
-      <p id="guest-qr-error" class="hint" role="status" hidden>The QR code could not be prepared. Copy the guest link above.</p>
-    </details>
-    <p id="link-feedback" class="hint link-feedback" role="status"></p>
+  <dialog id="create-dialog" aria-labelledby="create-title">
+    <div class="dialog-header"><h2 id="create-title">Link for later</h2><button class="icon-button" type="button" data-close="create-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <form id="create-form">
+      <label id="creator-field" class="field" hidden>Your name<input id="creator-name" maxlength="40" autocomplete="nickname" placeholder="Organizer"></label>
+      <label class="field">Meeting name <span class="optional">Optional</span><input id="meeting-name" maxlength="64" placeholder="Meeting" autocomplete="off"></label>
+      <p id="policy-summary" class="hint"></p>
+      <details id="room-options">
+        <summary>Meeting options</summary>
+        <label class="field">Who can start the call?
+          <select id="room-type">
+            <option value="controlled">Only me</option>
+            <option value="open">Anyone with the link</option>
+          </select>
+        </label>
+        <label id="default-admission-field" class="field">How do guests join?
+          <select id="default-admission">
+            <option value="automatic">Automatically</option>
+            <option value="organizer">I approve each guest</option>
+            <option value="participants">Anyone in the call can approve</option>
+          </select>
+        </label>
+      </details>
+      <div class="saving-choice">
+          <label class="check"><input data-save-meetings type="checkbox" checked aria-describedby="future-save-hint"> Save meetings on this device</label>
+          <p id="future-save-hint" class="hint">Anyone using this browser profile can open your saved meetings.</p>
+          <p data-save-status class="hint" role="status" hidden></p>
+        </div>
+      <div id="edit-schedule" hidden></div>
+      <p id="revision-note" class="hint" hidden>The new links open a separate meeting. Old links still work.</p>
+      <p id="create-error" class="entry-feedback" role="alert"></p>
+      <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="create-dialog">Cancel</button><button id="create-submit" class="button button-primary" type="submit">Create link</button></div>
+    </form>
   </dialog>
 
-  <dialog id="revise-dialog" aria-labelledby="revise-title">
-    <div class="dialog-header"><h2 id="revise-title">Create revised links</h2><button class="icon-button" type="button" data-close="revise-dialog" aria-label="Close invite settings"><span class="icon icon-close" aria-hidden="true"></span></button></div>
-    <p>These links open a new room with the settings below. Share the new guest link for future calls.</p>
-    <form id="revise-form">
-      <label class="field">Meeting name <input id="revise-name" maxlength="64" placeholder="Meeting"></label>
-      <label class="field">Guest admission <select id="revise-admission">
-        <option value="automatic">Automatic</option>
-        <option value="organizer">Organizer approval</option>
-        <option value="participants">Any admitted participant can approve</option>
-      </select></label>
-      <p id="revise-feedback" class="entry-feedback" role="alert"></p>
-      <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="revise-dialog">Cancel</button><button class="button button-primary" type="submit" aria-describedby="revise-feedback">Generate links</button></div>
-    </form>
+  <dialog id="saved-dialog" aria-labelledby="saved-title">
+    <div class="dialog-header"><h2 id="saved-title">Saved meetings</h2><button class="icon-button" type="button" data-close="saved-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <div id="saved-content"></div>
+  </dialog>
+
+  <dialog id="more-dialog" aria-labelledby="more-title">
+    <div class="dialog-header"><h2 id="more-title">More options</h2><button class="icon-button" type="button" data-close="more-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <div class="entry-actions">
+      <button id="organizer-links" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Organizer links</button>
+      <button id="more-settings" class="button button-secondary" type="button" aria-haspopup="dialog">Settings</button>
+      <button id="more-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
+      <button id="install-button" class="button button-secondary" type="button" hidden>Install app</button>
+    </div>
+  </dialog>
+
+  <dialog id="links-dialog" aria-labelledby="links-title">
+    <div class="dialog-header"><h2 id="links-title">Invite people</h2><button class="icon-button" type="button" data-close="links-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <div id="guest-slot">
+      <div id="guest-tools">
+        <div class="guest-actions">
+          <button id="copy-guest" type="button" class="button button-primary"><span class="icon icon-link" aria-hidden="true"></span> Copy guest link</button>
+          <button id="share-guest" type="button" class="button button-secondary" hidden>Share</button>
+        </div>
+        <label id="guest-copy-field" class="field" hidden>Guest invite <input id="guest-link" type="url" dir="ltr" spellcheck="false" readonly></label>
+        <p id="link-feedback" class="hint link-feedback" role="status"></p>
+        <details id="guest-qr" class="invite-qr">
+          <summary>QR code</summary>
+          <figure id="guest-qr-image" hidden>
+            <canvas id="guest-qr-canvas" role="img" aria-label="Guest invite QR code" aria-describedby="guest-qr-caption" width="1" height="1"></canvas>
+            <figcaption id="guest-qr-caption" class="hint">Scan with another device to open the guest invite.</figcaption>
+          </figure>
+          <p id="guest-qr-error" class="hint" role="status" hidden>The QR code could not be prepared. Copy the guest link above.</p>
+        </details>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="ready-dialog" aria-labelledby="ready-title">
+    <div class="dialog-header"><h2 id="ready-title">Invite ready</h2><button class="icon-button" type="button" data-close="ready-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <h3 id="ready-name" dir="auto"></h3>
+    <p id="ready-policy" class="hint"></p>
+    <section id="private-link-section" class="private-link" hidden>
+      <h3><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>Only for you</h3>
+      <p id="keep-private">Keep this link private. You’ll need it to start the call.</p>
+      <p id="ready-saved" class="hint" role="status" hidden></p>
+      <button id="save-start" type="button" class="button button-secondary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg> Download my start link</button>
+      <details id="private-details">
+        <summary>Private start link</summary>
+        <p>Save this link for yourself. Anyone with it can start and manage the call.</p>
+        <button id="copy-private" type="button" class="button button-secondary">Copy private link</button>
+        <label id="private-copy-field" class="field" hidden>Private start link <input id="private-copy-value" type="url" dir="ltr" spellcheck="false" autocomplete="off" readonly></label>
+      </details>
+      <p id="private-feedback" class="hint" role="status"></p>
+    </section>
+    <p id="open-saved" class="hint" role="status" hidden>Saved on this device.</p>
+    <h3>Share with guests</h3>
+    <div id="ready-slot"></div>
+    <div id="meeting-calendar" hidden></div>
+    <div class="dialog-actions">
+      <button id="revise-invite" type="button" class="button button-quiet">Edit meeting</button>
+      <button type="button" class="button button-secondary" id="ready-done">Done</button>
+    </div>
   </dialog>
 
   <dialog id="share-dialog" aria-labelledby="share-heading">
     <div class="dialog-header"><h2 id="share-heading">Share your screen</h2><button class="icon-button" type="button" data-close="share-dialog" aria-label="Close screen sharing"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <p>Choose a window to share one app. Switch tabs or windows without showing the rest of your desktop.</p>
+    <p>Choose a tab to share its audio. Sharing the entire screen can show notifications.</p>
     <label class="check"><input id="share-audio" type="checkbox"> Include source audio when available</label>
     <p>Share a separate tab for tab audio. System audio is shared when the browser can exclude meeting playback.</p>
     <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="share-dialog">Cancel</button><button id="start-share" class="button button-primary" type="button">Choose what to share</button></div>
@@ -329,6 +398,11 @@ line two
       <section id="general-settings" class="settings-panel" role="tabpanel" aria-labelledby="general-settings-tab">
         <label class="field settings-language"><span>Language</span><select id="settings-language" aria-describedby="settings-language-status"><option value="auto">Browser default</option></select></label>
         <p id="settings-language-status" class="visually-hidden" role="status"></p>
+        <div class="saving-choice">
+          <label class="check"><input data-save-meetings type="checkbox" checked aria-describedby="settings-save-hint"> Save meetings on this device</label>
+          <p id="settings-save-hint" class="hint">Anyone using this browser profile can open your saved meetings.</p>
+          <p data-save-status class="hint" role="status" hidden></p>
+        </div>
         <div class="settings-links">
           <button id="settings-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
           <button id="keyboard-shortcuts-button" class="button button-secondary" type="button" aria-haspopup="dialog">Keyboard shortcuts</button>
@@ -408,6 +482,7 @@ line two
         </fieldset>
       </section>
       <section id="display-settings" class="settings-panel" role="tabpanel" aria-labelledby="display-settings-tab" hidden>
+        <label class="check"><input id="compact-toolbar" type="checkbox"> Compact toolbar</label>
         <label class="check" hidden><input id="keep-awake" type="checkbox" checked> Keep screen awake during calls</label>
         <fieldset><legend>Receive video</legend>
           <label class="check"><input id="receive-camera" type="checkbox" checked> Camera video</label>
@@ -445,6 +520,7 @@ line two
         <p>Calls, chat and files travel over encrypted connections between browsers. People in the call can save or record what you share.</p>
         <p>Public services help browsers find each other. They can see your IP address and connection times. Other invite holders may see your IP address even before admission.</p>
         <p>There are no ads or app analytics. This browser remembers your name, preferences and chosen background. This tab also keeps a temporary identity for rejoining.</p>
+        <p>If you save meetings, anyone using this browser profile can use their start links. Forgetting a meeting does not disable its links.</p>
       </details>
       <details>
         <summary>Which browsers work?</summary>
@@ -470,9 +546,26 @@ line two
 
   <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
     <h2 id="clear-title">Clear saved data?</h2>
-    <p id="clear-description">This clears your saved name, preferences, background and this tab’s rejoin data. The app will return home. Browser history and downloaded files stay on your device.</p>
+    <p id="clear-description">This clears saved meetings, your name, preferences, background and this tab’s rejoin data. Browser history and downloaded files stay on your device.</p>
     <p id="clear-error" role="alert" hidden>Some data could not be cleared. Close other meeting tabs and try again.</p>
     <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="clear-dialog" autofocus>Cancel</button><button class="button button-danger" type="button" id="confirm-clear">Clear saved data</button></div>
+  </dialog>
+
+  <dialog id="rename-dialog" aria-labelledby="rename-title">
+    <div class="dialog-header"><h2 id="rename-title">Change your name</h2><button class="icon-button" type="button" data-close="rename-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <form id="rename-form">
+      <label class="field">Your name<input id="rename-input" type="text" maxlength="40" dir="auto" required autofocus></label>
+      <div class="dialog-actions">
+        <button class="button button-secondary" type="button" data-close="rename-dialog">Cancel</button>
+        <button class="button button-primary" type="submit">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reactions-dialog" aria-labelledby="reactions-title">
+    <div class="dialog-header"><h2 id="reactions-title">Reactions</h2><button class="icon-button" type="button" data-close="reactions-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <div id="reaction-choices"></div>
+    <button id="reaction-hand" type="button" class="button button-secondary" aria-pressed="false"><span aria-hidden="true">✋</span><span id="reaction-hand-label">Raise hand</span></button>
   </dialog>
 
   <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title">
