@@ -1,4 +1,5 @@
 import { renderChatMarkdown } from './chat-markdown.js'
+import { needsPlaybackRestart, stopPlaybackProbe } from './camera-playback.js'
 import { locale, t } from './i18n.js'
 
 const byId = id => document.getElementById(id)
@@ -50,6 +51,51 @@ function stageIcon(name) {
   const span = el('span', `stage-icon stage-icon-${name}`)
   span.setAttribute('aria-hidden', 'true')
   return span
+}
+
+function fullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement
+}
+
+// iPhone Safari presents a video through its player even when the surrounding
+// page cannot request fullscreen. Keep the same inline element and live stream.
+function presentVideo(video, signal, ended) {
+  if (!video.srcObject || video.webkitSupportsFullscreen === false) return
+  const enter = video.webkitEnterFullscreen || video.webkitEnterFullScreen
+  if (!enter && !video.webkitSetPresentationMode) return
+  try {
+    // This must run directly in the tap handler while user activation is live.
+    if (enter) enter.call(video)
+    else video.webkitSetPresentationMode('fullscreen')
+  } catch { return }
+  video.addEventListener('webkitendfullscreen', ended, { signal })
+  video.addEventListener('webkitpresentationmodechanged', () => {
+    if (video.webkitPresentationMode === 'inline') ended()
+  }, { signal })
+  return () => {
+    try {
+      const exit = video.webkitExitFullscreen || video.webkitExitFullScreen
+      if (exit) exit.call(video)
+      else video.webkitSetPresentationMode?.('inline')
+    } catch { /* The system player may already have closed. */ }
+  }
+}
+
+function watchFullscreenControls(tile, signal) {
+  let timer
+  const reveal = () => {
+    clearTimeout(timer)
+    tile.classList.remove('tile-controls-idle')
+    timer = setTimeout(() => tile.classList.add('tile-controls-idle'), 3200)
+  }
+  for (const event of ['pointermove', 'pointerdown', 'focusin', 'keydown']) {
+    tile.addEventListener(event, reveal, { signal, passive: true })
+  }
+  signal.addEventListener('abort', () => {
+    clearTimeout(timer)
+    tile.classList.remove('tile-controls-idle')
+  })
+  reveal()
 }
 
 function fitTile(width, height, ratio) {
@@ -184,6 +230,7 @@ export class CallView {
       else void this.#toggleFullscreen(document.documentElement, event.currentTarget)
     })
     document.addEventListener('fullscreenchange', () => this.#nativeFullscreenChanged())
+    document.addEventListener('webkitfullscreenchange', () => this.#nativeFullscreenChanged())
     document.addEventListener('keydown', event => this.#callKey(event))
     window.addEventListener('resize', () => this.#scheduleLayout())
     if (typeof ResizeObserver === 'function') {
@@ -379,12 +426,12 @@ export class CallView {
     if (current && !current.target.contains(target)) return
 
     const item = { target, control, key, fallback: true }
-    // A tile can fill the viewport within a fullscreen call. A separate browser request would consume the click again.
+    // A tile inside a native fullscreen call can already fill the entire display.
     if (!current && document.fullscreenEnabled && typeof target.requestFullscreen === 'function') {
       this.#fullscreenRequest = item
       try {
-        await target.requestFullscreen()
-        item.fallback = document.fullscreenElement !== target
+        await target.requestFullscreen({ navigationUI: 'hide' })
+        item.fallback = fullscreenElement() !== target
       } catch { /* Fullscreen is restricted in some browsers and embedded documents. */ }
       if (this.#fullscreenRequest !== item) {
         this.#exitNativeFullscreen(target)
@@ -393,19 +440,44 @@ export class CallView {
       this.#fullscreenRequest = null
     }
 
-    if (!target.isConnected || byId('call').hidden || target.closest('[hidden]') || (key && this.#tiles.get(key)?.element !== target)) {
+    const tile = this.#tiles.get(key)
+    const lostStream = key && (tile?.element !== target || !tile.pendingStream)
+    if (!target.isConnected || byId('call').hidden || target.closest('[hidden]') || lostStream) {
       this.#exitNativeFullscreen(target)
       return
     }
     this.#fullscreen.push(item)
+    if (tile) {
+      item.listeners = new AbortController()
+      if (item.fallback && !fullscreenElement()) {
+        // Keep the viewport layout underneath in case WebKit silently declines.
+        // A call already in viewport mode can still present an individual video.
+        item.exitPlayer = presentVideo(tile.video, item.listeners.signal, () => {
+          if (this.#fullscreen.at(-1) !== item) return
+          item.exitPlayer = null
+          this.#leaveFullscreen()
+        })
+      }
+      watchFullscreenControls(target, item.listeners.signal)
+    }
+    if (!current && item.fallback && !item.exitPlayer && document.webkitFullscreenEnabled && target.webkitRequestFullscreen) {
+      try {
+        // Older iPads report success asynchronously in webkitfullscreenchange.
+        target.webkitRequestFullscreen()
+        item.fallback = fullscreenElement() !== target
+      } catch { /* Keep the viewport layout when unsupported. */ }
+    }
     if (item.fallback) target.classList.add('meeting-fullscreen-fallback')
     this.#reflectFullscreen()
     this.#redrawStage()
     control.focus({ preventScroll: true })
   }
 
-  #exitNativeFullscreen(target) {
-    if (target === document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+  async #exitNativeFullscreen(target) {
+    try {
+      if (target === document.fullscreenElement) await document.exitFullscreen()
+      else if (target === document.webkitFullscreenElement) await document.webkitExitFullscreen()
+    } catch { /* A simultaneous system dismissal can finish first. */ }
   }
 
   #leaveFullscreen({ all = false, redraw = true, restoreFocus = true } = {}) {
@@ -413,9 +485,11 @@ export class CallView {
     const first = all ? 0 : Math.max(0, this.#fullscreen.length - 1)
     const closing = this.#fullscreen.splice(first)
     if (!closing.length) return
-    for (const { target, fallback } of closing) {
+    for (const { target, fallback, listeners, exitPlayer } of closing) {
+      listeners?.abort()
+      exitPlayer?.()
       if (fallback) target.classList.remove('meeting-fullscreen-fallback')
-      else this.#exitNativeFullscreen(target)
+      this.#exitNativeFullscreen(target)
     }
     this.#reflectFullscreen()
     if (redraw) this.#redrawStage()
@@ -427,8 +501,15 @@ export class CallView {
   }
 
   #nativeFullscreenChanged() {
+    const element = fullscreenElement()
+    const entered = this.#fullscreen.find(item => item.target === element && item.fallback)
+    if (entered) {
+      entered.fallback = false
+      entered.target.classList.remove('meeting-fullscreen-fallback')
+      this.#scheduleLayout()
+    }
     const native = this.#fullscreen.find(item => !item.fallback)
-    if (native && native.target !== document.fullscreenElement) this.#leaveFullscreen({ all: true })
+    if (native && native.target !== element) this.#leaveFullscreen({ all: true })
   }
 
   #callKey(event) {
@@ -565,13 +646,16 @@ export class CallView {
 
   #stream(media, stream, muted) {
     const changed = media.srcObject !== stream || media.muted !== muted
-    if (media.srcObject !== stream) media.srcObject = stream
+    if (media.srcObject !== stream) {
+      stopPlaybackProbe(media)
+      media.srcObject = stream
+    }
     if (media.muted !== muted) media.muted = muted
     if (changed) this.#blockedPlayback.delete(media)
     if (stream && (changed || (media.paused && !this.#blockedPlayback.has(media)))) this.#play(media)
   }
 
-  #tile(key, peerId, kind) {
+  #tile(key, peerId, kind, self) {
     let tile = this.#tiles.get(key)
     if (tile) return tile
     const element = el('article', 'tile')
@@ -594,6 +678,16 @@ export class CallView {
     const hand = el('span', 'tile-hand', '✋')
     hand.setAttribute('role', 'img')
     nameLabel.append(hand, microphone, name)
+    let options
+    if (!self) {
+      options = el('button', 'tile-options')
+      options.type = 'button'
+      options.dataset.peer = peerId
+      options.setAttribute('aria-haspopup', 'dialog')
+      options.setAttribute('aria-controls', 'participant-menu')
+      options.setAttribute('aria-expanded', 'false')
+      nameLabel.append(options)
+    }
     const detail = el('span', 'tile-detail')
     const speaking = el('span', 'visually-hidden')
     meta.append(nameLabel, detail, speaking)
@@ -612,7 +706,7 @@ export class CallView {
     fullscreen.append(stageIcon('expand'))
     controls.append(fit, pin, fullscreen)
     element.append(video, avatar, meta, controls)
-    tile = { peerId, kind, element, video, avatar, name, hand, microphone, detail, speaking, pin, fit, fullscreen, fullFrame: null }
+    tile = { peerId, kind, element, video, avatar, name, hand, microphone, detail, speaking, pin, fit, fullscreen, options, fullFrame: null }
     this.#tiles.set(key, tile)
     return tile
   }
@@ -627,6 +721,10 @@ export class CallView {
     const title = kind === 'screen' ? t('{name} · screen share', { name: display }) : display
     setText(tile.name, title)
     tile.name.title = title
+    if (tile.options) {
+      tile.options.title = t('Actions for {name}', { name: title })
+      tile.options.setAttribute('aria-label', tile.options.title)
+    }
     setText(tile.avatar, initials(name))
     setText(tile.speaking, t('Speaking'))
     tile.microphone.setAttribute('aria-label', t('Microphone muted'))
@@ -670,6 +768,20 @@ export class CallView {
     const detail = t(tile.connectionStatus) || tile.detailText
     setText(tile.detail, detail)
     tile.detail.toggleAttribute('hidden', !detail)
+  }
+
+  checkPlayback(connections) {
+    for (const tile of this.#tiles.values()) {
+      if (tile.self || tile.kind !== 'camera' || !tile.pendingStream) continue
+      const stats = connections.get(tile.peerId)
+      const visible = !document.hidden && !this.fullscreenTile && tile.connected && !interrupted(stats)
+      if (!needsPlaybackRestart(tile.video, visible ? stats?.cameraDecoded : undefined)) continue
+      // Reattach just this element. Keep the admitted stream, microphone,
+      // screen share and every other person's player running.
+      this.#playAttempts.delete(tile.video)
+      tile.video.srcObject = null
+      this.#stream(tile.video, tile.pendingStream, tile.pendingMute)
+    }
   }
 
   renderMetrics(media) {
@@ -738,7 +850,7 @@ export class CallView {
     const normal = byId('tiles')
     const focus = byId('focus-tile')
     const activeElement = document.activeElement
-    const focusedControl = byId('stage').contains(activeElement) && activeElement?.closest('.tile-controls button')
+    const focusedControl = byId('stage').contains(activeElement) && activeElement?.closest('.tile-controls button, .tile-options')
     const descriptors = []
     const ids = new Set()
     for (const person of session.participants) {
@@ -762,7 +874,7 @@ export class CallView {
         document.body.append(audio)
         this.#audio.set(person.peerId, audio)
       }
-      this.#stream(audio, remote.audio.stream, Boolean(person.muted || media.outputMuted.has(person.peerId)))
+      this.#stream(audio, remote.audio.stream, Boolean(person.muted))
     }
 
     for (const [peerId, audio] of this.#audio) {
@@ -776,27 +888,29 @@ export class CallView {
     let layoutChanged = false
     this.#updatePin(descriptors, visible)
     this.#updateSpeaker(descriptors, media)
-    if (this.fullscreenTile && !visible.has(this.fullscreenTile)) {
+    if (this.fullscreenTile && !descriptors.some(tile => tile.key === this.fullscreenTile && tile.stream)) {
       this.#leaveFullscreen({ redraw: false })
     }
     const normalChildren = []
     const focusChildren = []
 
     for (const { key, person, self, kind, stream, hasAudio, microphoneMuted } of descriptors) {
-      const tile = this.#tile(key, person.peerId, kind)
+      const tile = this.#tile(key, person.peerId, kind, self)
       const screen = kind === 'screen'
       tile.self = self
       tile.userId = person.userId ?? person.peerId
       tile.connected = person.connected !== false
       tile.microphoneMuted = microphoneMuted
       tile.pendingStream = stream || null
-      tile.pendingMute = Boolean(self || !screen || !hasAudio || media.outputMuted.has(person.peerId))
+      tile.pendingMute = Boolean(self || !screen || !hasAudio)
+      if (tile.options) tile.options.disabled = !tile.connected
       const pinned = key === this.#pinned
       const expanded = key === this.fullscreenTile
       const fullFrame = tile.fullFrame ?? expanded
       const paused = self && media.interrupted?.has(kind)
       const backgroundStatus = self && !screen ? media.background.status : null
-      tile.status = backgroundStatus === 'error' ? t('Background effect failed. Camera off.') :
+      tile.status = !self && !screen && media.hiddenCameras?.has(person.peerId) ? t('Video off for you') :
+        backgroundStatus === 'error' ? t('Background effect failed. Camera off.') :
         backgroundStatus === 'loading' ? t('Starting background effect…') :
         paused ? t(screen ? 'Share paused' : 'Camera paused') : ''
       this.#labelTile(tile, person.name, pinned, expanded, fullFrame)
@@ -918,11 +1032,8 @@ export class CallView {
     return size
   }
 
-  renderPeople(state, media) {
-    const raised = new Set(state.participants.filter(person =>
-      (person.isSelf || person.peerId === state.selfPeerId) ? media.handRaised : media.remote.get(person.peerId)?.handRaised
-    ).map(person => person.peerId))
-    const signature = JSON.stringify([locale(), state.participants, state.waiting, state.canApprove, state.isOrganizer, [...media.outputMuted], [...raised]])
+  renderPeople(state) {
+    const signature = JSON.stringify([locale(), state.participants, state.waiting, state.canApprove, state.isOrganizer])
     if (signature === this.#peopleKey) return
     this.#peopleKey = signature
     const people = byId('people-list')
@@ -949,8 +1060,7 @@ export class CallView {
       const name = el('div', 'person-name')
       name.append(el('strong', '', self ? t('{name} (you)', { name: person.name }) : person.name))
       name.firstElementChild.dir = 'auto'
-      const note = [raised.has(person.peerId) ? t('Hand raised') : '', person.isOrganizer ? t('Organizer') : '',
-        person.muted ? t('Muted') : ''].filter(Boolean).join(' · ')
+      const note = [person.isOrganizer ? t('Organizer') : '', person.muted ? t('Muted') : ''].filter(Boolean).join(' · ')
       if (note) name.append(el('span', '', note))
       if (!self) {
         const status = el('span', 'person-connection')
@@ -961,10 +1071,13 @@ export class CallView {
       row.append(name)
       if (!self && person.connected !== false) {
         const controls = el('div', 'row-actions')
-        controls.append(personAction(media.outputMuted.has(person.peerId) ? 'Unmute for me' : 'Mute for me', 'playback', person))
-        if (!person.muted) controls.append(personAction('Mute for everyone', 'mute', person))
+        if (!person.muted) {
+          const mute = personAction('Mute', 'mute', person)
+          mute.title = t('Mute their microphone for everyone')
+          controls.append(mute)
+        }
         if (state.isOrganizer && !person.isOrganizer) controls.append(personAction('Remove', 'remove', person, true))
-        row.append(controls)
+        if (controls.firstElementChild) row.append(controls)
       }
       people.append(row)
     }

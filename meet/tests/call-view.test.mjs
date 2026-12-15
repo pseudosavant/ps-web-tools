@@ -10,7 +10,14 @@ function stage(t) {
     dataset = {}
     attributes = new Map()
     classes = new Set()
-    classList = { toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name) }
+    classList = {
+      add: name => this.classes.add(name),
+      remove: name => this.classes.delete(name),
+      toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name),
+    }
+    isConnected = true
+    closest() { return null }
+    focus() { document.activeElement = this }
     textContent = ''
     get firstElementChild() { return this.children[0] }
     get hidden() { return this.attributes.has('hidden') }
@@ -63,12 +70,137 @@ function stage(t) {
   return { byId, writes }
 }
 
+function fullscreenFixture(t, kind = 'screen') {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { byId, writes } = stage(t)
+  document.body = byId('body')
+  document.documentElement = byId('html')
+  document.documentElement.contains = () => true
+  const call = byId('fullscreen-call')
+  call.append(document.createElement('span'))
+  const remote = { [kind]: { stream: {} } }
+  const session = { participants: [{ peerId: 'remote', name: 'Casey' }] }
+  const data = { local: {}, remote: new Map([['remote', remote]]), background: {} }
+  const render = () => view.renderTiles(session, data)
+  const view = new CallView({ onPin: render })
+  render()
+  const tile = byId(kind === 'screen' ? 'focus-tile' : 'tiles').firstElementChild
+  const video = tile.firstElementChild
+  const button = tile.find('tile-fullscreen')
+  const click = () => {
+    byId('stage').closest = () => button
+    byId('stage').dispatchEvent(new Event('click'))
+  }
+  return { view, writes, tile, video, button, click, call, remote, render }
+}
+
+test('WebKit presents a live screen from the tap even in viewport mode, then returns to that call', async t => {
+  const { view, writes, tile, video, button, click, call } = fullscreenFixture(t)
+  let entered = 0
+  let exited = 0
+  video.webkitEnterFullscreen = () => { entered++ }
+  video.webkitExitFullscreen = () => { exited++ }
+  call.dispatchEvent(new Event('click'))
+  assert.equal(call.getAttribute('aria-pressed'), 'true')
+  const before = writes.streams
+  click()
+  assert.equal(entered, 1)
+  assert.equal(video.playsInline, true)
+  assert.equal(view.fullscreenTile, 'remote/screen')
+  video.dispatchEvent(new Event('webkitendfullscreen'))
+  await Promise.resolve()
+  assert.equal(document.activeElement, button)
+  assert.equal(view.fullscreenTile, null)
+  assert.equal(tile.classes.has('meeting-fullscreen-fallback'), false)
+  assert.equal(call.getAttribute('aria-pressed'), 'true')
+  assert.equal(exited, 0)
+  assert.equal(writes.streams, before)
+  click()
+  click()
+  assert.equal(exited, 1)
+  call.dispatchEvent(new Event('click'))
+  await Promise.resolve()
+  assert.equal(call.getAttribute('aria-pressed'), 'false')
+})
+
+test('WebKit camera presentation ends on native dismissal or lost media and detaches its listeners', async t => {
+  const { click, video, view, remote, render, tile } = fullscreenFixture(t, 'camera')
+  const modes = []
+  video.webkitSetPresentationMode = mode => { modes.push(mode); video.webkitPresentationMode = mode }
+  click()
+  assert.equal(view.fullscreenTile, 'remote/camera')
+  video.webkitPresentationMode = 'inline'
+  video.dispatchEvent(new Event('webkitpresentationmodechanged'))
+  assert.equal(view.fullscreenTile, null)
+  click()
+  remote.camera = null
+  render()
+  await Promise.resolve()
+  assert.deepEqual(modes, ['fullscreen', 'fullscreen', 'inline'])
+  assert.equal(view.fullscreenTile, null)
+  assert.equal(video.srcObject, null)
+  assert.equal(tile.classes.has('meeting-fullscreen-fallback'), false)
+  tile.dispatchEvent(new Event('pointermove'))
+  t.mock.timers.tick(5000)
+  assert.equal(tile.classes.has('tile-controls-idle'), false)
+})
+
+test('declined WebKit fullscreen leaves an escapable viewport with controls on demand', async t => {
+  const { click, video, view, tile } = fullscreenFixture(t)
+  video.webkitEnterFullscreen = () => { throw new Error('Fullscreen unavailable') }
+  click()
+  assert.equal(view.fullscreenTile, 'remote/screen')
+  assert.equal(tile.classes.has('meeting-fullscreen-fallback'), true)
+  t.mock.timers.tick(4000)
+  assert.equal(tile.classes.has('tile-controls-idle'), true)
+  tile.dispatchEvent(new Event('pointerdown'))
+  assert.equal(tile.classes.has('tile-controls-idle'), false)
+  click()
+  await Promise.resolve()
+  assert.equal(view.fullscreenTile, null)
+})
+
+test('native element fullscreen handles system exits without opening a separate player', async t => {
+  const { click, view, tile, video } = fullscreenFixture(t)
+  let options
+  let playerCalls = 0
+  document.fullscreenEnabled = true
+  tile.requestFullscreen = async value => { options = value; document.fullscreenElement = tile }
+  video.webkitEnterFullscreen = () => { playerCalls++ }
+  click()
+  await Promise.resolve()
+  assert.deepEqual(options, { navigationUI: 'hide' })
+  assert.equal(playerCalls, 0)
+  assert.equal(view.fullscreenTile, 'remote/screen')
+  assert.equal(tile.classes.has('meeting-fullscreen-fallback'), false)
+  document.fullscreenElement = null
+  document.dispatchEvent(new Event('fullscreenchange'))
+  await Promise.resolve()
+  assert.equal(view.fullscreenTile, null)
+})
+
+test('older iPad reports fullscreen via prefixed events after the request returns', async t => {
+  const { call } = fullscreenFixture(t)
+  let requested = false
+  document.webkitFullscreenEnabled = true
+  document.documentElement.webkitRequestFullscreen = () => { requested = true }
+  call.dispatchEvent(new Event('click'))
+  assert.equal(requested, true)
+  document.webkitFullscreenElement = document.documentElement
+  document.dispatchEvent(new Event('webkitfullscreenchange'))
+  assert.equal(document.documentElement.classes.has('meeting-fullscreen-fallback'), false)
+  document.webkitFullscreenElement = null
+  document.dispatchEvent(new Event('webkitfullscreenchange'))
+  await Promise.resolve()
+  assert.equal(call.getAttribute('aria-pressed'), 'false')
+})
+
 test('speaker and quality updates preserve streams, controls, pinning and mute indicators', async t => {
   const { byId, writes } = stage(t)
   const guest = { name: 'Guest', peerId: 'guest' }
   const session = { selfPeerId: 'host', participants: [{ name: 'Host', peerId: 'host' }, guest] }
   const remote = { microphoneOn: true, camera: { stream: {} }, screen: { stream: {} } }
-  const media = { remote: new Map([['guest', remote]]), local: {}, background: {}, outputMuted: new Set() }
+  const media = { remote: new Map([['guest', remote]]), local: {}, background: {}, hiddenCameras: new Set() }
   const render = () => view.renderTiles(session, media)
   const view = new CallView({ onPin: render })
   view.showVideoMetrics(true)
@@ -122,7 +254,7 @@ test('speaker view is opt-in, resists short interruptions and yields to screen s
   ] }
   const camera = () => ({ microphoneOn: true, camera: { stream: {} } })
   const remote = new Map([['b', camera()], ['c', camera()]])
-  const data = { local: {}, remote, speaking: new Set(), background: {}, outputMuted: new Set() }
+  const data = { local: {}, remote, speaking: new Set(), background: {}, hiddenCameras: new Set() }
   const render = () => view.renderTiles(session, data)
   const view = new CallView({ onPin: render })
   render()
@@ -168,7 +300,7 @@ test('reconnect notices follow the admitted user across peer changes without ann
   const { byId } = stage(t)
   const peer = { name: 'Bob', userId: 'bob', peerId: 'b', connected: false }
   const session = { participants: [peer] }
-  const media = { local: {}, remote: new Map(), background: {}, outputMuted: new Set() }
+  const media = { local: {}, remote: new Map(), background: {}, hiddenCameras: new Set() }
   const notices = []
   const render = connections => {
     view.renderTiles(session, media)

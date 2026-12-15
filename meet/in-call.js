@@ -94,14 +94,8 @@ export function setupInCall({ view, getRun, showDialogue, notify, onRename }) {
       button.textContent = emoji
       palette.append(button)
     }
-    id('reaction-hand-label').textContent = id('hand-label').textContent
-    id('reaction-hand').setAttribute('aria-pressed', id('hand-button').getAttribute('aria-pressed'))
     showDialogue('reactions-dialog')
     palette.firstElementChild.focus()
-  })
-  id('reaction-hand').addEventListener('click', () => {
-    dialog.close()
-    id('hand-button').click()
   })
   let lastReaction = -Infinity
   palette.addEventListener('click', event => {
@@ -117,4 +111,112 @@ export function setupInCall({ view, getRun, showDialogue, notify, onRename }) {
   })
 
   return { bind: (run, room) => bindReactions(run, room, getRun, display) }
+}
+
+// The name badge is also a touch and keyboard alternative to right-click.
+export function setupParticipantMenu({ showDialogue, getState, getMedia, mute }) {
+  const stage = id('stage')
+  const dialog = id('participant-menu')
+  const muteButton = id('participant-mute')
+  const cameraButton = id('participant-camera')
+  let target
+
+  function participant(state) {
+    if (!target || state?.phase !== 'active' || state.sessionId !== target.sessionId ||
+        !target.button.isConnected || target.button.disabled) return null
+    return state.participants.find(person => !person.isSelf && person.connected &&
+      person.userId === target.userId && person.peerId === target.peerId)
+  }
+
+  function position() {
+    if (!target || !dialog.open) return
+    const { width, height } = dialog.getBoundingClientRect()
+    const rect = target.button.getBoundingClientRect()
+    const x = target.point?.x ?? (document.dir === 'rtl' ? rect.right - width : rect.left)
+    const y = target.point?.y ?? rect.bottom + 6
+    const above = (target.point?.y ?? rect.top) - height - 6
+    const clamp = (n, max) => Math.max(8, Math.min(n, max - 8))
+    const room = document.documentElement.clientHeight - height
+    dialog.style.left = clamp(x, document.documentElement.clientWidth - width) + 'px'
+    dialog.style.top = clamp(y > room - 8 && above >= 8 ? above : y, room) + 'px'
+  }
+
+  function update(state, data) {
+    if (!dialog.open) return
+    const person = participant(state)
+    if (!person) { dialog.close(); return }
+    const hidden = data.hiddenCameras.has(person.peerId)
+    const signature = [document.documentElement.lang, person.name, person.muted, hidden, data.receiving.camera]
+    if (target.signature?.every((part, index) => part === signature[index])) return
+    target.signature = signature
+    id('participant-title').textContent = person.name
+    id('participant-mute-label').textContent = t(person.muted ? 'Muted' : 'Mute')
+    muteButton.disabled = Boolean(person.muted)
+    cameraButton.disabled = !data.receiving.camera
+    cameraButton.firstElementChild.className = hidden ? 'icon icon-camera' : 'icon icon-camera-off'
+    id('participant-camera-label').textContent = t(hidden ? 'Turn on incoming video' : 'Turn off incoming video')
+    id('participant-camera-hint').textContent = t(data.receiving.camera
+      ? 'Only their camera, only on this device' : 'Camera video is off in Settings')
+    position()
+  }
+
+  function open(event) {
+    const button = event.type === 'contextmenu'
+      ? event.target.closest('.tile')?.querySelector('.tile-options')
+      : event.target.closest('.tile-options')
+    if (!button || button.disabled || dialog.open) return
+    const state = getState()
+    if (state?.phase !== 'active') return
+    const person = state.participants.find(p => !p.isSelf && p.connected && p.peerId === button.dataset.peer)
+    if (!person) return
+    event.preventDefault()
+    const point = event.type === 'contextmenu' && (event.clientX || event.clientY)
+      ? { x: event.clientX, y: event.clientY } : null
+    target = { button, point, sessionId: state.sessionId, userId: person.userId, peerId: person.peerId }
+    button.setAttribute('aria-expanded', 'true')
+    button.focus({ preventScroll: true })
+    showDialogue(dialog.id)
+    update(state, getMedia().getState())
+    dialog.querySelector('button[id]:enabled')?.focus({ preventScroll: true })
+  }
+
+  stage.addEventListener('contextmenu', open)
+  stage.addEventListener('click', open)
+  stage.addEventListener('keydown', event => {
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) open(event)
+  })
+  window.addEventListener('resize', position)
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const actions = Array.from(dialog.querySelectorAll('button[id]:enabled'))
+    if (!actions.length) return
+    event.preventDefault()
+    const next = actions.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1)
+    actions[(next + actions.length) % actions.length].focus()
+  })
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return
+    const box = dialog.getBoundingClientRect()
+    if (event.clientX < box.left || event.clientX > box.right ||
+        event.clientY < box.top || event.clientY > box.bottom) dialog.close()
+  })
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return
+    target?.button.setAttribute('aria-expanded', 'false')
+    target = null
+  })
+  muteButton.addEventListener('click', () => {
+    const person = participant(getState())
+    if (dialog.open && person && !person.muted) void mute(person.peerId)
+    dialog.close()
+  })
+  cameraButton.addEventListener('click', () => {
+    const person = participant(getState())
+    const data = getMedia().getState()
+    if (dialog.open && person && data.receiving.camera) {
+      getMedia().setPeerCamera(person.peerId, data.hiddenCameras.has(person.peerId))
+    }
+    dialog.close()
+  })
+  return { update }
 }

@@ -53,11 +53,22 @@ export async function inCall(host, guest) {
   await host.waitForFunction(() => [...document.querySelectorAll('audio')].some(el => el.srcObject && el.currentTime > 0))
   for (const page of [host, guest]) assert.equal(await page.evaluate(() => window.pcs.length), 2)
   await guest.waitForSelector('#connections-list [data-grade]')
-  await guest.click('#hand-button')
+  assert.equal(await guest.locator('#panel-people #hand-button, #panel-people [data-action=playback]').count(), 0)
+  await guest.click('#reactions-button')
+  await guest.click('#reaction-hand')
   const hand = '.tile:not(.tile-self) .tile-hand'
   await host.waitForSelector(hand)
   await guest.keyboard.press('Shift+h')
   await host.waitForSelector(hand, { state: 'hidden' })
+
+  // Right-click and the touch/keyboard entry point use the same room mute.
+  await host.click('.tile:not(.tile-self)', { button: 'right' })
+  assert.equal(await host.innerText('#participant-title'), 'Guest')
+  await host.click('#participant-mute')
+  await guest.waitForSelector('#mic-button[aria-pressed=false]')
+  await guest.click('#mic-button')
+  await host.waitForSelector('.tile:not(.tile-self) .tile-mic-status[hidden]', { state: 'attached' })
+  assert.equal(await guest.innerText('#people-list [data-action=mute]'), 'Mute')
 
   await host.click('#settings-button')
   await host.click('#display-settings-tab')
@@ -69,6 +80,15 @@ export async function inCall(host, guest) {
   const videoTime = () => document.querySelector('.tile:not(.tile-self) video').currentTime
   await guest.waitForFunction(time => document.querySelector('.tile:not(.tile-self) video').currentTime > time + .2,
     await guest.evaluate(videoTime))
+  for (const page of [host, guest]) {
+    assert.ok(await page.evaluate(() => {
+      if (!/Windows.*\bEdg\//.test(navigator.userAgent) ||
+          !RTCRtpTransceiver.prototype.setHeaderExtensionsToNegotiate) return true
+      const video = window.pcs.flatMap(pc => pc.getTransceivers()).filter(t => t.receiver.track.kind === 'video')
+      return video.length > 0 && video.every(t => t.getNegotiatedHeaderExtensions().every(
+        item => item.uri !== 'urn:3gpp:video-orientation' || item.direction === 'stopped'))
+    }), 'Edge should negotiate video without the rotation extension')
+  }
 
   for (const online of [false, true]) {
     await host.evaluate(online => {
@@ -82,6 +102,15 @@ export async function inCall(host, guest) {
   await host.click('#start-share')
   await guest.waitForSelector('.tile-screen video')
   assert.equal(await guest.isVisible('#sharing-bar'), false)
+  const camera = guest.locator('.tile:not(.tile-self, .tile-screen)')
+  await camera.locator('.tile-options').click()
+  await guest.click('#participant-camera')
+  await camera.locator('video').waitFor({ state: 'hidden' })
+  await guest.waitForFunction(() => document.querySelector('.tile-screen video')?.videoWidth > 0)
+  await camera.locator('.tile-options').press('Shift+F10')
+  assert.equal(await guest.innerText('#participant-camera-label'), 'Turn on incoming video')
+  await guest.click('#participant-camera')
+  await guest.waitForFunction(() => document.querySelector('.tile:not(.tile-self, .tile-screen) video')?.videoWidth > 0)
   await host.click('#stop-sharing')
   await guest.waitForSelector('.tile-screen', { state: 'detached' })
   assert.equal(await host.evaluate(() => window.screenTrack.readyState), 'ended')

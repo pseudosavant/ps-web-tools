@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createInvite, importOrganizerKeys, newSigningKeys, newToken, readInvite } from '../invite.js'
 import { callCredential } from '../lobby-privacy.js'
-import { connectMeeting, lobbyRelays, prepareLobby, prepareVideoEncoder, privateCallRendezvous } from '../transport.js'
+import { callConnection, connectMeeting, lobbyRelays, prepareLobby, prepareVideoEncoder, privateCallRendezvous } from '../transport.js'
 import { prepareRoomKeys } from '../vendor/trystero-0.27.0.js'
 
 const page = 'https://example.test/meet/'
@@ -58,6 +58,45 @@ test('preview prepares lobby keys and a single local encoder check without start
   assert.equal(derive.mock.callCount(), 2)
   discard()
   assert.equal(contacts, 0)
+})
+
+test('Windows Edge requests upright video on local offers and remote offers only where supported', () => {
+  const transceivers = []
+  class Connection extends EventTarget {
+    getTransceivers() { return transceivers }
+  }
+  for (const ua of ['Windows Chrome/158', 'Macintosh Edg/159', 'iPhone EdgiOS/159']) {
+    assert.equal(callConnection(Connection, ua), Connection)
+  }
+  const Edge = callConnection(Connection, 'Windows NT 10.0 Chrome/159 Edg/159')
+  const connection = new Edge()
+  const changes = []
+  function add(kind) {
+    let list = [
+      { uri: 'urn:3gpp:video-orientation', direction: 'sendrecv' },
+      { uri: 'urn:ietf:params:rtp-hdrext:sdes:mid', direction: 'sendrecv' },
+    ]
+    const tx = {
+      receiver: { track: { kind } },
+      getHeaderExtensionsToNegotiate: () => structuredClone(list),
+      setHeaderExtensionsToNegotiate(items) { changes.push(kind); list = items },
+    }
+    transceivers.push(tx)
+    return tx
+  }
+  add('audio')
+  add('video').getHeaderExtensionsToNegotiate = undefined
+  add('video').setHeaderExtensionsToNegotiate = () => { throw new Error('unsupported') }
+  const local = add('video')
+  connection.dispatchEvent(new Event('negotiationneeded'))
+  assert.deepEqual(changes, ['video'])
+  const remote = add('video')
+  connection.signalingState = 'have-remote-offer'
+  connection.dispatchEvent(new Event('signalingstatechange'))
+  assert.deepEqual(changes, ['video', 'video'])
+  for (const tx of [local, remote]) {
+    assert.deepEqual(tx.getHeaderExtensionsToNegotiate().map(e => e.direction), ['stopped', 'sendrecv'])
+  }
 })
 
 test('valid organizer and guest links import only the keys appropriate to their role', async () => {

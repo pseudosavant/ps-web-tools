@@ -1,7 +1,7 @@
 import { inviteLinks, isToken, newToken, readInvite } from './invite.js'
 import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
 import { setupInvitations } from './invitations.js'
-import { setupInCall } from './in-call.js'
+import { setupInCall, setupParticipantMenu } from './in-call.js'
 import { createSession } from './session.js'
 import { connectMeeting, clearMeetingIdentity, prepareLobby, prepareVideoEncoder, relayStatus } from './transport.js'
 import { MeetingMedia } from './media.js'
@@ -20,7 +20,7 @@ import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.7'
+const version = '0.1.0-beta.8'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -45,7 +45,7 @@ const toolbarShortcuts = new Map([
   ['s', ['screen-button', 'Share or stop sharing your screen']],
   ['c', ['dock-chat', 'Chat']],
   ['p', ['dock-people', 'People']],
-  ['h', ['hand-button', 'Raise or lower your hand']],
+  ['h', ['reaction-hand', 'Raise or lower your hand']],
   ['d', ['dock-files', 'Files']],
   ['f', ['fullscreen-call', 'Toggle fullscreen']],
   ['g', ['settings-button', 'Settings']],
@@ -80,6 +80,10 @@ const view = new CallView({
   onFileAction: performFileAction,
 })
 const inCall = setupInCall({ view, getRun: () => active, showDialogue, notify, onRename: rememberName })
+const participantMenu = setupParticipantMenu({
+  showDialogue, getState: () => callState(active?.session), getMedia: () => media,
+  mute: peerId => performPersonAction('mute', peerId),
+})
 const invitations = setupInvitations({
   showDialogue, notify, setFeedback, onName: rememberName, prepare: prepareVideoEncoder,
   canStart: () => !active && !closing && !clearing && !invite && entryStep === 'home',
@@ -161,6 +165,7 @@ function freshMedia() {
   media = new MeetingMedia({
     isAdmitted: peerId => active?.session?.activeCall.canShare(peerId) === true,
     getSessionId: () => active?.session?.sessionId,
+    getParticipantId: peerId => active?.session?.activeCall.userIdFor(peerId),
   })
   // Carry choices through a rejoin in this tab. Device IDs never need storage.
   for (const [kind, choice] of Object.entries(choices ?? {})) {
@@ -189,8 +194,8 @@ function freshMedia() {
   media.addEventListener('statschange', event => {
     if (event.target !== media || !active || active.exiting) return
     const connectionsVisible = view.panel === 'people' && id('people-connections').open
-    if (!connectionsVisible && !active.failures.size && !metrics.checked) return
     const data = media.getState()
+    view.checkPlayback(data.connections)
     if (metrics.checked) view.renderMetrics(data)
     if (connectionsVisible || active.failures.size) renderConnections(data)
   })
@@ -199,6 +204,7 @@ function freshMedia() {
 }
 
 function showCall(visible) {
+  if (!visible && id('participant-menu').open) id('participant-menu').close()
   setCallSession(visible ? active.sessionId : null)
   id('entry').hidden = visible
   id('call').hidden = !visible
@@ -679,10 +685,6 @@ function choosePanel(name, toggle = false) {
 async function performPersonAction(action, peerId) {
   const session = active?.session
   if (!session) return
-  if (action === 'playback') {
-    media.setOutputMuted(peerId, !media.getState().outputMuted.has(peerId))
-    return
-  }
   try {
     const userId = action === 'admit' || action === 'decline' ? null : session.activeCall.userIdFor(peerId)
     const lobbyPeerId = userId && session.state.participants.find(person => person.userId === userId)?.peerId
@@ -825,9 +827,9 @@ function renderMedia() {
   id('preview-camera-status').hidden = !data.cameraError && !failedBackground && !startingBackground && !cameraInterrupted
   setPressed(id('screen-button'), sharing)
   id('sharing-bar').hidden = !sharing
-  setPressed(id('hand-button'), data.handRaised)
+  setPressed(id('reaction-hand'), data.handRaised)
   id('dock-hand').hidden = !data.handRaised
-  text(id('hand-label'), t(data.handRaised ? 'Lower hand' : 'Raise hand'))
+  text(id('reaction-hand-label'), t(data.handRaised ? 'Lower hand' : 'Raise hand'))
   setCaptureBusy(id('screen-button'), data.pending.has('screen'), data.screenAvailable)
   id('screen-note').hidden = data.screenAvailable
   if (data.screenAvailable) setControlTitle(id('screen-button'), t(sharing ? 'Stop sharing screen' : 'Share screen'))
@@ -855,7 +857,8 @@ function renderMedia() {
     (!state.isOrganizer && active.invite.mode !== 'open'))
   text(id('first-policy'), t(state.admission === 'automatic' ? 'Guests join automatically.' : 'Guests need approval.'))
   view.renderTiles(state, data)
-  view.renderPeople(state, data)
+  view.renderPeople(state)
+  participantMenu.update(state, data)
   view.renderNetwork(data.connections, notify)
   const stageWidth = id('stage').clientWidth
   const manyTiles = id('tiles').childElementCount > Math.max(2, Math.floor(stageWidth / 230))
@@ -1104,12 +1107,13 @@ id('stop-sharing').addEventListener('click', () => {
     void media.toggleScreen()
   }
 })
-id('hand-button').addEventListener('click', () => {
+id('reaction-hand').addEventListener('click', () => {
   if (active?.session?.state.phase !== 'active' || active.exiting) return
+  if (id('reactions-dialog').open) id('reactions-dialog').close()
   const raised = !media.getState().handRaised
   media.setHandRaised(raised)
   id('notices').querySelector('[data-own-hand]')?.remove()
-  if (view.panel !== 'people') notify(t(raised ? 'Hand raised' : 'Hand lowered'), 2200).dataset.ownHand = ''
+  notify(t(raised ? 'Hand raised' : 'Hand lowered'), 2200).dataset.ownHand = ''
 })
 id('start-share').addEventListener('click', () => {
   id('share-dialog').close()

@@ -138,7 +138,9 @@ The share menu, QR code, calendar file and calendar providers get only the guest
 ### During a call
 
 - The timer next to the meeting status shows how long you have been in this call. It starts after admission and resets when you leave.
-- Use **Reactions** or **Shift+R** for a quick response. The hand control stays raised until you lower it. It is also available in **People** and with **Shift+H**.
+- Use **Reactions** or **Shift+R** for a quick response. Raise or lower your hand there or press **Shift+H**. Your hand stays up until you lower it.
+- Right-click someone's tile or tap their name to open their controls. With the name focused, press **Shift+F10**. **Mute** turns off their microphone for the whole call. They can turn it back on. You can also mute someone in **People**.
+- Choose **Turn off incoming video** to stop receiving just that person's camera for this call. You can still hear them and see their screen shares. Use the same menu to turn the camera feed back on.
 - Open **People** to rename yourself. The new name applies to future messages and is remembered for the next call.
 - Every call starts in **Gallery**. Select **People → Speaker** to follow the person talking. Pinned tiles take priority. Choose **Settings → Display → Compact toolbar** for smaller controls. Press **?** to see the shortcuts.
 - **People → Connections** shows a local estimate for each connection when recent measurements are available. Fair starts at 200 ms round trip or 2% incoming packet loss. Poor starts at 400 ms or 5% loss. Loss includes incoming audio and video and needs at least 20 packets in a sample. The browser's offline and recovery notices describe its network status. A direct call may keep working while offline.
@@ -168,13 +170,15 @@ Before joining, turn on the microphone to see its level. **Test speakers** plays
 
 Use the arrows beside **Mic** and **Camera** in the preview or call to choose an input. The same choices are in **Settings → Audio** and **Settings → Camera**. Choosing a device leaves a muted mic or disabled camera off. If the browser hides the list, **Show devices** briefly opens just that input to reveal the names. The temporary stream stays on your device. Device choices last for this page, including a rejoin. Reloading restores the browser defaults.
 
-The camera arrow also opens **Camera background**. With **Blur** selected, choose **Low**, **Medium** or **High**. The new default is Medium. If you previously used blur, High preserves the original strength. Adjusting strength updates the picture without restarting the camera. Room to Meet remembers your choice on this browser.
+The camera arrow also opens **Camera background**. Effects start off. When you enable **Blur**, the default strength is **Low**. Choose **Very low**, **Low**, **Medium**, **High** or **Very high** without restarting the camera. Room to Meet remembers the strength in this browser. Previously active Medium and High settings keep the same amount of blur under the new names High and Very high.
 
 Switching tabs keeps your call active. Leaving the meeting or navigating away stops your camera, microphone, and screen capture. If the browser temporarily pauses the camera, the preview or your tile shows its status. If the camera stops completely, use the camera control to start it again.
 
 When a camera fails to start temporarily, Room to Meet waits 350 ms and tries once more with a lower resolution. It skips the retry if access was denied, no device was found or you left the meeting. Check the preview or **Settings → Camera** for recovery suggestions.
 
 With one or two desktop viewers, an unpinned camera in Auto can send up to 1080p at 30 fps and 3.5 Mbps per viewer. Pinning raises the ceiling to 4.5 Mbps. You can change outgoing camera limits during the call. Mobile devices and thumbnails use smaller automatic budgets. The camera, effects, browser and available bandwidth all affect what arrives.
+
+Camera limits use the shorter edge so portrait and landscape get the same resolution budget. On supported versions of Edge for Windows, the call asks the sender to rotate the picture before encoding. This avoids relying on the viewer to apply rotation metadata. A stalled mobile camera encoder or a stalled video element can retry once for the affected viewer. If a picture stays black, try turning incoming video off and back on from that person's tile.
 
 With three or more viewers, Room to Meet counts every outgoing camera and screen copy. With three to five copies, a normal desktop camera targets up to 720p at 24 fps and 1.2 Mbps per viewer. Six or more copies use smaller budgets. Pinned tiles get priority. Screen sharing reduces motion first to preserve text detail. Each connection can step down independently under sustained strain and recover after five healthy readings. The app checks every 1.5 seconds even when tile metrics are hidden.
 
@@ -188,7 +192,9 @@ GPU acceleration uses Longpipe Small for blur and replacement where workers can 
 
 Press **?** to see the toolbar shortcuts. **Settings → General** has the shortcut list and **Live caption help**. The help links show how to enable captions for meeting audio on your own device. You can turn shortcuts off for this browser.
 
-Use **Fullscreen** in the toolbar to expand the call. Each video tile has a fullscreen control of its own. **Pin** keeps a tile prominent alongside the others. New incoming screen shares pin automatically by default. **Settings → Display** has the auto-pin option and **Show video metrics on tiles**. Camera tiles use a centered crop. Use the tile's frame control to show the full picture. A crossed-out microphone on a participant's tile means they aren't sending mic audio.
+Use **Fullscreen** in the toolbar to expand the call. Use the button on a camera or screen share to expand just that video. Where supported on iPhone, this opens the native fullscreen player. Safari may keep its address bar for the whole call or if it declines fullscreen video. To open the whole meeting without the Safari toolbar, add Room to Meet to the Home Screen and launch it from there.
+
+**Pin** keeps a tile prominent alongside the others. New incoming screen shares pin automatically by default. **Settings → Display** has the auto-pin option and **Show video metrics on tiles**. Camera tiles use a centered crop. Use the tile's frame control to show the full picture. A crossed-out microphone on a participant's tile means they aren't sending mic audio.
 
 Where screen capture is available, share a separate tab for tab audio. Room to Meet sends system audio when the browser can apply its own-audio exclusion to the capture. Wear headphones when speakers would feed sound back through the microphone. [W3C Screen Capture](https://www.w3.org/TR/screen-capture/#dom-mediatrackconstraintset-restrictownaudio)
 

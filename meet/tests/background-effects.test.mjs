@@ -107,18 +107,19 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel,
 
 for (const gpu of [false, true]) {
   test('live blur changes keep the same ' + (gpu ? 'GPU' : 'CPU') + ' model and output track', async t => {
-    const { effect, blurs, frames, tick, mattes, exclusions } = await camera(t, { filter: true, gpu, mobile: !gpu, blurLevel: 'low' })
+    const { effect, blurs, frames, tick, mattes, exclusions } = await camera(t, { filter: true, gpu, mobile: !gpu })
     const track = effect.track
     assert.equal(effect.backend, gpu ? 'longpipe-webgl' : 'mediapipe-cpu')
-    effect.setBlurLevel('medium')
-    await tick(0)
-    effect.setBlurLevel('high')
-    await tick(67)
+    const levels = ['very-low', 'low', 'medium', 'high', 'very-high']
+    for (const [i, level] of levels.entries()) {
+      effect.setBlurLevel(level)
+      await tick(i * 67)
+    }
     assert.deepEqual(blurs.map(blur => blur.filter), gpu
-      ? ['blur(1.2px)', 'blur(4.4px)', 'blur(8px)']
-      : ['blur(0.75px)', 'blur(2.75px)', 'blur(5px)'])
-    assert.deepEqual(frames, Array(3).fill(gpu ? [448, 256] : [256, 144]))
-    assert.equal(exclusions.length, 6)
+      ? ['blur(1.2px)', 'blur(0.6px)', 'blur(1.2px)', 'blur(2.8px)', 'blur(4.4px)', 'blur(8px)']
+      : ['blur(0.75px)', 'blur(0.375px)', 'blur(0.75px)', 'blur(1.75px)', 'blur(2.75px)', 'blur(5px)'])
+    assert.deepEqual(frames, Array(6).fill(gpu ? [448, 256] : [256, 144]))
+    assert.equal(exclusions.length, 12)
     for (const [i, image] of exclusions.entries()) assert.equal(image, mattes[Math.floor(i / 2)])
     assert.equal(effect.track, track)
     assert.equal(track.readyState, 'live')
@@ -147,16 +148,15 @@ test('GPU blur draws each transferred mask once and closes it even on invalid ou
   assert.equal(effect.track.readyState, 'ended')
 })
 
-test('three blur levels also work without Canvas filter support', async t => {
+test('five blur levels also work without Canvas filter support', async t => {
   const { effect, blurs, tick, exclusions } = await camera(t)
   assert.equal(exclusions.length, 0)
-  effect.setBlurLevel('high')
-  await tick(0)
-  effect.setBlurLevel('low')
-  await tick(67)
-  effect.setBlurLevel('invalid')
-  await tick(134)
-  assert.deepEqual(blurs.map(blur => blur.size), [[39, 22], [21, 12], [142, 80], [39, 22]])
+  const levels = ['very-low', 'low', 'medium', 'high', 'very-high', 'invalid']
+  for (const [i, level] of levels.entries()) {
+    effect.setBlurLevel(level)
+    await tick(i * 67)
+  }
+  assert.deepEqual(blurs.map(blur => blur.size), [[142, 80], [284, 160], [142, 80], [61, 34], [39, 22], [21, 12], [142, 80]])
 })
 
 test('GPU blur uses MediaPipe when a worker can only return floating-point masks', async t => {

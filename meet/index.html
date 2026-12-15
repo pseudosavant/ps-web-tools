@@ -181,7 +181,6 @@ line two
             </div>
             <p class="hint" id="speaker-hint" hidden>Show the person speaking. Pinned tiles take priority.</p>
             <div class="people-actions">
-              <button id="hand-button" type="button" class="button button-secondary" aria-pressed="false"><span aria-hidden="true">✋</span><span id="hand-label">Raise hand</span></button>
               <button id="rename-button" type="button" class="button button-secondary" aria-haspopup="dialog">Rename</button>
             </div>
             <div id="organizer-controls" class="moderation-box" hidden>
@@ -267,6 +266,21 @@ line two
   </main>
 
   <div id="notices" class="notices" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <dialog id="participant-menu" aria-labelledby="participant-title">
+    <div class="dialog-header">
+      <h2 id="participant-title" dir="auto"></h2>
+      <button class="icon-button" type="button" data-close="participant-menu" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button>
+    </div>
+    <button id="participant-mute" type="button">
+      <span class="icon icon-mic-off" aria-hidden="true"></span>
+      <span><strong id="participant-mute-label">Mute</strong><small>Mute their microphone for everyone</small></span>
+    </button>
+    <button id="participant-camera" type="button">
+      <span class="icon icon-camera-off" aria-hidden="true"></span>
+      <span><strong id="participant-camera-label">Turn off incoming video</strong><small id="participant-camera-hint">Only their camera, only on this device</small></span>
+    </button>
+  </dialog>
 
   <dialog id="create-dialog" aria-labelledby="create-title">
     <div class="dialog-header"><h2 id="create-title">Link for later</h2><button class="icon-button" type="button" data-close="create-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
@@ -436,9 +450,11 @@ line two
           <div id="blur-options" role="group" aria-labelledby="blur-label" hidden>
             <span id="blur-label">Blur strength</span>
             <div class="blur-levels">
+              <label><input type="radio" name="blur-level" value="very-low"><span>Very low</span></label>
               <label><input type="radio" name="blur-level" value="low"><span>Low</span></label>
               <label><input type="radio" name="blur-level" value="medium"><span>Medium</span></label>
               <label><input type="radio" name="blur-level" value="high"><span>High</span></label>
+              <label><input type="radio" name="blur-level" value="very-high"><span>Very high</span></label>
             </div>
           </div>
           <div id="background-image-options" class="background-image-options" hidden>

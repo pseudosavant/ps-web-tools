@@ -6,25 +6,36 @@ const acceptedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const maxImageBytes = 20 * 1024 * 1024
 const maxImageSide = 1600
 
+export const blurStrength = Object.freeze({ 'very-low': 0.075, low: 0.15, medium: 0.35, high: 0.55, 'very-high': 1 })
+const blurScale = 2
+
 export function normalizeBlurLevel(level) {
-  return ['low', 'medium', 'high'].includes(level) ? level : 'medium'
+  return typeof level === 'string' && Object.hasOwn(blurStrength, level) ? level : 'low'
+}
+
+function savedBlurLevel({ mode, blurLevel, blurScale: scale }) {
+  // Keep an enabled blur at its original strength across both older scales.
+  // The old default Medium was also saved by unrelated changes while blur was off.
+  if (scale === undefined) {
+    if (blurLevel === 'high' || (blurLevel === undefined && mode === 'blur')) return 'very-high'
+    if (blurLevel === 'medium') return mode === 'blur' ? 'high' : 'low'
+  }
+  return normalizeBlurLevel(blurLevel)
 }
 
 export function readBackgroundPreference() {
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey))
     if (saved && ['off', 'blur', 'replace'].includes(saved.mode)) {
-      // Preserve the strength of a blur that was enabled before levels existed.
-      const blurLevel = saved.mode === 'blur' && saved.blurLevel === undefined ? 'high' : normalizeBlurLevel(saved.blurLevel)
-      return { mode: saved.mode, gpu: saved.gpu === true, blurLevel }
+      return { mode: saved.mode, gpu: saved.gpu === true, blurLevel: savedBlurLevel(saved) }
     }
   } catch { /* The default also works without storage. */ }
-  return { mode: 'off', gpu: false, blurLevel: 'medium' }
+  return { mode: 'off', gpu: false, blurLevel: 'low' }
 }
 
 export function rememberBackgroundPreference({ mode, gpu, blurLevel }) {
   try {
-    localStorage.setItem(preferenceKey, JSON.stringify({ mode, gpu, blurLevel: normalizeBlurLevel(blurLevel) }))
+    localStorage.setItem(preferenceKey, JSON.stringify({ mode, gpu, blurScale, blurLevel: normalizeBlurLevel(blurLevel) }))
   } catch { /* This call still uses the preference. */ }
 }
 

@@ -52,7 +52,7 @@ class Stream extends EventTarget {
 
 const untilIdle = () => new Promise(resolve => setImmediate(resolve))
 
-function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace, initialSessionId = 'session-one', getUserMedia, senderLimitsUnsupported = false, backgroundEffect, mobile = false } = {}) {
+function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace, initialSessionId = 'session-one', getUserMedia, senderLimitsUnsupported = false, backgroundEffect, mobile = false, getParticipantId } = {}) {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   const originalStream = Object.getOwnPropertyDescriptor(globalThis, 'MediaStream')
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgentData: { mobile }, mediaDevices: {
@@ -126,7 +126,7 @@ function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace,
     }
   }
   const session = { id: initialSessionId }
-  const media = new MeetingMedia({ isAdmitted: peerId => admitted.has(peerId), getSessionId: () => session.id, backgroundEffect })
+  const media = new MeetingMedia({ isAdmitted: peerId => admitted.has(peerId), getSessionId: () => session.id, backgroundEffect, getParticipantId })
   t.after(() => {
     media.dispose()
     if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator)
@@ -349,6 +349,137 @@ test('mobile viewers ask for compact camera delivery with the existing profile n
   assert.deepEqual(statusMessages.at(-1).data.wants, { camera: 'off', screen: 'normal' })
 })
 
+test('rotating a portrait phone preserves the short-edge budget for every viewer', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { media, admitted, peers, profile } = environment(t, {
+    mobile: true,
+    getUserMedia: async () => new Stream([new Track('video', { width: 1080, height: 1920, frameRate: 30 })])
+  })
+  admitted.add('waiting')
+  media.syncPeers()
+  for (const peer of admitted) profile(peer, 1, { camera: 'normal', screen: 'normal' })
+  await media.toggleCamera()
+  await untilIdle()
+  const senders = [...admitted].map(peer => peers[peer].sent.get('camera').senders[0])
+  const scales = () => senders.map(sender => sender.parameters.encodings[0].scaleResolutionDownBy)
+  assert.deepEqual(scales(), [3, 3, 3])
+  const copies = senders.map(sender => sender.track)
+  for (const [width, height] of [[1920, 1080], [1080, 1920]]) {
+    for (const track of copies) Object.assign(track.settings, { width, height })
+    t.mock.timers.tick(1500)
+    await untilIdle()
+    assert.deepEqual(scales(), [3, 3, 3])
+    assert.ok(senders.every((sender, i) => sender.track === copies[i]))
+  }
+})
+
+function mobileCameraStats(peer, state) {
+  peer.connection.getStats = async () => new Map([
+    ['source', { type: 'media-source', trackIdentifier: peer.sent.get('camera')?.senders[0].track.id }],
+    ['tx', { id: 'tx', type: 'outbound-rtp', kind: 'video', mediaSourceId: 'source', ...state }]
+  ])
+}
+
+test('a stalled mobile camera refreshes one sender once without renegotiating or reopening capture', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const swaps = []
+  const { media, peers, profile } = environment(t, { mobile: true, beforeReplace: peer => { swaps.push(peer) } })
+  for (const peer of ['alice', 'bob']) profile(peer, 1, { camera: 'normal', screen: 'normal' })
+  await media.toggleCamera()
+  await untilIdle()
+  const source = media.getState().local.camera
+  const original = peers.alice.sent.get('camera')
+  const first = original.senders[0].track
+  const healthy = peers.bob.sent.get('camera').senders[0].track
+  const stalled = { timestamp: 1000, framesEncoded: 2 }
+  const moving = { ...stalled }
+  mobileCameraStats(peers.alice, stalled)
+  mobileCameraStats(peers.bob, moving)
+  const poll = async () => {
+    moving.framesEncoded += 15
+    stalled.timestamp += 1500
+    moving.timestamp += 1500
+    t.mock.timers.tick(1500)
+    await untilIdle()
+  }
+  for (let i = 0; i < 3; i++) await poll()
+  assert.deepEqual(swaps, [])
+  await poll()
+  assert.deepEqual(swaps, ['alice'])
+  assert.equal(first.readyState, 'ended')
+  assert.equal(media.getState().local.camera, source)
+  assert.equal(peers.alice.sent.get('camera'), original)
+  assert.equal(original.stream.getTracks().length, 1)
+  assert.equal(original.stream.getTracks()[0], original.senders[0].track)
+  assert.equal(original.senders[0].track.enabled, true)
+  for (let i = 0; i < 9; i++) await poll()
+  assert.deepEqual(swaps, ['alice'])
+  assert.equal(peers.bob.sent.get('camera').senders[0].track, healthy)
+  assert.equal(healthy.readyState, 'live')
+})
+
+test('mobile camera recovery skips stale statistics and congestion and preserves the old track on rejection', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let rejected
+  const { media, peers, profile } = environment(t, {
+    mobile: true,
+    beforeReplace: (_, clone) => { rejected = clone; throw new Error('Busy encoder') }
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const publication = peers.alice.sent.get('camera')
+  const track = publication.senders[0].track
+  const report = { timestamp: 1000, framesSent: 0 }
+  mobileCameraStats(peers.alice, report)
+  const period = async step => {
+    for (let i = 0; i < 5; i++) {
+      report.timestamp += step
+      t.mock.timers.tick(1500)
+      await untilIdle()
+    }
+  }
+  await period(0)
+  report.qualityLimitationReason = 'bandwidth'
+  await period(1500)
+  report.qualityLimitationReason = 'none'
+  track.mute(true)
+  await period(1500)
+  assert.equal(rejected, undefined)
+  track.mute(false)
+  await period(1500)
+  assert.equal(rejected.readyState, 'ended')
+  assert.equal(publication.stream.getTracks().length, 1)
+  assert.equal(publication.senders[0].track, track)
+  assert.equal(track.readyState, 'live')
+})
+
+test('losing authorization stops both clones during a pending mobile camera refresh', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let finish
+  const { media, peers, admitted, profile } = environment(t, {
+    mobile: true, beforeReplace: () => new Promise(resolve => { finish = resolve })
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const report = { timestamp: 1000, framesSent: 0 }
+  mobileCameraStats(peers.alice, report)
+  for (let i = 0; i < 4; i++) {
+    report.timestamp += 1500
+    t.mock.timers.tick(1500)
+    await untilIdle()
+  }
+  const clones = peers.alice.sent.get('camera').stream.getTracks()
+  assert.equal(clones.length, 2)
+  admitted.delete('alice')
+  media.syncPeers()
+  assert.ok(clones.every(track => track.readyState === 'ended'))
+  finish()
+  await untilIdle()
+  assert.equal(peers.alice.sent.has('camera'), false)
+})
+
 test('a compact camera request changes only that viewer and can be withdrawn', async t => {
   const { media, peers, profile } = environment(t)
   const wants = { camera: 'normal', screen: 'off' }
@@ -507,7 +638,52 @@ test('the user can see only active authenticated streams and controls their own 
   assert.equal(peers.alice.sent.get('audio').stream.getAudioTracks()[0].enabled, true)
 })
 
-test('microphone status follows publication and device mute independently of playback and screen audio', async t => {
+test('hiding one incoming camera takes priority over layout requests without disrupting audio or screens', t => {
+  const { media, profile, session, receiveStream, statusMessages } = environment(t)
+  const tracks = { camera: new Stream([new Track('video')]), screen: new Stream([new Track('video'), new Track('audio')]), audio: new Stream([new Track('audio')]) }
+  const sources = Object.fromEntries(Object.entries(tracks).map(([kind, stream]) => [kind, stream.id]))
+  const profileOf = peerId => statusMessages.findLast(item => item.target === peerId).data.wants
+  for (const peerId of ['alice', 'bob']) {
+    for (const [kind, stream] of Object.entries(tracks)) {
+      receiveStream(stream, { peerId, metadata: { sessionId: session.id, kind, source: stream.id } })
+    }
+    profile(peerId, 1, { camera: 'normal', screen: 'normal' }, sources)
+  }
+  const before = statusMessages.length
+  media.setPeerCamera('waiting', false)
+  media.setPeerCamera('alice', false)
+  media.setPeerCamera('alice', false)
+  media.setTileQuality('alice', 'camera', 'pinned')
+  assert.equal(statusMessages.length, before + 1)
+  assert.deepEqual(profileOf('alice'), { camera: 'off', screen: 'normal' })
+  const state = media.getState()
+  assert.deepEqual([...state.hiddenCameras], ['alice'])
+  assert.equal(state.remote.get('alice').camera, undefined)
+  assert.equal(state.remote.get('alice').screen.stream, tracks.screen)
+  assert.equal(state.remote.get('alice').audio.stream, tracks.audio)
+  assert.equal(state.remote.get('bob').camera.stream, tracks.camera)
+  media.setReceiving('camera', false)
+  media.setReceiving('camera', true)
+  assert.equal(profileOf('alice').camera, 'off')
+  assert.equal(profileOf('bob').camera, 'normal')
+  media.setPeerCamera('alice', true)
+  assert.equal(profileOf('alice').camera, 'pinned')
+  assert.equal(media.getState().remote.get('alice').camera.stream, tracks.camera)
+})
+
+test('a hidden camera stays off across an authenticated reconnect in this session', t => {
+  const { media, admitted, statusMessages } = environment(t, {
+    getParticipantId: peerId => peerId === 'waiting' ? 'alice' : peerId
+  })
+  media.setPeerCamera('alice', false)
+  admitted.delete('alice')
+  admitted.add('waiting')
+  media.syncPeers()
+  assert.deepEqual([...media.getState().hiddenCameras], ['waiting'])
+  assert.equal(statusMessages.findLast(({ target }) => target === 'waiting').data.wants.camera, 'off')
+})
+
+test('microphone status follows publication and device mute independently of screen audio', async t => {
   const { media, peers, statusMessages, profile, session } = environment(t, { screenAudioSafe: true })
   const wants = { camera: 'normal', screen: 'normal' }
   assert.equal(media.getState().localMicrophoneOn, false)
@@ -515,7 +691,6 @@ test('microphone status follows publication and device mute independently of pla
   assert.equal(media.getState().remote.get('alice').microphoneOn, false)
   const sources = { audio: 'microphone', camera: null, screen: 'screen-with-audio' }
   profile('alice', 2, wants, sources)
-  media.setOutputMuted('alice', true)
   assert.equal(media.getState().remote.get('alice').microphoneOn, true)
   profile('alice', 3, wants, sources, session.id, false)
   assert.equal(media.getState().remote.get('alice').microphoneOn, false)
@@ -732,7 +907,7 @@ test('a still-connected peer must advertise streams and preferences for the new 
   const oldOutgoing = peers.alice.sent.get('camera')
   assert.equal(oldOutgoing.metadata.sessionId, old)
   assert.equal(media.getState().remote.get('alice').camera.stream, previousVideo)
-  media.setOutputMuted('alice', true)
+  media.setPeerCamera('alice', false)
 
   session.id = 'session-two'
   assert.equal(media.getState().remote.has('alice'), false)
@@ -740,7 +915,7 @@ test('a still-connected peer must advertise streams and preferences for the new 
   await untilIdle()
   assert.equal(oldOutgoing.stream.getVideoTracks()[0].readyState, 'ended')
   assert.equal(peers.alice.sent.has('camera'), false)
-  assert.equal(media.getState().outputMuted.has('alice'), false)
+  assert.equal(media.getState().hiddenCameras.has('alice'), false)
   assert.ok(statusMessages.slice(-2).every(item => item.data.sessionId === session.id))
 
   profile('alice', 1000, wants, { audio: null, camera: previousVideo.id, screen: null }, old)
@@ -1512,6 +1687,35 @@ test('camera and screen tiles receive separate video measurements in both direct
   assert.deepEqual(state.localVideoQuality.screen, { width: 1600, height: 900, fps: 14, kbps: 528 })
 })
 
+test('camera decode progress requires an exact track or mid and does not read extra stats', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { media, peers, profile, session, receiveStream } = environment(t)
+  media.setVideoMetrics(false)
+  const track = new Track('video')
+  const camera = new Stream([track])
+  receiveStream(camera, { peerId: 'alice', metadata: { kind: 'camera', source: camera.id, sessionId: session.id } })
+  profile('alice', 1, { camera: 'normal', screen: 'normal' }, { audio: null, camera: camera.id, screen: null })
+  let extra = 0
+  const screen = { type: 'inbound-rtp', kind: 'video', mid: '3', framesDecoded: 100, frameWidth: 1600, frameHeight: 1200 }
+  const webcam = { type: 'inbound-rtp', kind: 'video', trackIdentifier: track.id, framesDecoded: 0 }
+  peers.alice.connection.getTransceivers = () => [{ mid: '4', receiver: { track, getStats() { extra++ } } }]
+  peers.alice.connection.getStats = async () => new Map([['screen', screen], ['webcam', webcam]])
+  async function decoded() {
+    t.mock.timers.tick(1500)
+    await untilIdle()
+    return media.getState().connections.get('alice').cameraDecoded
+  }
+  assert.equal(await decoded(), 0)
+  delete webcam.trackIdentifier
+  assert.equal(await decoded(), undefined)
+  webcam.mid = '4'
+  webcam.framesDecoded = 24
+  assert.equal(await decoded(), 24)
+  media.setPeerCamera('alice', false)
+  assert.equal(await decoded(), undefined)
+  assert.equal(extra, 0)
+})
+
 test('hidden tile metrics skip per-track reports and still detect audio congestion', async t => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
   const { media, peers, profile, session, receiveStream } = environment(t)
@@ -1599,11 +1803,11 @@ test('fresh microphone levels batch speaker changes without requesting receiver 
   for (let i = 0; i < 3; i++) t.mock.timers.tick(180)
   assert.deepEqual(highlights, [['alice', 'bob'], []], 'old loud packets must expire')
   assert.equal(changes, 0)
-  media.setOutputMuted('bob', true)
+  media.setPeerCamera('bob', false)
   stale = null
   t.mock.timers.tick(180)
-  assert.deepEqual(highlights.at(-1), ['alice'])
-  assert.deepEqual([...media.getState().speaking], ['alice'])
+  assert.deepEqual(highlights.at(-1), ['alice', 'bob'])
+  assert.deepEqual([...media.getState().speaking], ['alice', 'bob'])
   await untilIdle()
 })
 
@@ -1682,7 +1886,7 @@ test('speaking follows received microphone level and holds through short pauses'
   assert.equal(waitingSamples, 0)
 })
 
-test('speaking clears on personal mute and old receiver measurements cannot cross a room change', async t => {
+test('old receiver measurements cannot cross a room change', async t => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'] })
   const { media, peers, profile, session, receiveStream } = environment(t)
   const track = new Track('audio')
@@ -1698,12 +1902,7 @@ test('speaking clears on personal mute and old receiver measurements cannot cros
   profile('alice', 1, { camera: 'normal', screen: 'normal' }, { audio: mic.id, camera: null, screen: null })
   await untilIdle()
   assert.deepEqual([...media.getState().speaking], ['alice'])
-  media.setOutputMuted('alice', true)
-  assert.equal(media.getState().speaking.size, 0)
   t.mock.timers.tick(180)
-  assert.equal(requests, 1)
-
-  media.setOutputMuted('alice', false)
   assert.equal(requests, 2)
   session.id = 'different-session'
   media.syncPeers()

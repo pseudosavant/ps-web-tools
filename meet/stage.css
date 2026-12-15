@@ -30,7 +30,7 @@
 
 #stage[data-stage-sized].has-focus > .tiles:empty { display: none; }
 
-#stage[data-stage-sized] .tile:not(:is(:fullscreen, .meeting-fullscreen-fallback)) {
+#stage[data-stage-sized] .tile:not(:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback)) {
   width: min(100%, var(--stage-tile-width));
   height: auto;
   min-height: 0;
@@ -161,7 +161,7 @@
 
 body.meeting-fullscreen-active { overflow: hidden; }
 
-html:is(:fullscreen, .meeting-fullscreen-fallback) body {
+html:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) body {
   height: 100vh;
   height: 100dvh;
   min-height: 0;
@@ -169,14 +169,14 @@ html:is(:fullscreen, .meeting-fullscreen-fallback) body {
   flex-direction: column;
 }
 
-html:is(:fullscreen, .meeting-fullscreen-fallback) body.is-in-call > .topbar { display: none; }
-html:is(:fullscreen, .meeting-fullscreen-fallback) main {
+html:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) body.is-in-call > .topbar { display: none; }
+html:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) main {
   flex: 1;
   display: flex;
   min-height: 0;
 }
 
-html:is(:fullscreen, .meeting-fullscreen-fallback) #call {
+html:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) #call {
   width: 100%;
   max-width: none;
   min-height: 0;
@@ -185,7 +185,7 @@ html:is(:fullscreen, .meeting-fullscreen-fallback) #call {
   overscroll-behavior: contain;
 }
 
-html:is(:fullscreen, .meeting-fullscreen-fallback) .dock { flex: none; }
+html:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) .dock { flex: none; }
 
 .tile.meeting-fullscreen-fallback {
   position: fixed;
@@ -193,7 +193,7 @@ html:is(:fullscreen, .meeting-fullscreen-fallback) .dock { flex: none; }
   z-index: 18;
 }
 
-#stage .tile:is(:fullscreen, .meeting-fullscreen-fallback) {
+#stage .tile:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) {
   width: 100%;
   height: 100vh;
   height: 100dvh;
@@ -207,12 +207,25 @@ html:is(:fullscreen, .meeting-fullscreen-fallback) .dock { flex: none; }
   background: var(--call-bg);
 }
 
-.tile:is(:fullscreen, .meeting-fullscreen-fallback) .tile-controls {
+.tile:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) .tile-controls {
   inset-block-start: max(12px, env(safe-area-inset-top));
   inset-inline-end: max(12px, env(safe-area-inset-right));
 }
 
-.tile:is(:fullscreen, .meeting-fullscreen-fallback) .tile-meta {
+.tile:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) .tile-meta {
   inset-block-end: max(12px, env(safe-area-inset-bottom));
   inset-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+}
+
+/* Keep controls reachable by keyboard. Touch or pointer movement reveals
+   them before a click can activate an invisible button. */
+html:not(:has(dialog[open])) .tile-controls-idle:not(.tile-connecting):not(:has(:focus-visible, [aria-expanded="true"])) {
+  cursor: none;
+}
+html:not(:has(dialog[open])) .tile-controls-idle:not(.tile-connecting):not(:has(:focus-visible, [aria-expanded="true"])) :is(.tile-controls, .tile-meta) {
+  opacity: 0;
+  pointer-events: none;
+}
+html:not(:has(dialog[open])) .tile-controls-idle:not(.tile-connecting):not(:has(:focus-visible, [aria-expanded="true"])) :is(.tile-controls, .tile-meta) * {
+  pointer-events: none;
 }

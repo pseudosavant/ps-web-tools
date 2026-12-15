@@ -82,11 +82,8 @@
 #speaker-hint { margin-block: 6px 0; }
 .people-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
   margin-block: 10px 14px;
 }
-.people-actions #hand-button { margin-block-end: 0; }
 .people-actions button, .people-view button {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -103,3 +100,74 @@
   background: var(--notice-accent);
   box-shadow: 0 0 0 1px var(--notice-text);
 }
+
+/* The entire remote name badge is the hit target, including the mic icon. */
+.tile-name:has(.tile-options) {
+  position: relative;
+  pointer-events: auto;
+  align-items: center;
+  min-height: 30px;
+}
+.tile-options {
+  flex: none;
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: currentColor;
+}
+.tile-options::before { content: ''; position: absolute; inset: 0; border-radius: 6px; }
+.tile-options::after {
+  content: '';
+  display: block;
+  margin-inline: auto;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: -5px 0, 5px 0;
+}
+.tile-options:focus-visible { outline: none; }
+.tile-options:is(:hover, :focus-visible, [aria-expanded=true])::before {
+  outline: 2px solid var(--call-selected);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .tile-name:has(.tile-options) { min-height: 40px; padding-inline: 10px; }
+}
+@container (max-width: 205px) {
+  .tile-name:has(.tile-options) { min-height: 28px; padding-inline: 5px; gap: 3px; }
+  .tile-options { width: 14px; }
+}
+#participant-menu {
+  inset: auto;
+  margin: 0;
+  width: 19rem;
+  padding: 7px;
+  color: var(--call-text);
+  background: var(--call-surface);
+  border-color: var(--call-line);
+  border-radius: 14px;
+  box-shadow: 0 12px 36px #03112873;
+}
+#participant-menu::backdrop { background: #06142845; }
+#participant-menu .dialog-header { padding-inline: 10px 4px; margin: 0 0 5px; }
+#participant-title { font-size: .94rem; overflow-wrap: anywhere; }
+#participant-menu > button {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 12px 10px;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  text-align: start;
+  align-items: center;
+  background: transparent;
+  font-size: .9rem;
+}
+#participant-menu small { display: block; color: var(--call-muted); margin-top: 2px; font-size: .8rem; }
+#participant-menu button:is(:hover, :focus-visible):enabled { background: var(--call-hover); }
+#participant-menu button:focus-visible { outline: 2px solid var(--call-selected); outline-offset: -2px; }

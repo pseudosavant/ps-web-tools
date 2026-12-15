@@ -4,7 +4,7 @@ import { readBackgroundImage, readBackgroundPreference, rememberBackgroundImage,
 
 const image = { name: 'mountain.png', blob: new Blob(['processed pixels'], { type: 'image/jpeg' }) }
 
-test('blur strength defaults to medium, retains existing blur and persists independently of effect mode', t => {
+function preferences(t) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   const items = new Map()
   const storage = { getItem: key => items.get(key) ?? null, setItem: (key, value) => items.set(key, value) }
@@ -13,18 +13,37 @@ test('blur strength defaults to medium, retains existing blur and persists indep
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else delete globalThis.localStorage
   })
-  assert.deepEqual(readBackgroundPreference(), { mode: 'off', gpu: false, blurLevel: 'medium' })
   const key = 'ps-web-tools-meeting-camera-background'
-  storage.setItem(key, JSON.stringify({ mode: 'blur', gpu: true }))
-  assert.deepEqual(readBackgroundPreference(), { mode: 'blur', gpu: true, blurLevel: 'high' })
-  storage.setItem(key, JSON.stringify({ mode: 'replace', gpu: true }))
-  assert.equal(readBackgroundPreference().blurLevel, 'medium')
+  return value => storage.setItem(key, JSON.stringify(value))
+}
+
+test('new users start with effects off and low blur, and all five strengths persist independently of effect mode', t => {
+  const saveRaw = preferences(t)
+  assert.deepEqual(readBackgroundPreference(), { mode: 'off', gpu: false, blurLevel: 'low' })
   for (const mode of ['blur', 'off', 'replace']) {
-    rememberBackgroundPreference({ mode, gpu: false, blurLevel: 'low' })
-    assert.deepEqual(readBackgroundPreference(), { mode, gpu: false, blurLevel: 'low' })
+    for (const blurLevel of ['very-low', 'low', 'medium', 'high', 'very-high']) {
+      rememberBackgroundPreference({ mode, gpu: false, blurLevel })
+      assert.deepEqual(readBackgroundPreference(), { mode, gpu: false, blurLevel })
+    }
   }
-  storage.setItem(key, JSON.stringify({ mode: 'blur', gpu: false, blurLevel: 'invalid' }))
-  assert.equal(readBackgroundPreference().blurLevel, 'medium')
+  for (const blurLevel of ['invalid', 'toString', ['high'], null]) {
+    saveRaw({ mode: 'blur', gpu: false, blurLevel })
+    assert.equal(readBackgroundPreference().blurLevel, 'low')
+  }
+})
+
+test('old enabled blur keeps its actual strength and an inactive former default becomes low', t => {
+  const saveRaw = preferences(t)
+  for (const [mode, blurLevel, expected] of [
+    ['blur', undefined, 'very-high'], ['blur', 'low', 'low'], ['blur', 'medium', 'high'], ['blur', 'high', 'very-high'],
+    ['replace', undefined, 'low'], ['replace', 'medium', 'low'], ['off', 'medium', 'low'], ['off', 'high', 'very-high']
+  ]) {
+    saveRaw({ mode, gpu: true, blurLevel })
+    const value = readBackgroundPreference()
+    assert.deepEqual(value, { mode, gpu: true, blurLevel: expected })
+    rememberBackgroundPreference(value)
+    assert.deepEqual(readBackgroundPreference(), value)
+  }
 })
 
 // Exercise both failure paths. Some engines reject a Blob before cloning

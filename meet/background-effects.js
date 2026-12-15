@@ -1,12 +1,11 @@
 import { backgroundLimits } from './mobile.js'
-import { normalizeBlurLevel } from './background-settings.js'
+import { blurStrength, normalizeBlurLevel } from './background-settings.js'
 import { detailedMatte, matteResolution, loadForegroundModel } from './background-models.js'
 
 const modelDeadline = 30_000
 const frameDeadline = 5_000
 const cameraDeadline = 10_000
 const startupDeadline = 40_000
-const blurStrength = { low: 0.15, medium: 0.55, high: 1 }
 
 function effectError(code, message, cause) {
   const error = new Error(message, { cause })

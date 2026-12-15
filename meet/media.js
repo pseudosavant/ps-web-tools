@@ -17,6 +17,7 @@ const retryableCameraErrors = new Set([
   'NotReadableError', 'TrackStartError', 'AbortError', 'OverconstrainedError', 'ConstraintNotSatisfiedError'
 ])
 const senderLimitRetryDelay = 10_000
+const cameraStallDelay = 4500
 const speakerInterval = 180
 const speakerHold = 460
 const speakerStartLevel = 0.018
@@ -88,16 +89,20 @@ function largestVideoReport(reports, type, matches = () => true) {
   return chosen
 }
 
-async function videoReport(reports, track, connection, sending) {
+function matchVideoReport(reports, track, connection, sending) {
   const side = sending ? 'sender' : 'receiver'
   const type = sending ? 'outbound-rtp' : 'inbound-rtp'
   const transceiver = connection.getTransceivers?.().find(item => item[side]?.track === track)
-  const direct = largestVideoReport(reports, type, report => {
+  const report = largestVideoReport(reports, type, report => {
     const trackId = sending ? reports.get(report.mediaSourceId)?.trackIdentifier : report.trackIdentifier
     return trackId ? trackId === track.id : transceiver?.mid != null && report.mid === transceiver.mid
   })
-  if (direct) return direct
+  return { report, transceiver, side, type }
+}
 
+async function videoReport(reports, track, connection, sending) {
+  const { report, transceiver, side, type } = matchVideoReport(reports, track, connection, sending)
+  if (report) return report
   const endpoint = transceiver?.[side] ?? (sending ? connection.getSenders() : connection.getReceivers()).find(item => item.track === track)
   return largestVideoReport(await endpoint?.getStats?.(), type)
 }
@@ -231,6 +236,7 @@ function connectionStats(record, reports) {
 
 export class MeetingMedia extends EventTarget {
   #isAdmitted
+  #getParticipantId
   #getSessionId
   #createBackgroundEffect
   #sessionId = null
@@ -244,12 +250,13 @@ export class MeetingMedia extends EventTarget {
   #disposed = false
   #records = new Map()
   #tilePreferences = new Map()
-  #outputMuted = new Set()
+  #hiddenCameras = new Set()
+  #hiddenSession = null
   #local = { audio: null, camera: null, screen: null }
   #cameraInput = null
   #cameraError = null
   #inputDevices = { audio: '', camera: '' }
-  #background = { mode: 'off', gpu: false, image: null, blurLevel: 'medium' }
+  #background = { mode: 'off', gpu: false, image: null, blurLevel: 'low' }
   #backgroundStatus = { status: 'idle', backend: null }
   #backgroundWork = null
   #pending = new Map()
@@ -263,9 +270,10 @@ export class MeetingMedia extends EventTarget {
   #handRaised = false
   #ownCaptureKnown = false
 
-  constructor({ isAdmitted = () => false, getSessionId = () => null, backgroundEffect = loadBackgroundEffect } = {}) {
+  constructor({ isAdmitted = () => false, getSessionId = () => null, getParticipantId = peerId => peerId, backgroundEffect = loadBackgroundEffect } = {}) {
     super()
     this.#isAdmitted = isAdmitted
+    this.#getParticipantId = getParticipantId
     this.#getSessionId = getSessionId
     this.#createBackgroundEffect = backgroundEffect
     this.#markMeetingTab()
@@ -279,15 +287,17 @@ export class MeetingMedia extends EventTarget {
     const remote = new Map()
     const connections = new Map()
     const speaking = new Set()
+    const hiddenCameras = new Set()
     const localVideoQuality = {}
     const sessionId = this.#getSessionId()
     const now = Date.now()
     for (const [peerId, record] of this.#records) {
       if (!this.#canShare(record, sessionId)) continue
+      if (this.#hiddenCameras.has(record.participantId)) hiddenCameras.add(peerId)
       const streams = {}
       for (const kind of kinds) {
         const entry = record.incoming[kind]?.get(record.active?.[kind])
-        if (!entry || (kind !== 'audio' && !this.#receiving[kind])) continue
+        if (!entry || (kind !== 'audio' && !this.#wantsVideo(record, kind))) continue
         if (!mainTracks(entry.stream, kind).some(track => track.readyState === 'live')) continue
         streams[kind] = {
           stream: entry.stream, quality: this.#videoMetrics?.get(entry)?.quality ?? null,
@@ -336,7 +346,7 @@ export class MeetingMedia extends EventTarget {
       screenAvailable: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === 'function',
       screenAudio: Boolean(this.#local.screen?.getAudioTracks().length),
       interrupted: new Set(kinds.filter(kind => mainTracks(this.#captured(kind), kind).some(track => track.readyState === 'live' && track.muted))),
-      pending: new Set(this.#pending.keys()), outputMuted: new Set(this.#sessionId === sessionId ? this.#outputMuted : [])
+      pending: new Set(this.#pending.keys()), hiddenCameras
     }
   }
 
@@ -376,6 +386,12 @@ export class MeetingMedia extends EventTarget {
     if (changed) {
       this.#resetPeers()
       this.#sessionId = sessionId
+      // Rekeying can temporarily detach the call and replace every peer ID.
+      // Keep local choices for the same authenticated participant and call.
+      if (sessionId && this.#hiddenSession !== sessionId) {
+        this.#hiddenCameras.clear()
+        this.#hiddenSession = sessionId
+      }
     }
     const peers = sessionId ? this.#room.getPeers() : {}
     const added = new Set()
@@ -388,7 +404,7 @@ export class MeetingMedia extends EventTarget {
     for (const [peerId, peer] of Object.entries(peers)) {
       if (!peer.connection || !this.#isAdmitted(peerId) || this.#records.has(peerId)) continue
       const record = {
-        peerId, sessionId, connection: peer.connection, room: this.#room,
+        peerId, sessionId, participantId: this.#getParticipantId(peerId) ?? peerId, connection: peer.connection, room: this.#room,
         sent: {}, incoming: {}, active: null, requests: null,
         remoteSequence: -1, lastProfile: '', applying: false, dirty: false,
         packetSamples: null, stats: { state: peer.connection.connectionState }
@@ -445,7 +461,6 @@ export class MeetingMedia extends EventTarget {
     this.#statsChangeTimer = null
     for (const record of this.#records.values()) this.#forget(record)
     this.#tilePreferences.clear()
-    this.#outputMuted.clear()
   }
 
   #clearAudioWait(record) {
@@ -480,7 +495,7 @@ export class MeetingMedia extends EventTarget {
     }
     const preferences = this.#tilePreferences.get(record.peerId) ?? {}
     const state = {
-      wants: Object.fromEntries(videoKinds.map(kind => [kind, this.#receiving[kind] && !record.waitForAudio ? (preferences[kind] ?? 'normal') : 'off'])),
+      wants: Object.fromEntries(videoKinds.map(kind => [kind, this.#wantsVideo(record, kind) && !record.waitForAudio ? (preferences[kind] ?? 'normal') : 'off'])),
       sources: Object.fromEntries(kinds.map(kind => [kind, record.sent[kind]?.ready ? record.sent[kind].stream.id : null])),
       audioFirst: typeof pc.addTransceiver === 'function',
       microphoneOn: microphoneOn(this.#local.audio),
@@ -607,6 +622,9 @@ export class MeetingMedia extends EventTarget {
               this.#unpublish(record, kind)
               if (tracks.length) await this.#publish(record, kind, tracks, signature)
             }
+          } else if (kind === 'camera' && record.sent.camera?.refresh) {
+            record.sent.camera.refresh = false
+            await this.#replaceInput(record, kind, tracks[0], true)
           }
           if (kind !== 'audio') await this.#applySenderLimit(record, kind)
         }
@@ -617,23 +635,35 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  async #replaceInput(record, kind, source) {
+  async #replaceInput(record, kind, source, refresh = false) {
     // Preserve the remote stream and its sender so that both ends can
     // switch devices simultaneously without overlapping renegotiations.
     const published = record.sent[kind]
     const previous = published.stream.getTracks()[0]
+    if (refresh && (!source?.enabled || source.muted || previous.muted || globalThis.document?.hidden)) return
     let clone
     try {
       clone = source.clone()
-      clone.enabled = false
+      // A refresh reuses the already authorized, already published camera.
+      // Leave the original attached until its replacement succeeds. This
+      // avoids feeding another disabled black frame into a stalled encoder.
+      if (!refresh) clone.enabled = false
       if ('contentHint' in clone) clone.contentHint = source.contentHint
       // Keep the replacement in the stream while pending so mute, removal
       // and leave can revoke the new clone immediately.
       published.stream.addTrack(clone)
-      published.stream.removeTrack(previous)
+      if (!refresh) published.stream.removeTrack(previous)
       await record.room.replaceTrack(previous, clone, { target: record.peerId })
-      if (!this.#canShare(record) || record.sent[kind] !== published) return
+      if (!this.#canShare(record) || record.sent[kind] !== published) {
+        clone.stop()
+        return
+      }
       if (!record.connection.getSenders().some(sender => sender.track === clone)) throw new Error('Sender unavailable')
+      if (refresh) {
+        published.stream.removeTrack(previous)
+        previous.stop()
+      }
+      published.refresh = false
       published.signature = source.id
       if (kind === 'camera') await this.#applySenderLimit(record, kind)
       if (this.#canShare(record) && record.sent[kind] === published && this.#desired(record, kind)[0] === source) {
@@ -642,6 +672,10 @@ export class MeetingMedia extends EventTarget {
       }
     } catch {
       clone?.stop()
+      if (refresh) {
+        if (clone) published.stream.removeTrack(clone)
+        return
+      }
       if (this.#canShare(record) && record.sent[kind] === published) {
         // Browsers can reject a different capture format. Publish normally
         // on the next pass, rechecking current admission and camera state.
@@ -716,7 +750,12 @@ export class MeetingMedia extends EventTarget {
     const sender = record.connection.getSenders().find(item => item.track === track)
     if (!sender) return
     const settings = track.getSettings()
-    const height = settings.height ?? cap.height
+    // Camera profiles use the short edge (720p, 1080p). Phones can swap
+    // width and height on rotation. Scaling by the long edge in portrait
+    // would resize the encoder mid-call and reduce 360p to about 202p.
+    // A screen's vertical pixel budget is independent of camera orientation.
+    const height = kind === 'camera' && settings.width > 0 && settings.height > 0
+      ? Math.min(settings.width, settings.height) : settings.height || cap.height
     // A static screen, thumbnail or intentionally slow camera can have
     // very few outgoing frames without indicating congestion.
     published.motionCameraId = kind === 'camera' && Math.min(settings.frameRate ?? cap.frameRate, cap.frameRate) > 12
@@ -1043,7 +1082,7 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  setBackground({ mode = 'off', gpu = false, image = null, blurLevel = 'medium' } = {}) {
+  setBackground({ mode = 'off', gpu = false, image = null, blurLevel } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
     const next = { mode, gpu: Boolean(gpu), image, blurLevel: normalizeBlurLevel(blurLevel) }
     const previous = this.#background
@@ -1126,6 +1165,21 @@ export class MeetingMedia extends EventTarget {
       }
       verifyAudio()
     })
+  }
+
+  #wantsVideo(record, kind) {
+    return this.#receiving[kind] && (kind !== 'camera' || !this.#hiddenCameras.has(record.participantId))
+  }
+
+  setPeerCamera(peerId, enabled) {
+    const record = this.#records.get(peerId)
+    if (!record || !this.#canShare(record)) return
+    const wasEnabled = !this.#hiddenCameras.has(record.participantId)
+    if (wasEnabled === Boolean(enabled)) return
+    if (enabled) this.#hiddenCameras.delete(record.participantId)
+    else this.#hiddenCameras.add(record.participantId)
+    this.#publishProfile(record)
+    this.#change()
   }
 
   setReceiving(kind, enabled) {
@@ -1217,15 +1271,8 @@ export class MeetingMedia extends EventTarget {
 
   applyRoomMute() { this.#release(['audio']) }
 
-  setOutputMuted(peerId, enabled) {
-    if (enabled) this.#outputMuted.add(peerId)
-    else this.#outputMuted.delete(peerId)
-    this.#refreshSpeakers()
-    this.#change()
-  }
-
   #speakerTrack(record) {
-    if (!record.active?.audio || record.active.microphoneOn === false || this.#outputMuted.has(record.peerId) ||
+    if (!record.active?.audio || record.active.microphoneOn === false ||
         !this.#canShare(record) || ['disconnected', 'failed', 'closed'].includes(record.connection.connectionState)) return null
     const track = record.incoming.audio?.get(record.active.audio)?.stream.getAudioTracks()[0]
     return track?.readyState === 'live' ? track : null
@@ -1318,19 +1365,58 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
+  #checkMobileCamera(record, reports, audioStressed) {
+    const camera = record.sent.camera
+    if (!camera?.ready || camera.replacing || camera.retried === camera.signature || !record.room.replaceTrack) return
+    const previous = camera.progress
+    camera.progress = null
+    const track = camera.stream.getVideoTracks()[0]
+    const { connection, stats } = record
+    if (globalThis.document?.hidden || audioStressed || connection.connectionState !== 'connected' ||
+        (connection.signalingState && connection.signalingState !== 'stable') ||
+        ['disconnected', 'failed', 'closed'].includes(stats.iceState) ||
+        !track?.enabled || track.muted || track.readyState !== 'live' || this.#cameraInput?.getVideoTracks()[0]?.muted) return
+    const { report } = matchVideoReport(reports, track, connection, true)
+    const frames = report?.framesEncoded ?? report?.framesSent
+    if (!Number.isFinite(frames) || !Number.isFinite(report.timestamp) || report.targetBitrate === 0 ||
+        ['bandwidth', 'cpu'].includes(report.qualityLimitationReason)) return
+
+    // Detect a stopped encoder without reading camera pixels. Ignore repeated
+    // reports, long gaps (a sleeping phone), different sources and progress.
+    const stalled = previous?.track === track && previous.id === report.id && previous.frames === frames &&
+      report.timestamp > previous.timestamp && report.timestamp - previous.timestamp < 3000
+    const since = stalled ? previous.since : report.timestamp
+    camera.progress = { track, id: report.id, timestamp: report.timestamp, frames, since }
+    if (report.timestamp - since < cameraStallDelay) return
+
+    // One attempt per viewer and camera source. Never restart capture,
+    // negotiate a new stream or disturb the other camera copies.
+    camera.retried = camera.signature
+    camera.refresh = true
+    this.#schedule(record)
+  }
+
   async #readStats(record) {
     record.readingStats = true
     try {
       const reports = await record.connection.getStats()
       if (!this.#canShare(record)) return
       record.stats = connectionStats(record, reports)
+      // Decode progress is useful even when tile metrics are hidden. Never
+      // use a screen's counters or issue another getStats() to find it.
+      const incoming = record.incoming.camera?.get(record.active?.camera)?.stream.getVideoTracks()[0]
+      if (incoming?.readyState === 'live' && this.#wantsVideo(record, 'camera')) {
+        const { report } = matchVideoReport(reports, incoming, record.connection, false)
+        if (Number.isFinite(report?.framesDecoded)) record.stats.cameraDecoded = report.framesDecoded
+      }
       const audioStressed = this.shouldPauseTransfer(record.peerId)
       const camera = record.sent.camera
+      if (this.#mobile) this.#checkMobileCamera(record, reports, audioStressed)
       if (this.#adaptive.sample(record, reports, audioStressed, camera?.motionCameraId, camera?.detail)) this.#schedule(record)
       const metrics = this.#videoMetrics
       if (metrics) {
         await Promise.all(videoKinds.flatMap(kind => [
-          this.#receiving[kind] && updateVideoQuality(metrics, record.connection, reports, record.incoming[kind]?.get(record.active?.[kind]), false),
+          this.#wantsVideo(record, kind) && updateVideoQuality(metrics, record.connection, reports, record.incoming[kind]?.get(record.active?.[kind]), false),
           record.sent[kind]?.ready && updateVideoQuality(metrics, record.connection, reports, record.sent[kind], true)
         ]))
       }
@@ -1347,6 +1433,7 @@ export class MeetingMedia extends EventTarget {
   dispose() {
     if (this.#disposed) return
     this.setRoom(null)
+    this.#hiddenCameras.clear()
     this.#disposed = true
     this.releaseCapture()
   }

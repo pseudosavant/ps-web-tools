@@ -120,6 +120,35 @@ const joinWithLobby = createTopicStrategy({
     : nostrTopics.publishTopic(client, topic, payload, context),
 })
 
+// Windows Edge can show black frames when a phone sends landscape pixels
+// with a 90 degree RTP rotation. Ask for upright pixels on that connection.
+// Keep the browser in charge of SDP, including all other header extensions.
+export function callConnection(Connection, agent = globalThis.navigator?.userAgent) {
+  if (!/Windows.*\bEdg\//.test(agent)) return Connection
+  return function(config) {
+    const connection = new Connection(config)
+    const configure = () => {
+      for (const transceiver of connection.getTransceivers()) {
+        if (transceiver.receiver.track.kind !== 'video') continue
+        try {
+          const extensions = transceiver.getHeaderExtensionsToNegotiate?.()
+          const rotation = extensions?.find(item => item.uri === 'urn:3gpp:video-orientation')
+          // Inactive still negotiates this extension in Chromium.
+          if (!rotation || rotation.direction === 'stopped') continue
+          rotation.direction = 'stopped'
+          transceiver.setHeaderExtensionsToNegotiate(extensions)
+        } catch { /* Keep browser defaults if changing the extension is unsupported. */ }
+      }
+    }
+    // Before a local offer, and after a remote offer creates new transceivers.
+    connection.addEventListener('negotiationneeded', configure)
+    connection.addEventListener('signalingstatechange', () => {
+      if (connection.signalingState === 'have-remote-offer') configure()
+    })
+    return connection
+  }
+}
+
 function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, discovery, signal) {
   // A provisional open call may lose the room election on a slow lobby.
   // Keep the original start time but observe the replacement transport too.
@@ -129,6 +158,7 @@ function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, d
   let room
   try {
     const join = discovery ? joinWithLobby : joinRoom
+    const Connection = startup?.Connection ?? globalThis.RTCPeerConnection
     room = join({
       appId,
       password,
@@ -136,7 +166,7 @@ function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, d
       discovery,
       relayConfig: phase === 'lobby' ? { urls: lobbyRelays, redundancy } : { redundancy },
       rtcConfig: { iceServers: stun, iceTransportPolicy: 'all' },
-      ...(startup?.Connection ? { rtcPolyfill: startup.Connection } : {}),
+      rtcPolyfill: phase === 'call' ? callConnection(Connection) : Connection,
       maxReceiveBytes: 4 * 1024 * 1024,
     }, rendezvous)
   } catch (error) {

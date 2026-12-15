@@ -397,8 +397,6 @@ html:has(body.is-in-call), .meeting-fullscreen-active #call {
 [data-connection-warning]::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--notice-accent); box-shadow: 0 0 0 1px var(--notice-text); }
 [data-panel="people"][data-connection-warning]::before { margin-inline-end: 4px; }
 #dock-people[data-connection-warning]::before { position: absolute; top: 5px; left: 5px; }
-#hand-button { width: 100%; margin-block-end: 12px; }
-#hand-button[aria-pressed="true"] { background: var(--notice-accent); color: var(--notice-text); border-color: currentColor; }
 .tile-hand { font-size: 1rem; }
 .people-section + .people-section { margin-top: 16px; }
 .people-section h3 { font-size: .83rem; margin-bottom: 6px; }
@@ -513,10 +511,16 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 .settings-captions ul { margin: 5px 0 0; padding-inline-start: 1.35em; }
 .settings-captions a { display: inline-block; min-height: 26px; padding-block: 3px; color: var(--accent-strong); font-size: .87rem; }
 #blur-label { font-size: .88rem; font-weight: 650; }
-.blur-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 6px; padding: 3px; gap: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); }
+#blur-options { container-type: inline-size; }
+.blur-levels { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 6px; padding: 3px; gap: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); }
 .blur-levels label { position: relative; display: grid; cursor: pointer; }
 .blur-levels input[type=radio] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
-.blur-levels span { display: grid; place-items: center; min-height: 40px; border-radius: 7px; padding: 4px; font-size: .86rem; font-weight: 650; text-align: center; overflow-wrap: anywhere; }
+.blur-levels span { display: grid; place-items: center; min-height: 44px; border-radius: 7px; padding: 4px; font-size: .86rem; font-weight: 650; text-align: center; overflow-wrap: anywhere; }
+@container (max-width: 25rem) {
+  .blur-levels { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .blur-levels label { grid-column: span 2; }
+  .blur-levels label:nth-last-child(-n + 2) { grid-column: span 3; }
+}
 .blur-levels label:hover { background: var(--panel-hover); border-radius: 7px; }
 .blur-levels input:checked + span { color: var(--accent-text); background: var(--accent); }
 .blur-levels input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; }
