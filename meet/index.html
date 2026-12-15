@@ -15,6 +15,9 @@
   <link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="audio-check.css">
+  <link rel="stylesheet" href="connection-quality.css">
+  <link rel="stylesheet" href="file-offers.css">
   <link rel="stylesheet" href="stage.css">
   <link rel="stylesheet" href="invite-qr.css">
   <link rel="modulepreload" href="transport.js">
@@ -29,7 +32,7 @@
       <strong id="brand-name" translate="no">Room to Meet</strong>
       <div id="call-info" class="call-info" hidden>
         <h1 id="call-title" tabindex="-1">Meeting</h1>
-        <p id="call-status" aria-live="polite"></p>
+        <p class="call-summary"><span id="call-status" aria-live="polite"></span><span id="call-time" role="timer" aria-label="Time in call" title="Time in call"></span></p>
       </div>
     </div>
     <div class="topbar-options">
@@ -39,6 +42,7 @@
       </div>
     </div>
   </header>
+  <div id="network-notice" role="status"></div>
 
   <main id="main">
     <section id="entry" class="entry" aria-labelledby="entry-title">
@@ -114,6 +118,7 @@
             </div>
           </div>
           <p id="preview-camera-status" class="preview-status" role="status" hidden></p>
+          <div id="preview-audio-check" class="audio-check" hidden></div>
           <label class="field">Your name<input id="display-name" maxlength="40" placeholder="Guest" autocomplete="nickname"></label>
           <div class="entry-buttons">
             <button id="join-button" class="button button-primary" type="submit">Join meeting</button>
@@ -149,6 +154,7 @@
           </div>
           <section id="panel-chat" class="panel-body panel-chat" aria-label="Chat">
             <div id="chat-log" class="chat-log" role="log" aria-label="Messages" tabindex="0"><p id="chat-empty" class="hint">Chat lasts for this call.</p></div>
+            <button id="chat-jump" type="button" class="button button-secondary" aria-controls="chat-log" aria-describedby="unread-description" hidden></button>
             <form id="chat-form" class="chat-form">
               <textarea id="chat-input" aria-label="Chat message" aria-describedby="chat-compose-help" placeholder="Write a message" maxlength="2000" autocomplete="off" rows="2" required></textarea>
               <button class="button button-primary" type="submit">Send</button>
@@ -168,6 +174,7 @@ line two
             </form>
           </section>
           <section id="panel-people" class="panel-body panel-scroll" aria-label="People" tabindex="-1" hidden>
+            <button id="hand-button" type="button" class="button button-secondary" aria-pressed="false"><span aria-hidden="true">✋</span><span id="hand-label">Raise hand</span></button>
             <div id="organizer-controls" class="moderation-box" hidden>
               <label class="field">Guest admission
                 <select id="live-admission">
@@ -201,11 +208,14 @@ line two
               <ul id="file-offers" class="file-list"></ul>
             </section>
             <form id="file-form" class="files-form">
-              <h3 id="file-share-heading" tabindex="-1">Share a file</h3>
+              <h3 id="file-share-heading" tabindex="-1">Share files</h3>
               <label class="field">Send to <select id="file-recipient" required><option value="">Nobody connected yet</option></select></label>
-              <input id="file-input" type="file" hidden>
+              <input id="file-input" type="file" multiple hidden>
               <p class="hint">Each recipient can accept or decline.</p>
-              <button id="file-submit" class="button button-primary" type="submit" disabled>Offer file</button>
+              <div id="file-drop" class="file-drop">
+                <button id="file-submit" class="button button-primary" type="submit" aria-describedby="file-drop-hint" disabled>Offer files</button>
+                <span id="file-drop-hint" class="hint">or drop files here</span>
+              </div>
             </form>
             <section id="file-transfers" class="file-transfers" aria-labelledby="file-transfers-heading" hidden>
               <h3 id="file-transfers-heading">Transfers</h3>
@@ -219,6 +229,10 @@ line two
       <p id="audio-announcement" class="visually-hidden" role="status"></p>
       <p id="waiting-announcement" class="visually-hidden" role="status"></p>
       <p id="unread-description" class="visually-hidden"></p>
+      <div id="sharing-bar" hidden>
+        <span role="status">You’re sharing your screen</span>
+        <button id="stop-sharing" class="button" type="button">Stop sharing</button>
+      </div>
       <nav class="dock" aria-label="Meeting controls">
         <div class="input-split">
           <button id="mic-button" class="dock-button" type="button" aria-pressed="false" title="Toggle mic. Hold Space to talk."><span class="icon icon-mic" aria-hidden="true"></span><span>Mic</span></button>
@@ -230,7 +244,7 @@ line two
         </div>
         <button id="screen-button" class="dock-button" type="button" aria-pressed="false"><span class="icon icon-screen" aria-hidden="true"></span><span>Screen</span></button>
         <button id="dock-chat" class="dock-button" type="button" aria-controls="panel-chat" aria-describedby="unread-description" aria-expanded="false"><span class="icon icon-chat" aria-hidden="true"></span><span>Chat</span><span id="dock-unread" class="count" aria-hidden="true" hidden></span></button>
-        <button id="dock-people" class="dock-button" type="button" aria-controls="panel-people" aria-describedby="waiting-announcement" aria-expanded="false"><span class="icon icon-people" aria-hidden="true"></span><span>People</span><span id="dock-waiting" class="count" aria-hidden="true" hidden></span></button>
+        <button id="dock-people" class="dock-button" type="button" aria-controls="panel-people" aria-describedby="waiting-announcement" aria-expanded="false"><span id="dock-hand" role="img" aria-label="Hand raised" hidden>✋</span><span class="icon icon-people" aria-hidden="true"></span><span>People</span><span id="dock-waiting" class="count" aria-hidden="true" hidden></span></button>
         <button id="dock-files" class="dock-button" type="button" aria-controls="panel-files" aria-expanded="false"><span class="icon icon-file" aria-hidden="true"></span><span>Files</span><span id="dock-file-count" class="count" aria-hidden="true" hidden></span></button>
         <button id="fullscreen-call" class="dock-button" type="button" aria-pressed="false" title="Fullscreen meeting"><span class="stage-icon stage-icon-expand" aria-hidden="true"></span><span>Fullscreen</span></button>
         <button id="settings-button" class="dock-button" type="button" aria-haspopup="dialog"><span class="icon icon-settings" aria-hidden="true"></span><span>Settings</span></button>
@@ -248,7 +262,10 @@ line two
     <div class="dialog-header"><h2 id="links-title">Invite people</h2><button class="icon-button" type="button" data-close="links-dialog" aria-label="Close invites"><span class="icon icon-close" aria-hidden="true"></span></button></div>
     <p>Use the guest link in a message or calendar invite. You can reuse it for future calls.</p>
     <label class="field">Guest invite <input id="guest-link" type="url" dir="ltr" spellcheck="false" readonly></label>
-    <button id="copy-guest" type="button" class="button button-primary">Copy guest link</button>
+    <div class="guest-actions">
+      <button id="copy-guest" type="button" class="button button-primary">Copy guest link</button>
+      <button id="share-guest" type="button" class="button button-secondary" hidden>Share guest link</button>
+    </div>
     <div id="private-link-section" class="private-link" hidden>
       <h3><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>Private start link</h3>
       <p>Save this link for yourself. Anyone with it can start and manage the call.</p>
@@ -380,6 +397,7 @@ line two
           <p class="hint" id="audio-input-hint" role="status"></p>
           <button id="audio-reveal" class="button button-secondary" type="button" aria-describedby="audio-input-hint" hidden>Show devices</button>
         </div>
+        <div id="settings-audio-check" class="audio-check" hidden></div>
         <fieldset><legend>Audio processing</legend>
           <label class="check"><input id="music-mode" type="checkbox"> Music mode <span class="experimental">Experimental</span></label>
           <p class="hint">Starts with camera and screen sharing off. Use wired headphones for a low-latency setup.</p>
@@ -390,6 +408,7 @@ line two
         </fieldset>
       </section>
       <section id="display-settings" class="settings-panel" role="tabpanel" aria-labelledby="display-settings-tab" hidden>
+        <label class="check" hidden><input id="keep-awake" type="checkbox" checked> Keep screen awake during calls</label>
         <fieldset><legend>Receive video</legend>
           <label class="check"><input id="receive-camera" type="checkbox" checked> Camera video</label>
           <label class="check"><input id="receive-screen" type="checkbox" checked> Screen shares</label>
@@ -397,6 +416,8 @@ line two
         <fieldset><legend>Video tiles</legend>
           <label class="check"><input id="auto-pin-screen-shares" type="checkbox" checked> Automatically pin screen shares</label>
           <label class="check"><input id="show-video-metrics" type="checkbox"> Show video metrics on tiles</label>
+          <label class="check"><input id="hide-self" type="checkbox" aria-describedby="hide-self-help"> Hide self view</label>
+          <p id="hide-self-help" class="hint">Others can still see you when your camera is on. Your tile stays visible when you are alone.</p>
         </fieldset>
         <fieldset><legend>Outgoing quality</legend>
           <h3>Screen share</h3>

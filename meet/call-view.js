@@ -16,6 +16,7 @@ function fileStatusText(row) {
   const incoming = row.direction === 'receive'
   if (row.preparing) return t('Choosing where to save')
   if (row.status === 'offered') return incoming ? '' : t('Waiting for acceptance')
+  if (row.status === 'queued') return t('Queued')
   if (row.status === 'transferring') return t(incoming ? 'Receiving' : 'Sending')
   if (row.status === 'finalizing') return t(incoming ? 'Finishing download' : 'Confirming receipt')
   if (row.status === 'completed') return t(incoming ? (row.saved ? 'Saved to this device' : 'Received. Use Download if needed.') : 'Delivered')
@@ -140,6 +141,7 @@ export class CallView {
   #layoutFrame = 0
   #panel = null
   #unread = 0
+  #readingHistory = false
   #peopleKey = ''
   #renderNames = new Map()
   #fileRows = new Map()
@@ -177,10 +179,23 @@ export class CallView {
     window.addEventListener('resize', () => this.#scheduleLayout())
     if (typeof ResizeObserver === 'function') {
       const observer = new ResizeObserver(() => this.#scheduleLayout())
-      for (const element of [byId('stage'), byId('side-panel'), document.querySelector('.topbar'), byId('call').querySelector('.dock')]) {
+      for (const element of [byId('stage'), byId('side-panel'), byId('sharing-bar'), byId('network-notice'),
+        document.querySelector('.topbar'), byId('call').querySelector('.dock')]) {
         observer.observe(element)
       }
     }
+    byId('chat-log').addEventListener('scroll', () => {
+      if (!this.#chatVisible()) return
+      const away = !this.#atLatest()
+      if (away === this.#readingHistory && (away || !this.#unread)) return
+      this.#readingHistory = away
+      if (!away) this.#unread = 0
+      this.#updateChatCount()
+    })
+    byId('chat-jump').addEventListener('click', () => {
+      byId('chat-log').focus({ preventScroll: true })
+      this.#jumpChat()
+    })
     byId('panel-people').addEventListener('click', event => {
       const button = event.target.closest('button[data-action]')
       if (button) onPersonAction(button.dataset.action, button.dataset.id)
@@ -372,12 +387,7 @@ export class CallView {
       byId(`panel-${panel}`).hidden = !selected
       byId(`dock-${panel}`).setAttribute('aria-expanded', String(selected))
     }
-    if (name === 'chat') {
-      const log = byId('chat-log')
-      log.scrollTop = log.scrollHeight
-      this.#unread = 0
-      this.#updateChatCount()
-    }
+    if (name === 'chat' && !this.#readingHistory) this.#jumpChat()
     this.#scheduleLayout()
     if (openingFiles) byId('panel-files').scrollTop = 0
     if (!enter || !name) return
@@ -386,7 +396,32 @@ export class CallView {
     byId(first).focus()
   }
 
+  #atLatest() {
+    const log = byId('chat-log')
+    return log.scrollHeight - log.scrollTop - log.clientHeight < 12
+  }
+
+  #chatVisible() {
+    return this.#panel === 'chat' && !document.hidden && !this.fullscreenTile &&
+      !document.querySelector('dialog[open]') && byId('chat-log').clientHeight > 0
+  }
+
+  #jumpChat() {
+    const log = byId('chat-log')
+    const first = this.#unread && log.children[log.childElementCount - this.#unread]
+    this.#unread = 0
+    // Expand the log before measuring. Don't scroll the surrounding meeting page.
+    byId('chat-jump').hidden = true
+    if (first) log.scrollTop += first.getBoundingClientRect().top - log.getBoundingClientRect().top - 10
+    else log.scrollTop = log.scrollHeight
+    this.#readingHistory = !this.#atLatest()
+    this.#updateChatCount()
+  }
+
   #updateChatCount() {
+    const jump = byId('chat-jump')
+    jump.hidden = !this.#readingHistory && !this.#unread
+    setText(jump, t(this.#unread ? 'Jump to unread messages' : 'Jump to latest'))
     showCount('unread', this.#unread)
     showCount('dock-unread', this.#unread)
     setText(byId('unread-description'), this.#unread ? t({
@@ -396,7 +431,7 @@ export class CallView {
 
   addChat(name, message, own = false) {
     const log = byId('chat-log')
-    const nearEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 70
+    const follow = own || (!this.#unread && this.#chatVisible() && this.#atLatest())
     const now = new Date()
     const label = el('div', 'chat-byline')
     const author = el('bdi', '', own ? t('You') : name)
@@ -413,9 +448,15 @@ export class CallView {
     byId('chat-empty').hidden = true
     log.append(entry)
     if (log.childElementCount > 201) log.children[1].remove()
-    if (own || nearEnd) log.scrollTop = log.scrollHeight
-    if (!own && this.#panel !== 'chat') this.#unread++
+    if (follow) {
+      this.#unread = 0
+      this.#readingHistory = false
+    } else {
+      this.#unread = Math.min(200, this.#unread + 1)
+      if (this.#panel === 'chat') this.#readingHistory = true
+    }
     this.#updateChatCount()
+    if (follow) log.scrollTop = log.scrollHeight
   }
 
   #play(media) {
@@ -471,7 +512,9 @@ export class CallView {
     const microphone = el('span', 'icon icon-mic-off tile-mic-status')
     microphone.setAttribute('role', 'img')
     name.dir = 'auto'
-    nameLabel.append(microphone, name)
+    const hand = el('span', 'tile-hand', '✋')
+    hand.setAttribute('role', 'img')
+    nameLabel.append(hand, microphone, name)
     const detail = el('span', 'tile-detail')
     const speaking = el('span', 'visually-hidden')
     meta.append(nameLabel, detail, speaking)
@@ -490,7 +533,7 @@ export class CallView {
     fullscreen.append(stageIcon('expand'))
     controls.append(fit, pin, fullscreen)
     element.append(video, avatar, meta, controls)
-    tile = { peerId, kind, element, video, avatar, name, microphone, detail, speaking, pin, fit, fullscreen, fullFrame: null }
+    tile = { peerId, kind, element, video, avatar, name, hand, microphone, detail, speaking, pin, fit, fullscreen, fullFrame: null }
     this.#tiles.set(key, tile)
     return tile
   }
@@ -509,6 +552,8 @@ export class CallView {
     setText(tile.speaking, t('Speaking'))
     tile.microphone.setAttribute('aria-label', t('Microphone muted'))
     tile.microphone.title = t('Microphone muted')
+    tile.hand.setAttribute('aria-label', t('Hand raised'))
+    tile.hand.title = t('Hand raised')
     tile.pin.title = t(pinned ? 'Unpin {title}' : 'Pin {title}', { title })
     tile.pin.setAttribute('aria-label', t('Pin {title}', { title }))
     tile.pin.setAttribute('aria-pressed', String(pinned))
@@ -558,8 +603,10 @@ export class CallView {
       const remote = self ? null : media.remote.get(person.peerId)
       ids.add(person.peerId)
       const microphoneMuted = person.muted || person.connected === false || !(self ? media.localMicrophoneOn : remote?.microphoneOn)
-      descriptors.push({ key: `${person.peerId}/camera`, person, self, kind: 'camera', microphoneMuted,
-        stream: self ? media.local.camera : remote?.camera?.stream })
+      if (!self || !byId('hide-self').checked || session.participants.length === 1) {
+        descriptors.push({ key: `${person.peerId}/camera`, person, self, kind: 'camera', microphoneMuted,
+          stream: self ? media.local.camera : remote?.camera?.stream })
+      }
       const screen = self ? media.local.screen : remote?.screen?.stream
       if (screen) descriptors.push({ key: `${person.peerId}/screen`, person, self, kind: 'screen',
         stream: screen, hasAudio: remote?.screen?.hasAudio })
@@ -609,6 +656,7 @@ export class CallView {
       this.#labelTile(tile, person.name, pinned, expanded, fullFrame)
       this.#renderDetail(tile, media)
       tile.microphone.toggleAttribute('hidden', !microphoneMuted)
+      tile.hand.toggleAttribute('hidden', !(self ? media.handRaised : media.remote.get(person.peerId)?.handRaised))
       tile.avatar.toggleAttribute('hidden', !!stream)
       tile.video.toggleAttribute('hidden', !stream)
       tile.element.classList.toggle('tile-self', self)
@@ -674,11 +722,15 @@ export class CallView {
     const tiles = [...overview.children]
     const width = stage.clientWidth
     if (call.hidden || !width || !(tiles.length || focused)) return
-    document.documentElement.style.setProperty('--meeting-dock-height', `${call.querySelector('.dock').offsetHeight}px`)
+    const dockHeight = call.querySelector('.dock').offsetHeight
+    const sharing = byId('sharing-bar')
+    const shareHeight = sharing.hidden ? 0 : sharing.offsetHeight + (parseFloat(getComputedStyle(call).rowGap) || 0)
+    document.documentElement.style.setProperty('--meeting-dock-height', `${dockHeight + shareHeight}px`)
 
     const layout = stage.parentElement.getBoundingClientRect()
     const shell = call.getBoundingClientRect()
-    const headerHeight = document.querySelector('.topbar').getBoundingClientRect().height
+    const headerHeight = document.querySelector('.topbar').getBoundingClientRect().height + byId('network-notice').offsetHeight
+    document.documentElement.style.setProperty('--meeting-header-height', `${headerHeight}px`)
     const panel = byId('side-panel').getBoundingClientRect()
     const stacked = panel.height && panel.top > layout.top + 1
     const panelGap = stacked ? parseFloat(getComputedStyle(stage.parentElement).rowGap) || 0 : 0
@@ -718,7 +770,10 @@ export class CallView {
   }
 
   renderPeople(state, media) {
-    const signature = JSON.stringify([locale(), state.participants, state.waiting, state.canApprove, state.isOrganizer, [...media.outputMuted]])
+    const raised = new Set(state.participants.filter(person =>
+      (person.isSelf || person.peerId === state.selfPeerId) ? media.handRaised : media.remote.get(person.peerId)?.handRaised
+    ).map(person => person.peerId))
+    const signature = JSON.stringify([locale(), state.participants, state.waiting, state.canApprove, state.isOrganizer, [...media.outputMuted], [...raised]])
     if (signature === this.#peopleKey) return
     this.#peopleKey = signature
     const people = byId('people-list')
@@ -744,7 +799,7 @@ export class CallView {
       const name = el('div', 'person-name')
       name.append(el('strong', '', self ? t('{name} (you)', { name: person.name }) : person.name))
       name.firstElementChild.dir = 'auto'
-      const note = [person.isOrganizer ? t('Organizer') : '', person.connected === false ? t('Reconnecting') : '',
+      const note = [raised.has(person.peerId) ? t('Hand raised') : '', person.isOrganizer ? t('Organizer') : '', person.connected === false ? t('Reconnecting') : '',
         person.muted ? t('Muted') : ''].filter(Boolean).join(' · ')
       if (note) name.append(el('span', '', note))
       row.append(name)
@@ -867,7 +922,7 @@ export class CallView {
         accept.className = 'button button-primary'
         accept.disabled = row.preparing
         item.controls.append(accept, action('Decline', 'decline', row.id))
-      } else if (pending || ['transferring', 'paused'].includes(row.status)) {
+      } else if (pending || ['queued', 'transferring', 'paused'].includes(row.status)) {
         item.controls.append(action('Cancel', 'cancel', row.id))
       } else if (row.status !== 'finalizing') {
         if (row.downloadUrl) {
@@ -938,6 +993,7 @@ export class CallView {
     byId('call-title').removeAttribute('title')
     setText(byId('waiting-announcement'), '')
     this.#unread = 0
+    this.#readingHistory = false
     this.#updateChatCount()
     this.setPanel(null)
     byId('chat-log').replaceChildren(byId('chat-empty'))

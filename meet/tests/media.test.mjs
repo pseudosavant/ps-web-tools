@@ -142,8 +142,8 @@ function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace,
       arrivingStreams.set(`${context.peerId}:${context.metadata.kind}`, [stream, context])
       for (const handler of streamListeners) handler(stream, context)
     },
-    profile(peerId, sequence, wants, sources = { audio: null, camera: null, screen: null }, sessionId = session.id, microphoneOn, request = false) {
-      receiveProfile({ sessionId, sequence, wants, sources, microphoneOn, request }, { peerId })
+    profile(peerId, sequence, wants, sources = { audio: null, camera: null, screen: null }, sessionId = session.id, microphoneOn, request = false, handRaised, audioFirst) {
+      receiveProfile({ sessionId, sequence, wants, sources, microphoneOn, request, handRaised, audioFirst }, { peerId })
     }
   }
 }
@@ -159,6 +159,81 @@ test('only current participants can submit bounded video and mic status messages
   assert.equal(canReceive('alice', 512), false)
   media.setRoom(null)
   assert.equal(canReceive('bob', 512), false)
+})
+
+test('hand signals work without capture, follow admission and ignore invalid or stale updates', t => {
+  const { media, statusMessages, profile, admitted, peers } = environment(t)
+  const raised = []
+  media.addEventListener('handraised', event => raised.push(event.detail))
+  statusMessages.length = 0
+  media.setHandRaised(true)
+  media.setHandRaised(true)
+  assert.deepEqual(statusMessages.map(({ target, data }) => [target, data.handRaised]), [['alice', true], ['bob', true]])
+  assert.equal(peers.alice.sent.size, 0)
+  const send = (peer, sequence, value, sessionId) =>
+    profile(peer, sequence, { camera: 'off', screen: 'off' }, undefined, sessionId, false, false, value)
+  send('waiting', 1, true)
+  send('alice', 1, 'true')
+  send('alice', 2, true, 'another-call')
+  assert.deepEqual(raised, [])
+  send('alice', 3, true)
+  send('alice', 4, true)
+  send('alice', 1, false)
+  assert.deepEqual(raised, ['alice'])
+  assert.equal(media.getState().remote.get('alice').handRaised, true)
+  send('alice', 5, false)
+  assert.equal(media.getState().remote.get('alice').handRaised, false)
+  send('bob', 1, undefined)
+  assert.equal(media.getState().remote.get('bob').handRaised, false)
+  admitted.add('waiting')
+  media.syncPeers()
+  assert.equal(statusMessages.at(-1).target, 'waiting')
+  assert.equal(statusMessages.at(-1).data.handRaised, true)
+  media.setHandRaised(false)
+  assert.equal(statusMessages.at(-1).data.handRaised, false)
+})
+
+test('camera-first calls reserve a receive-only audio slot without requesting a microphone', async t => {
+  const { media, peers, profile } = environment(t)
+  const added = []
+  const pc = peers.alice.connection
+  pc.addTransceiver = (kind, options) => added.push([kind, options])
+  pc.getTransceivers = () => added
+  profile('alice', 1, { camera: 'normal', screen: 'normal' }, undefined, undefined, false, false, false, true)
+  await media.toggleCamera()
+  await media.toggleScreen()
+  await untilIdle()
+  assert.deepEqual(added, [['audio', { direction: 'recvonly' }]])
+  assert.equal(media.getState().local.audio, null)
+  assert.equal(peers.alice.sent.has('audio'), false)
+  assert.ok(peers.alice.sent.has('camera') && peers.alice.sent.has('screen'))
+})
+
+test('a prejoin mic waits to request video from an older video-first peer until audio is negotiated', async t => {
+  const { media, peers, admitted, profile, statusMessages } = environment(t)
+  await media.toggleMicrophone()
+  const transceivers = []
+  const pc = Object.assign(new EventTarget(), peers.waiting.connection, {
+    signalingState: 'stable',
+    getTransceivers: () => transceivers,
+  })
+  peers.waiting.connection = pc
+  admitted.add('waiting')
+  media.syncPeers()
+  profile('waiting', 1, { camera: 'normal', screen: 'normal' })
+  await untilIdle()
+  const latest = () => statusMessages.filter(m => m.target === 'waiting').at(-1).data.wants
+  assert.deepEqual(latest(), { camera: 'off', screen: 'off' })
+  assert.equal(peers.waiting.sent.has('audio'), true)
+  media.setReceiving('screen', false)
+  transceivers.push({ currentDirection: 'sendonly' })
+  pc.dispatchEvent(new Event('signalingstatechange'))
+  assert.deepEqual(latest(), { camera: 'normal', screen: 'off' })
+  admitted.delete('waiting')
+  media.syncPeers()
+  const messages = statusMessages.length
+  pc.dispatchEvent(new Event('signalingstatechange'))
+  assert.equal(statusMessages.length, messages)
 })
 
 test('each receiving choice controls the actual outgoing streams per viewer', async t => {

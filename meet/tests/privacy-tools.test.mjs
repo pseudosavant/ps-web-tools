@@ -109,6 +109,7 @@ function storage(...names) {
 function setupStores(t, databaseOutcome = 'onsuccess') {
   const local = storage(...[
     'display-name', 'language', 'camera-background', 'auto-pin-screen-shares', 'video-metrics', 'keyboard-shortcuts',
+    'keep-awake', 'hide-self',
   ].map(key => 'ps-web-tools-meeting-' + key), 'ps-web-tools-other-language', 'ps-web-tools-meeting-unrelated')
   const session = storage('ps-meeting-identity-v1:one', 'meeting-grants/one/user',
     'ps-meeting-identity-v1:two', 'meeting-grants/two/user', 'other:one', 'another-meeting-grants/three')

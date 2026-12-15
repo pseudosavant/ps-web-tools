@@ -1,0 +1,53 @@
+.audio-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#preview-audio-check { margin: -3px 0 16px; }
+.audio-check-input {
+  display: grid;
+  gap: 6px;
+  flex: 10 0 min(7.25rem, 100%);
+  font-size: .82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.audio-check-meter {
+  height: 8px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+  mask-image: repeating-linear-gradient(to right, black 0 calc(5% - 2px), transparent calc(5% - 2px) 5%);
+}
+.audio-check-meter > div {
+  height: 100%;
+  background: var(--accent-strong);
+}
+.audio-check .button {
+  min-height: 44px;
+  padding-inline: 11px;
+  max-width: 100%;
+  font-size: .83rem;
+}
+.audio-check-input:not([hidden]) + .button { flex-grow: 1; }
+.audio-check .button::before {
+  content: '';
+  flex: none;
+  color: var(--accent-strong);
+  border-block: 6px solid transparent;
+  border-left: 10px solid;
+}
+.audio-check .button[aria-disabled=true]::before {
+  width: 10px;
+  height: 12px;
+  border: 0;
+  background: linear-gradient(90deg, currentColor 20%, transparent 20% 40%, currentColor 40% 60%, transparent 60% 80%, currentColor 80%);
+}
+.audio-check .hint { flex-basis: 100%; color: var(--secondary-strong); }
+@media (forced-colors: active) {
+  .audio-check-meter { forced-color-adjust: none; background: GrayText; }
+  .audio-check-meter > div { background: Highlight; }
+}

@@ -1,0 +1,207 @@
+import { t } from './i18n.js'
+
+const id = name => document.getElementById(name)
+
+// Each check owns its audio graph, never the microphone track. Cancel a
+// delayed browser resume if the user leaves, switches devices or joins.
+function runAudio(start, onFinish) {
+  let context, timeout, dispose
+  let closed = false
+  function close() {
+    if (closed) return
+    closed = true
+    clearTimeout(timeout)
+    dispose?.()
+    if (context) void context.close().catch(() => {})
+    context = dispose = null
+  }
+  function finish(failed = false) {
+    if (closed) return
+    close()
+    onFinish(failed)
+  }
+  async function begin() {
+    try {
+      const Audio = globalThis.AudioContext ?? globalThis.webkitAudioContext
+      context = new Audio()
+      if (context.state !== 'running') {
+        timeout = setTimeout(() => finish(true), 2500)
+        await context.resume()
+        clearTimeout(timeout)
+      }
+      if (!closed) dispose = start(context, finish)
+    } catch { finish(true) }
+  }
+  void begin()
+  return close
+}
+
+function monitorMic(context, stream, onLevel, finish) {
+  const source = context.createMediaStreamSource(stream)
+  const analyser = context.createAnalyser()
+  analyser.fftSize = 2048
+  // Never route this graph to an output, even during a speaker test.
+  source.connect(analyser)
+  const samples = new Float32Array(analyser.fftSize)
+  let level = 0
+  const timer = setInterval(() => {
+    if (context.state !== 'running') return finish(true)
+    try { analyser.getFloatTimeDomainData(samples) } catch { return finish(true) }
+    let energy = 0
+    for (let i = 0; i < samples.length; i++) energy += samples[i] ** 2
+    // Map -54 to -6 dBFS onto the bar. A short decay keeps speech legible.
+    const db = 10 * Math.log10(energy / samples.length)
+    level = Math.round(Math.min(100, Math.max(level - 12, (db + 54) * 100 / 48, 0)))
+    onLevel(level)
+  }, 65)
+  return () => {
+    clearInterval(timer)
+    source.disconnect()
+  }
+}
+
+function playChime(context, finish) {
+  const tone = context.createOscillator()
+  const volume = context.createGain()
+  tone.connect(volume)
+  volume.connect(context.destination)
+  const start = context.currentTime
+  for (const [offset, hz] of [[0, 523.25], [.32, 659.25]]) {
+    const at = start + offset
+    tone.frequency.setValueAtTime(hz, at)
+    volume.gain.setValueAtTime(0, at)
+    volume.gain.linearRampToValueAtTime(.09, at + .018)
+    volume.gain.exponentialRampToValueAtTime(.0001, at + .31)
+  }
+  tone.onended = () => finish()
+  tone.start(start)
+  tone.stop(start + .66)
+  const timeout = setTimeout(() => finish(true), 2500)
+  return () => {
+    clearTimeout(timeout)
+    tone.onended = null
+    volume.disconnect()
+  }
+}
+
+function makeControls(container) {
+  const input = document.createElement('div')
+  input.className = 'audio-check-input'
+  const label = document.createElement('span')
+  label.setAttribute('role', 'status')
+  const meter = document.createElement('div')
+  meter.className = 'audio-check-meter'
+  meter.setAttribute('role', 'meter')
+  meter.setAttribute('aria-valuemin', '0')
+  meter.setAttribute('aria-valuemax', '100')
+  const fill = document.createElement('div')
+  meter.append(fill)
+  input.append(label, meter)
+  const speaker = document.createElement('button')
+  speaker.type = 'button'
+  speaker.className = 'button button-secondary'
+  const status = document.createElement('span')
+  status.setAttribute('role', 'status')
+  container.append(input, speaker, status)
+
+  function setLevel(level) {
+    if (meter.getAttribute('aria-valuenow') === String(level)) return
+    meter.setAttribute('aria-valuenow', String(level))
+    fill.style.width = level + '%'
+  }
+  return { container, input, label, meter, speaker, status, setLevel }
+}
+
+function text(element, message) {
+  const value = t(message)
+  if (element.textContent !== value) element.textContent = value
+}
+
+export function createAudioCheck({ isJoiningOrInCall }) {
+  const preview = makeControls(id('preview-audio-check'))
+  const settings = makeControls(id('settings-audio-check'))
+  const dialog = id('settings-dialog')
+  let stream = null
+  let current, stopMeter, stopSound
+  let detected, unavailable, playing, failed, ignoreUntil
+
+  function update() {
+    if (!current) return
+    const inCall = isJoiningOrInCall()
+    current.input.hidden = current === settings && !stream
+    current.meter.setAttribute('aria-label', t('Mic level'))
+    current.meter.hidden = unavailable
+    text(current.label, !stream ? 'Microphone muted' : unavailable ? 'Mic level unavailable' :
+      inCall ? 'Mic level' : detected ? 'Sound detected' : 'Speak to test')
+    current.speaker.hidden = inCall
+    current.speaker.setAttribute('aria-disabled', String(playing))
+    text(current.speaker, 'Test speakers')
+    current.status.className = failed ? 'hint' : 'visually-hidden'
+    text(current.status, failed ? 'Could not play the test sound.' : playing ? 'Playing test sound…' : '')
+  }
+
+  function measure(level) {
+    // Don't treat the local speaker test picked up by a mic as a successful check.
+    if (playing || performance.now() < ignoreUntil) return
+    current.setLevel(level)
+    if (!detected && level >= 25) {
+      detected = true
+      update()
+    }
+  }
+
+  function stop() {
+    stopSound?.()
+    stopMeter?.()
+    current = stopMeter = stopSound = null
+    playing = detected = unavailable = failed = false
+    ignoreUntil = 0
+  }
+
+  function render(data) {
+    const audio = data ? (data.localMicrophoneOn ? data.local.audio : null) : stream
+    const inCall = isJoiningOrInCall()
+    const hidePreview = inCall || id('join-form').hidden
+    const hideSettings = inCall && !audio
+    if (preview.container.hidden !== hidePreview) preview.container.hidden = hidePreview
+    if (settings.container.hidden !== hideSettings) settings.container.hidden = hideSettings
+    let next = null
+    if (!document.hidden) {
+      if (dialog.open && !hideSettings && !id('audio-settings').hidden) next = settings
+      if (!dialog.open && !hidePreview) next = preview
+    }
+    if (current !== next || audio !== stream || (inCall && playing)) {
+      stop()
+      stream = audio
+      current = next
+      current?.setLevel(0)
+      if (current && stream) {
+        stopMeter = runAudio((context, finish) => monitorMic(context, stream, measure, finish), () => {
+          unavailable = true
+          update()
+        })
+      }
+    }
+    update()
+  }
+
+  for (const controls of [preview, settings]) {
+    controls.speaker.addEventListener('click', () => {
+      if (playing || document.hidden || current !== controls || isJoiningOrInCall()) return
+      playing = true
+      failed = false
+      current.setLevel(0)
+      update()
+      stopSound = runAudio(playChime, error => {
+        failed = error
+        playing = false
+        ignoreUntil = performance.now() + 550
+        update()
+      })
+    })
+  }
+  dialog.addEventListener('close', () => render())
+  document.addEventListener('visibilitychange', () => render())
+  window.addEventListener('pagehide', stop)
+  return { render }
+}

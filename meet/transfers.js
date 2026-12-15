@@ -3,13 +3,14 @@ const maxChunkWindow = 4
 const memoryFileLimit = 50 * 1024 ** 2
 const memoryBudget = 2 * memoryFileLimit
 const maxRows = 64
+const maxPendingOffers = 4
 const progressInterval = 80
 const chunkTimeout = 90_000
 const offerRetries = [0, 600, 1_200, 2_000]
 const offerTimeout = 2_500
 const legacyOfferWait = 60_000
 const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
-const activeStatuses = new Set(['offered', 'transferring', 'paused', 'finalizing'])
+const activeStatuses = new Set(['queued', 'offered', 'transferring', 'paused', 'finalizing'])
 const remoteErrors = {
   'too-large': 'This browser can only receive files up to 50 MiB.',
   busy: 'The recipient has too many file offers.',
@@ -164,8 +165,9 @@ export function createTransfers({
     return true
   }
 
-  function finish(entry, status, error = '') {
-    if (!active(entry)) return
+  function markFinished(entry, status, error = '') {
+    if (!active(entry)) return false
+    if (entry.row.direction === 'send' && entry.row.status === 'offered') scheduleOffers()
     clearTimeout(entry.watchdog)
     Object.assign(entry.row, {status, error, preparing: false})
     if (status === 'completed') {
@@ -174,7 +176,11 @@ export function createTransfers({
     } else {
       release(entry)
     }
-    changed()
+    return true
+  }
+
+  function finish(entry, status, error) {
+    if (markFinished(entry, status, error)) changed()
   }
 
   function progress(entry, bytes) {
@@ -340,7 +346,7 @@ export function createTransfers({
     if (retired) return retired
     const pending = Array.from(entries.values()).filter(item => item.row.peerId === entry.row.peerId &&
       item.row.direction === 'receive' && item.row.status === 'offered')
-    if (pending.length >= 4 || !remember(entry)) {
+    if (pending.length >= maxPendingOffers || !remember(entry)) {
       return {status: 'declined', reason: 'busy'}
     }
     if (entry.row.size > memoryFileLimit && typeof globalThis.showSaveFilePicker !== 'function') {
@@ -403,7 +409,7 @@ export function createTransfers({
     if (message.from !== 'send' && message.from !== 'receive') return
     const direction = message.from === 'send' ? 'receive' : 'send'
     const entry = entries.get(key(direction, peerId, message.id, message.sessionId))
-    if (!entry || !connected(entry) || saving(entry)) return
+    if (!entry || entry.row.status === 'queued' || !connected(entry) || saving(entry)) return
     if (message.type === 'cancel' && entry.row.status === 'failed') {
       Object.assign(entry.row, {status: 'canceled', error: ''})
       changed()
@@ -416,6 +422,7 @@ export function createTransfers({
         entry.window = chunkWindow(message.chunkWindow)
         entry.row.status = 'transferring'
         entry.announcement?.abort()
+        scheduleOffers()
         changed()
         void sendFile(entry)
         return
@@ -533,24 +540,79 @@ export function createTransfers({
     }
   }
 
-  function offer(file, peerIds) {
-    if (!(file instanceof Blob)) throw new TypeError('Choose a file to offer.')
-    const sessionId = getSessionId()
-    const offered = []
-    const source = {file, offset: -1, chunk: null}
-    const targets = typeof peerIds === 'string' ? [peerIds] : peerIds
-    for (const peerId of new Set(targets)) {
-      const connection = connectionFor(peerId, sessionId)
-      if (!connection) continue
-      const entry = makeEntry('send', peerId, crypto.randomUUID(), sessionId,
-        safeFileName(file.name ?? 'download'), file.size, connection)
-      if (!remember(entry)) break
-      entry.source = source
-      offered.push(entry.row.id)
+  // Use the existing offer protocol. A slow recipient should hold up only their own queue.
+  function promoteOffers() {
+    const pending = new Map()
+    for (const {row} of entries.values()) {
+      if (row.direction === 'send' && row.status === 'offered') {
+        pending.set(row.peerId, (pending.get(row.peerId) ?? 0) + 1)
+      }
+    }
+    let updated = false
+    for (const entry of entries.values()) {
+      if (entry.row.status !== 'queued') continue
+      const {peerId} = entry.row
+      const count = pending.get(peerId) ?? 0
+      if (count >= maxPendingOffers) continue
+      updated = true
+      if (!connected(entry)) {
+        markFinished(entry, 'failed', 'The other participant left the meeting.')
+        continue
+      }
+      entry.row.status = 'offered'
+      pending.set(peerId, count + 1)
       void announceOffer(entry)
     }
-    if (offered.length) changed()
+    return updated
+  }
+
+  // Finish the current cancellation or peer teardown before releasing queued offers.
+  let promotionScheduled = false
+  function scheduleOffers() {
+    if (promotionScheduled) return
+    promotionScheduled = true
+    queueMicrotask(() => {
+      promotionScheduled = false
+      if (!disposed && promoteOffers()) changed()
+    })
+  }
+
+  function offerFiles(files, peerIds) {
+    if (!files.length || files.some(file => !(file instanceof Blob))) {
+      throw new TypeError('Choose a file to offer.')
+    }
+    const sessionId = getSessionId()
+    const targets = new Map()
+    for (const peerId of new Set(typeof peerIds === 'string' ? [peerIds] : peerIds)) {
+      const connection = connectionFor(peerId, sessionId)
+      if (!connection) return []
+      targets.set(peerId, connection)
+    }
+    if (!targets.size) return []
+    // Reserve room for the whole selection before revealing even one filename.
+    const reserved = Array.from(entries.values()).filter(item => active(item) || item.row.downloadUrl).length
+    if (files.length * targets.size > maxRows - reserved) {
+      throw new RangeError('Too many offers. Choose fewer files or recipients.')
+    }
+    const offered = []
+    for (const file of files) {
+      const source = {file, offset: -1, chunk: null}
+      const name = safeFileName(file.name ?? 'download')
+      for (const [peerId, connection] of targets) {
+        const entry = makeEntry('send', peerId, crypto.randomUUID(), sessionId, name, file.size, connection)
+        entry.row.status = 'queued'
+        entry.source = source
+        remember(entry)
+        offered.push(entry.row.id)
+      }
+    }
+    promoteOffers()
+    changed()
     return offered
+  }
+
+  function offer(file, peerIds) {
+    return offerFiles([file], peerIds)
   }
 
   async function accept(id) {
@@ -616,8 +678,9 @@ export function createTransfers({
   function cancel(id) {
     const entry = entries.get(id)
     if (!entry || !active(entry) || entry.row.status === 'finalizing') return
+    const queued = entry.row.status === 'queued'
     finish(entry, 'canceled')
-    void sendControl(entry, 'cancel').catch(() => {})
+    if (!queued) void sendControl(entry, 'cancel').catch(() => {})
   }
 
   function remove(id) {
@@ -629,11 +692,12 @@ export function createTransfers({
 
   function peerLeft(peerId) {
     outgoing.delete(peerId)
+    let updated = false
     for (const entry of entries.values()) {
-      if (entry.row.peerId === peerId && !saving(entry)) {
-        finish(entry, 'failed', 'The other participant left the meeting.')
-      }
+      if (entry.row.peerId !== peerId || saving(entry)) continue
+      if (markFinished(entry, 'failed', 'The other participant left the meeting.')) updated = true
     }
+    if (updated) changed()
   }
 
   const allowControl = ({peerId, byteLength}) => (
@@ -665,5 +729,5 @@ export function createTransfers({
     changed()
   }
 
-  return {offer, accept, decline, cancel, remove, peerLeft, dispose, getState}
+  return {offer, offerFiles, accept, decline, cancel, remove, peerLeft, dispose, getState}
 }

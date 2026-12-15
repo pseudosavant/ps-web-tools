@@ -82,6 +82,15 @@ test('speaker and quality updates preserve streams, controls, pinning and mute i
   assert.equal(view.pinned, 'guest/screen')
   assert.deepEqual(writes, before)
 
+  remote.handRaised = true
+  render()
+  assert.equal(camera.find('tile-hand').hidden, false)
+  assert.equal(host.find('tile-hand').hidden, true)
+  assert.equal(writes.streams, before.streams)
+  remote.handRaised = false
+  render()
+  assert.equal(camera.find('tile-hand').hidden, true)
+
   guest.muted = true
   guest.name = 'Ada'
   view.showVideoMetrics(false)

@@ -7,6 +7,10 @@ import { MeetingMedia } from './media.js'
 import { createInputPicker } from './input-picker.js'
 import { backgroundLimits } from './mobile.js'
 import { createTransfers } from './transfers.js'
+import { setupFileOffers } from './file-offers.js'
+import { createAudioCheck } from './audio-check.js'
+import { renderPeerConnections, watchNetwork } from './connection-quality.js'
+import { createCallLifetime } from './call-lifetime.js'
 import { CallView, initials, setControlTitle } from './call-view.js'
 import { initializeLocalization, locale, t } from './i18n.js'
 import { createStartupTiming, renderStartupTiming } from './startup-timing.js'
@@ -15,7 +19,7 @@ import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.5'
+const version = '0.1.0-beta.6'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -39,6 +43,7 @@ const toolbarShortcuts = new Map([
   ['s', ['screen-button', 'Share or stop sharing your screen']],
   ['c', ['dock-chat', 'Chat']],
   ['p', ['dock-people', 'People']],
+  ['h', ['hand-button', 'Raise or lower your hand']],
   ['d', ['dock-files', 'Files']],
   ['f', ['fullscreen-call', 'Toggle fullscreen']],
   ['g', ['settings-button', 'Settings']],
@@ -72,6 +77,8 @@ const view = new CallView({
   onPersonAction: performPersonAction,
   onFileAction: performFileAction,
 })
+const audioCheck = createAudioCheck({ isJoiningOrInCall: () => Boolean(active) })
+const setCallSession = createCallLifetime({ timer: id('call-time'), keepAwake: id('keep-awake') })
 const inputPicker = createInputPicker({
   getMedia: () => media,
   showDialogue,
@@ -88,11 +95,13 @@ function text(element, value) {
 function notify(message, duration = 6200) {
   const note = document.createElement('div')
   note.className = 'notice'
+  note.dir = 'auto'
   note.textContent = t(message)
   const group = id('notices')
-  if (group.children.length === 4) group.firstElementChild.remove()
+  if (group.children.length >= 4) group.firstElementChild.remove()
   group.append(note)
   setTimeout(() => note.remove(), duration)
+  return note
 }
 
 function showDialogue(name) {
@@ -146,6 +155,11 @@ function freshMedia() {
     notify(event.detail)
   })
   media.addEventListener('change', renderMedia)
+  media.addEventListener('handraised', event => {
+    if (event.target !== media || !active || active.exiting) return
+    const person = callState(active.session)?.participants?.find(person => person.connected && person.peerId === event.detail)
+    if (person) notify(t('{name} raised a hand.', { name: person.name }), 4000).dataset.raised = person.peerId
+  })
   media.setVideoMetrics(metrics.checked)
   media.addEventListener('speakingchange', event => {
     if (event.target === media && active && !active.exiting) view.renderSpeaking(event.detail)
@@ -163,6 +177,7 @@ function freshMedia() {
 }
 
 function showCall(visible) {
+  setCallSession(visible ? active.sessionId : null)
   id('entry').hidden = visible
   id('call').hidden = !visible
   id('entry-settings').hidden = visible
@@ -257,6 +272,7 @@ function waiting(title, description = '', spinning = true) {
   id('join-form').hidden = true
   id('preview-video').srcObject = null
   id('waiting').hidden = false
+  audioCheck.render()
   id('waiting-indicator').hidden = !spinning
   text(id('waiting-heading'), t(title))
   text(id('waiting-description'), t(description))
@@ -269,6 +285,11 @@ function showLinks(saved = false, set = links) {
   displayedLinks = set
   text(id('links-title'), t(saved ? 'Meeting link ready' : 'Invite people'))
   id('guest-link').value = set.guestUrl
+  const share = id('share-guest')
+  share.hidden = true
+  try {
+    share.hidden = !(navigator.share && (!navigator.canShare || navigator.canShare({ url: set.guestUrl })))
+  } catch { /* Copy and QR remain available. */ }
   renderGuestQr(set.guestUrl, saved)
   id('private-link-section').hidden = !set.organizerUrl
   id('private-copy-field').hidden = true
@@ -327,6 +348,7 @@ function reportRoomError(run, error) {
 }
 
 function releaseRun(run) {
+  setCallSession(null)
   discardPreviewKeys?.()
   discardPreviewKeys = null
   closeCallTransport(run)
@@ -379,6 +401,7 @@ function goBack({ disconnect = false } = {}) {
   if (run.exit) return run.exit
 
   run.exiting = true
+  setCallSession(null)
   run.explicitLeave = !disconnect
   run.connectionSetup.abort()
   media.releaseCapture()
@@ -413,7 +436,7 @@ function startTransfers(run, room) {
 }
 
 function closeCallTransport(run) {
-  run.fileSelection = null
+  fileOffers.reset(run)
   run.transfers?.dispose()
   if (run.transfers) view.renderFiles([])
   run.transfers = null
@@ -493,6 +516,7 @@ function onSessionChange(run, state) {
 
   const first = id('call').hidden
   if (run.sessionId && run.sessionId !== state.sessionId) {
+    media.setHandRaised(false)
     releasePushToTalk()
     run.recentMessages.clear()
     view.reset()
@@ -534,6 +558,7 @@ function enterMeeting({ justCreated = false } = {}) {
   const name = meetingName(typedName)
   try { localStorage.setItem(lastDisplayNameKey, typedName) } catch { /* The current name is still used. */ }
   active = run
+  run.unsubscribers.push(watchNetwork(id('network-notice')))
   waiting('Connecting to the meeting', 'Finding the people who opened this link.')
   run.setup = connectRun(run, name, justCreated)
 }
@@ -638,52 +663,6 @@ async function performPersonAction(action, peerId) {
 function performFileAction(action, id) {
   const transfers = active?.transfers
   if (transfers) void Promise.resolve(transfers[action]?.(id)).catch(() => notify('The file action could not be completed.'))
-}
-
-function openFilePicker(event) {
-  event.preventDefault()
-  const run = active
-  const state = callState(run?.session)
-  if (!run?.transfers || run.exiting || state?.phase !== 'active') return
-  const recipient = id('file-recipient').value
-  if (!recipient) return
-  const people = connectedFileRecipients(state, new Set(run.session.activeCall.targets()))
-  const targets = (recipient === 'everyone' ? people : people.filter(person => person.peerId === recipient))
-    .map(({ peerId, userId }) => ({ peerId, userId }))
-  if (!targets.length) {
-    notify('No selected recipient is connected.')
-    return
-  }
-  run.fileSelection = { recipient, targets, sessionId: state.sessionId, room: run.callRoom }
-  const input = id('file-input')
-  input.value = ''
-  input.click()
-}
-
-function offerPickedFile(event) {
-  const run = active
-  const state = callState(run?.session)
-  const choice = run?.fileSelection
-  if (run) run.fileSelection = null
-  const file = event.currentTarget.files[0]
-  event.currentTarget.value = ''
-  if (!file || !choice || !run.transfers || state?.phase !== 'active') return
-  if (state.sessionId !== choice.sessionId || run.callRoom !== choice.room || id('file-recipient').value !== choice.recipient) {
-    notify('The file audience changed. Choose a recipient and offer the file again.')
-    return
-  }
-  const allowed = new Map(connectedFileRecipients(state, new Set(run.session.activeCall.targets())).map(person => [person.peerId, person.userId]))
-  const targets = choice.targets.filter(({ peerId, userId }) => userId && allowed.get(peerId) === userId).map(person => person.peerId)
-  try {
-    const offers = run.transfers.offer(file, targets)
-    if (!offers.length) {
-      notify('No selected recipient is connected.')
-      return
-    }
-    if (offers.length < choice.targets.length) notify('Some recipients could not receive an offer. Check the transfer list.')
-  } catch (error) {
-    notify(error.message)
-  }
 }
 
 function setPressed(button, enabled, iconName) {
@@ -813,6 +792,10 @@ function renderMedia() {
   text(id('preview-camera-status'), t(data.cameraError ?? previewStatus))
   id('preview-camera-status').hidden = !data.cameraError && !failedBackground && !startingBackground && !cameraInterrupted
   setPressed(id('screen-button'), sharing)
+  id('sharing-bar').hidden = !sharing
+  setPressed(id('hand-button'), data.handRaised)
+  id('dock-hand').hidden = !data.handRaised
+  text(id('hand-label'), t(data.handRaised ? 'Lower hand' : 'Raise hand'))
   setCaptureBusy(id('screen-button'), data.pending.has('screen'), data.screenAvailable)
   id('screen-note').hidden = data.screenAvailable
   if (data.screenAvailable) setControlTitle(id('screen-button'), t(sharing ? 'Stop sharing screen' : 'Share screen'))
@@ -828,9 +811,13 @@ function renderMedia() {
   text(id('audio-settings-actual'), actual.length ? t('The browser is using {settings}.', { settings: new Intl.ListFormat(locale()).format(actual) }) : '')
   renderBackground(data.background, data.cameraError)
   inputPicker.render(data)
+  audioCheck.render(data)
 
   const state = callState(active?.session)
   if (state?.phase !== 'active') return
+  for (const note of id('notices').querySelectorAll('[data-raised]')) {
+    if (!data.remote.get(note.dataset.raised)?.handRaised) note.remove()
+  }
   view.renderTiles(state, data)
   view.renderPeople(state, data)
   const stageWidth = id('stage').clientWidth
@@ -898,33 +885,7 @@ function renderConnections(data, sessionState) {
   if (view.panel !== 'people' || !id('people-connections').open) return
   renderStartupTiming(id('startup-timing'), run.startupTiming, t, locale())
   text(id('relay-status'), ready ? t('{ready} of {total} discovery relays connected.', { ready, total }) : t('Searching for a public discovery relay.'))
-  const list = id('connections-list')
-  const lines = []
-  const failures = new Map(run.failures)
-  for (const person of state?.participants ?? []) {
-    if (person.peerId === state.selfPeerId) continue
-    const stats = connections.get(person.peerId)
-    const failure = failures.get(person.peerId)
-    if (failure) {
-      lines.push(t(failure.message, failure.values))
-      failures.delete(person.peerId)
-      continue
-    }
-    const route = stats?.route === 'direct' ? 'Direct connection' : stats?.route === 'relay' ? 'Relayed connection' : 'Checking connection'
-    const status = t(person.connected === false || stats?.state === 'disconnected' ? 'Reconnecting' : route)
-    const rtt = Number.isFinite(stats?.rttMs) ? t('{ms} ms round trip', { ms: Math.round(stats.rttMs) }) : ''
-    lines.push([person.name, status, rtt].filter(Boolean).join(' · '))
-  }
-  lines.push(...Array.from(failures.values(), failure => t(failure.message, failure.values)))
-  if (!lines.length) lines.push(t('Peer connections will appear when someone joins.'))
-  const next = lines.join('\n')
-  if (list.dataset.snapshot === next) return
-  list.dataset.snapshot = next
-  list.replaceChildren(...lines.map(line => {
-    const item = document.createElement('li')
-    item.textContent = line
-    return item
-  }))
+  renderPeerConnections(id('connections-list'), state, connections, run.failures)
 }
 
 function mountQualityFields() {
@@ -963,6 +924,7 @@ function selectSettingsTab(selected) {
   }
   id('settings-body').scrollTop = 0
   inputPicker.show(selected === id('camera-settings-tab') ? 'camera' : selected === id('audio-settings-tab') ? 'audio' : null)
+  audioCheck.render()
   selected.focus()
 }
 
@@ -1102,6 +1064,19 @@ id('exit-waiting').addEventListener('click', () => void goBack())
 id('invite-button').addEventListener('click', () => showLinks())
 id('manage-invite').addEventListener('click', () => showLinks())
 id('copy-guest').addEventListener('click', () => void copyLink('guestUrl'))
+id('share-guest').addEventListener('click', async () => {
+  const shown = displayedLinks
+  if (!shown?.guestUrl || !id('links-dialog').open) return
+  text(id('link-feedback'), '')
+  try {
+    // Never share the address bar. It may contain the private organizer link.
+    await navigator.share({ url: shown.guestUrl })
+  } catch (error) {
+    if (error?.name !== 'AbortError' && displayedLinks === shown && id('links-dialog').open) {
+      text(id('link-feedback'), t('Could not share. Copy the guest link instead.'))
+    }
+  }
+})
 id('copy-private').addEventListener('click', () => void copyLink('organizerUrl'))
 id('links-dialog').addEventListener('close', () => {
   if (id('links-dialog').open) return
@@ -1154,6 +1129,19 @@ id('screen-button').addEventListener('click', event => {
   if (event.currentTarget.getAttribute('aria-disabled') === 'true') return
   if (media.getState().local.screen) void media.toggleScreen()
   else showDialogue('share-dialog')
+})
+id('stop-sharing').addEventListener('click', () => {
+  if (media.getState().local.screen) {
+    id('screen-button').focus()
+    void media.toggleScreen()
+  }
+})
+id('hand-button').addEventListener('click', () => {
+  if (active?.session?.state.phase !== 'active' || active.exiting) return
+  const raised = !media.getState().handRaised
+  media.setHandRaised(raised)
+  id('notices').querySelector('[data-own-hand]')?.remove()
+  if (view.panel !== 'people') notify(t(raised ? 'Hand raised' : 'Hand lowered'), 2200).dataset.ownHand = ''
 })
 id('start-share').addEventListener('click', () => {
   id('share-dialog').close()
@@ -1306,6 +1294,18 @@ shortcutsEnabled.addEventListener('change', () => {
 id('people-connections').addEventListener('toggle', event => { if (event.currentTarget.open) renderConnections() })
 id('receive-camera').addEventListener('change', event => media.setReceiving('camera', event.target.checked))
 id('receive-screen').addEventListener('change', event => media.setReceiving('screen', event.target.checked))
+for (const setting of ['keep-awake', 'hide-self']) {
+  const field = id(setting)
+  const key = 'ps-web-tools-meeting-' + setting
+  try {
+    const value = localStorage.getItem(key)
+    if (value !== null) field.checked = value === 'on'
+  } catch { /* Use the default for this tab. */ }
+  field.addEventListener('change', () => {
+    if (setting === 'hide-self') renderMedia()
+    try { localStorage.setItem(key, field.checked ? 'on' : 'off') } catch { /* Keep the choice for this tab. */ }
+  })
+}
 const autoPin = id('auto-pin-screen-shares')
 try { autoPin.checked = localStorage.getItem(autoPinScreenSharesKey) !== 'off' } catch { /* The setting also works without storage. */ }
 view.autoPinScreenShares(autoPin.checked)
@@ -1338,9 +1338,7 @@ id('chat-input').addEventListener('keydown', event => {
   event.preventDefault()
   id('chat-form').requestSubmit()
 })
-id('file-form').addEventListener('submit', openFilePicker)
-id('file-input').addEventListener('change', offerPickedFile)
-id('file-input').addEventListener('cancel', () => { if (active) active.fileSelection = null })
+const fileOffers = setupFileOffers({ getRun: () => active, callState, connectedFileRecipients, notify })
 id('live-admission').addEventListener('change', event => void active?.session?.setAdmission(event.target.value))
 id('lock-entry').addEventListener('change', event => void active?.session?.setLocked(event.target.checked))
 

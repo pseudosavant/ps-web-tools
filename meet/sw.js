@@ -1,5 +1,5 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const cacheName = `${cachePrefix}29`
+const cacheName = `${cachePrefix}30`
 const shell = './index.html'
 const assets = [
   shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js',
@@ -8,6 +8,8 @@ const assets = [
   './lobby-privacy.js', './active-call.js', './call-discovery.js', './startup-timing.js',
   './background-settings.js', './background-effects.js', './background-models.js', './background-effects-worker.js',
   './invite-qr.js', './invite-qr.css',
+  './call-lifetime.js', './audio-check.js', './audio-check.css', './connection-quality.js', './connection-quality.css',
+  './file-offers.js', './file-offers.css',
   './vendor/trystero-0.27.0.js', './vendor/qrcode-generator-2.0.4.js',
 ]
 const assetPaths = new Set(assets.map(asset => new URL(asset, self.registration.scope).pathname))

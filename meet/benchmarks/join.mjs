@@ -7,11 +7,12 @@ import { resolve, sep } from 'node:path'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
 const home = 'http://127.0.0.1:4173/meet/'
-const count = Number(process.env.RUNS || 5)
+const checks = process.argv.includes('--check-call') ? await import('./check-call.mjs') : null
+const count = checks ? 1 : Number(process.env.RUNS || 5)
 const delay = Number(process.env.RELAY_MS || 0)
 const preview = Number(process.env.PREVIEW_MS ?? 500)
 assert.ok(Number.isSafeInteger(count) && count > 0 && delay >= 0 && preview >= 0)
-const modes = (process.env.MODES || 'open,automatic').split(',')
+const modes = checks ? ['automatic'] : (process.env.MODES || 'open,automatic').split(',')
 assert.ok(modes.every(mode => ['open', 'automatic', 'organizer'].includes(mode)))
 assert.ok(!process.env.LOBBY_ONLY || !process.env.RELAY_ONLY, 'Choose one discovery failure to simulate')
 const coldGuest = process.env.COLD_GUEST === '1'
@@ -131,6 +132,7 @@ async function run(mode, guestClient) {
   offline = false
   const [host, guest] = await Promise.all([makePage(root), makePage(resolve(process.env.GUEST_ROOT || root), guestClient)])
   try {
+    if (checks) await checks.prepare(host, guest)
     await load(host, home)
     await host.click('#open-create')
     if (mode === 'open') await host.check('[name=room-type][value=open]')
@@ -142,6 +144,7 @@ async function run(mode, guestClient) {
     await host.click('#create-form button[value=now]')
     await host.waitForSelector('#links-dialog[open]')
     const link = await host.inputValue('#guest-link')
+    if (checks) await checks.invitation(host)
     await host.click('#links-dialog [data-close=links-dialog]')
     await host.waitForFunction(() => window.entered)
     const created = await host.evaluate(() => Math.round(window.entered))
@@ -157,6 +160,7 @@ async function run(mode, guestClient) {
     await host.waitForFunction(() => document.querySelector('.tile-self video')?.videoWidth > 0)
     await load(guest, link)
     await guest.fill('#display-name', 'Guest')
+    if (checks) await checks.preview(guest)
     if (preview) await guest.waitForTimeout(preview)
     assert.equal(await guest.evaluate(() => window.pcs.length), 0)
     joined.add(guest)
@@ -183,6 +187,7 @@ async function run(mode, guestClient) {
     if (process.env.RELAY_ONLY) assert.ok(relays.size > 7, 'The public fallback did not start')
     assert.equal(result.connected, 2)
     assert.ok(result.callVerified >= result.lobbyVerified && result.playback >= result.callVerified)
+    if (checks) await checks.inCall(host, guest)
     assert.deepEqual(errors, [])
     const phases = {}
     if (Number.isFinite(result.lobbyConstructed)) {
@@ -207,7 +212,7 @@ try {
       if (coldGuest && n === 0 && mode === modes[0]) console.log(JSON.stringify({ guestBrowser: guestClient.version() }))
       try { result = await run(mode, guestClient) }
       catch (err) {
-        if (err.name !== 'TimeoutError') throw err
+        if (checks || err.name !== 'TimeoutError') throw err
         process.exitCode = 1
         console.log(JSON.stringify({ mode, timeout: true }))
         continue

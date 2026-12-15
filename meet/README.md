@@ -18,6 +18,8 @@ Run `npm test` for the invite, admission, media, chat, and transfer tests. The a
 
 Open **People → Connections → Startup timing** to see how long it took to find a discovery relay, connect to and verify the first peer in each room, enter the call, and play remote media. Each value is elapsed time since choosing to join. The time from **connection attempted** to **WebRTC connection created** measures browser setup. The interval from creation to **ICE connected** also includes negotiating with the other browser. The tab keeps these values in memory and clears them when you leave.
 
+Run `npm run test:call` with the same Playwright setup as the join benchmark. This checks two browser contexts with synthetic devices, a simulated share menu, screen lock and local discovery relays. It starts the organizer's camera and the guest's microphone before they connect. It checks both media directions, hand signals, connection notices, screen sharing, hidden self view, unread chat and multi-file transfers.
+
 ### Before releasing an update
 
 1. Update the beta version in `package.json` and `app.js`. Increment the cache version in `sw.js` when shipping app changes. Keep the manifest, service worker and links relative to the tool folder.
@@ -121,6 +123,17 @@ Anyone with an open-room link can start a call. An organizer-controlled room wai
 
 Room settings on a saved link apply when that link starts a fresh call. The private invite panel's **Create revised links** action opens a new room with the updated settings. In-call moderation applies to the current call. Presence, chat, access decisions, and in-progress transfers clear when the call ends. Downloaded files belong to their recipients. Existing connections and their locally cached state can persist during a network partition until reachable peers receive the signed end message or leave.
 
+On supported devices, **Share guest link** opens the device's share menu with just the guest URL. Pick recipients you trust. The destination app receives the invite, including its secret. Keep the private start link for yourself.
+
+### During a call
+
+- The timer next to the meeting status shows how long you have been in this call. It starts after admission and resets when you leave.
+- Choose **People → Raise hand** or press **Shift+H**. Use the same control to lower your hand. Other participants on beta 6 or later see it in People and on your tile.
+- **People → Connections** shows a local estimate for each connection when recent measurements are available. Fair starts at 200 ms round trip or 2% incoming packet loss. Poor starts at 400 ms or 5% loss. Loss includes incoming audio and video and needs at least 20 packets in a sample. The browser's offline and recovery notices describe its network status. A direct call may keep working while offline.
+- **Settings → Display → Hide self view** hides your tile when others are present. It leaves your camera and any screen share running. Use the camera button to stop video.
+- **Keep screen awake during calls** is on by default where supported. The app releases its screen lock when you switch tabs or leave. Battery saving or browser policy can prevent a lock. Both display choices are saved in this browser.
+- While sharing, use **Stop sharing** above the toolbar or press **Shift+S**.
+
 ## Connections and privacy
 
 Trystero uses up to seven public Nostr relays for lobby discovery. The room identifier, random 256-bit lobby secret, and organizer credentials are carried in the URL fragment. The static page request omits the fragment. Treat the full link as a credential when you share it. Trystero encrypts setup messages and verifies peer keys against their WebRTC connections. Room to Meet verifies organizer credentials before connecting. [Trystero signaling](https://trystero.dev/docs/signaling-strategies/) · [Trystero peer verification](https://trystero.dev/guides/self-certifying-identity/)
@@ -138,6 +151,8 @@ Public Cloudflare and Google STUN servers help browsers find direct paths. WebRT
 Each participant uploads a stream to every viewer who requests it. Expect the best experience in small groups. Disable camera or screen reception to stop the corresponding outgoing stream to your browser. Resize the group, lower outgoing quality, or turn cameras off when audio or video quality drops.
 
 ## Video and audio
+
+Before joining, turn on the microphone to see its level. **Test speakers** plays a short local chime without requesting microphone access. The meter never plays the mic back. During a call, **Settings → Audio** shows the meter for an enabled microphone. The test sound is available only before joining.
 
 Use the arrows beside **Mic** and **Camera** in the preview or call to choose an input. The same choices are in **Settings → Audio** and **Settings → Camera**. Choosing a device leaves a muted mic or disabled camera off. If the browser hides the list, **Show devices** briefly opens just that input to reveal the names. The temporary stream stays on your device. Device choices last for this page, including a rejoin. Reloading restores the browser defaults.
 
@@ -171,4 +186,8 @@ Music mode starts with camera and screen sharing off and exposes the microphone'
 
 Open **Formatting help** in Chat for examples of bold, italic, underline, inline code, quotes, fenced code blocks, and lists. Web addresses and HTML appear as text. Press Shift+Enter for a new line with a keyboard.
 
-Under **Files**, choose an audience and select **Offer file** to pick and share a file in one step. The default is everyone currently connected. A badge on **Files** shows pending offers. Accept a file to download it automatically when the transfer finishes. Use **Download** in the transfer list to save another copy. The sender and recipient can cancel transfers. A normal browser download supports up to 50 MiB per file. Larger transfers use a browser save picker to write the file incrementally. Transfers negotiate up to four chunks in flight per recipient and pause further sends when call audio degrades.
+Scroll up to read earlier messages. **Jump to unread messages** takes you to the first unread message still in the log. **Jump to latest** returns you to the bottom. The log holds up to 200 messages in memory.
+
+Under **Files**, choose an audience. Select one or more files with **Offer files**, or drop them on the dashed area. The default is everyone currently connected. If the selected audience changes while the picker is open, choose the files again. Each recipient can have four pending offers from you. Further offers wait in a queue for that recipient. A badge on **Files** shows incoming offers.
+
+Accept a file to download it automatically when the transfer finishes. Use **Download** in the transfer list to save another copy. The sender and recipient can cancel transfers. A normal browser download supports up to 50 MiB per file. Larger transfers use a browser save picker to write the file incrementally. Transfers negotiate up to four chunks in flight per recipient and pause further sends when call audio degrades.

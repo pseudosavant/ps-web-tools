@@ -80,6 +80,111 @@ async function until(get) {
   assert.fail('Timed out waiting for the file transfer')
 }
 
+const selection = count => Array.from({length: count}, (_, i) => new File([String(i)], i + '.txt'))
+
+test('a batch waits for each recipient independently and sends only the accepted file', async t => {
+  const network = makeNetwork()
+  const sender = network.addPeer('sender')
+  const first = network.addPeer('first')
+  const second = network.addPeer('second')
+  for (const peer of [sender, first, second]) t.after(() => peer.transfers.dispose())
+
+  const offers = sender.transfers.offerFiles(selection(6), ['first', 'second', 'first'])
+  assert.equal(offers.length, 12)
+  const queued = () => sender.transfers.getState().filter(row => row.status === 'queued')
+  assert.equal(queued().length, 4)
+  await flush()
+  assert.equal(first.transfers.getState().length, 4)
+  assert.equal(second.transfers.getState().length, 4)
+  first.transfers.decline(first.first().id)
+  await flush()
+  assert.equal(first.transfers.getState().at(-1).name, '4.txt')
+  assert.equal(second.transfers.getState().length, 4)
+  assert.ok(network.messages.every(frame => frame.name !== chunkAction))
+
+  const accepted = first.transfers.getState()[2]
+  assert.equal(await first.transfers.accept(accepted.id), true)
+  await until(() => first.transfers.getState()[2].status === 'completed')
+  const rows = first.transfers.getState()
+  assert.equal(rows[5].name, '5.txt')
+  assert.equal(await (await fetch(rows[2].downloadUrl)).text(), '2')
+  assert.equal(rows.filter(row => row.status === 'offered').length, 4)
+  assert.deepEqual(queued().map(row => row.peerId), ['second', 'second'])
+  assert.ok(network.messages.filter(frame => frame.name === chunkAction).every(frame => frame.target === 'first'))
+})
+
+test('a batch is all or nothing when a recipient, file or available capacity is invalid', async t => {
+  const network = makeNetwork()
+  const sender = network.addPeer('sender')
+  const first = network.addPeer('first')
+  const second = network.addPeer('second')
+  for (const peer of [sender, first, second]) t.after(() => peer.transfers.dispose())
+  const {offerFiles, getState} = sender.transfers
+  assert.deepEqual(offerFiles(selection(2), ['first', 'missing']), [])
+  assert.throws(() => offerFiles([...selection(1), null], 'first'), /Choose a file/)
+  assert.throws(() => offerFiles(selection(33), ['first', 'second']), /Too many offers/)
+  assert.deepEqual(getState(), [])
+  assert.deepEqual(network.messages, [])
+  assert.equal(offerFiles(selection(1), 'first').length, 1)
+  assert.throws(() => offerFiles(selection(32), ['first', 'second']), /Too many offers/)
+  assert.equal(getState().length, 1)
+})
+
+test('canceling a queued file is local and canceling an open offer promotes the next file', async t => {
+  const network = makeNetwork()
+  const sender = network.addPeer('sender')
+  const receiver = network.addPeer('receiver')
+  for (const peer of [sender, receiver]) t.after(() => peer.transfers.dispose())
+  const ids = sender.transfers.offerFiles(selection(6), 'receiver')
+  await flush()
+  sender.transfers.cancel(ids[4])
+  assert.equal(network.messages.length, 4)
+  sender.transfers.cancel(ids[0])
+  await flush()
+  assert.deepEqual(receiver.transfers.getState().map(row => row.name), ['0.txt', '1.txt', '2.txt', '3.txt', '5.txt'])
+  assert.equal(receiver.first().status, 'canceled')
+  assert.equal(sender.transfers.getState().at(-1).status, 'offered')
+})
+
+test('a disconnect, transport replacement or disposal cannot release queued filenames', async t => {
+  for (const mode of ['leave', 'replace', 'dispose']) {
+    const network = makeNetwork()
+    const sender = network.addPeer('sender')
+    const receiver = network.addPeer('receiver')
+    for (const peer of [sender, receiver]) t.after(() => peer.transfers.dispose())
+    const ids = sender.transfers.offerFiles(selection(6), 'receiver')
+    await flush()
+    sender.transfers.cancel(ids[0])
+    if (mode === 'leave') sender.transfers.peerLeft('receiver')
+    if (mode === 'replace') receiver.transport.connection = {}
+    if (mode === 'dispose') sender.transfers.dispose()
+    await flush()
+    assert.equal(network.messages.filter(frame => frame.name === offerAction).length, 4)
+    assert.ok(sender.transfers.getState().slice(4).every(row => row.status === 'failed'))
+    if (mode === 'dispose') assert.deepEqual(sender.transfers.getState(), [])
+  }
+})
+
+test('one peer leaving a full queue refreshes the file list once and frees all slots', async t => {
+  const network = makeNetwork()
+  let renders = 0
+  const sender = network.addPeer('sender', {onChange: () => renders++})
+  const receiver = network.addPeer('receiver')
+  const other = network.addPeer('other')
+  for (const peer of [sender, receiver, other]) t.after(() => peer.transfers.dispose())
+  sender.transfers.offerFiles(selection(64), 'receiver')
+  await flush()
+  assert.equal(receiver.transfers.getState().length, 4)
+  renders = 0
+  sender.transfers.peerLeft('receiver')
+  await flush()
+  assert.equal(renders, 1)
+  assert.ok(sender.transfers.getState().every(row => row.status === 'failed'))
+  assert.equal(sender.transfers.offerFiles(selection(64), 'other').length, 64)
+  await flush()
+  assert.equal(other.transfers.getState().length, 4)
+})
+
 test('an accepted file arrives incrementally and downloads with the original bytes', async t => {
   const network = makeNetwork()
   const sender = network.addPeer('sender')

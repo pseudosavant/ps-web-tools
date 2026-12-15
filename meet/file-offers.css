@@ -1,0 +1,23 @@
+.file-drop {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.file-drop[data-dragging] {
+  border-color: var(--accent);
+  border-style: solid;
+  background: var(--accent-soft);
+}
+
+.file-drop[data-dragging] > * { pointer-events: none; }
+.file-drop[data-dragging] .hint { color: var(--accent-strong); font-weight: 650; }
+
+@media (any-pointer: coarse) and (not (any-pointer: fine)) {
+  .file-drop:not([data-dragging]) { padding: 0; border: 0; }
+  .file-drop:not([data-dragging]) .hint { display: none; }
+}

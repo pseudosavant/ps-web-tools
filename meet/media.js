@@ -180,34 +180,51 @@ async function updateVideoQuality(metrics, connection, reports, entry, sending) 
 
 function connectionStats(record, reports) {
   const { connection } = record
+  const sampledAt = Date.now()
   let selected
   let nominated
   let received = 0
   let lost = 0
   let jitter = 0
+  let hasAudio = false
+  let incoming = 0
+  let missing = 0
   // Keep just the counters needed for loss estimates between polls.
-  const audioSamples = new Map()
+  const packetSamples = new Map()
   for (const report of reports.values()) {
     if (report.type === 'transport') selected ??= reports.get(report.selectedCandidatePairId)
     if (report.type === 'candidate-pair' && report.nominated && report.state === 'succeeded') nominated ??= report
-    if ((report.type !== 'inbound-rtp' && report.type !== 'remote-inbound-rtp') ||
-        (report.kind ?? report.mediaType) !== 'audio') continue
-    const sample = record.audioSamples?.get(report.id)
-    received += difference(sample, report, 'packetsReceived') ?? 0
-    lost += difference(sample, report, 'packetsLost') ?? 0
-    jitter = Math.max(jitter, number(report.jitter) ?? 0)
-    audioSamples.set(report.id, { packetsReceived: report.packetsReceived, packetsLost: report.packetsLost })
+    const inbound = report.type === 'inbound-rtp'
+    const audio = (report.kind ?? report.mediaType) === 'audio'
+    if (!inbound && !(audio && report.type === 'remote-inbound-rtp')) continue
+    const sample = record.packetSamples?.get(report.id)
+    const receivedDelta = difference(sample, report, 'packetsReceived')
+    const lostDelta = difference(sample, report, 'packetsLost')
+    packetSamples.set(report.id, { packetsReceived: report.packetsReceived, packetsLost: report.packetsLost })
+    if (audio) {
+      // Transfer pacing continues to consider audio feedback in both directions.
+      hasAudio = true
+      received += receivedDelta ?? 0
+      lost += lostDelta ?? 0
+      jitter = Math.max(jitter, number(report.jitter) ?? 0)
+    }
+    if (inbound && receivedDelta !== null && lostDelta !== null) {
+      incoming += receivedDelta
+      missing += lostDelta
+    }
   }
-  record.audioSamples = audioSamples
+  record.packetSamples = packetSamples
   const pair = selected ?? nominated
   const local = reports.get(pair?.localCandidateId)?.candidateType ?? null
   const remote = reports.get(pair?.remoteCandidateId)?.candidateType ?? null
   return {
-    state: connection.connectionState, iceState: connection.iceConnectionState,
+    sampledAt, state: connection.connectionState, iceState: connection.iceConnectionState,
     route: local === 'relay' || remote === 'relay' ? 'relay' : local && remote ? 'direct' : null,
     localCandidateType: local, remoteCandidateType: remote,
-    rttMs: Number.isFinite(pair?.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null,
-    audioJitterMs: audioSamples.size ? jitter * 1000 : null,
+    rttMs: Number.isFinite(pair?.currentRoundTripTime) && pair.currentRoundTripTime >= 0 ? pair.currentRoundTripTime * 1000 : null,
+    // One lost packet on a nearly idle stream is too little data for a useful estimate.
+    incomingLossPct: incoming + missing >= 20 ? missing * 100 / (incoming + missing) : null,
+    audioJitterMs: hasAudio ? jitter * 1000 : null,
     audioLossPct: received + lost > 0 ? lost * 100 / (received + lost) : null
   }
 }
@@ -243,6 +260,7 @@ export class MeetingMedia extends EventTarget {
   #adaptive = new AdaptiveVideoQuality({ mobile: this.#mobile })
   #modeProcessing = { meeting: preferences(true), music: preferences(false) }
   #music = false
+  #handRaised = false
   #ownCaptureKnown = false
 
   constructor({ isAdmitted = () => false, getSessionId = () => null, backgroundEffect = loadBackgroundEffect } = {}) {
@@ -276,11 +294,14 @@ export class MeetingMedia extends EventTarget {
           hasAudio: entry.stream.getAudioTracks().some(track => track.readyState === 'live')
         }
       }
+      streams.handRaised = record.active?.handRaised === true
       streams.microphoneOn = Boolean(record.active?.audio && record.active.microphoneOn !== false &&
         (!record.incoming.audio?.has(record.active.audio) || streams.audio))
       if (this.#isSpeaking(record, now)) speaking.add(peerId)
       remote.set(peerId, streams)
-      connections.set(peerId, record.stats)
+      const { connectionState: state, iceConnectionState: iceState } = record.connection
+      connections.set(peerId, record.stats.state === state && record.stats.iceState === iceState
+        ? record.stats : { state, iceState })
       if (!this.#videoMetrics) continue
       for (const kind of videoKinds) {
         const quality = this.#videoMetrics.get(record.sent[kind])?.quality
@@ -309,6 +330,7 @@ export class MeetingMedia extends EventTarget {
       processing: { ...this.#processing },
       actualProcessing,
       localMicrophoneOn: microphoneOn(this.#local.audio),
+      handRaised: this.#handRaised,
       pushToTalkActive: Boolean(this.#pushToTalk && (this.#local.audio || this.#pending.has('audio'))),
       music: this.#music,
       screenAvailable: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === 'function',
@@ -369,9 +391,19 @@ export class MeetingMedia extends EventTarget {
         peerId, sessionId, connection: peer.connection, room: this.#room,
         sent: {}, incoming: {}, active: null, requests: null,
         remoteSequence: -1, lastProfile: '', applying: false, dirty: false,
-        audioSamples: null, stats: { state: peer.connection.connectionState }
+        packetSamples: null, stats: { state: peer.connection.connectionState }
       }
       this.#records.set(peerId, record)
+      // An older camera-only peer may assign video to the first audio slot.
+      // With our mic already on, ask for video once they confirm audio-first
+      // ordering or the browser finishes negotiating our initial audio.
+      const pc = record.connection
+      if (this.#local.audio && pc.getTransceivers?.().length === 0) {
+        record.waitForAudio = () => {
+          if (pc.signalingState === 'stable') this.#publishProfile(record)
+        }
+        pc.addEventListener('signalingstatechange', record.waitForAudio)
+      }
       this.#publishProfile(record, true)
       this.#schedule(record)
       changed = true
@@ -403,21 +435,41 @@ export class MeetingMedia extends EventTarget {
     this.#outputMuted.clear()
   }
 
+  #clearAudioWait(record) {
+    if (record.waitForAudio) record.connection.removeEventListener('signalingstatechange', record.waitForAudio)
+    record.waitForAudio = null
+  }
+
   #forget(record) {
     this.#records.delete(record.peerId)
+    this.#clearAudioWait(record)
     for (const kind of kinds) {
       for (const entry of record.incoming[kind]?.values() ?? []) entry.events.abort()
       this.#unpublish(record, kind)
     }
   }
 
+  setHandRaised(raised) {
+    if (this.#disposed || this.#handRaised === raised) return
+    this.#handRaised = Boolean(raised)
+    for (const record of this.#records.values()) this.#publishProfile(record)
+    this.#change()
+  }
+
   #publishProfile(record, request = false) {
     if (!this.#canShare(record)) return
+    const pc = record.connection
+    if (record.waitForAudio && (!this.#local.audio || record.audioFirst ||
+        (pc.signalingState === 'stable' && pc.getTransceivers().some(item => item.currentDirection)))) {
+      this.#clearAudioWait(record)
+    }
     const preferences = this.#tilePreferences.get(record.peerId) ?? {}
     const state = {
-      wants: Object.fromEntries(videoKinds.map(kind => [kind, this.#receiving[kind] ? (preferences[kind] ?? 'normal') : 'off'])),
+      wants: Object.fromEntries(videoKinds.map(kind => [kind, this.#receiving[kind] && !record.waitForAudio ? (preferences[kind] ?? 'normal') : 'off'])),
       sources: Object.fromEntries(kinds.map(kind => [kind, record.sent[kind]?.ready ? record.sent[kind].stream.id : null])),
-      microphoneOn: microphoneOn(this.#local.audio)
+      audioFirst: typeof pc.addTransceiver === 'function',
+      microphoneOn: microphoneOn(this.#local.audio),
+      handRaised: this.#handRaised
     }
     // Ask for a smaller stream without sending device or display details.
     // Older peers ignore the optional hint and still understand the profile.
@@ -441,24 +493,32 @@ export class MeetingMedia extends EventTarget {
     })) return
     if (!kinds.every(kind => data.sources[kind] === null || serialId(data.sources[kind])) ||
         (data.microphoneOn !== undefined && typeof data.microphoneOn !== 'boolean') ||
+        (data.handRaised !== undefined && typeof data.handRaised !== 'boolean') ||
         (data.request !== undefined && typeof data.request !== 'boolean')) return
     record.remoteSequence = data.sequence
+    record.audioFirst = data.audioFirst === true
     const compactCamera = data.wants.compactCamera === true
     const demandChanged = videoKinds.some(kind => record.requests?.[kind] !== data.wants[kind]) ||
       record.requests?.compactCamera !== compactCamera
-    const unchanged = !demandChanged &&
+    const handRaised = data.handRaised === true
+    const raise = handRaised && !record.active?.handRaised
+    const unchanged = !demandChanged && record.active.handRaised === handRaised &&
       kinds.every(kind => record.active[kind] === data.sources[kind]) && record.active.microphoneOn === data.microphoneOn
     if (!unchanged) {
       record.requests = { camera: data.wants.camera, screen: data.wants.screen, compactCamera }
-      record.active = { audio: data.sources.audio, camera: data.sources.camera, screen: data.sources.screen, microphoneOn: data.microphoneOn }
+      record.active = { audio: data.sources.audio, camera: data.sources.camera, screen: data.sources.screen, microphoneOn: data.microphoneOn, handRaised }
       // Stop capture bytes immediately while the targeted negotiation removes the stream.
       for (const kind of videoKinds) if (record.requests[kind] === 'off') this.#unpublish(record, kind)
     }
-    if (data.request) {
+    if (data.request || (record.waitForAudio && record.audioFirst)) {
       record.lastProfile = ''
       this.#publishProfile(record)
     }
     if (unchanged) return
+    if (raise && (!record.lastRaise || Date.now() - record.lastRaise > 4000)) {
+      record.lastRaise = Date.now()
+      this.dispatchEvent(new CustomEvent('handraised', { detail: peerId }))
+    }
     if (demandChanged) this.#updateAudience({ changedViewer: record })
     this.#refreshSpeakers()
     this.#change()
@@ -589,6 +649,15 @@ export class MeetingMedia extends EventTarget {
       const stream = new MediaStream(clones)
       published = { stream, signature, ready: false, limit: '' }
       record.sent[kind] = published
+      // With simultaneous first offers, Chromium can reject a rollback that
+      // reuses the same media section for different RTP header extensions.
+      // Keep the first slot audio on both sides, even for a camera-only join.
+      // A receive-only slot opens no device and has no track to send.
+      const pc = record.connection
+      const audioFirst = record.audioFirst || record.active?.microphoneOn || record.active?.audio
+      if (audioFirst && kind !== 'audio' && typeof pc.addTransceiver === 'function' && pc.getTransceivers?.().length === 0) {
+        pc.addTransceiver('audio', { direction: 'recvonly' })
+      }
       await record.room.addStream(stream, { target: record.peerId, metadata: { kind, source: stream.id, sessionId: record.sessionId } })
       if (kind !== 'audio' && this.#canShare(record)) await this.#applySenderLimit(record, kind)
       const desired = this.#desired(record, kind).map(track => track.id).join(' ')
@@ -601,6 +670,7 @@ export class MeetingMedia extends EventTarget {
     } catch {
       if (this.#canShare(record) && record.sent[kind] === published) {
         delete record.sent[kind]
+        if (kind === 'audio') this.#clearAudioWait(record)
         this.#notice(t('A direct {source} connection could not be opened.', { source: t(captureLabels[kind]) }))
       }
       if (published) this.#removePublication(record, published)
