@@ -80,8 +80,12 @@ function makeCompositor(mode, image, limits) {
     resize(output.canvas, snapshot.canvas.width, snapshot.canvas.height)
   }
 
-  function capture(video, backend, bitmapMasks = true, selectedSize = limits.mobile ? { w: 384, h: 224 } : detailedMatte) {
+  function capture(video, backend, bitmapMasks = true, selectedSize = limits.mobile ? { w: 384, h: 224 } : detailedMatte, fullFrame = false) {
     const { width, height } = outputSize(video.videoWidth, video.videoHeight, limits.height)
+    resize(snapshot.canvas, width, height)
+    snapshot.context.globalCompositeOperation = 'copy'
+    snapshot.context.drawImage(video, 0, 0, width, height)
+    if (fullFrame) return snapshot.canvas
     let modelWidth, modelHeight
     if (backend === 'longpipe-webgl') {
       // Resize straight to the network's input shape, including after rotation.
@@ -94,10 +98,7 @@ function makeCompositor(mode, image, limits) {
       modelWidth = portraitMask ? Math.max(1, Math.round(width * 256 / height)) : 256
       modelHeight = portraitMask ? 256 : Math.min(384, Math.max(1, Math.round(height * modelWidth / width)))
     }
-    resize(snapshot.canvas, width, height)
     resize(input.canvas, modelWidth, modelHeight)
-    snapshot.context.globalCompositeOperation = 'copy'
-    snapshot.context.drawImage(video, 0, 0, width, height)
     input.context.globalCompositeOperation = 'copy'
     input.context.drawImage(snapshot.canvas, 0, 0, modelWidth, modelHeight)
     return input.canvas
@@ -182,9 +183,14 @@ function makeCompositor(mode, image, limits) {
 
   function render(result, strength) {
     const { width, height } = snapshot.canvas
-    const matte = prepareMask(result)
     prepareOutput()
     const ctx = output.context
+    if (result.fullFrame) {
+      ctx.globalCompositeOperation = 'copy'
+      ctx.drawImage(result.bitmap, 0, 0)
+      return
+    }
+    const matte = prepareMask(result)
     if (mode === 'blur') {
       ctx.fillStyle = '#31435e'
       ctx.fillRect(0, 0, width, height)
@@ -344,7 +350,9 @@ async function openImage(file, signal) {
  * Capture a locally composited camera track. The input track belongs to the caller.
  * A requested effect never returns the input track, including while loading or after a failure.
  */
-export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, blurLevel, signal, onError, onBackend } = {}) {
+export async function createBackgroundEffect(sourceTrack, {
+  mode, gpu, image, blurLevel, signal, onError, onBackend, composite, fixedSize,
+} = {}) {
   if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
   if (sourceTrack?.kind !== 'video' || sourceTrack.readyState !== 'live') {
     throw effectError('camera-frame', 'No camera track is available')
@@ -395,10 +403,16 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
   // Keep camera capture on the current worker until its replacement has
   // compiled all shaders and finished a blank frame at the target size.
   const resolution = matteResolution(limits.mobile)
-  let activeSize = resolution.size
+  let activeSize = fixedSize ?? resolution.size
   let standby
   let warming = false
-  let fixed = limits.mobile
+  // Hold the same network dimensions for comparisons. Recompiling the
+  // entire WebGPU pipeline during a call can stall video on integrated GPUs.
+  let fixed = limits.mobile || !!fixedSize || !!composite
+
+  function capture() {
+    return compositor.capture(video, adapter.backend, adapter.bitmapMasks, activeSize, adapter.fullFrame)
+  }
 
   async function considerResize(result, frameInterval) {
     if (!result.bitmap || fixed || warming || standby || document.hidden) return
@@ -515,11 +529,14 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
       schedule()
       return
     }
-    lastFrameAt = now
+    // Browser video callbacks land on display refreshes. Allow a late one
+    // to recover up to half a frame, without running a queue of stale frames.
+    lastFrameAt = !(composite || fixedSize) || now - lastFrameAt > 2 * frameInterval ? now
+      : Math.max(now - frameInterval / 2, lastFrameAt + frameInterval)
     let result
     try {
       switchWhenReady()
-      result = await adapter.segment(compositor.capture(video, adapter.backend, adapter.bitmapMasks, activeSize))
+      result = await adapter.segment(capture())
       if (!lifetime.aborted) {
         compositor.render(result, strength)
         if (Number.isFinite(result.gpuMs)) void considerResize(result, frameInterval)
@@ -543,7 +560,24 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
       openImage(mode === 'replace' ? image : null, lifetime)
     ])
     compositor = makeCompositor(mode, background, limits)
-    const backends = gpu ? ['longpipe-webgl', 'mediapipe-gpu', 'mediapipe-cpu'] : ['mediapipe-cpu']
+    if (composite) {
+      // Only the preview and benchmarks supply a full-frame renderer.
+      const portrait = video.videoWidth < video.videoHeight
+      const worker = await composite({
+        mode, image: background, signal: lifetime, timeout: startupRemaining(modelDeadline),
+        width: portrait ? activeSize.h : activeSize.w, height: portrait ? activeSize.w : activeSize.h,
+      })
+      adapter = {
+        backend: worker.backend, fullFrame: true, close: worker.close,
+        async segment(source, deadline) {
+          const bitmap = await worker.render(source, strength, deadline)
+          return { bitmap, fullFrame: true }
+        },
+      }
+      firstMask = await adapter.segment(capture(), startupRemaining(frameDeadline))
+      lifetime.throwIfAborted()
+    }
+    const backends = composite ? [] : gpu ? ['longpipe-webgl', 'mediapipe-gpu', 'mediapipe-cpu'] : ['mediapipe-cpu']
     const canUseWorker = typeof Worker === 'function' && typeof OffscreenCanvas === 'function' &&
       typeof createImageBitmap === 'function'
     const factories = canUseWorker ? [startWorkerModel, startLocalModel] : [startLocalModel]
@@ -560,11 +594,11 @@ export async function createBackgroundEffect(sourceTrack, { mode, gpu, image, bl
           lifetime.throwIfAborted()
           adapter = await makeAdapter(backend, lifetime, deadline, { adaptive: !limits.mobile })
           lifetime.throwIfAborted()
-          firstMask = await adapter.segment(compositor.capture(video, backend, adapter.bitmapMasks), startupRemaining(frameDeadline))
+          adapter.backend = backend
+          firstMask = await adapter.segment(capture(), startupRemaining(frameDeadline))
           validateMask(firstMask)
           if (fastBlur && !firstMask.bitmap) throw new Error('Fast mask transfer is unavailable')
           lifetime.throwIfAborted()
-          adapter.backend = backend
           break
         } catch (error) {
           firstMask?.bitmap?.close()

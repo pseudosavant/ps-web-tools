@@ -115,6 +115,25 @@ Tests used Edge 159 on integrated AMD Radeon graphics. The same local 720p webca
 
 These synthetic scenes isolate specific kinds of error. They do not cover all lighting, hair movement or occlusion. Desktop Longpipe checks GPU completion every fourth frame. A size increase requires 12 consecutive samples below 13 ms. The app waits longer before recovering from a slow period. Switching sizes can still cause a brief delay.
 
+### Longpipe GPU preview
+
+Open the [background preview](benchmarks/effects.html) on HTTPS or localhost. Start the camera once and switch between Current, WebGL 2 and WebGPU. Current uses the meeting's GPU setting and its usual fallbacks. The other two choices require a working GPU backend in a worker. WebGL 2 needs floating-point render targets. The preview stays local, leaves the microphone off and never joins a meeting. It does not change meeting preferences.
+
+Both experimental renderers keep the Longpipe Small mask, its recent history and the background in the same GPU context. They use the full-size camera colors to refine the outline. Blur excludes the foreground and runs at one quarter of the width and height. Only the finished picture comes back to the page. The browser still moves full frames into and out of the worker. The preview fixes the model input at 448 × 256 on desktop or 384 × 224 on mobile and swaps these dimensions in portrait.
+
+The table shows median local playback rates from three rounds per effect on Windows with Edge 159 and integrated AMD Radeon graphics. Each round sampled the same 720p, 30 fps clip for 10 seconds per renderer. Renderer order rotated. All three used the same 448 × 256 mask size and frame pacing. The last column measures mean absolute opacity error within 12 pixels of the subject outline across 12 labeled P3M-500-NP photos. Lower error is better.
+
+| Renderer | Low blur | Replacement | Outline error |
+| --- | ---: | ---: | ---: |
+| Current Longpipe with Canvas | 24.3 fps | 24.2 fps | 8.96% |
+| WebGL 2 | 27.1 fps | 24.3 fps | 8.55% |
+| WebGPU | 24.6 fps | 22.2 fps | 8.56% |
+
+Results varied between rounds. WebGPU replacement ranged from 16.3 to 29.0 fps. Median time to start Low blur was 0.41 seconds for WebGL 2 and 1.06 seconds for WebGPU. On WebGL 2 a larger 512 × 288 mask reduced outline error to 8.31%. This small still-image sample cannot predict how hair looks in motion. These tests do not measure network latency, power use or physical phone performance.
+
+- To repeat the playback comparison, set `CAMERA_CLIP`, `GPU=1`, `DESKTOP=1`, `LANDSCAPE=1`, `COMPOSITE=current,webgl,webgpu`, `MASK_WIDTH=448`, `RUNS=3` and `DURATION_MS=10000`. Run `npm run bench:effects`. Check the reported graphics adapter and backend. Use `PROBE=1` in a separate run for capture-to-playback times.
+- For image comparisons use `npm run bench:composite` with the same `FIXTURES_ROOT` as `bench:quality`. Set `BACKEND` to `current`, `webgl` or `webgpu`. Set `MASK_WIDTH` to 384, 448 or 512. Set `OUTPUT_DIR` to a private directory outside the site to save a visual comparison.
+
 ## Invites and sessions
 
 Choose **Meet now** for a new call with your mic and camera off. The pencil next to your name lets you change it, name the next meeting or choose who can start and join. The first person in the room can copy the guest link directly. **Invite** offers guest sharing during the call. Organizers can open **More options → Organizer links** for their private start link.

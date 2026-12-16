@@ -1,0 +1,231 @@
+import { gaussian } from './longpipe-kernel.js'
+
+// Keep the source, the network's opacity and the background on one WebGL device.
+// Tensors are top-down. Only the final display pass flips the Y coordinate.
+const vertex = `
+  out vec2 uv;
+  void main() {
+    uv = vec2(gl_VertexID == 1 ? 2. : 0., gl_VertexID == 2 ? 2. : 0.);
+    gl_Position = vec4(2. * uv - 1., 0., 1.);
+  }`
+
+function pass(gl, code) {
+  const program = gl.createProgram()
+  function attach(type, source) {
+    const shader = gl.createShader(type)
+    gl.shaderSource(shader, '#version 300 es\nprecision highp float;\n' + source)
+    gl.compileShader(shader)
+    gl.attachShader(program, shader)
+    gl.deleteShader(shader)
+  }
+  attach(gl.VERTEX_SHADER, vertex)
+  attach(gl.FRAGMENT_SHADER, `
+    in vec2 uv;
+    uniform highp sampler2D source, matte, backdrop;
+    out vec4 result;
+    ${code}`)
+  gl.linkProgram(program)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error('GPU effect shader could not start')
+  const uniform = name => gl.getUniformLocation(program, name)
+  gl.useProgram(program)
+  gl.uniform1i(uniform('source'), 0)
+  gl.uniform1i(uniform('matte'), 1)
+  gl.uniform1i(uniform('backdrop'), 2)
+  return { program, uniform, draw(target, ...textures) {
+    gl.useProgram(program)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target?.fbo ?? null)
+    gl.viewport(0, 0, target?.w ?? gl.drawingBufferWidth, target?.h ?? gl.drawingBufferHeight)
+    gl.bindVertexArray(null)
+    for (const [index, texture] of textures.entries()) {
+      gl.activeTexture(gl.TEXTURE0 + index)
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.activeTexture(gl.TEXTURE0)
+  } }
+}
+
+function target(gl, texture, w, h) {
+  const fbo = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+  if (!fbo || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    throw new Error('GPU effect framebuffer unavailable')
+  }
+  return { fbo, texture, w, h }
+}
+
+// Downsample the full image for inference and for blurring. Each tap is
+// hardware-filtered. The blur excludes foreground before any convolution.
+function downsample(gl, exclude) {
+  return pass(gl, `
+    uniform vec2 stepUV;
+    vec4 sampleAt(vec2 p) {
+      vec3 color = texture(source, p).rgb;
+      float coverage = ${exclude ? '1. - texture(matte, p).r' : '1.'};
+      return vec4(color, 1.) * (coverage * coverage);
+    }
+    void main() {
+      vec2 d = vec2(stepUV.x, -stepUV.y);
+      result = .25 * (sampleAt(uv + stepUV) + sampleAt(uv - stepUV)
+                    + sampleAt(uv + d) + sampleAt(uv - d));
+    }`)
+}
+
+function backgroundBlur(gl) {
+  const isolate = downsample(gl, true)
+  const blur = pass(gl, `
+    uniform vec2 direction;
+    uniform vec4 kernel[13];
+    void main() {
+      vec4 color = texture(source, uv) * kernel[0].x;
+      for (int i = 1; i <= int(kernel[0].y); i++) {
+        vec2 delta = kernel[i].y * direction;
+        color += (texture(source, uv + delta) + texture(source, uv - delta)) * kernel[i].x;
+      }
+      result = color;
+    }`)
+  const direction = blur.uniform('direction')
+  const sampleStep = isolate.uniform('stepUV')
+  const kernel = blur.uniform('kernel[0]')
+  let a, b, sigma
+  return (source, matte, width, height, strength) => {
+    const w = Math.max(2, Math.round(width / 4))
+    const h = Math.max(2, Math.round(height / 4))
+    if (w !== a?.w || h !== a?.h) {
+      for (const old of [a, b]) {
+        if (!old) continue
+        gl.deleteFramebuffer(old.fbo)
+        gl.deleteTexture(old.texture)
+      }
+      const buffer = () => {
+        const texture = gl.createTexture()
+        gl.bindTexture(gl.TEXTURE_2D, texture)
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, w, h)
+        return target(gl, texture, w, h)
+      }
+      a = buffer()
+      b = buffer()
+    }
+    gl.useProgram(isolate.program)
+    gl.uniform2f(sampleStep, .25 / w, .25 / h)
+    isolate.draw(a, source, matte)
+    gl.useProgram(blur.program)
+    const radius = Math.max(2, Math.round(Math.min(w, h) / 24)) * strength
+    if (radius !== sigma) {
+      sigma = radius
+      gl.uniform4fv(kernel, gaussian(radius))
+    }
+    gl.uniform2f(direction, 1 / w, 0)
+    blur.draw(b, a.texture)
+    gl.uniform2f(direction, 0, 1 / h)
+    blur.draw(a, b.texture)
+    return a.texture
+  }
+}
+
+export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte }) {
+  const canvas = new OffscreenCanvas(width, height)
+  const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false })
+  if (!gl?.getExtension('EXT_color_buffer_float')) throw new Error('WebGL 2 floating-point textures unavailable')
+  const gpu = lib.WebGLBackend.create({ canvas, dtype: 'f16' })
+  let closed = false
+  function close() {
+    if (closed) return
+    closed = true
+    gpu.destroy()
+  }
+  try {
+    const input = gpu.tensor(height, width, 4)
+    const scaled = target(gl, input.texture, width, height)
+    const network = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
+    const history = createTemporalMatte(gpu, input, network.output)
+    const resize = downsample(gl, false)
+    const blur = mode === 'blur' ? backgroundBlur(gl) : null
+    const finish = pass(gl, `
+      uniform vec2 crop;
+      // Follow full-resolution color edges when upsampling the matte.
+      // Favor nearby pixels with similar colors, especially around hair.
+      float guided(vec2 p, vec3 rgb) {
+        vec2 cell = p * vec2(textureSize(matte, 0)) - 0.5;
+        vec2 f = fract(cell);
+        ivec2 lo = ivec2(floor(cell)), last = textureSize(matte, 0) - 1;
+        vec2 acc = vec2(0.);
+        for (int i = 0; i < 4; ++i) {
+          ivec2 v = ivec2(i & 1, i >> 1);
+          vec4 value = texelFetch(matte, clamp(lo + v, ivec2(0), last), 0);
+          vec3 d = rgb - value.gba;
+          vec2 space = 1. - abs(f - vec2(v));
+          float score = space.x * space.y / (1. + 45. * dot(d,d));
+          acc += vec2(value.r, 1.) * score;
+        }
+        return acc.x / acc.y;
+      }
+      void main() {
+        vec2 p = vec2(uv.x, 1. - uv.y);
+        vec3 rgb = texture(source, p).rgb;
+        float a = clamp(guided(p, rgb), 0., 1.);
+        vec4 bg = texture(backdrop, (p - .5) * crop + .5);
+        ${blur ? 'bg.rgb /= max(bg.a, .0001);' : 'bg.rgb = mix(vec3(49.,67.,94.)/255., bg.rgb, bg.a);'}
+        result = vec4(mix(bg.rgb, rgb, a), 1.);
+      }`)
+    const sampler = gl.createSampler()
+    const crop = finish.uniform('crop')
+    const stepUV = resize.uniform('stepUV')
+    gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    function upload(texture, bitmap) {
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap)
+    }
+    const source = gl.createTexture()
+    const image = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE0)
+    if (!blur) {
+      if (!background) throw new Error('Missing replacement background')
+      upload(image, background)
+    }
+    let frames = 0, completion
+    return {
+      close,
+      async render(frame, strength) {
+        if (completion && !(await completion)) throw new Error('GPU work failed')
+        completion = undefined
+        if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
+        const w = frame.width, h = frame.height
+        const resized = canvas.width !== w || canvas.height !== h
+        if (canvas.width !== w) canvas.width = w
+        if (canvas.height !== h) canvas.height = h
+        upload(source, frame)
+        gl.bindSampler(0, sampler)
+        gl.useProgram(resize.program)
+        gl.uniform2f(stepUV, w > width ? .25 / width : 0, h > height ? .25 / height : 0)
+        resize.draw(scaled, source)
+        gl.bindSampler(0, null)
+        network.run()
+        const matte = history.run(false, false)
+        for (let i = 0; i < 3; i++) gl.bindSampler(i, sampler)
+        const backdrop = blur ? blur(source, matte, w, h, strength) : image
+        const aspect = blur ? 1 : w * background.height / (h * background.width)
+        gl.useProgram(finish.program)
+        gl.uniform2f(crop, Math.min(1, aspect), Math.min(1, 1 / aspect))
+        finish.draw(null, source, matte, backdrop)
+        for (let i = 0; i < 3; i++) gl.bindSampler(i, null)
+        if ((resized || !frames) && (gl.getError() !== gl.NO_ERROR ||
+            gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h)) {
+          throw new Error('GPU effect drawing failed')
+        }
+        // After startup, check completion periodically to bound queued GPU work.
+        if (++frames > 4 && frames % 4 === 0) {
+          completion = gpu.sync().then(() => true, () => false)
+        }
+        return canvas.transferToImageBitmap()
+      }
+    }
+  } catch (error) {
+    close()
+    throw error
+  }
+}

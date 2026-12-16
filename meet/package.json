@@ -10,6 +10,7 @@
     "bench:video": "node benchmarks/video.mjs",
     "bench:effects": "node benchmarks/background-effects.mjs",
     "bench:quality": "node benchmarks/background-quality.mjs",
+    "bench:composite": "node benchmarks/composite-quality.mjs",
     "start": "python -m http.server 4173 --bind 127.0.0.1 --directory .."
   }
 }

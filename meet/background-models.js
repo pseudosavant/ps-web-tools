@@ -128,7 +128,7 @@ async function createMediaPipeModel(backend, signal) {
 
 // Keep history in this model's GPU context. A new source or orientation
 // creates a fresh context. Long gaps and scene changes discard its influence.
-function createTemporalMatte(gpu, rgb, alpha) {
+export function createTemporalMatte(gpu, rgb, alpha) {
   const { gl } = gpu
   const { w, h } = alpha
   const program = gl.createProgram()
@@ -193,7 +193,7 @@ function createTemporalMatte(gpu, rgb, alpha) {
   let current = 0
   let last = -Infinity
   return {
-    run(warmup) {
+    run(warmup = false, present = true) {
       const time = performance.now()
       const dst = slots[current]
       current = 1 - current
@@ -212,7 +212,8 @@ function createTemporalMatte(gpu, rgb, alpha) {
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       gl.activeTexture(gl.TEXTURE0)
-      dst.presenter.run()
+      if (present) dst.presenter.run()
+      return dst.texture
     }
   }
 }

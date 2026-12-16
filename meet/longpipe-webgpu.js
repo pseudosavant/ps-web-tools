@@ -1,0 +1,298 @@
+import { gaussian } from './longpipe-kernel.js'
+
+// Longpipe's WebGPU model and the compositor share a device. Only the final
+// opaque video frame leaves the worker. All texture coordinates start at top left.
+const plane = `
+  @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(select(-1., 3., i == 1), select(-1., 3., i == 2), 0., 1.);
+  }
+`
+
+// Four bilinear samples give a box filter at 4:1 downsampling. Keep the
+// original camera texture for the full-resolution foreground.
+const downsample = `
+  @group(0) @binding(0) var camera: texture_2d<f32>;
+  @group(0) @binding(1) var linear: sampler;
+
+  fn box(uv: vec2f, size: vec2f) -> vec3f {
+    let d = 0.25 / size;
+    return 0.25 * (textureSampleLevel(camera, linear, uv - d, 0.).rgb +
+                   textureSampleLevel(camera, linear, uv + d, 0.).rgb +
+                   textureSampleLevel(camera, linear, uv + d * vec2f(1., -1.), 0.).rgb +
+                   textureSampleLevel(camera, linear, uv + d * vec2f(-1., 1.), 0.).rgb);
+  }
+`
+
+function inferenceShaders(width, height, dtype) {
+  const tensor = dtype === 'f16' ? 'enable f16; alias T = vec4<f16>;' : 'alias T = vec4f;'
+  const input = `${tensor}
+    ${downsample}
+    @group(0) @binding(2) var<storage, read_write> rgb: array<T>;
+    @compute @workgroup_size(8, 8) fn ingest(@builtin(global_invocation_id) id: vec3u) {
+      let size = vec2f(${width}, ${height});
+      let uv = (vec2f(id.xy) + 0.5) / size;
+      rgb[id.y * ${width}u + id.x] = T(vec4f(box(uv, size), 1.));
+    }`
+
+  // Same motion gate as the WebGL matte. Carry opacity and low-resolution
+  // motion cues only. Never blend a prior camera frame into the new one.
+  const matte = `${tensor}
+    @group(0) @binding(0) var<storage, read> rgb: array<T>;
+    @group(0) @binding(1) var<storage, read> alpha: array<T>;
+    @group(0) @binding(2) var prior: texture_2d<f32>;
+    @group(0) @binding(3) var<uniform> weight: f32;
+    struct Vertex {
+      @builtin(position) pos: vec4f,
+      @location(0) @interpolate(flat) history: f32,
+    }
+    fn distanceRGB(a: vec3f, b: vec3f) -> f32 {
+      let d = abs(a - b);
+      return max(d.r, max(d.g, d.b));
+    }
+    @vertex fn vs(@builtin(vertex_index) i: u32) -> Vertex {
+      var scene = 0.;
+      for (var k = 0u; k < 9; k++) {
+        let p = textureDimensions(prior) * (2u * vec2u(k % 3, k / 3) + 1u) / 6u;
+        scene += distanceRGB(vec3f(rgb[p.y * ${width}u + p.x].rgb), textureLoad(prior, p, 0).gba);
+      }
+      return Vertex(vec4f(select(-1.,3.,i == 1),select(-1.,3.,i == 2),0.,1.),
+                    weight * (1. - smoothstep(.35, .70, scene)));
+    }
+    @fragment fn fs(v: Vertex) -> @location(0) vec4f {
+      let p = vec2u(v.pos.xy);
+      let i = p.y * ${width}u + p.x;
+      let old = textureLoad(prior, p, 0);
+      let color = vec3f(rgb[i].rgb);
+      let a = f32(alpha[i].r);
+      let step = old.r - a;
+      let gate = (1. - smoothstep(.025, .09, distanceRGB(color, old.gba))) *
+                 (1. - smoothstep(.12, .38, abs(step))) * smoothstep(.05, .12, min(a, 1.-a));
+      return vec4f(a + clamp(step * gate * v.history, -.08, 0.), color);
+    }`
+  return { input, matte }
+}
+
+// Filter weighted color and coverage together. Excluding the person here
+// keeps their skin and hair colors from bleeding out into the background.
+const isolate = `${plane}${downsample}
+  @group(0) @binding(2) var mask: texture_2d<f32>;
+  @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let size = max(vec2f(2.), floor(vec2f(textureDimensions(camera)) / 4. + .5));
+    let uv = p.xy / size;
+    let b = 1. - textureSampleLevel(mask, linear, uv, 0.).r;
+    return vec4f(box(uv, size), 1.) * b * b;
+  }`
+
+const blur = `${plane}
+  @group(0) @binding(0) var src: texture_2d<f32>;
+  @group(0) @binding(1) var linear: sampler;
+  @group(0) @binding(2) var<uniform> taps: array<vec4f, 13>;
+  override horizontal: bool;
+  @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let pixel = 1. / vec2f(textureDimensions(src));
+    let dir = select(vec2f(0., pixel.y), vec2f(pixel.x, 0.), horizontal);
+    let uv = p.xy * pixel;
+    var sum = taps[0].x * textureSampleLevel(src, linear, uv, 0.);
+    for (var i = 1u; i <= u32(taps[0].y); i++) {
+      let delta = taps[i].y * dir;
+      sum += taps[i].x * (textureSampleLevel(src, linear, uv + delta, 0.) +
+                          textureSampleLevel(src, linear, uv - delta, 0.));
+    }
+    return sum;
+  }`
+
+function composite(useBlur) {
+  const background = useBlur ? `
+    let field = textureSampleLevel(back, linear, uv, 0.);
+    let bg = field.rgb / max(field.a, 0.0001);` : `
+    let ratio = vec2f(textureDimensions(back)) / size;
+    let covered = (uv - .5) * min(ratio.x, ratio.y) / ratio + .5;
+    let layer = textureSampleLevel(back, linear, covered, 0.);
+    let bg = mix(vec3f(49.,67.,94.)/255., layer.rgb, layer.a);`
+  return `${plane}
+    @group(0) @binding(0) var camera: texture_2d<f32>;
+    @group(0) @binding(1) var linear: sampler;
+    @group(0) @binding(2) var mask: texture_2d<f32>;
+    @group(0) @binding(3) var back: texture_2d<f32>;
+    // Joint upsampling with the full camera picture as the color guide.
+    fn guided(uv: vec2f, rgb: vec3f) -> f32 {
+      let dim = textureDimensions(mask);
+      let cell = uv * vec2f(dim) - .5;
+      let f = fract(cell);
+      let lo = vec2i(floor(cell));
+      var acc = vec2f(0.);
+      for (var i = 0; i < 4; i++) {
+        let v = vec2i(i & 1, i >> 1u);
+        let value = textureLoad(mask, clamp(lo + v, vec2i(0), vec2i(dim) - 1), 0);
+        let d = rgb - value.gba;
+        let space = 1. - abs(f - vec2f(v));
+        let score = space.x * space.y / (1. + 45. * dot(d,d));
+        acc += vec2f(value.r, 1.) * score;
+      }
+      return clamp(acc.x / acc.y, 0., 1.);
+    }
+    @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+      let size = vec2f(textureDimensions(camera));
+      let uv = p.xy / size;
+      let color = textureLoad(camera, vec2u(p.xy), 0).rgb;
+      let a = guided(uv, color);
+      ${background}
+      return vec4f(mix(bg, color, a), 1.);
+    }`
+}
+
+export async function createGpuEffect({ mode, background, width, height, weights, config, lib }) {
+  const canvas = new OffscreenCanvas(width, height)
+  const adapter = await navigator.gpu?.requestAdapter()
+  if (!adapter || adapter.info?.isFallbackAdapter) throw new Error('WebGPU unavailable')
+  const half = adapter.features.has('shader-f16')
+  const device = await adapter.requestDevice({ requiredFeatures: half ? ['shader-f16'] : [] })
+  let failure, closed = false
+  function close() {
+    if (!closed) {
+      closed = true
+      device.destroy()
+    }
+  }
+  device.lost.then(() => { failure = new Error('Lost WebGPU device') })
+  device.addEventListener('uncapturederror', e => { failure = e.error })
+  function check() {
+    if (failure) throw failure
+    if (closed) throw new Error('Background processing stopped')
+  }
+
+  try {
+    check()
+    device.pushErrorScope('validation')
+    const dtype = half ? 'f16' : 'f32'
+    const gpu = await lib.WebGPUBackend.create({ device, canvas, dtype })
+    const input = gpu.tensor(height, width, 4)
+    const model = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
+    const shaders = inferenceShaders(width, height, dtype)
+    const ingest = device.createComputePipeline({
+      layout: 'auto', compute: { module: device.createShaderModule({ code: shaders.input }), entryPoint: 'ingest' }
+    })
+    const pipeline = (code, format = 'rgba16float', constants = {}) => {
+      const module = device.createShaderModule({ code })
+      return device.createRenderPipeline({
+        layout: 'auto', vertex: { module, entryPoint: 'vs' },
+        fragment: { module, entryPoint: 'fs', targets: [{ format }], constants }
+      })
+    }
+    const useBlur = mode === 'blur'
+    const refine = pipeline(shaders.matte)
+    const reduce = useBlur && pipeline(isolate)
+    const across = useBlur && pipeline(blur, 'rgba16float', { horizontal: 1 })
+    const down = useBlur && pipeline(blur, 'rgba16float', { horizontal: 0 })
+    const finish = pipeline(composite(useBlur), gpu.canvasFormat)
+    const resources = (program, ...items) => device.createBindGroup({
+      layout: program.getBindGroupLayout(0),
+      entries: items.map((resource, binding) => ({ binding, resource }))
+    })
+    const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+    const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+    const history = uniform(16)
+    const taps = useBlur && uniform(13 * 16)
+    const texture = (w, h, format = 'rgba16float') => device.createTexture({
+      size: [w, h], format,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
+    })
+    const backgroundView = background && texture(background.width, background.height, 'rgba8unorm')
+    if (backgroundView) device.queue.copyExternalImageToTexture({ source: background },
+      { texture: backgroundView }, [background.width, background.height])
+    const masks = [0, 1].map(() => texture(width, height).createView())
+    const smoothing = masks.map(prior => resources(refine, { buffer: input.buffer },
+      { buffer: model.output.buffer }, prior, { buffer: history }))
+    const error = await device.popErrorScope()
+    if (error) throw error
+    check()
+
+    let source, reduced, temp, ingestGroup, reduceGroups, acrossGroup, downGroup, finishGroups
+    let sigma, index = 0, last = -Infinity, completion, count = 0
+    function resize(w, h) {
+      source?.destroy()
+      reduced?.destroy()
+      temp?.destroy()
+      canvas.width = w
+      canvas.height = h
+      source = texture(w, h, 'rgba8unorm')
+      const camera = source.createView()
+      ingestGroup = resources(ingest, camera, sampler, { buffer: input.buffer })
+      if (useBlur) {
+        const small = () => texture(Math.max(2, Math.round(w / 4)), Math.max(2, Math.round(h / 4)))
+        reduced = small()
+        temp = small()
+        reduceGroups = masks.map(mask => resources(reduce, camera, sampler, mask))
+        acrossGroup = resources(across, reduced.createView(), sampler, { buffer: taps })
+        downGroup = resources(down, temp.createView(), sampler, { buffer: taps })
+      }
+      const scene = (reduced || backgroundView)?.createView()
+      finishGroups = masks.map(mask => resources(finish, camera, sampler, mask, ...(scene ? [scene] : [])))
+      last = -Infinity
+    }
+
+    function draw(encoder, program, group, view) {
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view, clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' }]
+      })
+      pass.setPipeline(program)
+      pass.setBindGroup(0, group)
+      pass.draw(3)
+      pass.end()
+    }
+
+    return {
+      close,
+      async render(frame, strength = 0.15) {
+        // Bound the queue on slower devices. A sampled completion usually
+        // arrives before the next frame, so faster GPUs do not stall.
+        if (completion) await completion
+        completion = undefined
+        check()
+        const { width: w, height: h } = frame
+        const changed = !source || source.width !== w || source.height !== h
+        if (changed) {
+          device.pushErrorScope('validation')
+          resize(w, h)
+        }
+        const now = performance.now()
+        device.queue.writeBuffer(history, 0, new Float32Array([now - last < 125 ? 0.58 : 0]))
+        last = now
+        if (useBlur) {
+          const next = Math.max(2, Math.round(Math.min(reduced.width, reduced.height) / 24)) * strength
+          if (next !== sigma) device.queue.writeBuffer(taps, 0, gaussian(next))
+          sigma = next
+        }
+        device.queue.copyExternalImageToTexture({ source: frame }, { texture: source }, [w, h])
+        gpu.batch(() => {
+          const pass = gpu.computePass()
+          pass.setPipeline(ingest)
+          pass.setBindGroup(0, ingestGroup)
+          pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8))
+          model.run()
+          const encoder = gpu.batchEncoder()
+          draw(encoder, refine, smoothing[1 - index], masks[index])
+          if (useBlur) {
+            draw(encoder, reduce, reduceGroups[index], reduced.createView())
+            draw(encoder, across, acrossGroup, temp.createView())
+            draw(encoder, down, downGroup, reduced.createView())
+          }
+          draw(encoder, finish, finishGroups[index], gpu.getCurrentDisplayTexture().createView())
+        })
+        index = 1 - index
+        if (changed) {
+          const error = await device.popErrorScope()
+          if (error) throw error
+          await gpu.sync()
+          check()
+        } else if (++count > 4 && count % 4 === 0) {
+          completion = gpu.sync().catch(error => { failure = error })
+        }
+        return canvas.transferToImageBitmap()
+      }
+    }
+  } catch (error) {
+    close()
+    throw error
+  }
+}
