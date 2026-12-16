@@ -16,15 +16,15 @@ const home = 'http://127.0.0.1:4173/meet/'
 const clip = process.env.CAMERA_CLIP
 const duration = Number(process.env.DURATION_MS || 5000)
 const runs = Number(process.env.RUNS || 1)
-const methods = (process.env.COMPOSITE || 'current').split(',')
+const methods = (process.env.COMPOSITE || 'auto').split(',')
 const maskWidth = Number(process.env.MASK_WIDTH || 0)
 assert.ok([0, 384, 448, 512].includes(maskWidth), 'Expected a supported MASK_WIDTH')
-assert.ok(methods.every(key => ['current', 'webgl', 'webgpu'].includes(key)), 'Unknown COMPOSITE method')
+assert.ok(methods.every(key => ['auto', 'current', 'webgl', 'webgpu'].includes(key)), 'Unknown COMPOSITE method')
 assert.ok(Number.isSafeInteger(runs) && runs > 0 && Number.isFinite(duration) && duration > 0)
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--enable-unsafe-swiftshader'] })
 
 async function measure(version, mode, portrait, method) {
-  const composite = method === 'current' ? undefined : method
+  const composite = ['webgl', 'webgpu'].includes(method) ? method : undefined
   const context = await browser.newContext({
     ...(!process.env.DESKTOP ? devices['Pixel 7'] : {}), serviceWorkers: 'block'
   })
@@ -42,7 +42,7 @@ async function measure(version, mode, portrait, method) {
     await route.fulfill({ path })
   })
   await page.goto(home)
-  const result = await page.evaluate(async ({ mode, portrait, duration, clip, gpu, local, probe, blurLevel, composite, maskWidth }) => {
+  const result = await page.evaluate(async ({ mode, portrait, duration, clip, gpu, local, probe, blurLevel, composite, maskWidth, canvasOnly }) => {
     const { createBackgroundEffect } = await import('./background-effects.js')
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
     const source = document.createElement('canvas')
@@ -88,7 +88,7 @@ async function measure(version, mode, portrait, method) {
         start = performance.now()
       }
       drawImage.call(this, image, ...args)
-      if ((image === snapshot || (composite && image instanceof ImageBitmap)) && this.canvas === output) {
+      if ((image === snapshot || image instanceof ImageBitmap) && this.canvas === output) {
         samples.push(performance.now() - start)
         if (probe) {
           sequence = (sequence + 1) & 4095
@@ -148,7 +148,7 @@ async function measure(version, mode, portrait, method) {
     const setup = performance.now()
     const startWorker = composite && (await import('./longpipe-effects.js')).startCompositeWorker
     const effect = await createBackgroundEffect(camera, {
-      mode, gpu, blurLevel, onError: cause => { error = cause.message },
+      mode, gpu, blurLevel, canvasOnly, onError: cause => { error = cause.message },
       composite: startWorker && (options => startWorker({ ...options, backend: composite })),
       fixedSize: maskWidth ? { w: maskWidth, h: maskWidth / 2 + 32 } : undefined
     })
@@ -215,7 +215,7 @@ async function measure(version, mode, portrait, method) {
       processingMsPerSecond: round(samples.reduce((sum, value) => sum + value, 0) / seconds)
     }
   }, { mode, portrait, duration, clip: !!clip, gpu: !!process.env.GPU, local: !!process.env.LOCAL,
-    probe: !!process.env.PROBE, blurLevel: process.env.BLUR_LEVEL, composite, maskWidth })
+    probe: !!process.env.PROBE, blurLevel: process.env.BLUR_LEVEL, composite, maskWidth, canvasOnly: method === 'current' })
   assert.ok(result.delivered > 0 && result.rendered > 0)
   console.log(JSON.stringify({ version, mode, portrait, method, ...result }))
   await context.close()

@@ -1,4 +1,5 @@
 import { clearSavedMeetings, savePreference } from './saved-meetings.js'
+import { clearRenderers } from './longpipe-selection.js'
 
 // Only Room to Meet's preferences are in scope on this shared origin.
 const preferences = [
@@ -52,6 +53,7 @@ async function tryClear(operation) {
 export async function clearMeetingData(pendingImageSave) {
   // Preserve the offline shell and model assets. They contain no user settings.
   const results = await Promise.all([
+    tryClear(clearRenderers),
     tryClear(() => { for (const key of preferences) localStorage.removeItem(key) }),
     tryClear(clearRejoinData),
     tryClear(() => globalThis.caches?.delete('ps-web-tools-locales-meeting-1')),

@@ -47,11 +47,11 @@ function fixture(t, options = {}) {
     bitmaps.push(result)
     return result
   }
-  replace('createImageBitmap', bitmap)
+  replace('createImageBitmap', options.convert || bitmap)
   t.after(() => controller.abort())
   return {
-    start: () => startCompositeWorker({ signal: controller.signal, backend: 'webgl', mode: 'blur',
-      width: 448, height: 256, timeout: options.timeout }),
+    start: settings => startCompositeWorker({ signal: controller.signal, backend: 'webgl', mode: 'blur',
+      width: 448, height: 256, timeout: options.timeout, ...settings }),
     get worker() { return worker },
     controller, bitmap, requests, bitmaps
   }
@@ -106,4 +106,94 @@ test('abort discards late frames', async t => {
   await assert.rejects(result, { name: 'AbortError' })
   live.worker.reply({ output: live.bitmap(landscape) })
   assert.ok(live.worker.stopped && live.bitmaps.every(b => b.closed))
+})
+
+test('periodic GPU timings are exposed only on frames with a new sample', async t => {
+  const f = fixture(t)
+  const renderer = await f.start({ measure: true })
+  assert.equal(f.requests[0].measure, true)
+  assert.equal(f.requests[0].benchmark, false)
+  for (const ms of [13.25, undefined, -5, NaN, 24, undefined]) {
+    const result = renderer.render(landscape, .15)
+    assert.equal(renderer.gpuMs, undefined)
+    await flush()
+    f.worker.reply({ output: f.bitmap(landscape), gpuMs: ms })
+    const bitmap = await result
+    assert.equal(renderer.gpuMs, ms >= 0 ? ms : undefined)
+    bitmap.close()
+  }
+  renderer.close()
+})
+
+test('benchmark mode requests a completion time for every frame on both GPU APIs', async t => {
+  const f = fixture(t)
+  for (const backend of ['webgl', 'webgpu']) {
+    const renderer = await f.start({ backend, benchmark: true })
+    assert.equal(f.requests.at(-1).benchmark, true)
+    assert.equal(renderer.backend, 'longpipe-' + backend)
+    for (const ms of [420, 11.8, 12.2]) {
+      const result = renderer.render(landscape, .15)
+      await flush()
+      f.worker.reply({ output: f.bitmap(landscape), gpuMs: ms })
+      const bitmap = await result
+      assert.equal(renderer.gpuMs, ms)
+      bitmap.close()
+    }
+    renderer.close()
+  }
+})
+
+test('a benchmark burst defers completion until its final frame', async t => {
+  const f = fixture(t)
+  const renderer = await f.start({ benchmark: true })
+  for (let i = 1; i <= 6; i++) {
+    const finish = i === 6
+    const result = renderer.render(landscape, .15, 5000, finish)
+    await flush()
+    assert.equal(f.requests.at(-1).finishBatch, finish)
+    f.worker.reply({ output: f.bitmap(landscape), gpuMs: finish ? 96 : undefined })
+    const bitmap = await result
+    assert.equal(renderer.gpuMs, finish ? 96 : undefined)
+    bitmap.close()
+  }
+  renderer.close()
+})
+
+test('cancelling during background conversion releases the late bitmap without posting', async t => {
+  let finish
+  const f = fixture(t, { convert: () => new Promise(resolve => { finish = resolve }) })
+  const loading = f.start({ mode: 'replace', image: landscape })
+  f.controller.abort()
+  await assert.rejects(loading, { name: 'AbortError' })
+  assert.ok(f.worker.stopped)
+  const late = f.bitmap(landscape)
+  finish(late)
+  await flush()
+  assert.ok(late.closed)
+  assert.equal(f.requests.length, 0)
+})
+
+test('the frame deadline includes a stalled source conversion and releases it on return', async t => {
+  let finish
+  const f = fixture(t, { convert: () => new Promise(resolve => { finish = resolve }) })
+  const renderer = await f.start()
+  await assert.rejects(renderer.render(landscape, .15, 10), /timed out/)
+  assert.ok(f.worker.stopped)
+  const late = f.bitmap(landscape)
+  finish(late)
+  await flush()
+  assert.ok(late.closed)
+  assert.equal(f.requests.length, 1)
+})
+
+test('abort while presenting a completed frame discards that output too', async t => {
+  const f = fixture(t)
+  const renderer = await f.start()
+  const pending = renderer.render(landscape, .15)
+  await flush()
+  const output = f.bitmap(landscape)
+  f.worker.reply({ output })
+  f.controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.ok(output.closed)
 })

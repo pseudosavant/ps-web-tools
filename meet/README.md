@@ -4,7 +4,7 @@ Free private video calls. No ads, subscriptions, or apps to install.
 
 The unlisted [public beta](https://pseudosavant.github.io/ps-web-tools/meet/) is available directly by URL. You can use it without an account.
 
-New meetings use an organizer's private start link and a reusable guest invite. By default, guests join automatically once the organizer starts the call. We recommend fewer than 10 people. There is no participant cap. The first time you use the app, experimental music mode, background effects and GPU acceleration are off.
+New meetings use an organizer's private start link and a reusable guest invite. By default, guests join automatically once the organizer starts the call. We recommend fewer than 10 people. There is no participant cap. Music mode and background effects start off. If you choose a background effect, the app prefers GPU acceleration unless you previously turned it off.
 
 Open **Privacy & help** on the home page or in Settings for information on invitations, browser support and connection problems. **Diagnostics and saved data** lets you save a local connection report or clear this tool's saved data. See the [beta security review](SECURITY.md) for the scope and limits of these protections.
 
@@ -19,6 +19,8 @@ Run `npm test` for the invite, admission, media, chat, and transfer tests. The a
 Open **People → Connections → Startup timing** to see how long it took to find a discovery relay, connect to and verify the first peer in each room, enter the call, and play remote media. Each value is elapsed time since choosing to join. The time from **connection attempted** to **WebRTC connection created** measures browser setup. The interval from creation to **ICE connected** also includes negotiating with the other browser. The tab keeps these values in memory and clears them when you leave.
 
 Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
+
+Run `npm run test:background` with the same browser setup and a working GPU. It opens a guest preview with a generated video feed. It checks the optional renderer comparison, live blur changes, rotation, image replacement, CPU fallback and camera release. A simulated model outage checks that the camera stays private. The mobile run emulates a Pixel 7 on the host GPU.
 
 ### Before releasing an update
 
@@ -117,9 +119,9 @@ These synthetic scenes isolate specific kinds of error. They do not cover all li
 
 ### Longpipe GPU preview
 
-Open the [background preview](benchmarks/effects.html) on HTTPS or localhost. Start the camera once and switch between Current, WebGL 2 and WebGPU. Current uses the meeting's GPU setting and its usual fallbacks. The other two choices require a working GPU backend in a worker. WebGL 2 needs floating-point render targets. The preview stays local, leaves the microphone off and never joins a meeting. It does not change meeting preferences.
+Open the [background preview](benchmarks/effects.html) on HTTPS or localhost. Start the camera once and switch between Current, WebGL 2 and WebGPU. Current uses the meeting's GPU setting and its usual fallbacks. The two fixed choices require a working GPU backend in a worker. WebGL 2 needs floating-point render targets. The preview stays local, leaves the microphone off and never joins a meeting. It does not change meeting preferences.
 
-Both experimental renderers keep the Longpipe Small mask, its recent history and the background in the same GPU context. They use the full-size camera colors to refine the outline. Blur excludes the foreground and runs at one quarter of the width and height. Only the finished picture comes back to the page. The browser still moves full frames into and out of the worker. The preview fixes the model input at 448 × 256 on desktop or 384 × 224 on mobile and swaps these dimensions in portrait.
+Both Longpipe GPU renderers keep the Longpipe Small mask, its recent history and the background in the same GPU context. They use the full-size camera colors to refine the outline. Blur excludes the foreground and runs at one quarter of the width and height. Only the finished picture comes back to the page. The browser still moves full frames into and out of the worker. Choosing WebGL 2 or WebGPU directly fixes the model input at 448 × 256 on desktop or 384 × 224 on mobile and swaps these dimensions in portrait.
 
 The table shows median local playback rates from three rounds per effect on Windows with Edge 159 and integrated AMD Radeon graphics. Each round sampled the same 720p, 30 fps clip for 10 seconds per renderer. Renderer order rotated. All three used the same 448 × 256 mask size and frame pacing. The last column measures mean absolute opacity error within 12 pixels of the subject outline across 12 labeled P3M-500-NP photos. Lower error is better.
 
@@ -131,7 +133,7 @@ The table shows median local playback rates from three rounds per effect on Wind
 
 Results varied between rounds. WebGPU replacement ranged from 16.3 to 29.0 fps. Median time to start Low blur was 0.41 seconds for WebGL 2 and 1.06 seconds for WebGPU. On WebGL 2 a larger 512 × 288 mask reduced outline error to 8.31%. This small still-image sample cannot predict how hair looks in motion. These tests do not measure network latency, power use or physical phone performance.
 
-- To repeat the playback comparison, set `CAMERA_CLIP`, `GPU=1`, `DESKTOP=1`, `LANDSCAPE=1`, `COMPOSITE=current,webgl,webgpu`, `MASK_WIDTH=448`, `RUNS=3` and `DURATION_MS=10000`. Run `npm run bench:effects`. Check the reported graphics adapter and backend. Use `PROBE=1` in a separate run for capture-to-playback times.
+- To repeat the playback comparison, set `CAMERA_CLIP`, `GPU=1`, `DESKTOP=1`, `LANDSCAPE=1`, `COMPOSITE=current,webgl,webgpu`, `MASK_WIDTH=448`, `RUNS=3` and `DURATION_MS=10000`. Run `npm run bench:effects`. Check the reported graphics adapter and backend. Use `PROBE=1` in a separate run for capture-to-playback times. In this benchmark, `current` retains the original Canvas baseline for reproducibility. Use `COMPOSITE=auto` with `GPU=1` and omit `MASK_WIDTH` to exercise actual meeting defaults and adaptive resolution.
 - For image comparisons use `npm run bench:composite` with the same `FIXTURES_ROOT` as `bench:quality`. Set `BACKEND` to `current`, `webgl` or `webgpu`. Set `MASK_WIDTH` to 384, 448 or 512. Set `OUTPUT_DIR` to a private directory outside the site to save a visual comparison.
 
 ## Invites and sessions
@@ -203,11 +205,15 @@ With three or more viewers, Room to Meet counts every outgoing camera and screen
 
 Hold **Space** during a call to temporarily turn on an off microphone. Release it to turn the microphone off again. A soft outline appears around a participant's tile when their microphone audio comes through above the speaking threshold.
 
-In **Settings → Camera**, choose **Blur** or **Replace with image**. You can use the built-in background or choose a JPG, PNG, or WebP image from your device. Room to Meet keeps your effect, GPU preference, and chosen image in this browser. Background processing runs on the device and uses locally bundled assets that load on first use. GPU acceleration is off by default. Turning it on uses the GPU when supported and falls back to CPU processing if needed. Room to Meet waits for a processed frame before it shares video. If processing fails, it turns the camera off and shows the reason in Settings. Use **Retry camera** when available.
+In **Settings → Camera**, choose **Blur** or **Replace with image**. Use the built-in background or choose a JPG, PNG or WebP file. Your image and preferences stay in this browser. Room to Meet waits for a processed frame before sharing video. If no renderer works, the camera turns off. Check Settings for the reason and use **Retry camera** when available.
 
-On phones and touch-first tablets, background effects process up to 480p at 15 fps to reduce work. Desktop effects use up to 720p at 30 fps. Each output frame uses its own foreground mask.
+**GPU acceleration** uses Longpipe Small with WebGL 2 by default. When WebGPU is available, **Compare renderers** runs a short local speed test for the selected effect. You can run it before turning on the camera. It uses a moving test pattern and the built-in background. It never reads the camera, your chosen image or other participants’ video. Closing Settings cancels the test.
 
-GPU acceleration uses Longpipe Small for blur and replacement where workers can transfer masks as ImageBitmaps. This avoids reading and converting every pixel in JavaScript. Desktop workers start at 448 × 256. Sustained GPU headroom allows 512 × 288. Repeatedly missing the frame budget can reduce the size to 384 × 224. A second worker prepares the new size before the camera switches. Mobile devices stay at 384 × 224. The dimensions swap for portrait video. Without fast mask transfer, blur uses MediaPipe and replacement can still use Longpipe with floating-point opacity values. If Longpipe is unavailable, the app tries MediaPipe on the GPU and then the CPU. With acceleration off, the app uses MediaPipe on the CPU.
+After warmup, the test alternates the order of 12 pairs of four-frame bursts. WebGPU must win at least nine pairs, reduce typical frame time by at least 15% and 1 ms, and keep its 90th percentile within 10% of WebGL 2 or better. The browser remembers the winner separately for blur and replacement. It stores no timings or graphics hardware identifiers. Run the comparison again after changing graphics hardware or drivers. Clearing meeting data resets both choices.
+
+Desktop effects output up to 720p at 30 fps and start with a 448 × 256 mask. Phones and touch-first tablets output up to 480p at 15 fps and start at 384 × 224. The full GPU renderers can step up to 512 × 288 when the camera has enough detail and the GPU keeps up. Repeated slow frames reduce the mask size. The app warms up the next worker while the current one keeps producing video. Portrait video swaps the mask dimensions.
+
+The app loads model files on demand. The full GPU path does not download MediaPipe or its WebAssembly runtime. If the selected renderer cannot start, the app tries the other GPU path where available. Older Canvas and MediaPipe paths remain available during mobile validation. Turning off acceleration explicitly selects CPU processing. Before retiring these fallbacks, verify both effects on physical iPhones, iPads and Android phones, including rotation, camera switching, joining a call and resuming after screen lock.
 
 Press **?** to see the toolbar shortcuts. **Settings → General** has the shortcut list and **Live caption help**. The help links show how to enable captions for meeting audio on your own device. You can turn shortcuts off for this browser.
 

@@ -16,11 +16,12 @@ import { CallView, initials, setControlTitle } from './call-view.js'
 import { initializeLocalization, locale, t } from './i18n.js'
 import { createStartupTiming, renderStartupTiming } from './startup-timing.js'
 import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
+import { compareRenderers, preferredRenderer } from './longpipe-selection.js'
 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.8'
+const version = '0.1.0-beta.9'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -31,6 +32,13 @@ const keyboardShortcutsKey = 'ps-web-tools-meeting-keyboard-shortcuts'
 const shortcutsEnabled = id('enable-keyboard-shortcuts')
 const settingsTabs = [...id('settings-tabs').querySelectorAll('[role="tab"]')]
 const backgroundPreference = readBackgroundPreference()
+const backgroundRenderers = {
+  'longpipe-webgl': 'WebGL 2',
+  'longpipe-webgpu': 'WebGPU',
+  'longpipe-canvas': 'WebGL 2 + Canvas',
+  'mediapipe-gpu': 'MediaPipe GPU',
+  'mediapipe-cpu': 'MediaPipe CPU',
+}
 const backgroundErrors = {
   unavailable: 'Background effects are unavailable in this browser. Choose Off to use the camera here.',
   'camera-frame': 'Room to Meet could not read frames from your camera.',
@@ -73,6 +81,7 @@ let backgroundImage = null
 let backgroundImageMessage = ''
 let backgroundImageRevision = 0
 let backgroundImageSaves = Promise.resolve()
+let rendererComparison = null
 let entryFeedback = { message: '', reason: '', values: {} }
 const view = new CallView({
   onPin: renderMedia,
@@ -958,6 +967,8 @@ function mountQualityFields() {
 }
 
 function selectSettingsTab(selected) {
+  if (selected === id('camera-settings-tab')) renderComparison()
+  else cancelComparison()
   for (const tab of settingsTabs) {
     const activeTab = tab === selected
     tab.setAttribute('aria-selected', String(activeTab))
@@ -1002,16 +1013,64 @@ function renderBackground({ mode, gpu, blurLevel, status, backend, error }, came
   else if (status === 'loading') text(message, t('Starting background effect…'))
   else if (status === 'error') text(message, t(backgroundErrors[error] ?? backgroundErrors.processing))
   else if (status === 'active') {
-    const label = backend === 'mediapipe-cpu'
-      ? gpu ? 'Background effect active on the CPU.' : 'Background effect active.'
-      : 'Background effect active with GPU acceleration.'
-    text(message, t(label))
+    const renderer = backgroundRenderers[backend]
+    text(message, renderer ? t('Background effect active with {renderer}.', { renderer }) : t('Background effect active.'))
   } else text(message, '')
 }
 
 function applyBackground() {
   const { mode, gpu, blurLevel } = backgroundPreference
   media?.setBackground({ mode, gpu, blurLevel, image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
+}
+
+function renderComparison() {
+  const { mode, gpu } = backgroundPreference
+  const available = gpu && mode !== 'off' && Boolean(navigator.gpu)
+  const button = id('compare-renderers')
+  button.hidden = !available
+  button.setAttribute('aria-disabled', String(Boolean(rendererComparison)))
+  const renderer = available && backgroundRenderers['longpipe-' + preferredRenderer(mode)]
+  text(id('background-gpu-hint'), available
+    ? t('{renderer} is preferred. Run a local test to choose the faster renderer.', { renderer })
+    : t('Use the GPU for background effects when available.'))
+}
+
+function cancelComparison() {
+  rendererComparison?.abort()
+  rendererComparison = null
+  id('compare-renderers').setAttribute('aria-disabled', 'false')
+  text(id('comparison-status'), '')
+}
+
+async function compareBackgroundRenderers() {
+  const { mode, gpu } = backgroundPreference
+  if (rendererComparison || mode === 'off' || !gpu || !navigator.gpu) return
+  const controller = new AbortController()
+  rendererComparison = controller
+  const status = id('comparison-status')
+  status.dataset.state = 'loading'
+  text(status, t('Comparing WebGL 2 and WebGPU…'))
+  renderComparison()
+  status.scrollIntoView({ block: 'nearest' })
+  try {
+    const choice = await compareRenderers({ mode, signal: controller.signal })
+    if (controller.signal.aborted) return
+    const renderer = backgroundRenderers['longpipe-' + choice]
+    status.dataset.state = 'active'
+    text(status, mode === 'blur' ? t('Selected {renderer} for blur.', { renderer }) :
+      t('Selected {renderer} for background replacement.', { renderer }))
+    applyBackground()
+  } catch {
+    if (controller.signal.aborted) return
+    status.dataset.state = 'error'
+    text(status, t('Could not compare renderers. Your selection is unchanged.'))
+  } finally {
+    if (rendererComparison === controller) {
+      rendererComparison = null
+      renderComparison()
+      if (document.activeElement === id('compare-renderers')) status.scrollIntoView({ block: 'nearest' })
+    }
+  }
 }
 
 function saveBackgroundImage(image, revision) {
@@ -1121,6 +1180,7 @@ id('start-share').addEventListener('click', () => {
 })
 id('settings-button').addEventListener('click', () => openSettings(settingsTabs.find(tab => tab.getAttribute('aria-selected') === 'true')))
 id('entry-settings').addEventListener('click', () => openSettings(settingsTabs[0]))
+id('settings-dialog').addEventListener('close', cancelComparison)
 function showHelp() {
   id('clear-data').hidden = Boolean(active || closing)
   id('clear-after-leave').hidden = !id('clear-data').hidden
@@ -1161,6 +1221,7 @@ id('clear-dialog').addEventListener('cancel', event => { if (clearing) event.pre
 id('confirm-clear').addEventListener('click', async () => {
   if (active || closing || clearing) return
   clearing = true
+  cancelComparison()
   for (const button of id('clear-dialog').querySelectorAll('button')) button.disabled = true
   backgroundImageRevision++
   media.releaseCapture()
@@ -1190,7 +1251,9 @@ id('settings-tabs').addEventListener('keydown', event => {
   selectSettingsTab(settingsTabs[next])
 })
 id('background-mode').addEventListener('change', event => {
+  cancelComparison()
   backgroundPreference.mode = event.target.value
+  renderComparison()
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })
@@ -1200,10 +1263,13 @@ id('blur-options').addEventListener('change', event => {
   applyBackground()
 })
 id('background-gpu').addEventListener('change', event => {
+  cancelComparison()
   backgroundPreference.gpu = event.target.checked
+  renderComparison()
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })
+id('compare-renderers').addEventListener('click', compareBackgroundRenderers)
 id('background-retry').addEventListener('click', () => {
   id('background-mode').focus()
   void media.retryBackground()
@@ -1362,6 +1428,7 @@ window.addEventListener('hashchange', async () => {
   if (location.href === target) loadLocation()
 })
 window.addEventListener('pagehide', () => {
+  cancelComparison()
   clearInvitePaste()
   discardPreviewKeys?.()
   discardPreviewKeys = null

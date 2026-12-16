@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { MeetingMedia } from '../media.js'
+import { preferredRenderer, rememberRenderer } from '../longpipe-selection.js'
 
 let nextId = 0
 class Track extends EventTarget {
@@ -1427,6 +1428,42 @@ test('a background chosen during camera permission fails closed and can be retri
   assert.equal(peers.alice.sent.has('camera'), false)
   assert.equal(retryInput.readyState, 'ended')
   assert.equal(media.getState().cameraOn, false)
+})
+
+test('changing the measured renderer and recovering from device loss never publishes raw video', async t => {
+  const effects = []
+  const { media, peers, profile } = environment(t, {
+    backgroundEffect: async (input, settings) => {
+      const track = new Track('video', { processed: true })
+      effects.push({ input, settings, track })
+      return { track, backend: settings.gpu ? 'longpipe-' + settings.renderer : 'mediapipe-cpu', stop: () => track.stop() }
+    }
+  })
+  t.after(() => rememberRenderer('blur', 'webgl'))
+  profile('alice', 1, { camera: 'normal', screen: 'normal' })
+  const settings = { mode: 'blur', gpu: true }
+  await media.setBackground(settings)
+  await media.toggleCamera()
+  await untilIdle()
+  assert.equal(media.getState().background.backend, 'longpipe-webgl')
+  rememberRenderer('blur', 'webgpu')
+  await media.setBackground(settings)
+  await untilIdle()
+  assert.equal(effects[0].track.readyState, 'ended')
+  assert.equal(media.getState().background.backend, 'longpipe-webgpu')
+  const oldCopy = peers.alice.sent.get('camera').stream.getVideoTracks()[0]
+  effects[1].settings.onError({ code: 'processing' })
+  assert.equal(oldCopy.readyState, 'ended')
+  assert.equal(media.getState().local.camera, null)
+  await untilIdle()
+  assert.equal(media.getState().background.backend, 'longpipe-webgl')
+  assert.equal(preferredRenderer('blur'), 'webgl')
+  assert.equal(effects[0].input, effects[2].input)
+  assert.ok(peers.alice.sent.get('camera').stream.getVideoTracks()[0].getSettings().processed)
+  effects[2].settings.onError({ code: 'processing' })
+  await untilIdle()
+  assert.equal(media.getState().background.backend, 'mediapipe-cpu')
+  assert.equal(effects.length, 4)
 })
 
 test('a running GPU effect that fails restarts once on the CPU without publishing raw video', async t => {

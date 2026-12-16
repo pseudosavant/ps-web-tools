@@ -187,12 +187,14 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
       if (!background) throw new Error('Missing replacement background')
       upload(image, background)
     }
-    let frames = 0, completion
+    let first = true
     return {
       close,
-      async render(frame, strength) {
-        if (completion && !(await completion)) throw new Error('GPU work failed')
-        completion = undefined
+      async sync() {
+        await gpu.sync()
+        if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
+      },
+      render(frame, strength) {
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
         const w = frame.width, h = frame.height
         const resized = canvas.width !== w || canvas.height !== h
@@ -213,14 +215,11 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         gl.uniform2f(crop, Math.min(1, aspect), Math.min(1, 1 / aspect))
         finish.draw(null, source, matte, backdrop)
         for (let i = 0; i < 3; i++) gl.bindSampler(i, null)
-        if ((resized || !frames) && (gl.getError() !== gl.NO_ERROR ||
+        if ((resized || first) && (gl.getError() !== gl.NO_ERROR ||
             gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h)) {
           throw new Error('GPU effect drawing failed')
         }
-        // After startup, check completion periodically to bound queued GPU work.
-        if (++frames > 4 && frames % 4 === 0) {
-          completion = gpu.sync().then(() => true, () => false)
-        }
+        first = false
         return canvas.transferToImageBitmap()
       }
     }

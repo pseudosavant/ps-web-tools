@@ -468,9 +468,11 @@ line two
             <p id="background-image-hint" class="hint">Choose a JPG, PNG, or WebP image up to 20 MB.</p>
             <p id="background-image-notice" class="background-status" role="status"></p>
           </div>
-          <div id="background-gpu-options" hidden>
+          <div id="background-gpu-options" class="input-field" hidden>
             <label class="check"><input id="background-gpu" type="checkbox" aria-describedby="background-gpu-hint"> GPU acceleration</label>
-            <p id="background-gpu-hint" class="hint">Use the GPU for background effects when available.</p>
+            <p id="background-gpu-hint" class="hint"></p>
+            <button id="compare-renderers" class="button button-secondary" type="button" aria-describedby="background-gpu-hint comparison-status" hidden>Compare renderers</button>
+            <p id="comparison-status" class="background-status" role="status"></p>
           </div>
           <p id="background-status" class="background-status" role="status"></p>
           <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>

@@ -1,6 +1,8 @@
 import { backgroundLimits } from './mobile.js'
 import { blurStrength, normalizeBlurLevel } from './background-settings.js'
 import { detailedMatte, matteResolution, loadForegroundModel } from './background-models.js'
+import { startCompositeWorker } from './longpipe-effects.js'
+import { preferredRenderer } from './longpipe-selection.js'
 
 const modelDeadline = 30_000
 const frameDeadline = 5_000
@@ -351,7 +353,8 @@ async function openImage(file, signal) {
  * A requested effect never returns the input track, including while loading or after a failure.
  */
 export async function createBackgroundEffect(sourceTrack, {
-  mode, gpu, image, blurLevel, signal, onError, onBackend, composite, fixedSize,
+  mode, gpu = true, image, blurLevel, signal, onError, onBackend,
+  renderer = preferredRenderer(mode), composite, fixedSize, canvasOnly = false,
 } = {}) {
   if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
   if (sourceTrack?.kind !== 'video' || sourceTrack.readyState !== 'live') {
@@ -391,6 +394,7 @@ export async function createBackgroundEffect(sourceTrack, {
   })
   document.body.append(video)
   let adapter
+  let background
   let outputTrack
   let compositor
   let scheduledFrame
@@ -402,16 +406,29 @@ export async function createBackgroundEffect(sourceTrack, {
 
   // Keep camera capture on the current worker until its replacement has
   // compiled all shaders and finished a blank frame at the target size.
-  const resolution = matteResolution(limits.mobile)
+  let resolution = matteResolution(limits.mobile)
   let activeSize = fixedSize ?? resolution.size
   let standby
   let warming = false
-  // Hold the same network dimensions for comparisons. Recompiling the
-  // entire WebGPU pipeline during a call can stall video on integrated GPUs.
-  let fixed = limits.mobile || !!fixedSize || !!composite
+  // The preview and controlled benchmarks can pin the network dimensions.
+  let fixed = !!fixedSize || !!composite
 
   function capture() {
     return compositor.capture(video, adapter.backend, adapter.bitmapMasks, activeSize, adapter.fullFrame)
+  }
+
+  async function openComposite(backend, size, portrait, timeout) {
+    const worker = await (composite || startCompositeWorker)({
+      backend, mode, image: background, signal: lifetime, timeout, measure: !fixed,
+      width: portrait ? size.h : size.w, height: portrait ? size.w : size.h,
+    })
+    return {
+      backend: worker.backend, renderer: backend, fullFrame: true, close: worker.close,
+      async segment(source, deadline) {
+        const bitmap = await worker.render(source, strength, deadline)
+        return { bitmap, fullFrame: true, gpuMs: worker.gpuMs }
+      },
+    }
   }
 
   async function considerResize(result, frameInterval) {
@@ -423,11 +440,24 @@ export async function createBackgroundEffect(sourceTrack, {
     const portrait = width < height
     const size = portrait ? { w: next.h, h: next.w } : next
     warming = true
+    let replacement
     try {
-      const replacement = await startWorkerModel('longpipe-webgl', lifetime, frameDeadline, { warmup: size, adaptive: true })
+      if (adapter.fullFrame) {
+        replacement = await openComposite(adapter.renderer, next, portrait, frameDeadline)
+        // First use compiles shaders at both model and output sizes. Keep
+        // the existing stream active and never display this warmup frame.
+        const blank = document.createElement('canvas')
+        blank.width = width
+        blank.height = height
+        const warm = await replacement.segment(blank, frameDeadline)
+        warm.bitmap.close()
+      } else {
+        replacement = await startWorkerModel('longpipe-webgl', lifetime, frameDeadline, { warmup: size, adaptive: true })
+      }
       if (lifetime.aborted) safeClose(replacement)
-      else standby = { replacement, portrait }
+      else standby = { replacement, portrait, next }
     } catch {
+      if (replacement) safeClose(replacement)
       // A device without room for a second GPU context can keep the first.
       fixed = true
     } finally {
@@ -437,17 +467,17 @@ export async function createBackgroundEffect(sourceTrack, {
 
   function switchWhenReady() {
     if (!standby) return
-    const { replacement, portrait } = standby
+    const { replacement, portrait, next } = standby
     standby = undefined
     if (portrait !== (video.videoWidth < video.videoHeight)) {
       safeClose(replacement)
-      fixed = true
+      resolution = matteResolution(limits.mobile, activeSize)
       return
     }
     const previous = adapter
     adapter = replacement
     adapter.backend = previous.backend
-    activeSize = resolution.size
+    activeSize = next
     safeClose(previous)
   }
 
@@ -531,7 +561,7 @@ export async function createBackgroundEffect(sourceTrack, {
     }
     // Browser video callbacks land on display refreshes. Allow a late one
     // to recover up to half a frame, without running a queue of stale frames.
-    lastFrameAt = !(composite || fixedSize) || now - lastFrameAt > 2 * frameInterval ? now
+    lastFrameAt = !(adapter.fullFrame || fixedSize) || now - lastFrameAt > 2 * frameInterval ? now
       : Math.max(now - frameInterval / 2, lastFrameAt + frameInterval)
     let result
     try {
@@ -555,31 +585,41 @@ export async function createBackgroundEffect(sourceTrack, {
   let firstMask
   try {
     video.srcObject = new MediaStream([sourceTrack])
-    const [, background] = await Promise.all([
+    const [, loadedImage] = await Promise.all([
       startCameraVideo(video, sourceTrack, lifetime),
       openImage(mode === 'replace' ? image : null, lifetime)
     ])
+    background = loadedImage
     compositor = makeCompositor(mode, background, limits)
-    if (composite) {
-      // Only the preview and benchmarks supply a full-frame renderer.
-      const portrait = video.videoWidth < video.videoHeight
-      const worker = await composite({
-        mode, image: background, signal: lifetime, timeout: startupRemaining(modelDeadline),
-        width: portrait ? activeSize.h : activeSize.w, height: portrait ? activeSize.w : activeSize.h,
-      })
-      adapter = {
-        backend: worker.backend, fullFrame: true, close: worker.close,
-        async segment(source, deadline) {
-          const bitmap = await worker.render(source, strength, deadline)
-          return { bitmap, fullFrame: true }
-        },
-      }
-      firstMask = await adapter.segment(capture(), startupRemaining(frameDeadline))
-      lifetime.throwIfAborted()
-    }
-    const backends = composite ? [] : gpu ? ['longpipe-webgl', 'mediapipe-gpu', 'mediapipe-cpu'] : ['mediapipe-cpu']
     const canUseWorker = typeof Worker === 'function' && typeof OffscreenCanvas === 'function' &&
       typeof createImageBitmap === 'function'
+    const fullFrame = canUseWorker && typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
+    if (composite || (gpu && !canvasOnly && fullFrame)) {
+      const order = renderer === 'webgpu' ? ['webgpu', 'webgl'] : ['webgl', 'webgpu']
+      for (const backend of order) {
+        if (!composite && backend === 'webgpu' && !globalThis.navigator?.gpu) continue
+        try {
+          lifetime.throwIfAborted()
+          adapter = await openComposite(backend, activeSize, video.videoWidth < video.videoHeight,
+            startupRemaining(composite ? modelDeadline : 10000))
+          lifetime.throwIfAborted()
+          firstMask = await adapter.segment(capture(), startupRemaining(frameDeadline))
+          lifetime.throwIfAborted()
+          break
+        } catch (error) {
+          firstMask?.bitmap?.close()
+          firstMask = undefined
+          if (adapter) safeClose(adapter)
+          adapter = undefined
+          lifetime.throwIfAborted()
+          // Explicit benchmark choices must never silently measure a fallback.
+          if (composite) throw error
+        }
+      }
+    }
+    const backends = adapter ? [] : gpu ? ['longpipe-webgl', 'mediapipe-gpu', 'mediapipe-cpu'] : ['mediapipe-cpu']
+    // Keep the lighter, single-context limits for legacy mobile renderers.
+    if (!adapter && limits.mobile) fixed = true
     const factories = canUseWorker ? [startWorkerModel, startLocalModel] : [startLocalModel]
     let lastError
     for (const backend of backends) {
@@ -624,10 +664,11 @@ export async function createBackgroundEffect(sourceTrack, {
     }
     compositor.render(firstMask, strength)
     outputTrack.requestFrame?.()
-    onBackend?.(adapter.backend)
+    const backend = !adapter.fullFrame && adapter.backend === 'longpipe-webgl' ? 'longpipe-canvas' : adapter.backend
+    onBackend?.(backend)
     lifetime.throwIfAborted()
     schedule()
-    return { track: outputTrack, stop, backend: adapter.backend, setBlurLevel }
+    return { track: outputTrack, stop, backend, setBlurLevel }
   } catch (error) {
     stop(error)
     throw error?.code ? error : effectError('processing', 'The background effect could not start', error)

@@ -1,4 +1,4 @@
-import { createBackgroundEffect } from '../background-effects.js?preview=1'
+import { createBackgroundEffect } from '../background-effects.js?preview=2'
 import { startCompositeWorker } from '../longpipe-effects.js'
 import { blurStrength, prepareBackgroundImage } from '../background-settings.js'
 
@@ -10,7 +10,7 @@ const slider = byId('strength')
 const levels = Object.keys(blurStrength)
 const blurLevel = () => levels[slider.valueAsNumber]
 const engines = {
-  'longpipe-webgl': 'WebGL 2', 'longpipe-webgpu': 'WebGPU',
+  'longpipe-webgl': 'WebGL 2', 'longpipe-webgpu': 'WebGPU', 'longpipe-canvas': 'Longpipe + Canvas',
   'mediapipe-gpu': 'MediaPipe GPU', 'mediapipe-cpu': 'MediaPipe CPU'
 }
 let run
@@ -104,7 +104,7 @@ async function apply() {
     video.srcObject = new MediaStream([effect.track])
     await video.play()
     if (signal.aborted) return
-    const engine = !composite && effect.backend === 'longpipe-webgl' ? 'Longpipe' : engines[effect.backend]
+    const engine = engines[effect.backend]
     byId('engine').textContent = engine || effect.backend
     status('')
     monitor(signal)

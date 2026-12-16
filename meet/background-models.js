@@ -8,18 +8,20 @@ const matteSizes = [{ w: 384, h: 224 }, { w: 448, h: 256 }, { w: 512, h: 288 }]
 
 export const detailedMatte = matteSizes[1]
 
-export function matteResolution(mobile) {
-  let level = mobile ? 0 : 1
+export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : detailedMatte) {
+  let level = matteSizes.indexOf(initialSize)
   let slow = 0
   let fast = 0
   let recovery = 0
   return {
     get size() { return matteSizes[level] },
     sample(ms, width, height, frameInterval = 1000 / 30) {
-      if (mobile || !Number.isFinite(ms) || ms <= 0) return
+      if (!Number.isFinite(ms) || ms <= 0) return
       // Reserve headroom for the compositor and encoder before stepping
       // up. Drop quality only when inference repeatedly misses a full frame.
-      slow = ms > frameInterval ? slow + 1 : Math.max(0, slow - 1)
+      // On a phone, leave more of the frame budget for capture and encoding.
+      const budget = mobile ? frameInterval * .6 : frameInterval
+      slow = ms > budget ? slow + 1 : Math.max(0, slow - 1)
       fast = ms < 13 ? fast + 1 : 0
       if (recovery) recovery--
       if (slow >= 6 && level > 0) {
@@ -27,7 +29,7 @@ export function matteResolution(mobile) {
         // A camera or GPU under pressure needs a longer steady period
         // before we spend time compiling another set of shaders.
         recovery = 60
-      } else if (fast >= 12 && !recovery && level < matteSizes.length - 1) {
+      } else if (fast >= (mobile ? 24 : 12) && !recovery && level < matteSizes.length - 1) {
         const next = matteSizes[level + 1]
         if (Math.max(width, height) < next.w || Math.min(width, height) < next.h) return
         level++

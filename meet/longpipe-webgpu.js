@@ -208,7 +208,7 @@ export async function createGpuEffect({ mode, background, width, height, weights
     check()
 
     let source, reduced, temp, ingestGroup, reduceGroups, acrossGroup, downGroup, finishGroups
-    let sigma, index = 0, last = -Infinity, completion, count = 0
+    let sigma, index = 0, last = -Infinity
     function resize(w, h) {
       source?.destroy()
       reduced?.destroy()
@@ -243,11 +243,11 @@ export async function createGpuEffect({ mode, background, width, height, weights
 
     return {
       close,
+      async sync() {
+        await gpu.sync()
+        check()
+      },
       async render(frame, strength = 0.15) {
-        // Bound the queue on slower devices. A sampled completion usually
-        // arrives before the next frame, so faster GPUs do not stall.
-        if (completion) await completion
-        completion = undefined
         check()
         const { width: w, height: h } = frame
         const changed = !source || source.width !== w || source.height !== h
@@ -280,15 +280,20 @@ export async function createGpuEffect({ mode, background, width, height, weights
           draw(encoder, finish, finishGroups[index], gpu.getCurrentDisplayTexture().createView())
         })
         index = 1 - index
+        // Capture before yielding so the browser cannot expire the current
+        // presentation texture while we wait for first-use validation.
+        const output = canvas.transferToImageBitmap()
         if (changed) {
-          const error = await device.popErrorScope()
-          if (error) throw error
-          await gpu.sync()
-          check()
-        } else if (++count > 4 && count % 4 === 0) {
-          completion = gpu.sync().catch(error => { failure = error })
+          try {
+            const error = await device.popErrorScope()
+            if (error) throw error
+            check()
+          } catch (error) {
+            output.close()
+            throw error
+          }
         }
-        return canvas.transferToImageBitmap()
+        return output
       }
     }
   } catch (error) {

@@ -27,10 +27,10 @@ export function readBackgroundPreference() {
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey))
     if (saved && ['off', 'blur', 'replace'].includes(saved.mode)) {
-      return { mode: saved.mode, gpu: saved.gpu === true, blurLevel: savedBlurLevel(saved) }
+      return { mode: saved.mode, gpu: saved.gpu !== false, blurLevel: savedBlurLevel(saved) }
     }
   } catch { /* The default also works without storage. */ }
-  return { mode: 'off', gpu: false, blurLevel: 'low' }
+  return { mode: 'off', gpu: true, blurLevel: 'low' }
 }
 
 export function rememberBackgroundPreference({ mode, gpu, blurLevel }) {

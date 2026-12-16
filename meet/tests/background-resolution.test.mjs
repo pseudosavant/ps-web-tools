@@ -29,9 +29,14 @@ test('desktop ignores short spikes and waits for sustained recovery after overlo
   assert.equal(sample(resolution, 1, 10), 448)
 })
 
-test('mobile stays on the standard size under both headroom and overload', () => {
+test('mobile starts small and needs twice as much sustained headroom for each upgrade', () => {
   const resolution = matteResolution(true)
-  assert.equal(sample(resolution, 100, 4), 384)
+  assert.equal(sample(resolution, 23, 4), 384)
+  assert.equal(sample(resolution, 1, 4), 448)
+  assert.equal(sample(resolution, 23, 4), 448)
+  assert.equal(sample(resolution, 1, 4), 512)
+  for (let i = 0; i < 6; i++) resolution.sample(46, 480, 852, 1000 / 15)
+  assert.equal(resolution.size.w, 448)
   assert.equal(sample(resolution, 100, 80), 384)
 })
 

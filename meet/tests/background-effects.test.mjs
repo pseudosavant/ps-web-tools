@@ -4,7 +4,8 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { createBackgroundEffect } from '../background-effects.js'
 
 // Drive the real frame scheduler and compositor with a deterministic camera and worker.
-async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel, filter = false, makeMask } = {}) {
+async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel, filter = false, makeMask,
+  full, renderer = 'webgl' } = {}) {
   const frames = []
   const workers = []
   const blurs = []
@@ -57,14 +58,23 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel,
       this.terminations = 0
     }
     reply(data) { this.dispatchEvent(new MessageEvent('message', { data })) }
-    postMessage({ frame, backend, bitmapMasks, warmup }) {
+    postMessage({ frame, backend, bitmapMasks, warmup, width, height, measure }) {
       if (backend) {
         this.backend = backend
         this.bitmapMasks = bitmapMasks
+        if (backend === 'webgl' || backend === 'webgpu') {
+          this.shape = [width, height]
+          this.measure = measure
+        }
         if (warmup) {
           this.warmup = warmup
           return
         }
+      }
+      if (this.shape) {
+        if (frame) frames.push([frame.width, frame.height])
+        full(this, frame)
+        return
       }
       if (frame) frames.push([frame.width, frame.height])
       const mask = frame && makeMask ? makeMask(this, frames.length) : this.bitmapMasks
@@ -80,7 +90,7 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel,
     createElement: name => name === 'video' ? video : new Canvas()
   })
   const environment = {
-    document, navigator: { userAgentData: { mobile } }, Worker, MediaStream: class {},
+    document, navigator: { userAgentData: { mobile }, gpu: {} }, Worker, MediaStream: class {},
     HTMLCanvasElement: Canvas, OffscreenCanvas: Canvas,
     createImageBitmap: ({ width, height }) => ({ width, height, close() {} })
   }
@@ -94,7 +104,8 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel,
       else delete globalThis[name]
     })
   }
-  effect = await createBackgroundEffect(source, { mode, gpu, blurLevel, onError: error => errors.push(error.code) })
+  effect = await createBackgroundEffect(source, { mode, gpu, blurLevel, renderer, canvasOnly: !full,
+    onError: error => errors.push(error.code) })
   return {
     source, video, frames, blurs, effect, errors, mattes, workers, exclusions,
     outputSize: () => [output.width, output.height],
@@ -105,11 +116,83 @@ async function camera(t, { mobile = true, gpu = false, mode = 'blur', blurLevel,
   }
 }
 
+function replyFrame(worker, frame, gpuMs) {
+  worker.reply(frame ? { output: { width: frame.width, height: frame.height, close() {} }, gpuMs } : { ready: true })
+}
+
+for (const backend of ['webgl', 'webgpu']) {
+  test(backend + ' upgrades and downshifts a full-frame effect without replacing its video track', async t => {
+    let ms = 10
+    const { workers, effect, tick, frames, mattes, errors } = await camera(t, {
+      gpu: true, mobile: false, renderer: backend,
+      full(worker, frame) { replyFrame(worker, frame, ms) }
+    })
+    const track = effect.track
+    assert.equal(effect.backend, 'longpipe-' + backend)
+    assert.equal(workers[0].measure, true)
+    for (let i = 0; i < 13; i++) await tick(i * 34)
+    assert.deepEqual(workers.map(w => w.shape), [[448, 256], [512, 288]])
+    assert.equal(workers[0].terminations, 1)
+    ms = 45
+    for (let i = 13; i < 27; i++) await tick(i * 34)
+    assert.deepEqual(workers.map(w => w.shape), [[448, 256], [512, 288], [448, 256], [384, 224]])
+    assert.deepEqual(workers.map(w => w.terminations), [1, 1, 1, 0])
+    assert.ok(workers.every(w => w.backend === backend))
+    assert.ok(frames.every(([w, h]) => w === 1280 && h === 720))
+    assert.equal(mattes.length, 0)
+    assert.equal(effect.track, track)
+    assert.equal(track.readyState, 'live')
+    assert.deepEqual(errors, [])
+  })
+}
+
+test('a malformed first WebGPU output falls back to a working WebGL composite', async t => {
+  const { workers, effect, video, tick, frames, outputSize } = await camera(t, {
+    renderer: 'webgpu', gpu: true,
+    full(worker, frame) {
+      if (frame && worker.backend === 'webgpu') worker.reply({ output: { width: 0, close() {} } })
+      else replyFrame(worker, frame)
+    }
+  })
+  assert.deepEqual(workers.map(w => w.backend), ['webgpu', 'webgl'])
+  assert.equal(workers[0].terminations, 1)
+  assert.equal(effect.backend, 'longpipe-webgl')
+  assert.equal(workers[1].measure, true)
+  video.videoWidth = 720
+  video.videoHeight = 1280
+  await tick(0)
+  assert.deepEqual(frames.at(-1), [480, 852])
+  assert.deepEqual(outputSize(), [480, 852])
+})
+
+test('a failed warmup frame leaves the proven full-frame worker running', async t => {
+  const { workers, effect, errors, tick } = await camera(t, {
+    gpu: true, mobile: false,
+    full(worker, frame) {
+      if (frame && worker.shape[0] === 512) worker.reply({ error: 'insufficient memory' })
+      else replyFrame(worker, frame, 8)
+    }
+  })
+  for (let i = 0; i < 30; i++) await tick(i * 34)
+  assert.deepEqual(workers.map(w => w.terminations), [0, 1])
+  assert.equal(effect.track.readyState, 'live')
+  assert.deepEqual(errors, [])
+})
+
+test('only after both full-frame renderers fail does GPU mode try mask transfer', async t => {
+  const { workers, effect, mattes } = await camera(t, {
+    gpu: true, full(worker) { worker.reply({ error: 'unsupported' }) }
+  })
+  assert.deepEqual(workers.map(w => w.backend), ['webgl', 'webgpu', 'longpipe-webgl'])
+  assert.equal(effect.backend, 'longpipe-canvas')
+  assert.equal(mattes.length, 1)
+})
+
 for (const gpu of [false, true]) {
   test('live blur changes keep the same ' + (gpu ? 'GPU' : 'CPU') + ' model and output track', async t => {
     const { effect, blurs, frames, tick, mattes, exclusions } = await camera(t, { filter: true, gpu, mobile: !gpu })
     const track = effect.track
-    assert.equal(effect.backend, gpu ? 'longpipe-webgl' : 'mediapipe-cpu')
+    assert.equal(effect.backend, gpu ? 'longpipe-canvas' : 'mediapipe-cpu')
     const levels = ['very-low', 'low', 'medium', 'high', 'very-high']
     for (const [i, level] of levels.entries()) {
       effect.setBlurLevel(level)
@@ -196,7 +279,7 @@ test('mobile effects limit inference as well as output, and resize on rotation',
 
 test('GPU replacement keeps the Longpipe input shape on mobile', async t => {
   const { effect, frames, video, tick, outputSize } = await camera(t, { gpu: true, mode: 'replace' })
-  assert.equal(effect.backend, 'longpipe-webgl')
+  assert.equal(effect.backend, 'longpipe-canvas')
   assert.deepEqual(frames, [[384, 224]])
   video.videoWidth = 720
   video.videoHeight = 1280
