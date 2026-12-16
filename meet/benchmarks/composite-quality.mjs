@@ -1,5 +1,5 @@
-// Compare complete frames on the same labeled image pairs as bench:quality.
-// Set BACKEND=current, webgl or webgpu. Optional OUTPUT_DIR saves a local sheet.
+// Compare complete GPU frames against labeled image pairs.
+// Set BACKEND=webgl or webgpu. Optional OUTPUT_DIR saves a local sheet.
 // This intentionally reads pixels after rendering and cannot measure throughput.
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -10,10 +10,10 @@ import { fileURLToPath } from 'node:url'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
 const home = 'http://127.0.0.1:4173/meet/'
-const backend = process.env.BACKEND || 'current'
+const backend = process.env.BACKEND || 'webgl'
 const output = process.env.OUTPUT_DIR
 const maskWidth = Number(process.env.MASK_WIDTH || 448)
-assert.ok(['current', 'webgl', 'webgpu'].includes(backend), 'Unknown BACKEND')
+assert.ok(['webgl', 'webgpu'].includes(backend), 'Unknown BACKEND')
 assert.ok([384, 448, 512].includes(maskWidth), 'Expected a supported MASK_WIDTH')
 assert.ok(process.env.FIXTURES_ROOT, 'Set FIXTURES_ROOT to the folder with manifest.json and paired images')
 const fixtures = resolve(process.env.FIXTURES_ROOT)
@@ -27,14 +27,14 @@ const files = pairs.slice(0, count).flatMap(({ image, alpha }) => [image, alpha]
 })
 
 async function measure({ backend, order, maskWidth, save }) {
-  const { testCompositor, testModel, testSize } = await import('./background-effects.js')
+  const { outputSize } = await import('./background-effects.js')
+  const { startCompositeWorker } = await import('./longpipe-effects.js')
   const { blurStrength } = await import('./background-settings.js')
   const shape = { w: maskWidth, h: maskWidth / 2 + 32 }
   const signal = new AbortController().signal
   const rows = []
   function canvas(width, height) {
-    return Object.assign(document.createElement('canvas'), { width, height, videoWidth: width, videoHeight: height,
-      naturalWidth: width, naturalHeight: height })
+    return Object.assign(document.createElement('canvas'), { width, height })
   }
   async function load(index) {
     const image = new Image()
@@ -53,7 +53,6 @@ async function measure({ backend, order, maskWidth, save }) {
   gradient.addColorStop(1, '#ffdc40')
   paint.fillStyle = gradient
   paint.fillRect(0, 0, color.width, color.height)
-  const limits = { height: 720, mobile: false }
   const modes = { blur: null, replace: color, black }
   const columns = ['Input', 'Label', 'Estimated opacity', 'Replacement', 'Low target', 'Low', 'Medium', 'Very high']
   const sheet = save && canvas(240 * columns.length, 32 + 170 * Math.min(12, order.length)).getContext('2d')
@@ -65,7 +64,7 @@ async function measure({ backend, order, maskWidth, save }) {
     columns.forEach((name, i) => sheet.fillText(name, 240 * i + 12, 22))
   }
 
-  // Use the same 12 px edge neighborhood as bench:quality. Score deep interior
+  // Use a 12 px edge neighborhood. Score deep interior
   // and exterior separately to expose foreground softening or uncovered areas.
   function regions(alpha, w, h) {
     const stride = w + 1
@@ -87,17 +86,14 @@ async function measure({ backend, order, maskWidth, save }) {
     })
   }
 
-  const current = backend === 'current'
-  const model = current && await testModel('longpipe-webgl', signal, 30_000)
   const workers = {}
   try {
     for (const index of order) {
       const [photo, label] = await Promise.all([load(index * 2), load(index * 2 + 1)])
-      const { width: w, height: h } = testSize(photo.naturalWidth, photo.naturalHeight, limits.height)
+      const { width: w, height: h } = outputSize(photo.naturalWidth, photo.naturalHeight, 720)
       const portrait = w < h
       const mask = portrait ? [shape.h, shape.w] : [shape.w, shape.h]
-      if (!current && !workers.blur) {
-        const { startCompositeWorker } = await import('./longpipe-effects.js')
+      if (!workers.blur) {
         for (const [name, image] of Object.entries(modes)) {
           workers[name] = await startCompositeWorker({ backend, mode: image ? 'replace' : 'blur', image,
             width: mask[0], height: mask[1], signal })
@@ -178,49 +174,35 @@ async function measure({ backend, order, maskWidth, save }) {
         }
         return result
       }
-      const blur = testCompositor('blur', null, limits)
-      const matte = current && await model.segment(blur.capture(input, 'longpipe-webgl', true, shape), 20_000)
       async function render(name, strength) {
-        if (current) {
-          const effect = name === 'blur' ? blur : testCompositor('replace', modes[name], limits)
-          effect.capture(input, 'longpipe-webgl', true, shape)
-          effect.render(matte, strength)
-          return pixels(effect.canvas)
-        }
         const frame = await workers[name].render(input, strength)
         try {
           if (frame.width !== w || frame.height !== h) throw Error('Unexpected frame size')
           return pixels(frame)
         } finally { frame.close() }
       }
-      try {
-        if (current && (!matte.bitmap || matte.width !== mask[0] || matte.height !== mask[1])) {
-          throw Error('Expected the baseline Longpipe bitmap path at the requested size')
-        }
-        const scores = {}
-        const replace = await render('replace', 1)
-        const opacity = await render('black', 1)
-        for (let i = 0; i < opacity.data.length; i += 4) {
-          const a = 255 - (replace.data[i] - opacity.data[i])
-          opacity.data[i] = opacity.data[i + 1] = opacity.data[i + 2] = a
-        }
-        scores.alpha = error(truth.data, opacity.data, true)
-        scores.replace = error(reference().data, replace.data)
-        preview(2, opacity)
-        preview(3, replace)
-        for (const [level, strength] of Object.entries(blurStrength)) {
-          const target = reference(strength)
-          const actual = await render('blur', strength)
-          scores[level] = error(target.data, actual.data)
-          if (level === 'low') { preview(4, target); preview(5, actual) }
-          if (level === 'medium') preview(6, actual)
-          if (level === 'very-high') preview(7, actual)
-        }
-        rows.push({ index, w, h, mask, scores })
-      } finally { if (current) matte.bitmap?.close() }
+      const scores = {}
+      const replace = await render('replace', 1)
+      const opacity = await render('black', 1)
+      for (let i = 0; i < opacity.data.length; i += 4) {
+        const a = 255 - (replace.data[i] - opacity.data[i])
+        opacity.data[i] = opacity.data[i + 1] = opacity.data[i + 2] = a
+      }
+      scores.alpha = error(truth.data, opacity.data, true)
+      scores.replace = error(reference().data, replace.data)
+      preview(2, opacity)
+      preview(3, replace)
+      for (const [level, strength] of Object.entries(blurStrength)) {
+        const target = reference(strength)
+        const actual = await render('blur', strength)
+        scores[level] = error(target.data, actual.data)
+        if (level === 'low') { preview(4, target); preview(5, actual) }
+        if (level === 'medium') preview(6, actual)
+        if (level === 'very-high') preview(7, actual)
+      }
+      rows.push({ index, w, h, mask, scores })
     }
   } finally {
-    if (current) model.close()
     for (const worker of Object.values(workers)) worker.close()
   }
   rows.sort((a, b) => a.index - b.index)
@@ -238,11 +220,6 @@ try {
     if (/^fixture\/\d+$/.test(name)) return route.fulfill({ path: files[Number(name.slice(8))] })
     const path = resolve(root, name)
     if (!path.startsWith(root + sep)) return route.abort()
-    if (name === 'background-effects.js') {
-      const body = await readFile(path, 'utf8') +
-        '\nexport { makeCompositor as testCompositor, startWorkerModel as testModel, outputSize as testSize }\n'
-      return route.fulfill({ contentType: 'text/javascript', body })
-    }
     await route.fulfill({ path })
   })
   const page = await context.newPage()

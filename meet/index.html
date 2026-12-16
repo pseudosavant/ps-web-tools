@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
   <meta name="format-detection" content="telephone=no">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss:; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss:; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="Free private video calls. No ads, subscriptions, or apps to install.">
   <title translate="no">Room to Meet</title>
@@ -441,12 +441,13 @@ line two
         </div>
         <fieldset><legend>Camera background</legend>
           <label class="field">Background effect
-            <select id="background-mode">
+            <select id="background-mode" aria-describedby="background-support background-status">
               <option value="off">Off</option>
-              <option value="blur">Blur</option>
-              <option value="replace">Replace with image</option>
+              <option value="blur" disabled>Blur</option>
+              <option value="replace" disabled>Replace with image</option>
             </select>
           </label>
+          <p id="background-support" class="hint" role="status" hidden></p>
           <div id="blur-options" role="group" aria-labelledby="blur-label" hidden>
             <span id="blur-label">Blur strength</span>
             <div class="blur-levels">
@@ -468,10 +469,9 @@ line two
             <p id="background-image-hint" class="hint">Choose a JPG, PNG, or WebP image up to 20 MB.</p>
             <p id="background-image-notice" class="background-status" role="status"></p>
           </div>
-          <div id="background-gpu-options" class="input-field" hidden>
-            <label class="check"><input id="background-gpu" type="checkbox" aria-describedby="background-gpu-hint"> GPU acceleration</label>
-            <p id="background-gpu-hint" class="hint"></p>
-            <button id="compare-renderers" class="button button-secondary" type="button" aria-describedby="background-gpu-hint comparison-status" hidden>Compare renderers</button>
+          <div id="renderer-options" class="input-field" hidden>
+            <p id="renderer-hint" class="hint"></p>
+            <button id="compare-renderers" class="button button-secondary" type="button" aria-describedby="renderer-hint comparison-status">Compare renderers</button>
             <p id="comparison-status" class="background-status" role="status"></p>
           </div>
           <p id="background-status" class="background-status" role="status"></p>

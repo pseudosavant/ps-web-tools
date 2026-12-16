@@ -19,27 +19,29 @@ function preferences(t) {
 
 test('new users start with effects off and low blur, and all five strengths persist independently of effect mode', t => {
   const saveRaw = preferences(t)
-  assert.deepEqual(readBackgroundPreference(), { mode: 'off', gpu: true, blurLevel: 'low' })
+  assert.deepEqual(readBackgroundPreference(), { mode: 'off', blurLevel: 'low' })
   for (const mode of ['blur', 'off', 'replace']) {
     for (const blurLevel of ['very-low', 'low', 'medium', 'high', 'very-high']) {
-      rememberBackgroundPreference({ mode, gpu: false, blurLevel })
-      assert.deepEqual(readBackgroundPreference(), { mode, gpu: false, blurLevel })
+      rememberBackgroundPreference({ mode, blurLevel })
+      assert.deepEqual(readBackgroundPreference(), { mode, blurLevel })
     }
   }
   for (const blurLevel of ['invalid', 'toString', ['high'], null]) {
-    saveRaw({ mode: 'blur', gpu: false, blurLevel })
+    saveRaw({ mode: 'blur', blurLevel })
     assert.equal(readBackgroundPreference().blurLevel, 'low')
   }
 })
 
-test('prefer GPU acceleration unless the saved preference explicitly disables it', t => {
+test('old acceleration choices preserve the requested effect and disappear on the next save', t => {
   const saveRaw = preferences(t)
   for (const mode of ['off', 'blur', 'replace']) {
     for (const gpu of [undefined, true, false]) {
       saveRaw({ mode, gpu, blurLevel: 'medium', blurScale: 2 })
-      const expected = { mode, gpu: gpu !== false, blurLevel: 'medium' }
+      const expected = { mode, blurLevel: 'medium' }
       assert.deepEqual(readBackgroundPreference(), expected)
-      rememberBackgroundPreference(expected)
+      rememberBackgroundPreference({ ...expected, gpu })
+      const stored = JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))
+      assert.deepEqual(stored, { ...expected, blurScale: 2 })
       assert.deepEqual(readBackgroundPreference(), expected)
     }
   }
@@ -53,7 +55,7 @@ test('old enabled blur keeps its actual strength and an inactive former default 
   ]) {
     saveRaw({ mode, gpu: true, blurLevel })
     const value = readBackgroundPreference()
-    assert.deepEqual(value, { mode, gpu: true, blurLevel: expected })
+    assert.deepEqual(value, { mode, blurLevel: expected })
     rememberBackgroundPreference(value)
     assert.deepEqual(readBackgroundPreference(), value)
   }

@@ -126,7 +126,7 @@ function backgroundBlur(gl) {
 
 export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte }) {
   const canvas = new OffscreenCanvas(width, height)
-  const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false })
+  const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false, failIfMajorPerformanceCaveat: true })
   if (!gl?.getExtension('EXT_color_buffer_float')) throw new Error('WebGL 2 floating-point textures unavailable')
   const gpu = lib.WebGLBackend.create({ canvas, dtype: 'f16' })
   let closed = false
@@ -207,7 +207,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         resize.draw(scaled, source)
         gl.bindSampler(0, null)
         network.run()
-        const matte = history.run(false, false)
+        const matte = history.run()
         for (let i = 0; i < 3; i++) gl.bindSampler(i, sampler)
         const backdrop = blur ? blur(source, matte, w, h, strength) : image
         const aspect = blur ? 1 : w * background.height / (h * background.width)

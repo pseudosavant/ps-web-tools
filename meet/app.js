@@ -16,12 +16,12 @@ import { CallView, initials, setControlTitle } from './call-view.js'
 import { initializeLocalization, locale, t } from './i18n.js'
 import { createStartupTiming, renderStartupTiming } from './startup-timing.js'
 import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
-import { compareRenderers, preferredRenderer } from './longpipe-selection.js'
+import { compareRenderers, detectBackgroundSupport, preferredRenderer } from './longpipe-selection.js'
 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.9'
+const version = '0.1.0-beta.10'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -35,12 +35,9 @@ const backgroundPreference = readBackgroundPreference()
 const backgroundRenderers = {
   'longpipe-webgl': 'WebGL 2',
   'longpipe-webgpu': 'WebGPU',
-  'longpipe-canvas': 'WebGL 2 + Canvas',
-  'mediapipe-gpu': 'MediaPipe GPU',
-  'mediapipe-cpu': 'MediaPipe CPU',
 }
 const backgroundErrors = {
-  unavailable: 'Background effects are unavailable in this browser. Choose Off to use the camera here.',
+  unavailable: 'Choose Off to use your camera without a background effect.',
   'camera-frame': 'Room to Meet could not read frames from your camera.',
   model: 'The background model could not load. Check your connection and retry.',
   image: 'The background image could not be opened. Choose another image or try Blur.',
@@ -81,6 +78,7 @@ let backgroundImage = null
 let backgroundImageMessage = ''
 let backgroundImageRevision = 0
 let backgroundImageSaves = Promise.resolve()
+let backgroundSupport
 let rendererComparison = null
 let entryFeedback = { message: '', reason: '', values: {} }
 const view = new CallView({
@@ -967,7 +965,7 @@ function mountQualityFields() {
 }
 
 function selectSettingsTab(selected) {
-  if (selected === id('camera-settings-tab')) renderComparison()
+  if (selected === id('camera-settings-tab')) void checkBackgroundSupport()
   else cancelComparison()
   for (const tab of settingsTabs) {
     const activeTab = tab === selected
@@ -991,20 +989,47 @@ function openSettings(selected) {
   selectSettingsTab(selected)
 }
 
-function renderBackground({ mode, gpu, blurLevel, status, backend, error }, cameraError) {
-  id('background-mode').value = mode
-  id('blur-options').hidden = mode !== 'blur'
+async function checkBackgroundSupport() {
+  if (backgroundSupport === undefined) {
+    backgroundSupport = null
+    const hint = id('background-support')
+    text(hint, t('Checking background effects…'))
+    hint.hidden = false
+    const detected = await detectBackgroundSupport().catch(() => ({ webgl: false, webgpu: false }))
+    // A failed startup while the check was running takes precedence.
+    backgroundSupport ??= detected
+  }
+  const data = media.getState()
+  renderBackground(data.background, data.cameraError)
+}
+
+function renderBackground({ mode, blurLevel, status, backend, error }, cameraError) {
+  if (status === 'error' && error === 'unavailable') {
+    backgroundSupport = { webgl: false, webgpu: false }
+    cancelComparison()
+  }
+  const supported = status === 'active' || backgroundSupport?.webgl || backgroundSupport?.webgpu
+  const unavailable = backgroundSupport && !supported
+  const hint = id('background-support')
+  hint.hidden = !unavailable && backgroundSupport !== null
+  text(hint, unavailable ? t('Background effects require WebGL 2 or WebGPU.') :
+    backgroundSupport === null ? t('Checking background effects…') : '')
+  const picker = id('background-mode')
+  for (const option of picker.options) option.disabled = option.value !== 'off' && !supported
+  // Keep a saved effect selected even if this device cannot run it. Only
+  // choosing Off explicitly may switch the camera to unprocessed video.
+  picker.value = mode
+  id('blur-options').hidden = !supported || mode !== 'blur'
   for (const option of document.querySelectorAll('[name="blur-level"]')) option.checked = option.value === blurLevel
-  id('background-gpu').checked = gpu
-  id('background-gpu-options').hidden = mode === 'off'
-  id('background-output-limit').hidden = mode === 'off'
+  id('background-output-limit').hidden = !supported || mode === 'off'
   if (mode !== 'off') text(id('background-output-limit'), t('Background effects output up to {height}p at {frameRate} fps.', backgroundLimits()))
-  id('background-image-options').hidden = mode !== 'replace'
+  id('background-image-options').hidden = !supported || mode !== 'replace'
   id('background-image-default').hidden = Boolean(backgroundImage)
   id('background-image-remove').hidden = !backgroundImage
   id('background-image-name').hidden = !backgroundImage
   text(id('background-image-name'), backgroundImage?.name || '')
   text(id('background-image-notice'), backgroundImageMessage ? t(backgroundImageMessage) : '')
+  renderComparison()
 
   const message = id('background-status')
   message.dataset.state = cameraError ? 'error' : status
@@ -1012,6 +1037,7 @@ function renderBackground({ mode, gpu, blurLevel, status, backend, error }, came
   if (cameraError) text(message, t(cameraError))
   else if (status === 'loading') text(message, t('Starting background effect…'))
   else if (status === 'error') text(message, t(backgroundErrors[error] ?? backgroundErrors.processing))
+  else if (unavailable && mode !== 'off') text(message, t(backgroundErrors.unavailable))
   else if (status === 'active') {
     const renderer = backgroundRenderers[backend]
     text(message, renderer ? t('Background effect active with {renderer}.', { renderer }) : t('Background effect active.'))
@@ -1019,20 +1045,21 @@ function renderBackground({ mode, gpu, blurLevel, status, backend, error }, came
 }
 
 function applyBackground() {
-  const { mode, gpu, blurLevel } = backgroundPreference
-  media?.setBackground({ mode, gpu, blurLevel, image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
+  const { mode, blurLevel } = backgroundPreference
+  media?.setBackground({ mode, blurLevel, image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
+}
+
+function canCompareRenderers() {
+  return backgroundPreference.mode !== 'off' && backgroundSupport?.webgl && backgroundSupport.webgpu
 }
 
 function renderComparison() {
-  const { mode, gpu } = backgroundPreference
-  const available = gpu && mode !== 'off' && Boolean(navigator.gpu)
-  const button = id('compare-renderers')
-  button.hidden = !available
-  button.setAttribute('aria-disabled', String(Boolean(rendererComparison)))
-  const renderer = available && backgroundRenderers['longpipe-' + preferredRenderer(mode)]
-  text(id('background-gpu-hint'), available
-    ? t('{renderer} is preferred. Run a local test to choose the faster renderer.', { renderer })
-    : t('Use the GPU for background effects when available.'))
+  const available = canCompareRenderers()
+  id('renderer-options').hidden = !available
+  if (!available || !id('settings-dialog').open) return
+  id('compare-renderers').setAttribute('aria-disabled', String(Boolean(rendererComparison)))
+  const renderer = backgroundRenderers['longpipe-' + preferredRenderer(backgroundPreference.mode)]
+  text(id('renderer-hint'), t('{renderer} is preferred. Run a local test to choose the faster renderer.', { renderer }))
 }
 
 function cancelComparison() {
@@ -1043,8 +1070,8 @@ function cancelComparison() {
 }
 
 async function compareBackgroundRenderers() {
-  const { mode, gpu } = backgroundPreference
-  if (rendererComparison || mode === 'off' || !gpu || !navigator.gpu) return
+  if (rendererComparison || !canCompareRenderers()) return
+  const { mode } = backgroundPreference
   const controller = new AbortController()
   rendererComparison = controller
   const status = id('comparison-status')
@@ -1251,21 +1278,17 @@ id('settings-tabs').addEventListener('keydown', event => {
   selectSettingsTab(settingsTabs[next])
 })
 id('background-mode').addEventListener('change', event => {
+  if (event.target.selectedOptions[0]?.disabled) {
+    event.target.value = backgroundPreference.mode
+    return
+  }
   cancelComparison()
   backgroundPreference.mode = event.target.value
-  renderComparison()
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })
 id('blur-options').addEventListener('change', event => {
   backgroundPreference.blurLevel = event.target.value
-  rememberBackgroundPreference(backgroundPreference)
-  applyBackground()
-})
-id('background-gpu').addEventListener('change', event => {
-  cancelComparison()
-  backgroundPreference.gpu = event.target.checked
-  renderComparison()
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })

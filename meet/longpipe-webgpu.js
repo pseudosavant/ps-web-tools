@@ -144,7 +144,7 @@ function composite(useBlur) {
 export async function createGpuEffect({ mode, background, width, height, weights, config, lib }) {
   const canvas = new OffscreenCanvas(width, height)
   const adapter = await navigator.gpu?.requestAdapter()
-  if (!adapter || adapter.info?.isFallbackAdapter) throw new Error('WebGPU unavailable')
+  if (!adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) throw new Error('WebGPU unavailable')
   const half = adapter.features.has('shader-f16')
   const device = await adapter.requestDevice({ requiredFeatures: half ? ['shader-f16'] : [] })
   let failure, closed = false

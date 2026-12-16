@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const source = await readFile(new URL('../sw.js', import.meta.url), 'utf8')
 const scope = 'https://example.test/ps-web-tools/meet/'
-const modelRoot = scope + 'vendor/background-effects/mediapipe/'
+const modelRoot = scope + 'vendor/background-effects/longpipe/'
 
 function worker({ waiting = null } = {}) {
   const listeners = new Map()
@@ -122,8 +122,8 @@ test('a live release stays consistent and unrelated URLs never replace the insta
 
 test('model requests recover from invalid cached responses and keep the working module offline', async () => {
   const app = worker()
-  const url = modelRoot + 'vision_bundle.js'
-  const code = 'export const ImageSegmenter = true'
+  const url = modelRoot + 'model.js'
+  const code = 'export const TierModel = true'
   app.entries.set(url, new Response(code, { headers: { 'Content-Type': 'text/plain' } }))
   app.network.set(url, new Response('<h1>Missing</h1>', { headers: { 'Content-Type': 'text/html' } }))
 
@@ -138,8 +138,8 @@ test('model requests recover from invalid cached responses and keep the working 
 
 test('only complete binary model downloads enter the offline cache', async () => {
   const app = worker()
-  const url = modelRoot + 'wasm/vision_wasm_internal.wasm'
-  const headers = { 'Content-Type': 'application/wasm' }
+  const url = modelRoot + 'model_small.f16.bin'
+  const headers = { 'Content-Type': 'application/octet-stream' }
   app.network.set(url, new Response('partial', { headers, status: 206 }))
   await app.request(url)
   assert.equal(app.entries.has(url), false)

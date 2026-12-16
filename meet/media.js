@@ -1,7 +1,7 @@
 import { t } from './i18n.js'
 import { isMobileDevice } from './mobile.js'
 import { normalizeBlurLevel } from './background-settings.js'
-import { preferredRenderer, rememberRenderer } from './longpipe-selection.js'
+import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
 import { AdaptiveVideoQuality, profiles } from './video-quality.js'
 
 const kinds = ['audio', 'camera', 'screen']
@@ -11,7 +11,7 @@ const captureHandle = 'ps-web-tools-meeting'
 const captureLabels = { audio: 'microphone', camera: 'camera', screen: 'screen sharing' }
 const backgroundModes = ['off', 'blur', 'replace']
 const backgroundErrors = new Set(['unavailable', 'camera-frame', 'model', 'image', 'processing'])
-const gpuBackgroundBackends = new Set(['mediapipe-gpu', 'longpipe-webgl', 'longpipe-webgpu', 'longpipe-canvas'])
+const backgroundRenderers = new Map([['longpipe-webgl', 'webgl'], ['longpipe-webgpu', 'webgpu']])
 const backgroundStartupDeadline = 45_000
 const cameraRetryDelay = 350
 const retryableCameraErrors = new Set([
@@ -240,6 +240,7 @@ export class MeetingMedia extends EventTarget {
   #getParticipantId
   #getSessionId
   #createBackgroundEffect
+  #backgroundSupport
   #sessionId = null
   #room = null
   #action = null
@@ -257,7 +258,7 @@ export class MeetingMedia extends EventTarget {
   #cameraInput = null
   #cameraError = null
   #inputDevices = { audio: '', camera: '' }
-  #background = { mode: 'off', gpu: true, image: null, blurLevel: 'low', renderer: 'webgl' }
+  #background = { mode: 'off', image: null, blurLevel: 'low', renderer: 'webgl' }
   #backgroundStatus = { status: 'idle', backend: null }
   #backgroundWork = null
   #pending = new Map()
@@ -271,12 +272,16 @@ export class MeetingMedia extends EventTarget {
   #handRaised = false
   #ownCaptureKnown = false
 
-  constructor({ isAdmitted = () => false, getSessionId = () => null, getParticipantId = peerId => peerId, backgroundEffect = loadBackgroundEffect } = {}) {
+  constructor({
+    isAdmitted = () => false, getSessionId = () => null, getParticipantId = peerId => peerId,
+    backgroundEffect = loadBackgroundEffect, backgroundSupport = detectBackgroundSupport
+  } = {}) {
     super()
     this.#isAdmitted = isAdmitted
     this.#getParticipantId = getParticipantId
     this.#getSessionId = getSessionId
     this.#createBackgroundEffect = backgroundEffect
+    this.#backgroundSupport = backgroundSupport
     this.#markMeetingTab()
   }
 
@@ -335,7 +340,7 @@ export class MeetingMedia extends EventTarget {
       },
       cameraOn: Boolean(this.#cameraInput),
       cameraError: this.#cameraError,
-      background: { mode: this.#background.mode, gpu: this.#background.gpu, blurLevel: this.#background.blurLevel, ...this.#backgroundStatus },
+      background: { mode: this.#background.mode, blurLevel: this.#background.blurLevel, ...this.#backgroundStatus },
       receiving: { ...this.#receiving },
       quality: { camera: { ...this.#quality.camera }, screen: { ...this.#quality.screen } },
       processing: { ...this.#processing },
@@ -889,6 +894,16 @@ export class MeetingMedia extends EventTarget {
     this.#change()
     let stream
     try {
+      // A saved effect can outlive GPU support. Check before requesting camera access.
+      if (kind === 'camera' && !this.#cameraInput && this.#background.mode !== 'off') {
+        const { webgl, webgpu } = await this.#backgroundSupport()
+        if (this.#pending.get(kind) !== token || this.#disposed) return false
+        if (!webgl && !webgpu && this.#background.mode !== 'off') {
+          this.#backgroundStatus = { status: 'error', backend: null, error: 'unavailable' }
+          this.#notice('Background effect failed. Camera off.')
+          return false
+        }
+      }
       stream = await getStream(token)
       if (this.#pending.get(kind) !== token || this.#disposed) {
         stopTracks(stream)
@@ -1006,17 +1021,15 @@ export class MeetingMedia extends EventTarget {
 
   #backgroundFailed(work, error) {
     if (this.#backgroundWork !== work) return
-    const reason = backgroundErrors.has(error?.code) ? error.code : 'processing'
-    if (this.#backgroundStatus.status === 'active' && reason === 'processing' &&
-        gpuBackgroundBackends.has(work.effect?.backend) && !work.cpuOnly) {
-      // A failed WebGPU choice gets one fresh WebGL attempt before the CPU
-      // fallback. Never publish the unprocessed camera between attempts.
-      const retryWebGL = work.effect.backend === 'longpipe-webgpu' && this.#background.renderer === 'webgpu'
-      if (retryWebGL) {
-        rememberRenderer(this.#background.mode, 'webgl')
-        this.#background.renderer = 'webgl'
-      }
-      void this.#refreshCamera({ cpuOnly: !retryWebGL })
+    let reason = backgroundErrors.has(error?.code) ? error.code : 'processing'
+    // A missing alternative after device loss does not rule out retrying
+    // the renderer that worked earlier.
+    if (reason === 'unavailable' && work.excludeRenderer) reason = 'processing'
+    if (this.#backgroundStatus.status === 'active' && !work.excludeRenderer &&
+        (reason === 'processing' || reason === 'unavailable')) {
+      // Revoke every copy immediately. Only the other renderer can resume video.
+      const renderer = work.renderer === 'webgl' ? 'webgpu' : 'webgl'
+      void this.#refreshCamera({ renderer, excludeRenderer: work.renderer })
       return
     }
 
@@ -1030,7 +1043,7 @@ export class MeetingMedia extends EventTarget {
     this.#notice('Background effect failed. Camera off.')
   }
 
-  async #refreshCamera({ cpuOnly = false } = {}) {
+  async #refreshCamera({ renderer = this.#background.renderer, excludeRenderer } = {}) {
     const source = this.#cameraInput
     if (this.#backgroundWork) this.#hideCamera()
     this.#stopBackground()
@@ -1047,12 +1060,12 @@ export class MeetingMedia extends EventTarget {
     // Revoke every copy synchronously so a delayed negotiation cannot send raw frames.
     if (this.#local.camera) this.#hideCamera()
     else for (const record of this.#records.values()) this.#publishProfile(record)
-    const work = { controller: new AbortController(), effect: null, cpuOnly }
+    const work = { controller: new AbortController(), effect: null, excludeRenderer }
     this.#backgroundWork = work
     this.#backgroundStatus = { status: 'loading', backend: null }
     const settings = {
       ...this.#background,
-      gpu: this.#background.gpu && !cpuOnly,
+      renderer, excludeRenderer,
       signal: work.controller.signal,
       onError: error => this.#backgroundFailed(work, error)
     }
@@ -1072,19 +1085,21 @@ export class MeetingMedia extends EventTarget {
         return
       }
       work.effect = effect
-      if (effect.track === input || effect.track?.kind !== 'video' || effect.track.readyState !== 'live') {
+      work.renderer = backgroundRenderers.get(effect.backend)
+      if (!work.renderer || work.renderer === excludeRenderer || effect.track === input ||
+          effect.track?.kind !== 'video' || effect.track.readyState !== 'live') {
         throw new Error('Processed camera unavailable')
       }
       if (settings.mode === 'blur' && settings.blurLevel !== this.#background.blurLevel) {
         effect.setBlurLevel?.(this.#background.blurLevel)
       }
-      if (settings.gpu && settings.renderer === 'webgpu' && effect.backend !== 'longpipe-webgpu') {
-        rememberRenderer(settings.mode, 'webgl')
-        this.#background.renderer = 'webgl'
+      if (work.renderer !== this.#background.renderer) {
+        rememberRenderer(settings.mode, work.renderer)
+        this.#background.renderer = work.renderer
       }
       effect.track.addEventListener('ended', settings.onError, { once: true })
       this.#local.camera = new MediaStream([effect.track])
-      this.#backgroundStatus = { status: 'active', backend: effect.backend ?? null }
+      this.#backgroundStatus = { status: 'active', backend: effect.backend }
       this.#updateAudience({ sourceChanged: true })
       this.#change()
     } catch (error) {
@@ -1094,14 +1109,12 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  setBackground({ mode = 'off', gpu = true, image = null, blurLevel } = {}) {
+  setBackground({ mode = 'off', image = null, blurLevel } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
-    const renderer = gpu ? preferredRenderer(mode) : 'webgl'
-    const next = { mode, gpu: Boolean(gpu), image, blurLevel: normalizeBlurLevel(blurLevel), renderer }
+    const next = { mode, image, blurLevel: normalizeBlurLevel(blurLevel), renderer: preferredRenderer(mode) }
     const previous = this.#background
     this.#background = next
-    if (next.mode === previous.mode && next.gpu === previous.gpu && next.image === previous.image &&
-        next.renderer === previous.renderer) {
+    if (next.mode === previous.mode && next.image === previous.image && next.renderer === previous.renderer) {
       if (next.blurLevel !== previous.blurLevel) {
         if (mode === 'blur') this.#backgroundWork?.effect?.setBlurLevel?.(next.blurLevel)
         this.#change()

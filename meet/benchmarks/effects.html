@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#091826">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Background preview · Room to Meet</title>
   <link rel="icon" href="../icon-192.png">
   <link rel="stylesheet" href="effects.css">
@@ -33,7 +33,7 @@
               <path d="M6 19V9Q6 6 9 6H19M45 6H55Q58 6 58 9V19M58 45V55Q58 58 55 58H45M19 58H9Q6 58 6 55V45"/>
               <circle cx="32" cy="25" r="9"/><path d="M16 50a16 13 0 0 1 32 0"/>
             </svg>
-            <p id="status" role="status">Camera off</p>
+            <p id="status" role="status">Checking graphics support…</p>
           </div>
         </div>
         <dl>
@@ -42,15 +42,15 @@
           <div><dt>Frame rate</dt><dd id="fps">–</dd></div>
         </dl>
       </section>
-      <form id="controls" autocomplete="off">
+      <form id="controls" autocomplete="off" inert>
         <fieldset>
           <legend>Renderer</legend>
           <div class="choices">
-            <label><input type="radio" name="renderer" value="current"><span>Current</span></label>
-            <label><input type="radio" name="renderer" value="webgl" checked><span>WebGL 2</span></label>
+            <label><input type="radio" name="renderer" value="auto" checked><span>Auto</span></label>
+            <label><input type="radio" name="renderer" value="webgl"><span>WebGL 2</span></label>
             <label><input type="radio" name="renderer" value="webgpu"><span>WebGPU</span></label>
           </div>
-          <small id="renderer-note">The GPU handles the entire effect.</small>
+          <small id="renderer-note">Auto uses the same settings as your meetings.</small>
         </fieldset>
         <fieldset>
           <legend>Background</legend>

@@ -1,12 +1,12 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const cacheName = `${cachePrefix}33`
+const cacheName = `${cachePrefix}34`
 const shell = './index.html'
 const assets = [
   shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js',
   './transfers.js', './input-picker.js', './manifest.webmanifest', './controls.png', './icon-192.png', './icon-512.png',
   './stage.css', './chat-markdown.js', './i18n.js', './mobile.js', './video-quality.js', './privacy-tools.js', './conversation.svg',
   './lobby-privacy.js', './active-call.js', './call-discovery.js', './startup-timing.js',
-  './background-settings.js', './background-effects.js', './background-models.js', './background-effects-worker.js',
+  './background-settings.js', './background-effects.js', './background-models.js', './longpipe-support.js',
   './longpipe-selection.js', './longpipe-effects.js', './longpipe-worker.js',
   './longpipe-kernel.js', './longpipe-webgl.js', './longpipe-webgpu.js',
   './invite-qr.js', './invite-qr.css',
@@ -18,15 +18,13 @@ const assets = [
 ]
 const assetPaths = new Set(assets.map(asset => new URL(asset, self.registration.scope).pathname))
 const entryPaths = new Set(['./', shell].map(path => new URL(path, self.registration.scope).pathname))
-const modelPath = new URL('./vendor/background-effects/', self.registration.scope).pathname
+const modelPath = new URL('./vendor/background-effects/longpipe/', self.registration.scope).pathname
 
 function cacheableModel(response, pathname) {
   if (response.status !== 200 || response.redirected) return false
   const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase()
   if (/\.[cm]?js$/.test(pathname)) return /^(?:application|text)\/(?:x-)?(?:java|ecma)script$/.test(type)
-  if (type === 'application/octet-stream' || type === 'binary/octet-stream') return true
-  if (pathname.endsWith('.wasm')) return type === 'application/wasm'
-  return pathname.endsWith('.tflite') && ['application/tflite', 'application/x-tflite'].includes(type)
+  return type === 'application/octet-stream' || type === 'binary/octet-stream'
 }
 
 async function fetchModel(cache, request, pathname) {
@@ -71,7 +69,7 @@ self.addEventListener('fetch', event => {
   if (navigation && !entryPaths.has(url.pathname)) return
   if (!navigation && (url.search || url.hash)) return
   const modelAsset = url.pathname.startsWith(modelPath)
-  if (modelAsset && (request.headers.has('Range') || !/\.(?:[cm]?js|wasm|tflite|bin)$/.test(url.pathname))) return
+  if (modelAsset && (request.headers.has('Range') || !/\.(?:js|bin)$/.test(url.pathname))) return
   if (!navigation && !assetPaths.has(url.pathname) && !modelAsset) return
 
   event.respondWith((async () => {

@@ -1,5 +1,6 @@
 // Exercise the real guest preview without opening a camera or joining a call.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,7 +41,6 @@ function syntheticCamera(portrait) {
     const timer = setInterval(() => track.readyState === 'ended' ? clearInterval(timer) : draw(), 50)
     return stream
   }
-  // A Canvas composite with a GPU-generated mask is a different fallback.
   // Require actual finished pictures from the worker after opening the camera.
   window.composedModes = new Set()
   window.Worker = class extends Worker {
@@ -85,16 +85,16 @@ function syntheticCamera(portrait) {
   }
 }
 
-async function check(mobile) {
+async function check({ mobile = false, unsupported = false } = {}) {
   const context = await browser.newContext({
     ...(mobile ? devices['Pixel 7'] : {}), locale: 'en-US', serviceWorkers: 'block'
   })
   const page = await context.newPage()
   const errors = []
-  const fallbackAssets = []
+  const models = []
   let blockModels = false
   page.on('pageerror', error => errors.push(error.message))
-  await context.route('**/*', route => {
+  await context.route('**/*', async route => {
     const url = route.request().url()
     if (!url.startsWith(home)) {
       errors.push('Unexpected external request')
@@ -102,8 +102,12 @@ async function check(mobile) {
     }
     const path = resolve(root, url.slice(home.length).split(/[?#]/)[0] || 'index.html')
     if (!path.startsWith(root + sep)) return route.abort()
-    if (url.includes('/mediapipe/') || url.endsWith('.wasm')) fallbackAssets.push(url.slice(home.length))
-    if (blockModels && /\.(bin|tflite)$/.test(path)) return route.fulfill({ status: 503 })
+    if (unsupported && url.endsWith('/longpipe-support.js')) {
+      const body = 'self.OffscreenCanvas = undefined\n' + await readFile(path, 'utf8')
+      return route.fulfill({ contentType: 'text/javascript', body })
+    }
+    if (url.includes('/vendor/background-effects/')) models.push(url.slice(home.length))
+    if (blockModels && path.endsWith('.bin')) return route.fulfill({ status: 503 })
     return route.fulfill({ path })
   })
   await page.routeWebSocket(/.*/, route => {
@@ -111,6 +115,10 @@ async function check(mobile) {
     route.close()
   })
   await page.addInitScript(syntheticCamera, mobile)
+  if (unsupported) await page.addInitScript(() => {
+    // Preserve the privacy choice of a user upgrading with a saved effect.
+    localStorage.setItem('ps-web-tools-meeting-camera-background', JSON.stringify({ mode: 'blur', gpu: false }))
+  })
   const settings = async () => {
     await page.click('#entry-settings')
     await page.click('#camera-settings-tab')
@@ -119,12 +127,7 @@ async function check(mobile) {
   const mode = page.locator('#background-mode')
   const status = page.locator('#background-status')
   async function compare() {
-    if (mobile) return
-    const available = await page.evaluate(async () => {
-      const adapter = await navigator.gpu?.requestAdapter()
-      return Boolean(adapter && !adapter.info?.isFallbackAdapter)
-    })
-    if (!available) return
+    if (mobile || !await page.isVisible('#compare-renderers')) return
     await page.click('#compare-renderers')
     await page.waitForSelector('#comparison-status:is([data-state="active"],[data-state="error"])')
     const result = await page.textContent('#comparison-status')
@@ -137,7 +140,6 @@ async function check(mobile) {
     const label = await status.textContent()
     assert.equal(await status.getAttribute('data-state'), 'active', label)
     assert.match(label, backend)
-    assert.doesNotMatch(label, /Canvas/)
     await page.waitForFunction(vertical => {
       const video = document.querySelector('#preview-video')
       return video.videoWidth && video.currentTime > .15 &&
@@ -147,16 +149,44 @@ async function check(mobile) {
   }
   async function released() {
     await page.waitForFunction(() => !document.querySelector('#preview-video').srcObject &&
-      window.sources.length && window.sources.every(track => track.readyState === 'ended'))
+      window.sources.every(track => track.readyState === 'ended'))
     assert.equal(await page.evaluate(() => window.rawLeaks), 0)
+  }
+  async function checkUnsupported() {
+    await page.waitForFunction(() => document.querySelector('#background-support').textContent.includes('WebGL 2 or WebGPU'))
+    assert.equal(await mode.inputValue(), 'blur')
+    for (const option of ['blur', 'replace']) assert.ok(await mode.locator('[value="' + option + '"]').isDisabled())
+    assert.ok(await mode.locator('[value="off"]').isEnabled())
+    assert.ok(await page.isHidden('#compare-renderers'))
+    await done()
+    await page.click('#preview-camera')
+    await page.waitForSelector('#background-status[data-state="error"]', { state: 'attached' })
+    await released()
+    assert.equal(await page.evaluate(() => window.sources.length), 0, 'Unavailable effects must not open the camera')
+    await settings()
+    await mode.selectOption('off')
+    await done()
+    await page.click('#preview-camera')
+    await page.waitForFunction(() => {
+      const video = document.querySelector('#preview-video')
+      return video.videoWidth && video.srcObject?.getVideoTracks()[0] === window.sources.at(-1)
+    })
+    await page.click('#preview-camera')
+    await released()
+    assert.deepEqual(models, [], 'An unsupported worker should not load any model assets')
+    assert.equal(await page.evaluate(() => window.unexpectedRequests), 0)
+    assert.deepEqual(errors, [])
+    console.log('Unsupported worker preserved saved blur and allowed the camera after choosing Off.')
   }
   try {
     const { guestUrl } = await createInvite({}, home)
     await page.goto(guestUrl)
     await settings()
+    assert.equal(await page.locator('#background-gpu').count(), 0)
+    if (unsupported) return await checkUnsupported()
+    await page.waitForSelector('#background-mode option[value="blur"]:enabled', { state: 'attached' })
     assert.equal(await mode.inputValue(), 'off')
     await mode.selectOption('blur')
-    assert.ok(await page.isChecked('#background-gpu'))
     assert.ok(await page.isChecked('[name="blur-level"][value="low"]'))
     const selected = await compare()
     assert.equal(await page.evaluate(() => window.sources.length), 0)
@@ -179,12 +209,9 @@ async function check(mobile) {
     await mode.selectOption('replace')
     await active(!mobile)
     assert.deepEqual(await page.evaluate(() => [...window.composedModes]), ['blur', 'replace'])
-    assert.deepEqual(fallbackAssets, [], 'Full GPU video should not download MediaPipe or WASM')
+    assert.ok(models.some(path => path.endsWith('.bin')))
+    assert.ok(models.every(path => path.startsWith('vendor/background-effects/longpipe/')))
     assert.equal(await page.evaluate(() => window.firstTrack.readyState), 'ended')
-    if (!mobile) {
-      await page.uncheck('#background-gpu')
-      await active(!mobile, /CPU/)
-    }
     await mode.selectOption('off')
     await page.waitForFunction(() => document.querySelector('#preview-video').srcObject?.getVideoTracks()[0] === window.sources[0])
     assert.equal(await page.evaluate(() => window.sources.length), 1)
@@ -196,7 +223,6 @@ async function check(mobile) {
     blockModels = true
     await settings()
     await mode.selectOption('blur')
-    await page.check('#background-gpu')
     await done()
     await page.click('#preview-camera')
     await page.waitForSelector('#background-status[data-state="error"]', { state: 'attached' })
@@ -210,8 +236,9 @@ async function check(mobile) {
 }
 
 try {
-  await check(false)
-  await check(true)
+  await check({ unsupported: true })
+  await check()
+  await check({ mobile: true })
 } finally {
   await browser.close()
 }

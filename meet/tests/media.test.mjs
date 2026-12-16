@@ -53,7 +53,11 @@ class Stream extends EventTarget {
 
 const untilIdle = () => new Promise(resolve => setImmediate(resolve))
 
-function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace, initialSessionId = 'session-one', getUserMedia, senderLimitsUnsupported = false, backgroundEffect, mobile = false, getParticipantId } = {}) {
+function environment(t, {
+  screenAudioSafe = false, beforePublish, beforeReplace, initialSessionId = 'session-one',
+  getUserMedia, senderLimitsUnsupported = false, backgroundEffect, mobile = false, getParticipantId,
+  backgroundSupport = async () => ({ webgl: true, webgpu: true })
+} = {}) {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   const originalStream = Object.getOwnPropertyDescriptor(globalThis, 'MediaStream')
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgentData: { mobile }, mediaDevices: {
@@ -127,7 +131,10 @@ function environment(t, { screenAudioSafe = false, beforePublish, beforeReplace,
     }
   }
   const session = { id: initialSessionId }
-  const media = new MeetingMedia({ isAdmitted: peerId => admitted.has(peerId), getSessionId: () => session.id, backgroundEffect, getParticipantId })
+  const media = new MeetingMedia({
+    isAdmitted: peerId => admitted.has(peerId), getSessionId: () => session.id,
+    backgroundEffect, backgroundSupport, getParticipantId
+  })
   t.after(() => {
     media.dispose()
     if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator)
@@ -1059,7 +1066,7 @@ test('revocation and switching on blur revoke even pending replacement clones', 
     },
     backgroundEffect: async () => {
       const track = new Track('video', { processed: true })
-      return { track, stop: () => track.stop() }
+      return { track, backend: 'longpipe-webgl', stop: () => track.stop() }
     }
   })
   for (const peer of ['alice', 'bob']) profile(peer, 1, { camera: 'normal', screen: 'off' })
@@ -1139,12 +1146,12 @@ test('changing cameras and moving between blur levels never shares an unprocesse
     backgroundEffect: (input, settings) => new Promise(resolve => {
       const track = new Track('video', { processed: true })
       const levels = [settings.blurLevel]
-      const finish = () => resolve({ track, setBlurLevel: value => levels.push(value), stop: () => track.stop() })
+      const finish = () => resolve({ track, backend: 'longpipe-webgl', setBlurLevel: value => levels.push(value), stop: () => track.stop() })
       jobs.push({ input, settings, track, levels, finish })
     })
   })
   profile('alice', 1, { camera: 'normal', screen: 'off' })
-  const blur = blurLevel => media.setBackground({ mode: 'blur', blurLevel, gpu: true })
+  const blur = blurLevel => media.setBackground({ mode: 'blur', blurLevel })
   await blur('low')
   await media.toggleCamera()
   await blur('medium')
@@ -1163,7 +1170,7 @@ test('changing cameras and moving between blur levels never shares an unprocesse
   assert.equal(jobs[0].settings.signal.aborted, true)
   assert.equal(published(), undefined)
   assert.equal(media.getState().local.camera, null)
-  assert.equal(jobs[1].settings.gpu, true)
+  assert.equal(jobs[1].settings.renderer, 'webgl')
   assert.equal(jobs[1].settings.blurLevel, 'high')
   jobs[1].finish()
   await untilIdle()
@@ -1231,7 +1238,7 @@ test('a temporary camera failure retries once at lower resolution and still requ
   assert.equal(media.getState().local.camera, null)
   assert.equal(media.getState().cameraError, null)
   assert.equal(peers.alice.sent.size, 0)
-  finish({ track: filtered, stop: () => filtered.stop() })
+  finish({ track: filtered, backend: 'longpipe-webgl', stop: () => filtered.stop() })
   await untilIdle()
   assert.ok(peers.alice.sent.get('camera').senders[0].track.getSettings().processed)
   await media.setQuality('camera', { bitrate: 200 })
@@ -1356,12 +1363,12 @@ test('enabling background blur revokes even a negotiating raw camera without cha
   finishRawPublication()
 
   const filtered = new Track('video', { processed: true })
-  finishEffect({ track: filtered, stop: () => filtered.stop(), backend: 'mediapipe-cpu' })
+  finishEffect({ track: filtered, stop: () => filtered.stop(), backend: 'longpipe-webgl' })
   await changing
   await untilIdle()
   assert.equal(raw.readyState, 'live')
   assert.equal(media.getState().local.camera.getVideoTracks()[0], filtered)
-  assert.equal(media.getState().background.backend, 'mediapipe-cpu')
+  assert.equal(media.getState().background.backend, 'longpipe-webgl')
   assert.ok(['alice', 'bob'].every(peerId => peers[peerId].sent.get('camera').stream.getVideoTracks()[0].getSettings().processed))
 
   await media.setQuality('camera', { height: 720, frameRate: 24 })
@@ -1396,12 +1403,12 @@ test('a background chosen during camera permission fails closed and can be retri
   })
   profile('alice', 1, { camera: 'normal', screen: 'normal' })
   const opening = media.toggleCamera()
-  await media.setBackground({ mode: 'replace', gpu: true, image: photo })
+  await media.setBackground({ mode: 'replace', image: photo })
   enableCamera(new Stream([raw]))
   assert.equal(await opening, true)
   await untilIdle()
   assert.equal(options.image, photo)
-  assert.equal(options.gpu, true)
+  assert.equal(options.renderer, 'webgl')
   assert.equal(media.getState().cameraOn, false)
   assert.equal(raw.readyState, 'ended')
   assert.equal(media.getState().local.camera, null)
@@ -1436,12 +1443,12 @@ test('changing the measured renderer and recovering from device loss never publi
     backgroundEffect: async (input, settings) => {
       const track = new Track('video', { processed: true })
       effects.push({ input, settings, track })
-      return { track, backend: settings.gpu ? 'longpipe-' + settings.renderer : 'mediapipe-cpu', stop: () => track.stop() }
+      return { track, backend: 'longpipe-' + settings.renderer, stop: () => track.stop() }
     }
   })
   t.after(() => rememberRenderer('blur', 'webgl'))
   profile('alice', 1, { camera: 'normal', screen: 'normal' })
-  const settings = { mode: 'blur', gpu: true }
+  const settings = { mode: 'blur' }
   await media.setBackground(settings)
   await media.toggleCamera()
   await untilIdle()
@@ -1458,15 +1465,18 @@ test('changing the measured renderer and recovering from device loss never publi
   await untilIdle()
   assert.equal(media.getState().background.backend, 'longpipe-webgl')
   assert.equal(preferredRenderer('blur'), 'webgl')
+  assert.equal(effects[2].settings.excludeRenderer, 'webgpu')
   assert.equal(effects[0].input, effects[2].input)
   assert.ok(peers.alice.sent.get('camera').stream.getVideoTracks()[0].getSettings().processed)
   effects[2].settings.onError({ code: 'processing' })
   await untilIdle()
-  assert.equal(media.getState().background.backend, 'mediapipe-cpu')
-  assert.equal(effects.length, 4)
+  assert.equal(media.getState().cameraOn, false)
+  assert.equal(media.getState().background.error, 'processing')
+  assert.equal(peers.alice.sent.has('camera'), false)
+  assert.equal(effects.length, 3)
 })
 
-test('a running GPU effect that fails restarts once on the CPU without publishing raw video', async t => {
+test('a lost WebGL effect retries once on WebGPU without publishing raw video', async t => {
   const effects = []
   const { media, peers, profile } = environment(t, {
     backgroundEffect: async (input, settings) => {
@@ -1474,46 +1484,143 @@ test('a running GPU effect that fails restarts once on the CPU without publishin
       effects.push({ input, settings, filtered })
       return {
         track: filtered,
-        backend: settings.gpu ? 'mediapipe-gpu' : 'mediapipe-cpu',
+        backend: 'longpipe-' + settings.renderer,
         stop: () => filtered.stop()
       }
     }
   })
   profile('alice', 1, { camera: 'normal', screen: 'normal' })
-  await media.setBackground({ mode: 'blur', gpu: true })
+  t.after(() => rememberRenderer('blur', 'webgl'))
+  await media.setBackground({ mode: 'blur' })
   await media.toggleCamera()
   await untilIdle()
 
-  const [gpu] = effects
-  const gpuCopy = peers.alice.sent.get('camera').stream.getVideoTracks()[0]
-  gpu.filtered.endFromDevice()
+  const [initial] = effects
+  const initialCopy = peers.alice.sent.get('camera').stream.getVideoTracks()[0]
+  initial.filtered.endFromDevice()
 
   assert.equal(media.getState().local.camera, null)
   assert.equal(media.getState().background.status, 'loading')
-  assert.equal(gpu.input.readyState, 'live')
-  assert.equal(gpu.settings.signal.aborted, true)
-  assert.equal(gpuCopy.readyState, 'ended')
+  assert.equal(initial.input.readyState, 'live')
+  assert.equal(initial.settings.signal.aborted, true)
+  assert.equal(initialCopy.readyState, 'ended')
   assert.equal(peers.alice.sent.has('camera'), false)
   await untilIdle()
 
-  const cpu = effects[1]
-  assert.equal(cpu.input, gpu.input)
-  assert.equal(cpu.settings.gpu, false)
-  assert.equal(media.getState().background.gpu, true)
-  assert.equal(media.getState().background.backend, 'mediapipe-cpu')
-  const cpuCopy = peers.alice.sent.get('camera').stream.getVideoTracks()[0]
-  assert.ok(cpuCopy.getSettings().processed)
+  const backup = effects[1]
+  assert.equal(backup.input, initial.input)
+  assert.equal(backup.settings.renderer, 'webgpu')
+  assert.equal(backup.settings.excludeRenderer, 'webgl')
+  assert.equal(preferredRenderer('blur'), 'webgpu')
+  assert.equal(media.getState().background.backend, 'longpipe-webgpu')
+  const backupCopy = peers.alice.sent.get('camera').stream.getVideoTracks()[0]
+  assert.ok(backupCopy.getSettings().processed)
 
-  gpu.settings.onError(new Error('Obsolete worker failure'))
+  initial.settings.onError(new Error('Obsolete worker failure'))
   assert.equal(media.getState().background.status, 'active')
-  cpu.settings.onError(new Error('Synthetic processing failure'))
+  backup.settings.onError(new Error('Synthetic processing failure'))
   assert.equal(media.getState().background.status, 'error')
   assert.equal(media.getState().background.error, 'processing')
-  assert.equal(cpuCopy.readyState, 'ended')
-  assert.equal(cpu.input.readyState, 'ended')
+  assert.equal(backupCopy.readyState, 'ended')
+  assert.equal(backup.input.readyState, 'ended')
   assert.equal(media.getState().cameraOn, false)
   assert.equal(peers.alice.sent.has('camera'), false)
   assert.equal(effects.length, 2)
+})
+
+test('a saved effect with no GPU prevents the camera request until Off is selected', async t => {
+  let requests = 0
+  const { media } = environment(t, {
+    backgroundSupport: async () => ({ webgl: false, webgpu: false }),
+    getUserMedia: async () => {
+      requests++
+      return new Stream([new Track('video')])
+    }
+  })
+  await media.setBackground({ mode: 'blur' })
+  assert.equal(await media.toggleCamera(), false)
+  assert.equal(requests, 0)
+  assert.equal(media.getState().background.error, 'unavailable')
+  await media.setBackground({ mode: 'off' })
+  assert.equal(await media.toggleCamera(), true)
+  assert.equal(requests, 1)
+})
+
+test('canceling camera startup during the graphics check never opens the camera', async t => {
+  let finish, requests = 0
+  const { media } = environment(t, {
+    backgroundSupport: () => new Promise(resolve => { finish = resolve }),
+    getUserMedia: async () => { requests++ }
+  })
+  await media.setBackground({ mode: 'blur' })
+  const starting = media.toggleCamera()
+  await media.toggleCamera()
+  finish({ webgl: true, webgpu: false })
+  assert.equal(await starting, false)
+  assert.equal(requests, 0)
+})
+
+test('unsupported effects keep the camera private until Off is explicitly selected', async t => {
+  const sources = []
+  const { media, peers, profile } = environment(t, {
+    backgroundEffect: async input => {
+      sources.push(input)
+      throw Object.assign(new Error('Unsupported graphics'), { code: 'unavailable' })
+    }
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.setBackground({ mode: 'replace' })
+  for (let i = 0; i < 2; i++) {
+    await media.toggleCamera()
+    await untilIdle()
+    const state = media.getState()
+    assert.equal(state.background.mode, 'replace')
+    assert.equal(state.background.error, 'unavailable')
+    assert.equal(state.local.camera, null)
+    assert.equal(state.cameraOn, false)
+    assert.equal(peers.alice.sent.has('camera'), false)
+    assert.equal(sources[i].readyState, 'ended')
+  }
+  await media.setBackground({ mode: 'off' })
+  assert.equal(media.getState().cameraOn, false)
+  await media.toggleCamera()
+  await untilIdle()
+  assert.equal(media.getState().cameraOn, true)
+  assert.equal(peers.alice.sent.has('camera'), true)
+  assert.equal(sources.length, 2)
+})
+
+test('losing a sole renderer closes the camera and keeps the working preference for retry', async t => {
+  const calls = []
+  const { media, peers, profile } = environment(t, {
+    backgroundEffect: async (input, options) => {
+      calls.push({ input, options })
+      if (options.excludeRenderer) throw Object.assign(new Error('No other renderer'), { code: 'unavailable' })
+      const track = new Track('video', { processed: true })
+      return { track, backend: 'longpipe-webgpu', stop: () => track.stop() }
+    }
+  })
+  t.after(() => rememberRenderer('replace', 'webgl'))
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.setBackground({ mode: 'replace' })
+  await media.toggleCamera()
+  await untilIdle()
+  assert.equal(calls[0].options.renderer, 'webgl')
+  assert.equal(preferredRenderer('replace'), 'webgpu')
+  calls[0].options.onError({ code: 'processing' })
+  await untilIdle()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].options.renderer, 'webgl')
+  assert.equal(calls[1].options.excludeRenderer, 'webgpu')
+  assert.equal(calls[0].input.readyState, 'ended')
+  assert.equal(media.getState().background.error, 'processing')
+  assert.equal(peers.alice.sent.has('camera'), false)
+  assert.equal(preferredRenderer('replace'), 'webgpu')
+  assert.equal(await media.retryBackground(), true)
+  await untilIdle()
+  assert.equal(calls[2].options.renderer, 'webgpu')
+  assert.equal(calls[2].options.excludeRenderer, undefined)
+  assert.ok(peers.alice.sent.get('camera').stream.getVideoTracks()[0].getSettings().processed)
 })
 
 test('a stalled background startup closes the camera and ignores a late result', async t => {
@@ -1550,7 +1657,7 @@ test('a superseded camera effect cannot publish after switching settings or leav
   profile('alice', 1, { camera: 'normal', screen: 'normal' })
   await media.setBackground({ mode: 'blur' })
   await media.toggleCamera()
-  const latest = media.setBackground({ mode: 'replace', gpu: true })
+  const latest = media.setBackground({ mode: 'replace' })
   assert.equal(jobs[0].settings.signal.aborted, true)
   assert.equal(jobs[0].input, jobs[1].input)
 

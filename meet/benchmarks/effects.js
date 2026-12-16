@@ -1,5 +1,6 @@
-import { createBackgroundEffect } from '../background-effects.js?preview=2'
-import { startCompositeWorker } from '../longpipe-effects.js'
+import { createBackgroundEffect } from '../background-effects.js'
+import * as selection from '../longpipe-selection.js'
+import { backgroundLimits } from '../mobile.js'
 import { blurStrength, prepareBackgroundImage } from '../background-settings.js'
 
 const byId = id => document.getElementById(id)
@@ -9,10 +10,8 @@ const camera = byId('camera')
 const slider = byId('strength')
 const levels = Object.keys(blurStrength)
 const blurLevel = () => levels[slider.valueAsNumber]
-const engines = {
-  'longpipe-webgl': 'WebGL 2', 'longpipe-webgpu': 'WebGPU', 'longpipe-canvas': 'Longpipe + Canvas',
-  'mediapipe-gpu': 'MediaPipe GPU', 'mediapipe-cpu': 'MediaPipe CPU'
-}
+const engines = { 'longpipe-webgl': 'WebGL 2', 'longpipe-webgpu': 'WebGPU' }
+const fixedSize = backgroundLimits().mobile ? { w: 384, h: 224 } : { w: 448, h: 256 }
 let run
 let image
 let imageRequest = 0
@@ -81,18 +80,17 @@ async function apply() {
   clearPreview()
   const controller = run.controller = new AbortController()
   const { signal } = controller
-  const composite = renderer.value === 'current' ? undefined : renderer.value
-  const label = composite ? engines['longpipe-' + composite] : 'Current'
+  const choice = renderer.value === 'auto' ? undefined : renderer.value
+  const label = choice ? engines['longpipe-' + choice] : 'Auto'
   status('Starting ' + label + '…')
   function fail() {
     if (signal.aborted) return
-    const other = composite === 'webgl' ? 'WebGPU or Current' : 'WebGL 2'
-    stop(label + ' could not process video on this device. Try ' + other + '.')
+    stop(label + ' could not process video. ' + (choice ? 'Try Auto.' : 'Restart the camera to try again.'))
   }
   try {
     const effect = await createBackgroundEffect(run.source, {
-      mode: mode.value, gpu: true, image, blurLevel: blurLevel(), signal, onError: fail,
-      composite: composite && (options => startCompositeWorker({ ...options, backend: composite }))
+      mode: mode.value, image, blurLevel: blurLevel(), signal, onError: fail,
+      renderer: choice, strictRenderer: !!choice, fixedSize: choice ? fixedSize : undefined
     })
     if (signal.aborted) { effect.stop(); return }
     run.effect = effect
@@ -139,8 +137,9 @@ byId('controls').addEventListener('change', event => {
   if (event.target.type !== 'radio') return
   byId('blur').hidden = mode.value !== 'blur'
   byId('replace').hidden = mode.value !== 'replace'
-  byId('renderer-note').textContent = renderer.value === 'current'
-    ? 'Matches GPU mode in meetings.' : 'The GPU handles the entire effect.'
+  byId('renderer-note').textContent = renderer.value === 'auto'
+    ? 'Auto uses the same settings as your meetings.'
+    : 'Fixed mask size for comparison (' + fixedSize.w + ' × ' + fixedSize.h + ').'
   void apply()
 })
 slider.addEventListener('input', () => {
@@ -176,5 +175,22 @@ window.addEventListener('pagehide', () => {
   stop()
   void changeImage()
 })
-if (navigator.mediaDevices?.getUserMedia) camera.disabled = false
-else status('Camera access needs a supported browser on HTTPS or localhost.', true)
+if (!navigator.mediaDevices?.getUserMedia) {
+  status('Camera access needs a supported browser on HTTPS or localhost.', true)
+} else if (!selection.detectBackgroundSupport) {
+  // An earlier service worker may still control this tab during an update.
+  status('Open Room to Meet to update it, then close all meeting tabs and reload the preview.', true)
+} else {
+  const support = await selection.detectBackgroundSupport()
+  if (support.webgl || support.webgpu) {
+    for (const input of renderer) {
+      input.disabled = input.value !== 'auto' && !support[input.value]
+    }
+    byId('controls').inert = false
+    camera.disabled = false
+    status('Camera off')
+  } else {
+    status('This preview needs WebGL 2 or WebGPU. You can still use your camera in meetings without effects.', true)
+    byId('renderer-note').textContent = 'Background effects are unavailable on this device.'
+  }
+}

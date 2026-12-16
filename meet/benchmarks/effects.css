@@ -52,7 +52,8 @@ button {
   color: #08243f;
   background: var(--blue);
 }
-button:disabled { cursor: wait; opacity: .6; }
+button:disabled, form[inert], .choices input:disabled + span { opacity: .6; }
+button:disabled, input:disabled { cursor: not-allowed; }
 button:hover { filter: brightness(1.1); }
 :focus-visible, input:focus-visible + span { outline: 3px solid #ffe45e; outline-offset: 3px; }
 #camera { align-self: flex-end; }
@@ -129,7 +130,7 @@ legend { padding: 0 0 .55rem; }
   font-size: .92rem;
   color: #d2e6f5;
 }
-.choices label:hover span { background: #19354e; }
+.choices label:hover input:enabled + span { background: #19354e; }
 .choices input:checked + span { background: #234e72; color: #d5f0ff; box-shadow: inset 0 0 0 1px #70baf2; }
 small { display: block; font-weight: 430; }
 fieldset small { margin-top: .55rem; }

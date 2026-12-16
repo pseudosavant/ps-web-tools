@@ -1,6 +1,6 @@
 {
   "name": "ps-web-tools-meet",
-  "version": "0.1.0-beta.9",
+  "version": "0.1.0-beta.10",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "bench:join": "node benchmarks/join.mjs",
     "bench:video": "node benchmarks/video.mjs",
     "bench:effects": "node benchmarks/background-effects.mjs",
-    "bench:quality": "node benchmarks/background-quality.mjs",
+    "bench:quality": "node benchmarks/composite-quality.mjs",
     "bench:composite": "node benchmarks/composite-quality.mjs",
     "start": "python -m http.server 4173 --bind 127.0.0.1 --directory .."
   }

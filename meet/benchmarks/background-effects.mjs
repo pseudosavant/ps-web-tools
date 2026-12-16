@@ -1,7 +1,8 @@
 // Run in headless Chromium. The default input is a moving shape at 720p.
 // CAMERA_CLIP can point to a local talking-head video. Only local files are served.
 // BASELINE_ROOT can point to a previous Room to Meet folder for alternating comparisons.
-// Use MODE=blur or replace, LANDSCAPE=1 or PORTRAIT=1, GPU=1 and DESKTOP=1 to narrow runs.
+// Use MODE=blur or replace, LANDSCAPE=1 or PORTRAIT=1 and DESKTOP=1 to narrow runs.
+// COMPOSITE=auto,webgl,webgpu rotates the default and both explicit renderers.
 // PROBE=1 adds a frame number to the output and reads it at playback. Run separately
 // from throughput tests because the pixel read itself can slow down the browser.
 import assert from 'node:assert/strict'
@@ -19,12 +20,12 @@ const runs = Number(process.env.RUNS || 1)
 const methods = (process.env.COMPOSITE || 'auto').split(',')
 const maskWidth = Number(process.env.MASK_WIDTH || 0)
 assert.ok([0, 384, 448, 512].includes(maskWidth), 'Expected a supported MASK_WIDTH')
-assert.ok(methods.every(key => ['auto', 'current', 'webgl', 'webgpu'].includes(key)), 'Unknown COMPOSITE method')
+assert.ok(methods.every(key => ['auto', 'webgl', 'webgpu'].includes(key)), 'Unknown COMPOSITE method')
 assert.ok(Number.isSafeInteger(runs) && runs > 0 && Number.isFinite(duration) && duration > 0)
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
 
 async function measure(version, mode, portrait, method) {
-  const composite = ['webgl', 'webgpu'].includes(method) ? method : undefined
+  const renderer = method === 'auto' ? undefined : method
   const context = await browser.newContext({
     ...(!process.env.DESKTOP ? devices['Pixel 7'] : {}), serviceWorkers: 'block'
   })
@@ -36,13 +37,13 @@ async function measure(version, mode, portrait, method) {
     const name = url.slice(home.length).split(/[?#]/)[0]
     if (!name) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
     if (clip && name === 'camera') return route.fulfill({ path: clip })
-    const dir = version === 'before' && !name.startsWith('vendor/') ? resolve(baseline) : root
+    const dir = version === 'before' ? resolve(baseline) : root
     const path = resolve(dir, name)
     if (!path.startsWith(dir + sep)) return route.abort()
     await route.fulfill({ path })
   })
   await page.goto(home)
-  const result = await page.evaluate(async ({ mode, portrait, duration, clip, gpu, local, probe, blurLevel, composite, maskWidth, canvasOnly }) => {
+  const result = await page.evaluate(async ({ mode, portrait, duration, clip, probe, blurLevel, renderer, maskWidth }) => {
     const { createBackgroundEffect } = await import('./background-effects.js')
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
     const source = document.createElement('canvas')
@@ -75,7 +76,19 @@ async function measure(version, mode, portrait, method) {
     const interval = setInterval(draw, 1000 / 30)
     const camera = source.captureStream(30).getVideoTracks()[0]
     // Measure capture through the matching foreground composite, including worker round trips.
-    let snapshot, output, start, error
+    let output, start, error, mask
+    const maskChanges = []
+    const masks = new WeakMap()
+    // Only count the frames drawn to the outgoing canvas. A new worker
+    // may finish a warmup frame before the old one stops sending pictures.
+    globalThis.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args)
+        this.addEventListener('message', ({ data }) => {
+          if (data.output) masks.set(data.output, [data.width, data.height])
+        })
+      }
+    }
     const samples = []
     const ages = []
     const starts = new Map()
@@ -84,11 +97,15 @@ async function measure(version, mode, portrait, method) {
     const { drawImage } = CanvasRenderingContext2D.prototype
     CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
       if (image instanceof HTMLVideoElement && this.canvas !== source) {
-        snapshot = this.canvas
         start = performance.now()
       }
       drawImage.call(this, image, ...args)
-      if ((image === snapshot || image instanceof ImageBitmap) && this.canvas === output) {
+      if (image instanceof ImageBitmap && this.canvas === output) {
+        const shape = masks.get(image)
+        if (shape && (mask?.[0] !== shape[0] || mask?.[1] !== shape[1])) {
+          mask = shape
+          maskChanges.push({ timeMs: Math.round(performance.now() - setup), mask })
+        }
         samples.push(performance.now() - start)
         if (probe) {
           sequence = (sequence + 1) & 4095
@@ -108,48 +125,10 @@ async function measure(version, mode, portrait, method) {
       output = this
       return captureStream.apply(this, args)
     }
-    let worker
-    let mask
-    const maskChanges = []
     const playbackGaps = []
-    if (local) globalThis.Worker = undefined
-    else globalThis.Worker = class extends Worker {
-      constructor(...args) {
-        super(...args)
-        this.addEventListener('message', event => {
-          if (event.data.output) {
-            worker = this
-            const { width, height } = event.data
-            if (!mask || mask[0] !== width || mask[1] !== height) {
-              mask = [width, height, 'composite']
-              maskChanges.push({ timeMs: Math.round(performance.now() - setup), mask })
-            }
-            return
-          }
-          const result = event.data.mask
-          if (!result) return
-          worker = this
-          const format = result.bitmap ? 'bitmap' : 'float'
-          if (!mask || mask[0] !== result.width || mask[1] !== result.height || mask[2] !== format) {
-            mask = [result.width, result.height, format]
-            maskChanges.push({ timeMs: Math.round(performance.now() - setup), mask })
-          }
-        })
-      }
-      terminate() {
-        // A rejected startup mask may be followed by a main-thread fallback.
-        if (worker === this) {
-          worker = undefined
-          mask = undefined
-        }
-        super.terminate()
-      }
-    }
     const setup = performance.now()
-    const startWorker = composite && (await import('./longpipe-effects.js')).startCompositeWorker
     const effect = await createBackgroundEffect(camera, {
-      mode, gpu, blurLevel, canvasOnly, onError: cause => { error = cause.message },
-      composite: startWorker && (options => startWorker({ ...options, backend: composite })),
+      mode, blurLevel, renderer, strictRenderer: !!renderer, onError: cause => { error = cause.message },
       fixedSize: maskWidth ? { w: maskWidth, h: maskWidth / 2 + 32 } : undefined
     })
     const player = document.createElement('video')
@@ -189,7 +168,6 @@ async function measure(version, mode, portrait, method) {
     const seconds = (performance.now() - started) / 1000
     const width = player.videoWidth
     const height = player.videoHeight
-    const processor = { worker: !!worker, mask, maskChanges }
     effect.stop()
     clearInterval(interval)
     if (error) throw new Error(error)
@@ -203,7 +181,7 @@ async function measure(version, mode, portrait, method) {
     if (probe && ages.length < frames * 0.9) throw new Error('Too few matched playback timestamps')
     const round = value => Number(value.toFixed(2))
     return {
-      backend: effect.backend, ...processor, width, height, startupMs: round(startupMs),
+      backend: effect.backend, mask, maskChanges, width, height, startupMs: round(startupMs),
       longestGapMs: round(playbackGaps.at(-1) ?? 0),
       p95GapMs: round(playbackGaps[Math.floor(playbackGaps.length * 0.95)] ?? 0),
       ...(probe ? { measured: ages.length, playbackMs: round(ages[Math.floor(ages.length * 0.5)]),
@@ -214,9 +192,12 @@ async function measure(version, mode, portrait, method) {
       // Wall time includes scheduling and worker waits.
       processingMsPerSecond: round(samples.reduce((sum, value) => sum + value, 0) / seconds)
     }
-  }, { mode, portrait, duration, clip: !!clip, gpu: !!process.env.GPU, local: !!process.env.LOCAL,
-    probe: !!process.env.PROBE, blurLevel: process.env.BLUR_LEVEL, composite, maskWidth, canvasOnly: method === 'current' })
+  }, { mode, portrait, duration, clip: !!clip, probe: !!process.env.PROBE, blurLevel: process.env.BLUR_LEVEL,
+    renderer, maskWidth })
   assert.ok(result.delivered > 0 && result.rendered > 0)
+  assert.ok(result.mask, 'No complete frames from the GPU worker')
+  if (renderer) assert.equal(result.backend, 'longpipe-' + renderer)
+  if (maskWidth) assert.equal(Math.max(...result.mask), maskWidth)
   console.log(JSON.stringify({ version, mode, portrait, method, ...result }))
   await context.close()
 }
@@ -229,7 +210,7 @@ try {
     for (const portrait of process.env.PORTRAIT ? [true] : process.env.LANDSCAPE ? [false] : [true, false]) {
       for (const mode of process.env.MODE ? [process.env.MODE] : ['blur', 'replace']) {
         const entries = methods.map(method => [baseline ? 'after' : 'current', method])
-        if (baseline) entries.unshift(['before', 'current'])
+        if (baseline) entries.unshift(['before', 'auto'])
         // Rotate first place between runs to share warm caches fairly.
         for (let n = 0; n < entries.length; n++) {
           const [version, method] = entries[(i + n) % entries.length]

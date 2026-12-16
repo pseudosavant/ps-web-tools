@@ -1,5 +1,33 @@
 import { backgroundLimits } from './mobile.js'
 
+let support
+export function detectBackgroundSupport() {
+  if (typeof Worker !== 'function' || typeof createImageBitmap !== 'function' ||
+      typeof globalThis.HTMLCanvasElement?.prototype.captureStream !== 'function') {
+    return Promise.resolve({ webgl: false, webgpu: false })
+  }
+  // Settings and camera startup share one short probe per page. A stalled
+  // WebGPU adapter request must not take a working WebGL renderer with it.
+  return support ??= new Promise(resolve => {
+    let worker, webgl = false
+    const finish = (webgpu = false) => {
+      clearTimeout(timer)
+      worker?.terminate()
+      resolve({ webgl, webgpu })
+    }
+    const timer = setTimeout(() => finish(), 4000)
+    try {
+      worker = new Worker(new URL('./longpipe-support.js', import.meta.url), { type: 'module' })
+      worker.addEventListener('message', ({ data }) => {
+        webgl = data?.webgl === true
+        if (!data?.pending) finish(data?.webgpu === true)
+      })
+      worker.addEventListener('error', event => { event.preventDefault(); finish() })
+      worker.addEventListener('messageerror', () => finish())
+    } catch { finish() }
+  })
+}
+
 // Store only the preferred renderer, never a graphics identifier or timings.
 const key = mode => 'ps-web-tools-meeting-renderer-' + mode
 const temporary = new Map()
