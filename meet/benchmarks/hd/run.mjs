@@ -1,0 +1,182 @@
+// Isolated research runner. There is no lab endpoint in the meeting app.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { resolve, sep } from 'node:path'
+import { readFile, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+
+const env = process.env
+const { chromium } = createRequire(import.meta.url)(env.PLAYWRIGHT_PATH || 'playwright')
+const dir = fileURLToPath(new URL('../../', import.meta.url))
+const home = 'http://127.0.0.1:4173/meet/'
+const options = {
+  raw: { raw: true, hd: true },
+  beta: { original: true },
+  canvas: { original: true, hd: true },
+  direct: {},
+  hd: { hd: true },
+  bitmap: { bitmap: true },
+  bitmapHD: { hd: true, bitmap: true },
+  lightHD: { hd: true, lite: true },
+  motion: { motion: true },
+  skip: { motion: true, cadence: 2 },
+  edge: { edge: true },
+  lens: { lens: true },
+  learned: { learned: true },
+  learnedHD: { hd: true, learned: true },
+  lensFine: { lens: true, lensFine: true },
+  detailed: { learned: true, lens: true },
+  detailedHD: { hd: true, learned: true, lens: true },
+  compactHD: { hd: true, lite: true, learned: true, lens: true },
+  xl: { xl: true },
+  detailXL: { xl: true, learned: true, lens: true },
+  detailXLHD: { hd: true, xl: true, learned: true, lens: true },
+  xl640: { xl: true, shape: [640,384], learned: true, lens: true },
+  xl640HD: { hd: true, xl: true, shape: [640,384], learned: true, lens: true },
+  xl832: { xl: true, shape: [832,512], learned: true, lens: true },
+  small512: { shape: [512,288], learned: true, lens: true },
+  small640: { shape: [640,384], learned: true, lens: true },
+  sparse: { xl: true, motion: true, cadence: 3 },
+  hold: { xl: true, motion: 'hold', cadence: 3 },
+  adaptive: { xl: true, motion: true, adaptive: true, skipKeyFlow: true, cadence: 4 },
+  blocks: { xl: true, motion: 'fast', adaptive: true, skipKeyFlow: true, cadence: 4 },
+  blocksHD: { hd: true, xl: true, motion: 'fast', adaptive: true, skipKeyFlow: true, cadence: 4 },
+  quickHD: { hd: true, motion: 'fast', learned: true, lens: true, skipKeyFlow: true, cadence: 2 },
+  combined: { edge: true, motion: true, lens: true },
+  combinedHD: { hd: true, edge: true, motion: true, lens: true },
+  highlightHD: { hd: true, learned: true, lensFine: true },
+  autoHD: { hd: true, learned: true, lens: true, bitmap: true, auto: true },
+  h264HD: { hd: true, learned: true, lens: true, bitmap: true, h264: true },
+  auto264HD: { hd: true, learned: true, lens: true, bitmap: true, auto: true, h264: true },
+  linkedHD: { hd: true, learned: true, lens: true, linked: true },
+  linked264HD: { hd: true, learned: true, lens: true, linked: true, h264: true },
+}
+const suite = env.SUITE || 'play'
+const cases = (env.CASES || 'beta,canvas,direct,hd').split(',')
+const ms = Number(env.DURATION_MS || 5000)
+const runs = Number(env.RUNS || 1)
+const live = ['play','call'].includes(suite)
+assert.ok(live || ['quality','motion','optics'].includes(suite))
+assert.ok(cases.length && cases.every(name => Object.hasOwn(options, name)))
+assert.ok(live || !cases.includes('raw'))
+assert.ok(Number.isInteger(ms) && ms >= 1000 && Number.isInteger(runs) && runs > 0)
+const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+const assets = new Map()
+const photos = []
+if (live) {
+  assert.ok(env.TEST_CAMERA, 'TEST_CAMERA must point to a 1920x1080, 30 fps Y4M file')
+  const clip = resolve(env.TEST_CAMERA)
+  assert.ok((await stat(clip)).isFile() && clip.endsWith('.y4m'))
+  args.push('--use-file-for-fake-video-capture=' + clip)
+} else if (suite !== 'optics') {
+  assert.ok(env.FIXTURES_ROOT, 'Set FIXTURES_ROOT to a P3M benchmark directory')
+  const fixtures = resolve(env.FIXTURES_ROOT)
+  const pairs = JSON.parse(await readFile(resolve(fixtures, 'manifest.json'), 'utf8'))
+  assert.ok(Array.isArray(pairs))
+  for (const pair of pairs) {
+    const index = pair.sourceRow
+    if (index < 6) continue
+    assert.ok(Number.isInteger(index) && !photos.some(p => p.id === index))
+    photos.push({ id: index, portrait: pair.width < pair.height })
+    for (const type of ['image','alpha']) {
+      const path = resolve(fixtures, pair[type])
+      assert.ok(path.startsWith(fixtures + sep))
+      assets.set('fixture/' + index + '/' + type, path)
+    }
+  }
+  photos.sort((a,b) => Number(a.portrait)-Number(b.portrait))
+  assert.ok(photos.length, 'No evaluation photos found')
+  if (suite === 'motion') assert.ok([6,7,9].every(id => photos.some(p => p.id === id)), 'Missing motion fixtures')
+}
+if (cases.some(name => options[name].xl)) {
+  assert.ok(env.XL_WEIGHTS, 'Set XL_WEIGHTS to the Longpipe 0.0.5 model_xl.f16.bin file')
+  const bytes = await readFile(env.XL_WEIGHTS)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), '4f25cb0c267d8966329ea7882afd42a64856786d5de1a276b67eb20f42043fe4')
+  assets.set('fixture/xl.bin', resolve(env.XL_WEIGHTS))
+}
+const browser = await chromium.launch({ executablePath: env.CHROME_PATH || undefined, args })
+try {
+  const { gpu } = await (await browser.newBrowserCDPSession()).send('SystemInfo.getInfo')
+  console.log(JSON.stringify({ browser: browser.version(), renderer: gpu.auxAttributes.glRenderer, suite, ms, runs }))
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  let liveHeight = 720
+  await context.route('**/*', async route => {
+    const url = route.request().url()
+    if (!url.startsWith(home)) return route.abort()
+    const item = url.slice(home.length)
+    if (!item) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
+    if (assets.has(item)) return route.fulfill({ path: assets.get(item) })
+    const path = resolve(dir, item)
+    if (!path.startsWith(dir) || !/\.(?:js|bin)$/.test(path)) return route.abort()
+    if (item === 'mobile.js' && liveHeight === 1080) {
+      const code = (await readFile(path, 'utf8')).replace('height: 720', 'height: 1080')
+      return route.fulfill({ contentType: 'text/javascript', body: code })
+    }
+    await route.fulfill({ path })
+  })
+  for (let round = 0; round < runs; round++) {
+    for (const name of round % 2 ? cases.toReversed() : cases) {
+      const config = { ...options[name] }
+      if (env.OUTPUT === 'bitmap' && !config.original && !config.raw && !config.linked && suite !== 'optics') config.bitmap = true
+      if (config.linked) assert.ok(live, 'Transferred canvas is only used for live tests')
+      liveHeight = config.hd ? 1080 : 720
+      const page = await context.newPage()
+      page.on('pageerror', error => console.error(error.message))
+      page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text().slice(0, 350)) })
+      try {
+        await page.goto(home)
+        const params = { config, suite, ms, photos, save: !!env.SAMPLES_DIR }
+        if (suite === 'call') {
+          const receiver = await browser.newContext({ serviceWorkers: 'block' })
+          try {
+            await receiver.route('**/*', async route => route.request().url() === home
+              ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }) : route.abort())
+            const peer = await receiver.newPage()
+            await peer.goto(home)
+            await page.exposeFunction('answer', offer => peer.evaluate(async offer => {
+              const pc = window.pc = new RTCPeerConnection({ iceServers: [] })
+              const video = window.player = document.createElement('video')
+              video.autoplay = video.muted = true
+              window.renderedSizes = []
+              const sample = (_, data) => {
+                window.renderedSizes.push(data.height)
+                video.requestVideoFrameCallback(sample)
+              }
+              video.requestVideoFrameCallback(sample)
+              document.body.append(video)
+              pc.ontrack = ({ track }) => { video.srcObject = new MediaStream([track]) }
+              await pc.setRemoteDescription(offer)
+              await pc.setLocalDescription(await pc.createAnswer())
+              if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
+                pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve() }
+              })
+              return pc.localDescription.toJSON()
+            }, offer))
+            await page.exposeFunction('receiverStats', () => peer.evaluate(async () => {
+              const stats = [...(await window.pc.getStats()).values()].find(s => s.type === 'inbound-rtp' && s.kind === 'video')
+              const sizes = window.renderedSizes.splice(0)
+              const q = window.player.getVideoPlaybackQuality()
+              return { count: stats?.framesDecoded || 0, width: stats?.frameWidth, height: stats?.frameHeight,
+                played: q.totalVideoFrames - q.droppedVideoFrames,
+                shown: sizes.length, minHeight: sizes.length ? Math.min(...sizes) : null, time: performance.now() }
+            }))
+            const row = await page.evaluate(async p => (await import('./benchmarks/hd/play.js')).measure(p), params)
+            console.log(JSON.stringify({ name, round, bitmap: !!config.bitmap, ...row }))
+          } finally { await receiver.close() }
+        } else {
+          const row = await page.evaluate(async p => {
+            if (p.suite === 'optics') return (await import('./benchmarks/hd/optics.js')).measure(p)
+            const module = p.suite === 'play' ? await import('./benchmarks/hd/play.js') : await import('./benchmarks/hd/score.js')
+            return module.measure(p)
+          }, params)
+          if (row.samples) {
+            await writeFile(resolve(env.SAMPLES_DIR, name + '.json'), JSON.stringify(row.samples))
+            delete row.samples
+          }
+          console.log(JSON.stringify({ name, round, bitmap: !!config.bitmap, ...row }))
+        }
+      } finally { await page.close() }
+    }
+  }
+} finally { await browser.close() }
