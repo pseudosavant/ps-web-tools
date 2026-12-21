@@ -1178,6 +1178,114 @@ test('changing cameras and moving between blur levels never shares an unprocesse
   assert.equal(media.getState().local.camera.getVideoTracks()[0], jobs[1].track)
 })
 
+test('changing the output ceiling during startup or playback keeps the protected track and respects the camera cap', async t => {
+  const jobs = []
+  const requested = []
+  const { media, peers, profile } = environment(t, {
+    mobile: true,
+    getUserMedia: async ({ video }) => {
+      requested.push(video.height.ideal)
+      return new Stream([new Track('video', { height: video.height.ideal })])
+    },
+    backgroundEffect: (input, settings) => new Promise(resolve => {
+      const track = new Track('video', { processed: true })
+      const sizes = [settings.outputHeight]
+      const finish = () => resolve({
+        track, backend: 'longpipe-webgl', setOutputHeight: value => sizes.push(value), stop: () => track.stop()
+      })
+      jobs.push({ input, sizes, finish })
+    })
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.setBackground({ mode: 'blur' })
+  await media.toggleCamera()
+  assert.deepEqual(requested, [720])
+  await media.setBackground({ mode: 'blur', outputHeight: 1080 })
+  assert.equal(jobs[0].input.getSettings().height, 1080)
+  assert.equal(media.getState().local.camera, null)
+  jobs[0].finish()
+  await untilIdle()
+  const copy = () => peers.alice.sent.get('camera')?.senders[0].track
+  const first = copy()
+  assert.equal(first.getSettings().processed, true)
+  assert.deepEqual(jobs[0].sizes, [720, 1080])
+  await media.setBackground({ mode: 'blur', outputHeight: 720 })
+  assert.equal(jobs[0].input.getSettings().height, 720)
+  assert.deepEqual(jobs[0].sizes, [720, 1080, 720])
+  assert.equal(copy(), first)
+  await media.setQuality('camera', { height: 540 })
+  const switching = media.setBackground({ mode: 'replace', outputHeight: 1080 })
+  assert.equal(first.readyState, 'ended')
+  assert.equal(copy(), undefined)
+  jobs[1].finish()
+  await switching
+  await untilIdle()
+  const replacement = copy()
+  assert.equal(replacement.getSettings().processed, true)
+  assert.equal(jobs[1].input.getSettings().height, 540)
+  assert.equal(media.getState().background.outputHeight, 1080)
+  await media.setBackground({ mode: 'replace', outputHeight: '1080' })
+  assert.deepEqual(jobs[1].sizes, [1080, 720])
+  assert.equal(copy(), replacement)
+  assert.equal(jobs.length, 2)
+  assert.equal(requested.length, 1)
+})
+
+test('background pressure combines fresh camera reports once per poll with metrics hidden', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const pressure = []
+  const { media, peers, profile } = environment(t, {
+    backgroundEffect: async () => {
+      const track = new Track('video', { width: 1920, height: 1080, frameRate: 0 })
+      return { track, backend: 'longpipe-webgl', samplePressure: value => pressure.push(value), stop: () => track.stop() }
+    }
+  })
+  for (const peer of ['alice', 'bob']) profile(peer, 1, { camera: 'normal', screen: 'normal' })
+  await media.setBackground({ mode: 'blur', outputHeight: 1080 })
+  await media.toggleCamera()
+  await media.toggleScreen()
+  await untilIdle()
+  assert.equal(media.getState().localVideoQuality.camera.fps, null, 'Unmeasured manual capture must not display 0 fps')
+  media.setVideoMetrics(false)
+  let reads = 0
+  const feedback = { alice: {}, bob: {} }
+  for (const [name, state] of Object.entries(feedback)) {
+    const { connection, sent } = peers[name]
+    connection.getStats = async () => {
+      reads++
+      return new Map([
+        ['camera', { type: 'media-source', trackIdentifier: sent.get('camera').senders[0].track.id }],
+        ['screen', { type: 'media-source', trackIdentifier: sent.get('screen').senders[0].track.id }],
+        ['s', { id: 's', type: 'outbound-rtp', kind: 'video', mediaSourceId: 'screen', qualityLimitationReason: 'cpu' }],
+        ['c', { id: 'c', type: 'outbound-rtp', kind: 'video', mediaSourceId: 'camera', timestamp: reads,
+          qualityLimitationReason: state.reason, framesPerSecond: 8 }],
+        ['screenLoss', { type: 'remote-inbound-rtp', localId: 's', fractionLost: .5, timestamp: reads }],
+        ['cameraLoss', { type: 'remote-inbound-rtp', localId: 'c', fractionLost: state.loss, timestamp: state.time }]
+      ])
+    }
+  }
+  const poll = async () => {
+    t.mock.timers.tick(1500)
+    await untilIdle()
+  }
+  await poll() // Only the screen is constrained.
+  feedback.alice.reason = 'cpu'
+  await poll()
+  feedback.alice.reason = 'bandwidth'
+  await poll() // Only one viewer is struggling.
+  feedback.bob.reason = 'bandwidth'
+  await poll() // Manual canvas capture may report a zero frame rate.
+  for (const state of Object.values(feedback)) Object.assign(state, { reason: 'none', loss: .12, time: 5000 })
+  await poll()
+  await poll() // The same loss report cannot apply twice.
+  await poll()
+  assert.deepEqual(pressure, [0, 1, 0, 1, 1, 0])
+  assert.equal(reads, 14)
+  media.setRoom(null)
+  assert.equal(pressure.length, 7)
+  assert.equal(pressure.at(-1), 0)
+})
+
 test('leaving capture stops a local webcam and all sender copies immediately', async t => {
   const { media, peers, profile } = environment(t)
   profile('alice', 1, { camera: 'normal', screen: 'normal' })

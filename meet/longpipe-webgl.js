@@ -1,4 +1,5 @@
 import { gaussian } from './longpipe-kernel.js'
+import { detailGLSL } from './longpipe-detail.js'
 
 // Keep the source, the network's opacity and the background on one WebGL device.
 // Tensors are top-down. Only the final display pass flips the Y coordinate.
@@ -55,14 +56,25 @@ function target(gl, texture, w, h) {
   return { fbo, texture, w, h }
 }
 
-// Downsample the full image for inference and for blurring. Each tap is
-// hardware-filtered. The blur excludes foreground before any convolution.
+// Keep the model's inputs in their original color space. Accumulate light
+// in linear RGB only for the blur and convert it back after compositing.
+const transfer = `
+  vec3 decodeSRGB(vec3 c) {
+    return mix(pow((c+.055)/1.055,vec3(2.4)),c/12.92,lessThanEqual(c,vec3(.04045)));
+  }
+  vec3 encodeSRGB(vec3 c) {
+    return mix(1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,12.92*c,lessThanEqual(c,vec3(.0031308)));
+  }`
+
+// The blur excludes foreground before any convolution.
 function downsample(gl, exclude) {
   return pass(gl, `
     uniform vec2 stepUV;
+    ${exclude ? transfer : ''}
     vec4 sampleAt(vec2 p) {
       vec3 color = texture(source, p).rgb;
       float coverage = ${exclude ? '1. - texture(matte, p).r' : '1.'};
+      ${exclude ? 'color = decodeSRGB(color);' : ''}
       return vec4(color, 1.) * (coverage * coverage);
     }
     void main() {
@@ -79,8 +91,10 @@ function backgroundBlur(gl) {
     uniform vec4 kernel[13];
     void main() {
       vec4 color = texture(source, uv) * kernel[0].x;
+      // Narrow the spread near the person while preserving background strength.
+      float radius = 1. - .55 * smoothstep(.02, .92, texture(matte, uv).r);
       for (int i = 1; i <= int(kernel[0].y); i++) {
-        vec2 delta = kernel[i].y * direction;
+        vec2 delta = radius * kernel[i].y * direction;
         color += (texture(source, uv + delta) + texture(source, uv - delta)) * kernel[i].x;
       }
       result = color;
@@ -117,9 +131,9 @@ function backgroundBlur(gl) {
       gl.uniform4fv(kernel, gaussian(radius))
     }
     gl.uniform2f(direction, 1 / w, 0)
-    blur.draw(b, a.texture)
+    blur.draw(b, a.texture, matte)
     gl.uniform2f(direction, 0, 1 / h)
-    blur.draw(a, b.texture)
+    blur.draw(a, b.texture, matte)
     return a.texture
   }
 }
@@ -144,6 +158,8 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
     const blur = mode === 'blur' ? backgroundBlur(gl) : null
     const finish = pass(gl, `
       uniform vec2 crop;
+      ${blur ? transfer : ''}
+      ${detailGLSL}
       // Follow full-resolution color edges when upsampling the matte.
       // Favor nearby pixels with similar colors, especially around hair.
       float guided(vec2 p, vec3 rgb) {
@@ -164,10 +180,13 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
       void main() {
         vec2 p = vec2(uv.x, 1. - uv.y);
         vec3 rgb = texture(source, p).rgb;
-        float a = clamp(guided(p, rgb), 0., 1.);
+        float a = refineDetail(p, rgb, clamp(guided(p, rgb), 0., 1.));
         vec4 bg = texture(backdrop, (p - .5) * crop + .5);
-        ${blur ? 'bg.rgb /= max(bg.a, .0001);' : 'bg.rgb = mix(vec3(49.,67.,94.)/255., bg.rgb, bg.a);'}
-        result = vec4(mix(bg.rgb, rgb, a), 1.);
+        ${blur ? `
+          bg.rgb /= max(bg.a, .0001);
+          result = vec4(encodeSRGB(mix(bg.rgb, decodeSRGB(rgb), a)), 1.);` : `
+          bg.rgb = mix(vec3(49.,67.,94.)/255., bg.rgb, bg.a);
+          result = vec4(mix(bg.rgb, rgb, a), 1.);`}
       }`)
     const sampler = gl.createSampler()
     const crop = finish.uniform('crop')
@@ -196,7 +215,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
       },
       render(frame, strength) {
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
-        const w = frame.width, h = frame.height
+        const w = frame.displayWidth ?? frame.width, h = frame.displayHeight ?? frame.height
         const resized = canvas.width !== w || canvas.height !== h
         if (canvas.width !== w) canvas.width = w
         if (canvas.height !== h) canvas.height = h

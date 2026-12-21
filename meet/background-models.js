@@ -4,6 +4,66 @@ const matteSizes = [{ w: 384, h: 224 }, { w: 448, h: 256 }, { w: 512, h: 288 }]
 
 const detailedMatte = matteSizes[1]
 
+// Adapt the output independently of network input size. Require two poor
+// delivery windows or consecutive sender pressure reports before dropping HD.
+// A failed retry doubles the time spent at the lower resolution.
+export function effectResolution(defaultHeight, requested) {
+  let hd = requested === 1080
+  let limited = false, pressure = 0, misses = 0, healthy = 0
+  let cooldown = 15000, retry = 0, windowStart, frames = 0, budget = 0
+  function resetWindow() {
+    windowStart = undefined
+    frames = budget = 0
+  }
+  function reduce(now) {
+    if (!limited && retry && now - retry < 30000) cooldown = Math.min(120000, cooldown * 2)
+    limited = true
+    healthy = misses = 0
+    retry = now + cooldown
+    resetWindow()
+  }
+  return {
+    get height() { return hd && !limited ? 1080 : defaultHeight },
+    setHeight(height) {
+      if (hd === (height === 1080)) return
+      hd = height === 1080
+      limited = false
+      pressure = healthy = misses = retry = 0
+      cooldown = 15000
+      resetWindow()
+    },
+    samplePressure(value, now = performance.now()) {
+      if (!hd) return
+      pressure = value > 0 ? pressure + 1 : 0
+      if (pressure >= 2) reduce(now)
+    },
+    frame(interval, now = performance.now()) {
+      if (!hd) return
+      if (windowStart === undefined || now - windowStart > 2500) {
+        resetWindow()
+        windowStart = now
+        return
+      }
+      frames++
+      budget += interval
+      const elapsed = now - windowStart
+      if (elapsed < 1000) return
+      // Use the current camera cadence, including mobile and low light.
+      const delivered = budget / elapsed
+      if (delivered < .88 && frames >= 2) misses++
+      else misses = 0
+      healthy = delivered >= .94 ? healthy + 1 : 0
+      resetWindow()
+      windowStart = now
+      if (misses >= 2) reduce(now)
+      else if (limited && now >= retry && healthy >= 5 && !pressure) {
+        limited = false
+        healthy = 0
+      }
+    }
+  }
+}
+
 export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : detailedMatte) {
   let level = matteSizes.indexOf(initialSize)
   let slow = 0

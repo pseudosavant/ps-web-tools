@@ -82,6 +82,10 @@ async function measure(version, mode, portrait, method) {
     // Only count the frames drawn to the outgoing canvas. A new worker
     // may finish a warmup frame before the old one stops sending pictures.
     globalThis.Worker = class extends Worker {
+      postMessage(data, ...args) {
+        if (data.size && data.frame) start = performance.now()
+        return super.postMessage(data, ...args)
+      }
       constructor(...args) {
         super(...args)
         this.addEventListener('message', ({ data }) => {
@@ -95,29 +99,48 @@ async function measure(version, mode, portrait, method) {
     const reader = probe && document.createElement('canvas').getContext('2d', { willReadFrequently: true })
     let sequence = 0
     const { drawImage } = CanvasRenderingContext2D.prototype
+    function record(image) {
+      const shape = masks.get(image)
+      if (shape && (mask?.[0] !== shape[0] || mask?.[1] !== shape[1])) {
+        mask = shape
+        maskChanges.push({ timeMs: Math.round(performance.now() - setup), mask })
+      }
+      samples.push(performance.now() - start)
+    }
+    if (globalThis.ImageBitmapRenderingContext) {
+      const prototype = ImageBitmapRenderingContext.prototype
+      const swap = prototype.transferFromImageBitmap
+      const stamp = probe && new OffscreenCanvas(source.width, source.height).getContext('2d')
+      prototype.transferFromImageBitmap = function (image) {
+        if (this.canvas !== output) return swap.call(this, image)
+        record(image)
+        if (!stamp) return swap.call(this, image)
+        if (stamp.canvas.width !== image.width) stamp.canvas.width = image.width
+        if (stamp.canvas.height !== image.height) stamp.canvas.height = image.height
+        stamp.drawImage(image, 0, 0)
+        mark(stamp)
+        return swap.call(this, stamp.canvas.transferToImageBitmap())
+      }
+    }
+    function mark(ctx) {
+      sequence = (sequence + 1) & 4095
+      starts.set(sequence, start)
+      ctx.save()
+      ctx.globalCompositeOperation = 'source-over'
+      for (let i = 0; i < 12; i++) {
+        ctx.fillStyle = sequence & (1 << i) ? '#fff' : '#000'
+        ctx.fillRect(i * 8, 0, 8, 8)
+      }
+      ctx.restore()
+    }
     CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
       if (image instanceof HTMLVideoElement && this.canvas !== source) {
         start = performance.now()
       }
       drawImage.call(this, image, ...args)
       if (image instanceof ImageBitmap && this.canvas === output) {
-        const shape = masks.get(image)
-        if (shape && (mask?.[0] !== shape[0] || mask?.[1] !== shape[1])) {
-          mask = shape
-          maskChanges.push({ timeMs: Math.round(performance.now() - setup), mask })
-        }
-        samples.push(performance.now() - start)
-        if (probe) {
-          sequence = (sequence + 1) & 4095
-          starts.set(sequence, start)
-          this.save()
-          this.globalCompositeOperation = 'source-over'
-          for (let i = 0; i < 12; i++) {
-            this.fillStyle = sequence & (1 << i) ? '#fff' : '#000'
-            this.fillRect(i * 8, 0, 8, 8)
-          }
-          this.restore()
-        }
+        record(image)
+        if (probe) mark(this)
       }
     }
     const { captureStream } = HTMLCanvasElement.prototype

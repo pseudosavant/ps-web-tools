@@ -1,6 +1,43 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { matteResolution } from '../background-models.js'
+import { effectResolution, matteResolution } from '../background-models.js'
+
+test('HD responds to sustained pressure and recovers gradually on the same output', () => {
+  const limits = effectResolution(720, 1080)
+  assert.equal(limits.height, 1080)
+  limits.samplePressure(1, 0)
+  limits.samplePressure(0, 1500)
+  limits.samplePressure(1, 3000)
+  assert.equal(limits.height, 1080)
+  limits.samplePressure(1, 4500)
+  assert.equal(limits.height, 720)
+  limits.setHeight(1080)
+  assert.equal(limits.height, 720)
+  limits.samplePressure(0, 6000)
+  for (let now = 6000; now < 19500; now += 34) limits.frame(1000 / 30, now)
+  assert.equal(limits.height, 720)
+  for (let now = 19500; now < 21500; now += 34) limits.frame(1000 / 30, now)
+  assert.equal(limits.height, 1080)
+  limits.setHeight(720)
+  assert.equal(limits.height, 720)
+})
+
+test('mobile output obeys its default budget, missed delivery windows and manual changes', () => {
+  const limits = effectResolution(480)
+  assert.equal(limits.height, 480)
+  limits.setHeight(1080)
+  for (let i = 0; i <= 15; i++) limits.frame(1000 / 15, i * 67)
+  assert.equal(limits.height, 1080)
+  for (let i = 1; i <= 10; i++) limits.frame(1000 / 15, 1005 + i * 100)
+  assert.equal(limits.height, 1080)
+  for (let i = 1; i <= 10; i++) limits.frame(1000 / 15, 2005 + i * 100)
+  assert.equal(limits.height, 480)
+  limits.setHeight(720)
+  limits.setHeight(1080)
+  assert.equal(limits.height, 1080)
+  limits.setHeight(2160)
+  assert.equal(limits.height, 480)
+})
 
 function sample(resolution, count, ms, width = 1280, height = 720) {
   for (let i = 0; i < count; i++) resolution.sample(ms, width, height)

@@ -19,11 +19,11 @@ function preferences(t) {
 
 test('new users start with effects off and low blur, and all five strengths persist independently of effect mode', t => {
   const saveRaw = preferences(t)
-  assert.deepEqual(readBackgroundPreference(), { mode: 'off', blurLevel: 'low' })
+  assert.deepEqual(readBackgroundPreference(), { mode: 'off', blurLevel: 'low', outputHeight: 720 })
   for (const mode of ['blur', 'off', 'replace']) {
     for (const blurLevel of ['very-low', 'low', 'medium', 'high', 'very-high']) {
       rememberBackgroundPreference({ mode, blurLevel })
-      assert.deepEqual(readBackgroundPreference(), { mode, blurLevel })
+      assert.deepEqual(readBackgroundPreference(), { mode, blurLevel, outputHeight: 720 })
     }
   }
   for (const blurLevel of ['invalid', 'toString', ['high'], null]) {
@@ -32,12 +32,26 @@ test('new users start with effects off and low blur, and all five strengths pers
   }
 })
 
+test('only an explicit 1080p choice raises the ceiling and survives toggling effects', t => {
+  const saveRaw = preferences(t)
+  for (const mode of ['blur', 'off', 'replace']) {
+    rememberBackgroundPreference({ mode, outputHeight: 1080, blurLevel: 'medium' })
+    assert.deepEqual(readBackgroundPreference(), { mode, outputHeight: 1080, blurLevel: 'medium' })
+  }
+  for (const outputHeight of [null, true, 9999, '1080', [1080], 0, undefined, 720]) {
+    saveRaw({ mode: 'blur', blurScale: 2, outputHeight })
+    assert.equal(readBackgroundPreference().outputHeight, 720)
+  }
+  rememberBackgroundPreference({ mode: 'replace', outputHeight: 2160 })
+  assert.equal(JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background')).outputHeight, 720)
+})
+
 test('old acceleration choices preserve the requested effect and disappear on the next save', t => {
   const saveRaw = preferences(t)
   for (const mode of ['off', 'blur', 'replace']) {
     for (const gpu of [undefined, true, false]) {
       saveRaw({ mode, gpu, blurLevel: 'medium', blurScale: 2 })
-      const expected = { mode, blurLevel: 'medium' }
+      const expected = { mode, blurLevel: 'medium', outputHeight: 720 }
       assert.deepEqual(readBackgroundPreference(), expected)
       rememberBackgroundPreference({ ...expected, gpu })
       const stored = JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))
@@ -55,7 +69,7 @@ test('old enabled blur keeps its actual strength and an inactive former default 
   ]) {
     saveRaw({ mode, gpu: true, blurLevel })
     const value = readBackgroundPreference()
-    assert.deepEqual(value, { mode, blurLevel: expected })
+    assert.deepEqual(value, { mode, blurLevel: expected, outputHeight: 720 })
     rememberBackgroundPreference(value)
     assert.deepEqual(readBackgroundPreference(), value)
   }

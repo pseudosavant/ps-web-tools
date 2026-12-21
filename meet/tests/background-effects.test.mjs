@@ -5,7 +5,7 @@ import { createBackgroundEffect } from '../background-effects.js'
 
 // Drive the real frame scheduler and compositor with a deterministic camera and worker.
 async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = replyFrame, renderer = 'webgl',
-  excludeRenderer, strictRenderer } = {}) {
+  excludeRenderer, strictRenderer, outputHeight, processor } = {}) {
   const frames = []
   const workers = []
   const drawn = []
@@ -70,6 +70,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
   })
   const environment = {
     document, navigator: { userAgentData: { mobile }, gpu: {} }, Worker, MediaStream: class {},
+    MediaStreamTrackProcessor: processor, VideoFrame: class {},
     HTMLCanvasElement: Canvas, OffscreenCanvas: Canvas,
     createImageBitmap: ({ width, height }) => ({ width, height, close() {} })
   }
@@ -83,7 +84,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
       else delete globalThis[name]
     })
   }
-  effect = await createBackgroundEffect(source, { mode, blurLevel, renderer, excludeRenderer, strictRenderer,
+  effect = await createBackgroundEffect(source, { mode, blurLevel, renderer, excludeRenderer, strictRenderer, outputHeight,
     onError: error => errors.push(error.code) })
   return {
     source, video, frames, drawn, effect, errors, workers,
@@ -98,6 +99,45 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
 function replyFrame(worker, frame, gpuMs) {
   worker.reply(frame ? { output: { width: frame.width, height: frame.height, close() { this.closed = true } }, gpuMs } : { ready: true })
 }
+
+test('direct reader takes one frame at a time and recovers a rejected transfer without exposing raw video', async t => {
+  let pending, cancelled = 0
+  const processor = class {
+    constructor({ track, maxBufferSize }) {
+      assert.equal(track.kind, 'video')
+      assert.equal(maxBufferSize, 1)
+      this.readable = { getReader: () => ({
+        read: () => new Promise(resolve => { pending = resolve }),
+        async cancel() { cancelled++ },
+        releaseLock() {}
+      }) }
+    }
+  }
+  const { effect, source, drawn, workers, errors, tick, outputSize } = await camera(t, {
+    processor, mobile: false, outputHeight: 1080,
+    full(worker, frame) {
+      if (frame?.displayWidth) throw new Error('Frame transfer rejected')
+      replyFrame(worker, frame)
+    }
+  })
+  const track = effect.track
+  assert.deepEqual(outputSize(), [1920, 1080])
+  const frame = { displayWidth: 1920, displayHeight: 1080, timestamp: 0, close() { this.closed = true } }
+  pending({ value: frame })
+  await flush()
+  assert.equal(frame.closed, true)
+  assert.equal(cancelled, 1)
+  assert.equal(workers[0].terminations, 1)
+  assert.equal(workers.length, 2)
+  assert.equal(drawn.length, 1)
+  effect.setOutputHeight(720)
+  await tick(0)
+  assert.deepEqual(outputSize(), [1280, 720])
+  assert.ok(drawn.length === 2 && !drawn.includes(frame))
+  assert.equal(track, effect.track)
+  assert.notEqual(track, source)
+  assert.deepEqual(errors, [])
+})
 
 for (const backend of ['webgl', 'webgpu']) {
   test(backend + ' upgrades and downshifts a full-frame effect without replacing its video track', async t => {

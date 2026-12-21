@@ -52,6 +52,13 @@ export async function startCompositeWorker({
       const startup = !!message.backend
       pending = { resolve, reject, startup }
       if (!source && startup) return worker.postMessage(message)
+      if (!startup && message.size) {
+        // Transfer ownership directly. The caller closes any frame left behind
+        // if the browser cannot transfer this type of camera frame.
+        pending.width = message.size.width
+        pending.height = message.size.height
+        return worker.postMessage({ ...message, frame: source }, [source])
+      }
       Promise.resolve(createImageBitmap(source)).then(bitmap => {
         try {
           if (failure) return
@@ -68,13 +75,13 @@ export async function startCompositeWorker({
 
   // Benchmarks can defer completion until the last frame of a burst of up to
   // eight frames. The final gpuMs covers the entire burst, including transfers.
-  async function render(source, strength, deadline = 5000, finishBatch = true) {
+  async function render(source, strength, deadline = 5000, finishBatch = true, size) {
     if (failure) throw failure
     if (busy) throw new Error('Previous frame is still processing')
     busy = true
     gpuMs = undefined
     try {
-      const output = await exchange({ strength, finishBatch }, source, deadline)
+      const output = await exchange({ strength, finishBatch, size }, source, deadline)
       if (failure) {
         output.close()
         throw failure

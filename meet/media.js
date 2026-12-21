@@ -1,6 +1,6 @@
 import { t } from './i18n.js'
 import { isMobileDevice } from './mobile.js'
-import { normalizeBlurLevel } from './background-settings.js'
+import { normalizeBlurLevel, normalizeOutputHeight } from './background-settings.js'
 import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
 import { AdaptiveVideoQuality, profiles } from './video-quality.js'
 
@@ -101,6 +101,27 @@ function matchVideoReport(reports, track, connection, sending) {
   return { report, transceiver, side, type }
 }
 
+// A shared effect needs one signal for the whole camera. Keep isolated
+// network problems in the existing per-viewer sender controls.
+function sampleCameraPressure(batch, record, reports) {
+  const camera = record.sent.camera
+  if (!camera?.ready || camera.replacing || !['normal', 'pinned'].includes(record.requests?.camera) ||
+      record.connection.connectionState !== 'connected') return
+  const track = camera.stream.getVideoTracks()[0]
+  if (!track?.enabled || track.muted || track.readyState !== 'live') return
+  const { report } = matchVideoReport(reports, track, record.connection, true)
+  if (!report || (Number.isFinite(report.timestamp) && report.timestamp <= camera.lastPressureTime)) return
+  camera.lastPressureTime = report.timestamp
+  batch.viewers++
+  if (report.qualityLimitationReason === 'cpu') batch.cpu = true
+  const remote = reports.get(report.remoteId) ?? (report.id &&
+    [...reports.values()].find(r => r.type === 'remote-inbound-rtp' && r.localId === report.id))
+  const loss = remote?.fractionLost > 0.05 && (!Number.isFinite(remote.timestamp) || remote.timestamp > (camera.lastLossTime ?? -Infinity))
+  if (remote) camera.lastLossTime = remote.timestamp
+  if (loss || (report.qualityLimitationReason === 'bandwidth' &&
+      camera.motionCameraId === track.id && report.framesPerSecond < 12)) batch.congested++
+}
+
 async function videoReport(reports, track, connection, sending) {
   const { report, transceiver, side, type } = matchVideoReport(reports, track, connection, sending)
   if (report) return report
@@ -169,7 +190,9 @@ function measuredQuality(previous, report, sending) {
 function captureQuality(stream) {
   const settings = stream?.getVideoTracks()[0]?.getSettings()
   if (!settings) return null
-  return { width: number(settings.width), height: number(settings.height), fps: number(settings.frameRate), kbps: null }
+  // A manually paced canvas can report 0 here. Wait for actual RTP counters.
+  const fps = settings.frameRate > 0 ? number(settings.frameRate) : null
+  return { width: number(settings.width), height: number(settings.height), fps, kbps: null }
 }
 
 async function updateVideoQuality(metrics, connection, reports, entry, sending) {
@@ -258,7 +281,7 @@ export class MeetingMedia extends EventTarget {
   #cameraInput = null
   #cameraError = null
   #inputDevices = { audio: '', camera: '' }
-  #background = { mode: 'off', image: null, blurLevel: 'low', renderer: 'webgl' }
+  #background = { mode: 'off', image: null, blurLevel: 'low', outputHeight: 720, renderer: 'webgl' }
   #backgroundStatus = { status: 'idle', backend: null }
   #backgroundWork = null
   #pending = new Map()
@@ -340,7 +363,10 @@ export class MeetingMedia extends EventTarget {
       },
       cameraOn: Boolean(this.#cameraInput),
       cameraError: this.#cameraError,
-      background: { mode: this.#background.mode, blurLevel: this.#background.blurLevel, ...this.#backgroundStatus },
+      background: {
+        mode: this.#background.mode, blurLevel: this.#background.blurLevel,
+        outputHeight: this.#background.outputHeight, ...this.#backgroundStatus
+      },
       receiving: { ...this.#receiving },
       quality: { camera: { ...this.#quality.camera }, screen: { ...this.#quality.screen } },
       processing: { ...this.#processing },
@@ -465,6 +491,10 @@ export class MeetingMedia extends EventTarget {
   #resetPeers() {
     clearTimeout(this.#statsChangeTimer)
     this.#statsChangeTimer = null
+    if (this.#backgroundWork) {
+      this.#backgroundWork.pressure = null
+      this.#backgroundWork.effect?.samplePressure?.(0)
+    }
     for (const record of this.#records.values()) this.#forget(record)
     this.#tilePreferences.clear()
   }
@@ -764,7 +794,10 @@ export class MeetingMedia extends EventTarget {
       ? Math.min(settings.width, settings.height) : settings.height || cap.height
     // A static screen, thumbnail or intentionally slow camera can have
     // very few outgoing frames without indicating congestion.
-    published.motionCameraId = kind === 'camera' && Math.min(settings.frameRate ?? cap.frameRate, cap.frameRate) > 12
+    // A manually paced canvas reports a zero capture rate even while moving.
+    const fps = settings.frameRate === 0 && this.#backgroundWork && kind === 'camera'
+      ? this.#cameraInput?.getVideoTracks()[0]?.getSettings().frameRate : settings.frameRate
+    published.motionCameraId = kind === 'camera' && Math.min(fps ?? cap.frameRate, cap.frameRate) > 12
       ? track.id : null
     const limit = {
       scaleResolutionDownBy: Math.max(1, height / cap.height),
@@ -808,7 +841,7 @@ export class MeetingMedia extends EventTarget {
   #cameraSettings(fallback = false) {
     const mobileEffect = this.#background.mode !== 'off' && this.#mobile
     const { height, frameRate } = this.#quality.camera
-    const rows = fallback ? Math.min(height ?? 480, 480) : height ?? (mobileEffect ? 720 : 1080)
+    const rows = fallback ? Math.min(height ?? 480, 480) : height ?? (mobileEffect ? this.#background.outputHeight : 1080)
     const fps = fallback ? Math.min(frameRate ?? 24, 24) : frameRate ?? 30
     return { width: { ideal: Math.round(rows * (fallback ? 4 / 3 : 16 / 9)) }, height: { ideal: rows }, frameRate: { ideal: fps } }
   }
@@ -821,7 +854,11 @@ export class MeetingMedia extends EventTarget {
       if (deviceId) video.deviceId = { exact: deviceId }
       const stream = await devices.getUserMedia({ audio: false, video })
       const track = stream.getVideoTracks()[0]
-      if (track?.readyState === 'live') return stream
+      if (track?.readyState === 'live') {
+        // Permission may have stayed open while the output preference changed.
+        if (this.#mobile && video.height.ideal !== this.#cameraSettings().height.ideal) void this.#updateCameraHeight(track)
+        return stream
+      }
       stopTracks(stream)
       deviceId ||= track?.getSettings?.().deviceId
     } catch (error) {
@@ -833,6 +870,10 @@ export class MeetingMedia extends EventTarget {
     const video = this.#cameraSettings(true)
     if (deviceId) video.deviceId = { exact: deviceId }
     return devices.getUserMedia({ audio: false, video })
+  }
+
+  async #updateCameraHeight(track) {
+    try { await track.applyConstraints(this.#cameraSettings()) } catch { /* Keep the available source resolution. */ }
   }
 
   #markMeetingTab() {
@@ -1093,6 +1134,7 @@ export class MeetingMedia extends EventTarget {
       if (settings.mode === 'blur' && settings.blurLevel !== this.#background.blurLevel) {
         effect.setBlurLevel?.(this.#background.blurLevel)
       }
+      if (settings.outputHeight !== this.#background.outputHeight) effect.setOutputHeight?.(this.#background.outputHeight)
       if (work.renderer !== this.#background.renderer) {
         rememberRenderer(settings.mode, work.renderer)
         this.#background.renderer = work.renderer
@@ -1109,16 +1151,26 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  setBackground({ mode = 'off', image = null, blurLevel } = {}) {
+  setBackground({ mode = 'off', image = null, blurLevel, outputHeight } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
-    const next = { mode, image, blurLevel: normalizeBlurLevel(blurLevel), renderer: preferredRenderer(mode) }
+    const next = {
+      mode, image, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
+      renderer: preferredRenderer(mode)
+    }
     const previous = this.#background
     this.#background = next
+    const resized = next.outputHeight !== previous.outputHeight
+    if (resized && this.#mobile && this.#cameraInput && mode !== 'off' && !this.#quality.camera.height) {
+      void this.#updateCameraHeight(this.#cameraInput.getVideoTracks()[0])
+    }
     if (next.mode === previous.mode && next.image === previous.image && next.renderer === previous.renderer) {
-      if (next.blurLevel !== previous.blurLevel) {
-        if (mode === 'blur') this.#backgroundWork?.effect?.setBlurLevel?.(next.blurLevel)
-        this.#change()
+      const effect = this.#backgroundWork?.effect
+      if (resized && this.#backgroundWork) {
+        this.#backgroundWork.pressure = null
+        effect?.setOutputHeight?.(next.outputHeight)
       }
+      if (mode === 'blur' && next.blurLevel !== previous.blurLevel) effect?.setBlurLevel?.(next.blurLevel)
+      if (resized || next.blurLevel !== previous.blurLevel) this.#change()
       return
     }
     return this.#refreshCamera()
@@ -1385,10 +1437,18 @@ export class MeetingMedia extends EventTarget {
   #poll() {
     if (!this.#room) return
     this.syncPeers()
+    // Consume only the previous interval. Late or hanging stats requests
+    // cannot delay another peer or keep HD disabled after viewers leave.
+    const work = this.#backgroundWork
+    if (work?.effect?.samplePressure && this.#background.outputHeight === 1080) {
+      const prior = work.pressure
+      if (prior) work.effect.samplePressure(Number(prior.cpu || prior.congested * 2 > prior.viewers))
+      work.pressure = { viewers: 0, congested: 0, cpu: false }
+    }
     for (const record of this.#records.values()) {
       if (!record.requests) this.#publishProfile(record, true)
       this.#schedule(record)
-      if (!record.readingStats) void this.#readStats(record)
+      if (!record.readingStats) void this.#readStats(record, work?.pressure)
     }
   }
 
@@ -1423,7 +1483,7 @@ export class MeetingMedia extends EventTarget {
     this.#schedule(record)
   }
 
-  async #readStats(record) {
+  async #readStats(record, pressure) {
     record.readingStats = true
     try {
       const reports = await record.connection.getStats()
@@ -1440,6 +1500,7 @@ export class MeetingMedia extends EventTarget {
       const camera = record.sent.camera
       if (this.#mobile) this.#checkMobileCamera(record, reports, audioStressed)
       if (this.#adaptive.sample(record, reports, audioStressed, camera?.motionCameraId, camera?.detail)) this.#schedule(record)
+      if (pressure && pressure === this.#backgroundWork?.pressure) sampleCameraPressure(pressure, record, reports)
       const metrics = this.#videoMetrics
       if (metrics) {
         await Promise.all(videoKinds.flatMap(kind => [

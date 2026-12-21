@@ -107,7 +107,7 @@ export async function measure({ config, suite, ms }) {
     const started = performance.now()
     effect = config.raw ? { track: camera, stop() {} } : config.original ? await createBackgroundEffect(camera, {
       renderer: 'webgl', strictRenderer: true, mode: 'blur', blurLevel: 'low',
-      fixedSize: { w: 448, h: 256 }, onError: failure
+      fixedSize: config.live ? undefined : { w: 448, h: 256 }, outputHeight: config.hd ? 1080 : 720, onError: failure
     }) : await direct(camera, config, failure)
     if (!config.raw && effect.track === camera) throw new Error('Unprocessed stream')
     player.srcObject = new MediaStream([effect.track])
@@ -130,7 +130,8 @@ export async function measure({ config, suite, ms }) {
     const gaps = times.slice(1).map((t,i) => t - times[i]).sort((a,b) => a - b)
     const stats = { width: player.videoWidth, height: player.videoHeight, fps: round(count / elapsed),
       startup, gap95: round(gaps[Math.floor(gaps.length * .95)]) }
-    if (count < 2 || stats.height !== (config.hd ? 1080 : 720)) throw Error('Unexpected playback ' + JSON.stringify(stats))
+    const permitted = config.live && config.hd ? [720,1080] : [config.hd ? 1080 : 720]
+    if (count < 2 || !permitted.includes(stats.height)) throw Error('Unexpected playback ' + JSON.stringify(stats))
     if (first) {
       const durations = effect.durations.sort((a,b) => a - b)
       Object.assign(stats, { generated: round((last.count - first.count) / elapsed),
@@ -148,7 +149,7 @@ export async function measure({ config, suite, ms }) {
         remote: [to.width, to.height], limitation: rtp.qualityLimitationReason, encoder: rtp.encoderImplementation,
         codec: report.get(rtp.codecId)?.mimeType })
       if (!stats.decoded) throw Error('No frames decoded')
-      if (to.width !== stats.width || to.height !== stats.height || to.minHeight !== stats.height) {
+      if (!permitted.includes(to.minHeight) || !permitted.includes(to.height) || to.width !== to.height * 16 / 9) {
         throw new Error('Unexpected remote resolution ' + JSON.stringify(stats))
       }
     }

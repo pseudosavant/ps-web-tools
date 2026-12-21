@@ -71,11 +71,11 @@ export function chooseRenderer(gl, gpu) {
 
 // Run only on explicit request. The test never opens a camera, reads the
 // preview or uses the chosen background. Alternate order to share GPU load.
-export async function compareRenderers({ mode, signal }) {
+export async function compareRenderers({ mode, signal, outputHeight }) {
   signal.throwIfAborted()
   const { startCompositeWorker } = await import('./longpipe-effects.js')
   signal.throwIfAborted()
-  const { mobile, height } = backgroundLimits()
+  const { mobile, height } = backgroundLimits(outputHeight)
   const source = document.createElement('canvas')
   source.height = height
   source.width = Math.floor(height * 8 / 9) * 2

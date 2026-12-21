@@ -1,4 +1,5 @@
 import { gaussian } from './longpipe-kernel.js'
+import { detailWGSL } from './longpipe-detail.js'
 
 // Longpipe's WebGPU model and the compositor share a device. Only the final
 // opaque video frame leaves the worker. All texture coordinates start at top left.
@@ -15,7 +16,7 @@ const downsample = `
   @group(0) @binding(1) var linear: sampler;
 
   fn box(uv: vec2f, size: vec2f) -> vec3f {
-    let d = 0.25 / size;
+    let d = select(vec2f(0.), 0.25 / size, vec2f(textureDimensions(camera)) > size);
     return 0.25 * (textureSampleLevel(camera, linear, uv - d, 0.).rgb +
                    textureSampleLevel(camera, linear, uv + d, 0.).rgb +
                    textureSampleLevel(camera, linear, uv + d * vec2f(1., -1.), 0.).rgb +
@@ -72,29 +73,47 @@ function inferenceShaders(width, height, dtype) {
   return { input, matte }
 }
 
-// Filter weighted color and coverage together. Excluding the person here
-// keeps their skin and hair colors from bleeding out into the background.
-const isolate = `${plane}${downsample}
+const transfer = `
+  fn decodeSRGB(c: vec3f) -> vec3f {
+    return select(pow((c+.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(.04045));
+  }
+  fn encodeSRGB(c: vec3f) -> vec3f {
+    return select(1.055*pow(max(c,vec3f(0.)),vec3f(1./2.4))-.055,12.92*c,c<=vec3f(.0031308));
+  }`
+
+// Weight each linear-light sample by background coverage before averaging.
+const isolate = `${plane}${transfer}
+  @group(0) @binding(0) var camera: texture_2d<f32>;
+  @group(0) @binding(1) var linear: sampler;
   @group(0) @binding(2) var mask: texture_2d<f32>;
+  fn sampleAt(uv: vec2f) -> vec4f {
+    let color = decodeSRGB(textureSampleLevel(camera, linear, uv, 0.).rgb);
+    let coverage = 1. - textureSampleLevel(mask, linear, uv, 0.).r;
+    return vec4f(color, 1.) * (coverage * coverage);
+  }
   @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let size = max(vec2f(2.), floor(vec2f(textureDimensions(camera)) / 4. + .5));
     let uv = p.xy / size;
-    let b = 1. - textureSampleLevel(mask, linear, uv, 0.).r;
-    return vec4f(box(uv, size), 1.) * b * b;
+    let stepUV = .25 / size;
+    let d = vec2f(stepUV.x, -stepUV.y);
+    return .25 * (sampleAt(uv + stepUV) + sampleAt(uv - stepUV)
+                + sampleAt(uv + d) + sampleAt(uv - d));
   }`
 
 const blur = `${plane}
   @group(0) @binding(0) var src: texture_2d<f32>;
   @group(0) @binding(1) var linear: sampler;
   @group(0) @binding(2) var<uniform> taps: array<vec4f, 13>;
+  @group(0) @binding(3) var mask: texture_2d<f32>;
   override horizontal: bool;
   @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let pixel = 1. / vec2f(textureDimensions(src));
     let dir = select(vec2f(0., pixel.y), vec2f(pixel.x, 0.), horizontal);
     let uv = p.xy * pixel;
+    let radius = 1. - .55 * smoothstep(.02, .92, textureSampleLevel(mask, linear, uv, 0.).r);
     var sum = taps[0].x * textureSampleLevel(src, linear, uv, 0.);
     for (var i = 1u; i <= u32(taps[0].y); i++) {
-      let delta = taps[i].y * dir;
+      let delta = radius * taps[i].y * dir;
       sum += taps[i].x * (textureSampleLevel(src, linear, uv + delta, 0.) +
                           textureSampleLevel(src, linear, uv - delta, 0.));
     }
@@ -104,16 +123,20 @@ const blur = `${plane}
 function composite(useBlur) {
   const background = useBlur ? `
     let field = textureSampleLevel(back, linear, uv, 0.);
-    let bg = field.rgb / max(field.a, 0.0001);` : `
+    let bg = field.rgb / max(field.a, 0.0001);
+    return vec4f(encodeSRGB(mix(bg, decodeSRGB(color), a)), 1.);` : `
     let ratio = vec2f(textureDimensions(back)) / size;
     let covered = (uv - .5) * min(ratio.x, ratio.y) / ratio + .5;
     let layer = textureSampleLevel(back, linear, covered, 0.);
-    let bg = mix(vec3f(49.,67.,94.)/255., layer.rgb, layer.a);`
+    let bg = mix(vec3f(49.,67.,94.)/255., layer.rgb, layer.a);
+    return vec4f(mix(bg, color, a), 1.);`
   return `${plane}
     @group(0) @binding(0) var camera: texture_2d<f32>;
     @group(0) @binding(1) var linear: sampler;
     @group(0) @binding(2) var mask: texture_2d<f32>;
     @group(0) @binding(3) var back: texture_2d<f32>;
+    ${useBlur ? transfer : ''}
+    ${detailWGSL}
     // Joint upsampling with the full camera picture as the color guide.
     fn guided(uv: vec2f, rgb: vec3f) -> f32 {
       let dim = textureDimensions(mask);
@@ -135,9 +158,8 @@ function composite(useBlur) {
       let size = vec2f(textureDimensions(camera));
       let uv = p.xy / size;
       let color = textureLoad(camera, vec2u(p.xy), 0).rgb;
-      let a = guided(uv, color);
+      let a = refineDetail(uv, color, guided(uv, color));
       ${background}
-      return vec4f(mix(bg, color, a), 1.);
     }`
 }
 
@@ -207,7 +229,7 @@ export async function createGpuEffect({ mode, background, width, height, weights
     if (error) throw error
     check()
 
-    let source, reduced, temp, ingestGroup, reduceGroups, acrossGroup, downGroup, finishGroups
+    let source, reduced, temp, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups
     let sigma, index = 0, last = -Infinity
     function resize(w, h) {
       source?.destroy()
@@ -223,8 +245,8 @@ export async function createGpuEffect({ mode, background, width, height, weights
         reduced = small()
         temp = small()
         reduceGroups = masks.map(mask => resources(reduce, camera, sampler, mask))
-        acrossGroup = resources(across, reduced.createView(), sampler, { buffer: taps })
-        downGroup = resources(down, temp.createView(), sampler, { buffer: taps })
+        acrossGroups = masks.map(mask => resources(across, reduced.createView(), sampler, { buffer: taps }, mask))
+        downGroups = masks.map(mask => resources(down, temp.createView(), sampler, { buffer: taps }, mask))
       }
       const scene = (reduced || backgroundView)?.createView()
       finishGroups = masks.map(mask => resources(finish, camera, sampler, mask, ...(scene ? [scene] : [])))
@@ -249,7 +271,7 @@ export async function createGpuEffect({ mode, background, width, height, weights
       },
       async render(frame, strength = 0.15) {
         check()
-        const { width: w, height: h } = frame
+        const w = frame.displayWidth ?? frame.width, h = frame.displayHeight ?? frame.height
         const changed = !source || source.width !== w || source.height !== h
         if (changed) {
           device.pushErrorScope('validation')
@@ -274,8 +296,8 @@ export async function createGpuEffect({ mode, background, width, height, weights
           draw(encoder, refine, smoothing[1 - index], masks[index])
           if (useBlur) {
             draw(encoder, reduce, reduceGroups[index], reduced.createView())
-            draw(encoder, across, acrossGroup, temp.createView())
-            draw(encoder, down, downGroup, reduced.createView())
+            draw(encoder, across, acrossGroups[index], temp.createView())
+            draw(encoder, down, downGroups[index], reduced.createView())
           }
           draw(encoder, finish, finishGroups[index], gpu.getCurrentDisplayTexture().createView())
         })

@@ -21,9 +21,9 @@ function syntheticCamera(portrait) {
     ctx.fillStyle = '#eee'
     for (let x = tick++ % 40 - 40; x < canvas.width; x += 40) ctx.fillRect(x, 0, 20, canvas.height)
   }
-  window.orient = vertical => {
-    canvas.width = vertical ? 540 : 960
-    canvas.height = vertical ? 960 : 540
+  window.orient = (vertical, scale = 1) => {
+    canvas.width = (vertical ? 540 : 960) * scale
+    canvas.height = (vertical ? 960 : 540) * scale
     draw()
   }
   window.orient(portrait)
@@ -43,6 +43,7 @@ function syntheticCamera(portrait) {
   }
   // Require actual finished pictures from the worker after opening the camera.
   window.composedModes = new Set()
+  window.directFrames = 0
   window.Worker = class extends Worker {
     constructor(...args) {
       super(...args)
@@ -51,6 +52,7 @@ function syntheticCamera(portrait) {
       })
     }
     postMessage(message, ...args) {
+      if (message.size && message.frame instanceof VideoFrame) window.directFrames++
       if (message.backend) {
         this.mode = message.mode
         this.benchmark = message.benchmark
@@ -186,7 +188,9 @@ async function check({ mobile = false, unsupported = false } = {}) {
     if (unsupported) return await checkUnsupported()
     await page.waitForSelector('#background-mode option[value="blur"]:enabled', { state: 'attached' })
     assert.equal(await mode.inputValue(), 'off')
+    assert.ok(await page.isHidden('#background-resolution'))
     await mode.selectOption('blur')
+    assert.ok(!await page.isChecked('#background-hd'))
     assert.ok(await page.isChecked('[name="blur-level"][value="low"]'))
     const selected = await compare()
     assert.equal(await page.evaluate(() => window.sources.length), 0)
@@ -204,6 +208,21 @@ async function check({ mobile = false, unsupported = false } = {}) {
     assert.ok(await page.evaluate(() => window.firstTrack === document.querySelector('#preview-video').srcObject.getVideoTracks()[0]))
     await page.check('[name="blur-level"][value="low"]')
     await page.waitForFunction(low => window.contrast() > low * .75, low)
+    await page.evaluate(vertical => window.orient(vertical, 2), mobile)
+    async function shortEdge(height) {
+      await page.waitForFunction(height => {
+        const video = document.querySelector('#preview-video')
+        return Math.min(video.videoWidth, video.videoHeight) === height
+      }, height)
+    }
+    await shortEdge(mobile ? 480 : 720)
+    await page.check('#background-hd')
+    await shortEdge(1080)
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))?.outputHeight === 1080)
+    await page.uncheck('#background-hd')
+    await shortEdge(mobile ? 480 : 720)
+    assert.ok(await page.evaluate(() => window.firstTrack === document.querySelector('#preview-video').srcObject.getVideoTracks()[0]))
+    assert.ok(await page.evaluate(() => !window.MediaStreamTrackProcessor || window.directFrames > 1))
     await page.evaluate(portrait => window.orient(portrait), !mobile)
     await active(!mobile)
     await mode.selectOption('replace')
@@ -213,6 +232,7 @@ async function check({ mobile = false, unsupported = false } = {}) {
     assert.ok(models.every(path => path.startsWith('vendor/background-effects/longpipe/')))
     assert.equal(await page.evaluate(() => window.firstTrack.readyState), 'ended')
     await mode.selectOption('off')
+    assert.ok(await page.isHidden('#background-resolution'))
     await page.waitForFunction(() => document.querySelector('#preview-video').srcObject?.getVideoTracks()[0] === window.sources[0])
     assert.equal(await page.evaluate(() => window.sources.length), 1)
     await done()

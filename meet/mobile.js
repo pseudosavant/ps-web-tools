@@ -5,8 +5,7 @@ export function isMobileDevice() {
     (device?.maxTouchPoints > 0 && globalThis.matchMedia?.('(pointer: coarse)').matches))
 }
 
-export function backgroundLimits() {
-  return isMobileDevice()
-    ? { mobile: true, height: 480, frameRate: 15 }
-    : { mobile: false, height: 720, frameRate: 30 }
+export function backgroundLimits(outputHeight = 720) {
+  const mobile = isMobileDevice()
+  return { mobile, height: outputHeight === 1080 ? 1080 : mobile ? 480 : 720, frameRate: mobile ? 15 : 30 }
 }

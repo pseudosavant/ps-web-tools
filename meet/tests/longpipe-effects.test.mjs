@@ -60,6 +60,23 @@ function fixture(t, options = {}) {
 const landscape = { width: 1280, height: 720 }
 const portrait = { width: 720, height: 1280 }
 
+test('direct frame ownership goes straight to the worker and validates the scaled output', async t => {
+  const f = fixture(t, { convert() { throw Error('Unnecessary bitmap conversion') } })
+  const renderer = await f.start()
+  const source = { displayWidth: 1080, displayHeight: 1920 }
+  const result = renderer.render(source, .15, 5000, true, portrait)
+  assert.equal(f.requests.at(-1).frame, source)
+  assert.deepEqual(f.requests.at(-1).size, portrait)
+  const frame = f.bitmap(portrait)
+  f.worker.reply({ output: frame })
+  assert.equal(await result, frame)
+  frame.close()
+  const mismatch = renderer.render(source, .15, 5000, true, portrait)
+  f.worker.reply({ output: f.bitmap(landscape) })
+  await assert.rejects(mismatch, /Invalid background frame/)
+  assert.ok(f.worker.stopped && f.bitmaps.every(bitmap => bitmap.closed))
+})
+
 test('full frames stay paired through rotation and live strength changes with a single worker', async t => {
   const f = fixture(t)
   const renderer = await f.start()

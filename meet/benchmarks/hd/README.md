@@ -2,6 +2,8 @@
 
 December 21, 2026 · Beta 10 at `ccacb24` · Windows · Edge 159.0.4402.55 · AMD Radeon Graphics 164C · ANGLE D3D11 · WebGL 2
 
+These historical results use the beta 10 app from the [original experiment commit](https://github.com/pseudosavant/ps-web-tools/tree/7175081/meet). In beta 11, `live720` and `live1080` run the shipping camera pipeline with adaptive resolution. Check `minHeight` as well as the final resolution. For live tests `beta` and `canvas` now exercise the current release with the mask dimensions fixed. The isolated image comparisons keep their original reference shader.
+
 These are isolated experiments. The app never imports this directory. The runner intercepts local page requests, blocks service workers and uses a file as a fake camera. Its WebRTC peers use separate browser contexts on the same computer, with no discovery relays or ICE servers. No portraits, clips or extra model files are included.
 
 **Recommendation.** Start with the enhanced 720p path when effects are enabled. Keep Small running every frame and apply the learned edge correction and standard linear blur. Offer 1080p as an opt-in ceiling for large tiles. Fall back to 720p on sustained missed deadlines, encoding pressure or receiver frame loss. Recover slowly after conditions improve. Preserve the existing renderer on browsers without the required frame APIs, and keep the camera paused if the selected protection fails.

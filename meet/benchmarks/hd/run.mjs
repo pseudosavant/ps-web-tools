@@ -12,6 +12,8 @@ const dir = fileURLToPath(new URL('../../', import.meta.url))
 const home = 'http://127.0.0.1:4173/meet/'
 const options = {
   raw: { raw: true, hd: true },
+  live720: { original: true, live: true },
+  live1080: { original: true, live: true, hd: true },
   beta: { original: true },
   canvas: { original: true, hd: true },
   direct: {},
@@ -100,7 +102,6 @@ try {
   const { gpu } = await (await browser.newBrowserCDPSession()).send('SystemInfo.getInfo')
   console.log(JSON.stringify({ browser: browser.version(), renderer: gpu.auxAttributes.glRenderer, suite, ms, runs }))
   const context = await browser.newContext({ serviceWorkers: 'block' })
-  let liveHeight = 720
   await context.route('**/*', async route => {
     const url = route.request().url()
     if (!url.startsWith(home)) return route.abort()
@@ -109,10 +110,6 @@ try {
     if (assets.has(item)) return route.fulfill({ path: assets.get(item) })
     const path = resolve(dir, item)
     if (!path.startsWith(dir) || !/\.(?:js|bin)$/.test(path)) return route.abort()
-    if (item === 'mobile.js' && liveHeight === 1080) {
-      const code = (await readFile(path, 'utf8')).replace('height: 720', 'height: 1080')
-      return route.fulfill({ contentType: 'text/javascript', body: code })
-    }
     await route.fulfill({ path })
   })
   for (let round = 0; round < runs; round++) {
@@ -120,7 +117,7 @@ try {
       const config = { ...options[name] }
       if (env.OUTPUT === 'bitmap' && !config.original && !config.raw && !config.linked && suite !== 'optics') config.bitmap = true
       if (config.linked) assert.ok(live, 'Transferred canvas is only used for live tests')
-      liveHeight = config.hd ? 1080 : 720
+      if (config.live) assert.ok(live, 'Use play or call with the live camera pipeline')
       const page = await context.newPage()
       page.on('pageerror', error => console.error(error.message))
       page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text().slice(0, 350)) })

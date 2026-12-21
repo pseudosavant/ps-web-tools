@@ -469,6 +469,10 @@ line two
             <p id="background-image-hint" class="hint">Choose a JPG, PNG, or WebP image up to 20 MB.</p>
             <p id="background-image-notice" class="background-status" role="status"></p>
           </div>
+          <div id="background-resolution" class="input-field" hidden>
+            <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p with effects</label>
+            <p id="background-output-limit" class="hint" role="status"></p>
+          </div>
           <div id="renderer-options" class="input-field" hidden>
             <p id="renderer-hint" class="hint"></p>
             <button id="compare-renderers" class="button button-secondary" type="button" aria-describedby="renderer-hint comparison-status">Compare renderers</button>
@@ -479,7 +483,6 @@ line two
         </fieldset>
         <fieldset><legend>Outgoing quality</legend>
           <p class="hint">The connection and tile size adjust quality within these limits.</p>
-          <p id="background-output-limit" class="hint" hidden></p>
           <div data-quality="camera" class="quality-fields"></div>
         </fieldset>
       </section>

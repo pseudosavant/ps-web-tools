@@ -1,6 +1,6 @@
 import { backgroundLimits } from './mobile.js'
 import { blurStrength, normalizeBlurLevel } from './background-settings.js'
-import { matteResolution } from './background-models.js'
+import { effectResolution, matteResolution } from './background-models.js'
 import { startCompositeWorker } from './longpipe-effects.js'
 import { detectBackgroundSupport, preferredRenderer } from './longpipe-selection.js'
 
@@ -53,9 +53,12 @@ export function outputSize(width, height, shortEdge) {
 
 function cameraFrames() {
   const snapshot = makeCanvas()
-  const output = makeCanvas()
+  const canvas = document.createElement('canvas')
+  const swap = typeof globalThis.ImageBitmapRenderingContext === 'function' && canvas.getContext('bitmaprenderer')
+  const output = swap ? { canvas } : makeCanvas()
   return {
     canvas: output.canvas,
+    manual: !!swap && typeof globalThis.CanvasCaptureMediaStreamTrack?.prototype.requestFrame === 'function',
     capture(video, limit) {
       const { width, height } = outputSize(video.videoWidth, video.videoHeight, limit)
       resize(snapshot.canvas, width, height)
@@ -65,6 +68,7 @@ function cameraFrames() {
     },
     present(bitmap) {
       resize(output.canvas, bitmap.width, bitmap.height)
+      if (swap) return swap.transferFromImageBitmap(bitmap)
       output.context.globalCompositeOperation = 'copy'
       output.context.drawImage(bitmap, 0, 0)
     },
@@ -127,7 +131,7 @@ async function openImage(file, signal) {
  * A requested effect never returns the input track, including while loading or after a failure.
  */
 export async function createBackgroundEffect(sourceTrack, {
-  mode, image, blurLevel, signal, onError, onBackend,
+  mode, image, blurLevel, signal, onError, onBackend, outputHeight,
   renderer = preferredRenderer(mode), excludeRenderer, strictRenderer = false, fixedSize,
 } = {}) {
   if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
@@ -147,6 +151,7 @@ export async function createBackgroundEffect(sourceTrack, {
 
   // Pace segmentation itself. Limiting canvas capture alone still processes every source frame.
   const limits = backgroundLimits()
+  const output = effectResolution(limits.height, outputHeight)
   // Only the final composite changes. Keep the model, worker and track alive.
   let strength = blurStrength[normalizeBlurLevel(blurLevel)]
   function setBlurLevel(level) {
@@ -174,6 +179,7 @@ export async function createBackgroundEffect(sourceTrack, {
   })
   document.body.append(video)
   let worker, engine
+  let reader
   let background
   let outputTrack
   let frames
@@ -228,11 +234,11 @@ export async function createBackgroundEffect(sourceTrack, {
     }
   }
 
-  function switchWhenReady() {
+  function switchWhenReady(width, height) {
     if (!standby) return
     const { replacement, portrait, next } = standby
     standby = undefined
-    if (portrait !== (video.videoWidth < video.videoHeight)) {
+    if (portrait !== (width < height)) {
       replacement.close()
       resolution = matteResolution(limits.mobile, activeSize)
       return
@@ -242,6 +248,13 @@ export async function createBackgroundEffect(sourceTrack, {
     activeSize = next
   }
 
+  function closeReader() {
+    if (!reader) return
+    const active = reader
+    reader = undefined
+    void active.cancel().catch(() => {}).finally(() => active.releaseLock())
+  }
+
   function stop(reason) {
     if (lifetime.aborted) return
     controller.abort(reason)
@@ -249,6 +262,7 @@ export async function createBackgroundEffect(sourceTrack, {
     sourceTrack.removeEventListener('ended', sourceEnded)
     document.removeEventListener('visibilitychange', visibilityChanged)
     cancelScheduledFrame()
+    closeReader()
     outputTrack?.stop()
     standby?.replacement.close()
     standby = undefined
@@ -291,10 +305,14 @@ export async function createBackgroundEffect(sourceTrack, {
     schedule()
   }
 
+  function interval() {
+    const sourceFrameRate = Number(sourceTrack.getSettings().frameRate) || maxOutputFrameRate
+    return 1000 / Math.max(1, Math.min(maxOutputFrameRate, sourceFrameRate))
+  }
+
   function schedule() {
     if (lifetime.aborted) return
-    const sourceFrameRate = Number(sourceTrack.getSettings().frameRate) || maxOutputFrameRate
-    const frameInterval = 1000 / Math.max(1, Math.min(maxOutputFrameRate, sourceFrameRate))
+    const frameInterval = interval()
     const nextFrame = now => {
       if (frameSchedule === nextFrame) void tick(now, frameInterval)
     }
@@ -303,6 +321,74 @@ export async function createBackgroundEffect(sourceTrack, {
     // A browser may suspend presentation callbacks for this private video while still capturing frames.
     const delay = scheduledFrame === undefined ? frameInterval : Math.max(125, frameInterval * 2)
     scheduledTimer = setTimeout(() => nextFrame(performance.now()), delay)
+  }
+
+  function present(result, frameInterval) {
+    frames.present(result)
+    if (frames.manual) outputTrack.requestFrame()
+    if (!document.hidden) output.frame(frameInterval)
+    if (Number.isFinite(worker.gpuMs)) void considerResize(worker.gpuMs, frameInterval)
+  }
+
+  // Keep the same processed canvas track through every change of input path.
+  // If direct reads or transfers fail, retry using the video element, which
+  // still sends every image through the GPU effect before presentation.
+  async function resumeVideo(reopen) {
+    closeReader()
+    if (lifetime.aborted) return
+    lastFrameAt = -Infinity
+    video.srcObject = new MediaStream([sourceTrack])
+    await startCameraVideo(video, sourceTrack, lifetime)
+    lifetime.throwIfAborted()
+    if (reopen) {
+      worker.close()
+      worker = await openRenderer(engine, activeSize, video.videoWidth < video.videoHeight, frameDeadline)
+    }
+    schedule()
+  }
+
+  async function pump() {
+    while (!lifetime.aborted) {
+      let frame, result, rendering = false
+      try {
+        const next = await withDeadline(reader.read(), lifetime, frameDeadline, 'Camera reader stalled')
+        frame = next.value
+        if (lifetime.aborted) return
+        if (next.done || !frame) throw new Error('Camera reader stopped')
+        const now = frame.timestamp / 1000
+        const frameInterval = interval()
+        if (sourceTrack.muted || !frame.displayWidth || !frame.displayHeight) continue
+        if (now >= lastFrameAt && now - lastFrameAt < frameInterval - 3) continue
+        lastFrameAt = now < lastFrameAt ? now : Math.min(now, lastFrameAt + frameInterval)
+        lastFrameAt = Math.max(now - frameInterval / 2, lastFrameAt)
+        const size = outputSize(frame.displayWidth, frame.displayHeight, output.height)
+        switchWhenReady(size.width, size.height)
+        rendering = true
+        result = await worker.render(frame, strength, frameDeadline, true, size)
+        rendering = false
+        if (!lifetime.aborted) present(result, frameInterval)
+      } catch (error) {
+        if (lifetime.aborted) return
+        if (result) throw error
+        return resumeVideo(rendering)
+      } finally {
+        frame?.close()
+        result?.close()
+      }
+    }
+  }
+
+  function startReading() {
+    if (typeof globalThis.MediaStreamTrackProcessor === 'function' && typeof globalThis.VideoFrame === 'function') {
+      try {
+        const processor = new MediaStreamTrackProcessor({ track: sourceTrack, maxBufferSize: 1 })
+        reader = processor.readable.getReader()
+      } catch { /* Some browsers expose the API only for certain sources. */ }
+    }
+    if (!reader) return schedule()
+    video.pause()
+    video.srcObject = null
+    void pump().catch(error => fail(effectError('processing', 'The background effect stopped', error)))
   }
 
   async function tick(now, frameInterval) {
@@ -327,12 +413,9 @@ export async function createBackgroundEffect(sourceTrack, {
       : Math.max(now - frameInterval / 2, lastFrameAt + frameInterval)
     let result
     try {
-      switchWhenReady()
-      result = await worker.render(frames.capture(video, limits.height), strength)
-      if (!lifetime.aborted) {
-        frames.present(result)
-        if (Number.isFinite(worker.gpuMs)) void considerResize(worker.gpuMs, frameInterval)
-      }
+      switchWhenReady(video.videoWidth, video.videoHeight)
+      result = await worker.render(frames.capture(video, output.height), strength)
+      if (!lifetime.aborted) present(result, frameInterval)
     } catch (error) {
       fail(effectError('processing', 'The background effect stopped processing frames', error))
     } finally {
@@ -360,7 +443,7 @@ export async function createBackgroundEffect(sourceTrack, {
         const timeout = available.length > 1 ? 12000 : modelDeadline
         worker = await openRenderer(backend, activeSize, video.videoWidth < video.videoHeight, startupRemaining(timeout))
         lifetime.throwIfAborted()
-        firstFrame = await worker.render(frames.capture(video, limits.height), strength, startupRemaining(frameDeadline))
+        firstFrame = await worker.render(frames.capture(video, output.height), strength, startupRemaining(frameDeadline))
         lifetime.throwIfAborted()
         engine = backend
         break
@@ -375,7 +458,7 @@ export async function createBackgroundEffect(sourceTrack, {
     resize(frames.canvas, firstFrame.width, firstFrame.height)
     try {
       // Keep the track's ceiling independent of the current camera frame rate so quality can change mid-call.
-      outputTrack = frames.canvas.captureStream(maxOutputFrameRate).getVideoTracks()[0]
+      outputTrack = frames.canvas.captureStream(frames.manual ? 0 : maxOutputFrameRate).getVideoTracks()[0]
     } catch (error) {
       throw effectError('unavailable', 'This browser cannot capture the processed camera video', error)
     }
@@ -387,8 +470,9 @@ export async function createBackgroundEffect(sourceTrack, {
     const { backend } = worker
     onBackend?.(backend)
     lifetime.throwIfAborted()
-    schedule()
-    return { track: outputTrack, stop, backend, setBlurLevel }
+    startReading()
+    return { track: outputTrack, stop, backend, setBlurLevel,
+      setOutputHeight: output.setHeight, samplePressure: output.samplePressure }
   } catch (error) {
     stop(error)
     throw error?.code ? error : effectError('processing', 'The background effect could not start', error)

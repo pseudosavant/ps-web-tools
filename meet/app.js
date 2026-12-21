@@ -21,7 +21,7 @@ import { compareRenderers, detectBackgroundSupport, preferredRenderer } from './
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.10'
+const version = '0.1.0-beta.11'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -1003,7 +1003,7 @@ async function checkBackgroundSupport() {
   renderBackground(data.background, data.cameraError)
 }
 
-function renderBackground({ mode, blurLevel, status, backend, error }, cameraError) {
+function renderBackground({ mode, blurLevel, outputHeight, status, backend, error }, cameraError) {
   if (status === 'error' && error === 'unavailable') {
     backgroundSupport = { webgl: false, webgpu: false }
     cancelComparison()
@@ -1021,8 +1021,12 @@ function renderBackground({ mode, blurLevel, status, backend, error }, cameraErr
   picker.value = mode
   id('blur-options').hidden = !supported || mode !== 'blur'
   for (const option of document.querySelectorAll('[name="blur-level"]')) option.checked = option.value === blurLevel
-  id('background-output-limit').hidden = !supported || mode === 'off'
-  if (mode !== 'off') text(id('background-output-limit'), t('Background effects output up to {height}p at {frameRate} fps.', backgroundLimits()))
+  id('background-resolution').hidden = !supported || mode === 'off'
+  id('background-hd').checked = outputHeight === 1080
+  if (supported && mode !== 'off') {
+    const { height, frameRate } = backgroundLimits(outputHeight)
+    text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps. Quality adjusts automatically.', { height: String(height), frameRate }))
+  }
   id('background-image-options').hidden = !supported || mode !== 'replace'
   id('background-image-default').hidden = Boolean(backgroundImage)
   id('background-image-remove').hidden = !backgroundImage
@@ -1045,8 +1049,8 @@ function renderBackground({ mode, blurLevel, status, backend, error }, cameraErr
 }
 
 function applyBackground() {
-  const { mode, blurLevel } = backgroundPreference
-  media?.setBackground({ mode, blurLevel, image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
+  const { mode, blurLevel, outputHeight } = backgroundPreference
+  media?.setBackground({ mode, blurLevel, outputHeight, image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
 }
 
 function canCompareRenderers() {
@@ -1080,7 +1084,7 @@ async function compareBackgroundRenderers() {
   renderComparison()
   status.scrollIntoView({ block: 'nearest' })
   try {
-    const choice = await compareRenderers({ mode, signal: controller.signal })
+    const choice = await compareRenderers({ mode, outputHeight: backgroundPreference.outputHeight, signal: controller.signal })
     if (controller.signal.aborted) return
     const renderer = backgroundRenderers['longpipe-' + choice]
     status.dataset.state = 'active'
@@ -1289,6 +1293,12 @@ id('background-mode').addEventListener('change', event => {
 })
 id('blur-options').addEventListener('change', event => {
   backgroundPreference.blurLevel = event.target.value
+  rememberBackgroundPreference(backgroundPreference)
+  applyBackground()
+})
+id('background-hd').addEventListener('change', event => {
+  cancelComparison()
+  backgroundPreference.outputHeight = event.target.checked ? 1080 : 720
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })
