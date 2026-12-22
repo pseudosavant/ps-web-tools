@@ -41,7 +41,9 @@ export function instrumentGPU(source, suite) {
   if (suite === 'video' || suite === 'mask') {
     sub('async render(frame, strength = 0.15)', 'async render(frame, strength = 0.15, timestamp)')
     sub('const now = performance.now()', 'const now = timestamp ?? performance.now()')
-    const key = 'let a = refineDetail(uv, color, guided(uv, color));'
+    const key = source.includes('let a = ${adjustMotion') ?
+      "let a = ${adjustMotion ? 'movingEdge(uv, refined)' : 'refined'};" :
+      'let a = refineDetail(uv, color, guided(uv, color));'
     // The live endpoint shortcut returns camera or background color before
     // the matte readout. Every pixel in these two suites must carry alpha.
     if (source.includes('${endpoints}')) sub('${endpoints}', '')

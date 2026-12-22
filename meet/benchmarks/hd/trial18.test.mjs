@@ -72,17 +72,18 @@ test('training weights, fixture names and timing options remain local and explic
   assert.notEqual(trial.get('reference18.js'),trial.get('longpipe-webgpu.js'))
 })
 
-test('WebGPU stages apply to every rendered mask consumer and leave temporal state at the input grid',async()=>{
+test('WebGPU stages apply to every rendered mask consumer and leave temporal state at the input grid',()=>{
   const risk={rows:Array(8).fill(Array(10).fill(.05)),radii:[2],bias:0}
   const layer=(a,b)=>({w:Array(b).fill(Array(a).fill(.125)),b:Array(b).fill(.25)})
   const model={layers:[layer(12,8),layer(8,1)],rings:2,stats:4,extra:.1,gate:.05}
+  const original=beta17('longpipe-webgpu.js')
   for(const half of [true,false]){
     const fit=wgShaders18(risk,model,{half})
     assert.equal(fit.lift.includes('vec4h'),half)
     assert.match(fit.lift,/risk<=0.050000000/)
     assert.match(fit.lift,/adjust\(p,rgb,raw,a,risk\)/)
-    const live=wgStage18(await source(),fit)
-    const replay=wgStage18(instrumentGPU(await source(),'video'))
+    const live=wgStage18(original,fit)
+    const replay=wgStage18(instrumentGPU(original,'video'))
     for(const text of [live,replay]) {
       assert.equal(text.split('= shown18.map(').length-1,4)
       assert.ok(text.indexOf('draw(encoder, refine,')<text.indexOf('draw(encoder,lift18,'))
@@ -98,7 +99,8 @@ test('WebGPU stages apply to every rendered mask consumer and leave temporal sta
 
 test('the lab attaches GPU query reads only to synchronized worker batches',async()=>{
   for(const wg of [false,true]){
-    const trial=new Map()
+    const renderer=wg?'longpipe-webgpu.js':'longpipe-webgl.js'
+    const trial=new Map([[renderer,beta17(renderer)]])
     await profile18(trial,dir,wg)
     const worker=trial.get('longpipe-worker.js')
     assert.match(worker,/finish \? await globalThis\.trace18\.collect\(\)/)

@@ -5,9 +5,10 @@ const matteSizes = [
   { w: 640, h: 384 }, { w: 1024, h: 640 }, { w: 1280, h: 768 }
 ]
 
-export function matteLimit(mobile, renderer, height, detail) {
+export function matteLimit(mobile, renderer, height, detail, packed = false) {
   if (detail === 'light') return 448
   if (!mobile && renderer === 'webgpu' && detail === 'xl-webgpu') return height === 1080 ? 1280 : 1024
+  if (!mobile && renderer === 'webgpu' && packed && height === 720 && detail === 'auto') return 640
   if (mobile || renderer !== 'webgl') return 512
   if (detail === 'xl') return height === 1080 ? 1280 : 1024
   return height === 1080 ? 448 : 640
@@ -123,7 +124,7 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
     sample(ms, width, height, frameInterval = 1000 / 30, cap = 512) {
       // Source size can change without reopening the camera.
       const long = Math.max(width, height), short = Math.min(width, height)
-      // The 640 decoder is WebGL only. The packed path steps directly
+      // Explicit packed XL has a different decoder. Step directly
       // between Small and XL without building an intermediate network.
       const fits = size => size.w <= cap && size.w <= long && size.h <= short && !(packedXL && size.w === 640)
       if (!fits(matteSizes[level])) {

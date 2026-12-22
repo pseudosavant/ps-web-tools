@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {readFile} from 'node:fs/promises'
+import {beta17} from './source18.mjs'
 import {fileURLToPath} from 'node:url'
-import {join} from 'node:path'
 import {gate17} from './gate17.js'
 import {liveCorrection17,settings17,override17} from './trial17.mjs'
 import {dualRenderer} from './trial16.mjs'
@@ -10,7 +9,6 @@ import {videoExperiment} from './experiments.mjs'
 import {metrics} from './video.js'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
-const read=file=>readFile(join(root,file),'utf8')
 test('label changes separate lost foreground from residual foreground without counting overshoot',()=>{
   const rgba=values=>Uint8Array.from(values.flatMap(v=>[v,0,0,255]))
   const m=metrics(1,true,true)
@@ -43,8 +41,8 @@ test('gate fit is bounded and validates every learned coefficient',()=>{
   assert.throws(()=>gate17({rows:[],bias:0}))
 })
 
-test('spatial correction uses the current camera and a one-channel risk map after temporal fusion',async()=>{
-  const live=await read('longpipe-webgl.js')
+test('spatial correction uses the current camera and a one-channel risk map after temporal fusion',()=>{
+  const live=beta17('longpipe-webgl.js')
   const dual=dualRenderer(live,{period:4,shape:[1280,768]})
   const src=liveCorrection17(dual,{local:'mockShader',map:'mockMap',level:false})
   assert.ok(src.includes('a=local17(p,rgb,a,textureLod(guide,p,0.).r)'))

@@ -412,73 +412,50 @@ line two
   <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
     <div class="dialog-header"><h2 id="settings-title">Meeting settings</h2><button class="icon-button" type="button" data-close="settings-dialog" aria-label="Close settings"><span class="icon icon-close" aria-hidden="true"></span></button></div>
     <div id="settings-tabs" class="settings-tabs" role="tablist" aria-label="Settings sections">
-      <button id="general-settings-tab" type="button" role="tab" aria-selected="true" aria-controls="general-settings">General</button>
-      <button id="camera-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="camera-settings" tabindex="-1">Camera</button>
+      <button id="camera-settings-tab" type="button" role="tab" aria-selected="true" aria-controls="camera-settings">Camera</button>
       <button id="audio-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="audio-settings" tabindex="-1">Audio</button>
       <button id="display-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="display-settings" tabindex="-1">Display</button>
+      <button id="additional-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="additional-settings" tabindex="-1">More</button>
     </div>
     <div id="settings-body" class="settings-body">
-      <section id="general-settings" class="settings-panel" role="tabpanel" aria-labelledby="general-settings-tab">
-        <label class="field settings-language"><span>Language</span><select id="settings-language" aria-describedby="settings-language-status"><option value="auto">Browser default</option></select></label>
-        <p id="settings-language-status" class="visually-hidden" role="status"></p>
-        <div class="saving-choice">
-          <label class="check"><input data-save-meetings type="checkbox" checked aria-describedby="settings-save-hint"> Save meetings on this device</label>
-          <p id="settings-save-hint" class="hint">Anyone using this browser profile can open your saved meetings.</p>
-          <p data-save-status class="hint" role="status" hidden></p>
-        </div>
-        <div class="settings-links">
-          <button id="settings-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
-          <button id="keyboard-shortcuts-button" class="button button-secondary" type="button" aria-haspopup="dialog">Keyboard shortcuts</button>
-        </div>
-        <details class="settings-captions">
-          <summary>Live caption help</summary>
-          <p class="hint">Follow your browser or device guide to show captions for meeting audio on your screen.</p>
-          <ul>
-            <li><a href="https://support.google.com/chrome/answer/10538231?hl=en" target="_blank" rel="noopener noreferrer">Chrome and Chromebook</a></li>
-            <li><a href="https://support.microsoft.com/en-us/accessibility/windows/use-live-captions-to-better-understand-audio" target="_blank" rel="noopener noreferrer">Windows 11</a></li>
-            <li><a href="https://support.apple.com/guide/iphone/iphe0990f7bb/ios" target="_blank" rel="noopener noreferrer">iPhone</a></li>
-            <li><a href="https://support.apple.com/guide/ipad/ipad0bbca12e/ipados" target="_blank" rel="noopener noreferrer">iPad</a></li>
-            <li><a href="https://support.apple.com/guide/mac-help/mchldd11f4fd/mac" target="_blank" rel="noopener noreferrer">Mac</a></li>
-          </ul>
-        </details>
-      </section>
-      <section id="camera-settings" class="settings-panel" role="tabpanel" aria-labelledby="camera-settings-tab" hidden>
-        <div class="input-field">
+      <section id="camera-settings" class="settings-panel" role="tabpanel" aria-labelledby="camera-settings-tab">
+        <div class="input-field device-picker">
           <label class="field">Camera<select id="camera-input" aria-describedby="camera-input-hint"></select></label>
           <p class="hint" id="camera-input-hint" role="status"></p>
           <button id="camera-reveal" class="button button-secondary" type="button" aria-describedby="camera-input-hint" hidden>Show devices</button>
         </div>
         <fieldset><legend>Camera background</legend>
-          <label class="field">Background effect
-            <select id="background-mode" aria-describedby="background-support background-status">
-              <option value="off">Off</option>
-              <option value="blur" disabled>Blur</option>
-              <option value="replace" disabled>Replace with image</option>
-            </select>
-          </label>
-          <p id="background-support" class="hint" role="status" hidden></p>
-          <div id="blur-options" role="group" aria-labelledby="blur-label" hidden>
-            <span id="blur-label">Blur strength</span>
-            <div class="blur-levels">
-              <label><input type="radio" name="blur-level" value="very-low"><span>Very low</span></label>
-              <label><input type="radio" name="blur-level" value="low"><span>Low</span></label>
-              <label><input type="radio" name="blur-level" value="medium"><span>Medium</span></label>
-              <label><input type="radio" name="blur-level" value="high"><span>High</span></label>
-              <label><input type="radio" name="blur-level" value="very-high"><span>Very high</span></label>
-            </div>
-          </div>
-          <div id="background-image-options" class="background-image-options" hidden>
-            <div class="background-image-actions">
+          <div class="background-row">
+            <label class="field">Background effect
+              <select id="background-mode" aria-describedby="background-support background-status">
+                <option value="off">Off</option>
+                <option value="blur" disabled>Blur</option>
+                <option value="replace" disabled>Replace with image</option>
+              </select>
+            </label>
+            <label id="blur-options" class="field" hidden>Blur strength
+              <select id="blur-level">
+                <option value="very-low">Very low</option>
+                <option value="low" selected>Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="very-high">Very high</option>
+              </select>
+            </label>
+            <div id="background-image-options" class="background-image-actions" hidden>
               <input id="background-image-file" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden>
               <button id="background-image-choose" class="button button-secondary" type="button" aria-describedby="background-image-hint">Choose image</button>
               <button id="background-image-remove" class="button button-secondary" type="button" hidden>Remove image</button>
             </div>
+          </div>
+          <div id="background-image-info" hidden>
             <p id="background-image-name" dir="auto" class="background-image-name" hidden></p>
-            <p id="background-image-default" class="hint">A built-in background is used until you choose an image.</p>
-            <p id="background-image-hint" class="hint">Choose a JPG, PNG, or WebP image up to 20 MB.</p>
+            <p id="background-image-default" class="hint">Built-in background</p>
+            <p id="background-image-hint" class="hint">JPG, PNG or WebP up to 20 MB.</p>
             <p id="background-image-notice" class="background-status" role="status"></p>
           </div>
-          <div id="background-detail-options" class="input-field" hidden>
+          <p id="background-support" class="hint" role="status" hidden></p>
+          <div id="background-detail-options" class="background-row" hidden>
             <label class="field">Edge detail
               <select id="background-detail" aria-describedby="background-detail-hint">
                 <option value="auto">Automatic</option>
@@ -487,30 +464,28 @@ line two
                 <option value="xl" disabled>XL · WebGL 2 (experimental)</option>
               </select>
             </label>
+            <div id="background-resolution">
+              <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p with effects</label>
+              <p id="background-output-limit" class="hint" role="status"></p>
+            </div>
             <p id="background-detail-hint" class="hint"></p>
-          </div>
-          <div id="background-resolution" class="input-field" hidden>
-            <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p with effects</label>
-            <p id="background-output-limit" class="hint" role="status"></p>
-          </div>
-          <div id="renderer-options" class="input-field" hidden>
-            <p id="renderer-hint" class="hint"></p>
-            <button id="compare-renderers" class="button button-secondary" type="button" aria-describedby="renderer-hint comparison-status">Compare renderers</button>
-            <p id="comparison-status" class="background-status" role="status"></p>
           </div>
           <p id="background-status" class="background-status" role="status"></p>
           <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>
         </fieldset>
-        <fieldset><legend>Outgoing quality</legend>
+        <details id="outgoing-quality" class="settings-details">
+          <summary>Outgoing quality</summary>
           <p class="hint">Your device, connection and tile size may lower the actual quality.</p>
-          <h3 id="camera-quality-heading">Camera</h3>
-          <div data-quality="camera" class="quality-fields" role="group" aria-labelledby="camera-quality-heading"></div>
-          <h3 id="screen-quality-heading">Screen share</h3>
-          <div data-quality="screen" class="quality-fields" role="group" aria-labelledby="screen-quality-heading"></div>
-        </fieldset>
+          <div class="quality-limits">
+            <h3 id="camera-quality-heading">Camera</h3>
+            <div data-quality="camera" class="quality-fields" role="group" aria-labelledby="camera-quality-heading"></div>
+            <h3 id="screen-quality-heading">Screen share</h3>
+            <div data-quality="screen" class="quality-fields" role="group" aria-labelledby="screen-quality-heading"></div>
+          </div>
+        </details>
       </section>
       <section id="audio-settings" class="settings-panel" role="tabpanel" aria-labelledby="audio-settings-tab" hidden>
-        <div class="input-field">
+        <div class="input-field device-picker">
           <label class="field">Microphone<select id="audio-input" aria-describedby="audio-input-hint"></select></label>
           <p class="hint" id="audio-input-hint" role="status"></p>
           <button id="audio-reveal" class="button button-secondary" type="button" aria-describedby="audio-input-hint" hidden>Show devices</button>
@@ -538,6 +513,30 @@ line two
           <label class="check"><input id="hide-self" type="checkbox" aria-describedby="hide-self-help"> Hide self view</label>
           <p id="hide-self-help" class="hint">Others can still see you when your camera is on. Your tile stays visible when you are alone.</p>
         </fieldset>
+      </section>
+      <section id="additional-settings" class="settings-panel" role="tabpanel" aria-labelledby="additional-settings-tab" hidden>
+        <label class="field settings-language"><span>Language</span><select id="settings-language" aria-describedby="settings-language-status"><option value="auto">Browser default</option></select></label>
+        <p id="settings-language-status" class="visually-hidden" role="status"></p>
+        <div class="saving-choice">
+          <label class="check"><input data-save-meetings type="checkbox" checked aria-describedby="settings-save-hint"> Save meetings on this device</label>
+          <p id="settings-save-hint" class="hint">Anyone using this browser profile can open your saved meetings.</p>
+          <p data-save-status class="hint" role="status" hidden></p>
+        </div>
+        <div class="settings-links">
+          <button id="settings-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
+          <button id="keyboard-shortcuts-button" class="button button-secondary" type="button" aria-haspopup="dialog">Keyboard shortcuts</button>
+        </div>
+        <details class="settings-details">
+          <summary>Live caption help</summary>
+          <p class="hint">Follow your browser or device guide to show captions for meeting audio on your screen.</p>
+          <ul>
+            <li><a href="https://support.google.com/chrome/answer/10538231?hl=en" target="_blank" rel="noopener noreferrer">Chrome and Chromebook</a></li>
+            <li><a href="https://support.microsoft.com/en-us/accessibility/windows/use-live-captions-to-better-understand-audio" target="_blank" rel="noopener noreferrer">Windows 11</a></li>
+            <li><a href="https://support.apple.com/guide/iphone/iphe0990f7bb/ios" target="_blank" rel="noopener noreferrer">iPhone</a></li>
+            <li><a href="https://support.apple.com/guide/ipad/ipad0bbca12e/ipados" target="_blank" rel="noopener noreferrer">iPad</a></li>
+            <li><a href="https://support.apple.com/guide/mac-help/mchldd11f4fd/mac" target="_blank" rel="noopener noreferrer">Mac</a></li>
+          </ul>
+        </details>
       </section>
     </div>
     <div class="dialog-actions">

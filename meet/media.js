@@ -944,8 +944,8 @@ export class MeetingMedia extends EventTarget {
         this.#effectCapabilities = support
         // A saved preference can start the camera before Settings opens.
         const detail = availableDetail(this.#background.detail, support, this.#mobile)
-        if (this.#background.detail !== detail) {
-          this.#background = { ...this.#background, detail, renderer: preferredRenderer(this.#background.mode) }
+        if (!isXL(detail)) {
+          this.#background = { ...this.#background, detail, renderer: preferredRenderer(this.#background.mode, support, this.#mobile) }
         }
         if (!webgl && !webgpu && this.#background.mode !== 'off') {
           this.#backgroundStatus = { status: 'error', backend: null, error: 'unavailable' }
@@ -1171,7 +1171,7 @@ export class MeetingMedia extends EventTarget {
     const next = {
       mode, image, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
       detail,
-      renderer: detail === 'xl' ? 'webgl' : detail === 'xl-webgpu' ? 'webgpu' : preferredRenderer(mode)
+      renderer: detail === 'xl' ? 'webgl' : detail === 'xl-webgpu' ? 'webgpu' : preferredRenderer(mode, this.#effectCapabilities, this.#mobile)
     }
     const previous = this.#background
     this.#background = next

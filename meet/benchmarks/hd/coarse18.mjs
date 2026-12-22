@@ -46,7 +46,10 @@ export async function coarseTrial18(trial,dir,config) {
   if(config.shape[0]<576) {
     const [long,short]=config.shape
     const key='longpipe-worker.js'
-    trial.set(key,change(await read(key),"const hd = data.backend === 'webgl' && long === 640 && short === 384",
+    const worker=await read(key)
+    const match=worker.match(/const hd = (?:data\.backend === 'webgl' && )?long === 640 && short === 384/)
+    assert.ok(match)
+    trial.set(key,change(worker,match[0],
       'const hd = long === '+long+' && short === '+short))
   }
 }

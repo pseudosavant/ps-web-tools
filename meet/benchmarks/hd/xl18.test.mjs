@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {beta17} from './source18.mjs'
 import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
 import {spawnSync} from 'node:child_process'
@@ -304,10 +305,11 @@ test('packed XL and camera correction work in both injection orders',async()=>{
   cfg.xl18='xlWide18'
   cfg.study16={gpu:'shipped',wg18:{risk:'risk',lift:'lift'}}
   const trial=await trialModules(cfg,dir)
+  const raw=beta17('longpipe-webgpu.js')
+  trial.set('longpipe-webgpu.js',raw)
   await overrides16(trial,cfg.study16,dir)
   await override18(trial,cfg.study16,dir,{profile:true})
   await xlTrial18(trial,dir,cfg)
-  const raw=await source('longpipe-webgpu.js')
   const replay=wgStage18(xlRenderer18(instrumentGPU(raw,'video'),cfg.xl18))
   for(const code of [trial.get('longpipe-webgpu.js'),replay]){
     assert.ok(code.includes('Missing packed correction renderer'))

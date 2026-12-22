@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'">
+  <title>Background flicker | Room to Meet</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; min-height:100vh; padding:clamp(12px,4vw,44px); background:linear-gradient(130deg,#eef4ff,#f4f6ff 40%,#deedf6); font:1rem/1.5 system-ui,sans-serif; color:#122b54 }
+    main { width:min(100%,1000px); margin:auto }
+    h1 { font-size:clamp(1.75rem,4vw,2.6rem); margin:0; letter-spacing:-.04em; line-height:1.25 }
+    header span { font-size:.78rem; text-transform:uppercase; letter-spacing:.1em; font-weight:750; color:#3956a6 }
+    p { color:#384e70; margin:.5em 0 1em; max-width:76ch }
+    section { border-radius:22px; background:white; padding:clamp(12px,3vw,24px); box-shadow:0 8px 32px #304f8a12 }
+    .frames { display:grid; grid-template-columns:1fr 1fr; gap:clamp(8px,2vw,18px) }
+    figure { margin:0; min-width:0 }
+    canvas { display:block; width:100%; background:#dbe9f7; border-radius:12px }
+    figcaption { padding-bottom:8px; font-weight:700 }
+    .controls { display:flex; gap:.8rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem }
+    label { font-weight:600 }
+    select, button { font:inherit; font-weight:620; font-size:.96rem; color:#234381; background:#ecf2ff; border:1px solid #c9d9f8; padding:.55rem .8rem; min-height:44px; border-radius:.8rem; cursor:pointer }
+    button { background:#284eac; color:white; border-color:#284eac; min-width:5.25rem }
+    :disabled { opacity:.7; cursor:default }
+    :focus-visible { outline:3px solid #344899; outline-offset:3px }
+    input { width:1.2rem; height:1.2rem; accent-color:#284eac; vertical-align:middle }
+    #status { font-weight:600; color:#30519a; margin-bottom:0 }
+    #hint { margin-bottom:0 }
+    footer { margin-top:1rem; font-size:.92rem }
+    @media(max-width:620px) {
+      .controls { gap:8px }
+      .frames { grid-template-columns:1fr }
+      figcaption { padding-bottom:4px; font-size:.9rem }
+      header p { font-size:.92rem }
+      select,button { padding:.5rem }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <span>Room to Meet · Camera lab</span>
+    <h1>Background flicker</h1>
+    <p>The same room, the same grain, two ways to blur. Watch the blue wall and the shadows beside the lamp. No camera is needed.</p>
+  </header>
+  <section aria-label="Flicker comparison">
+    <div class="controls">
+      <button id="play" disabled>Play</button>
+      <label>Blur <select id="level" disabled>
+        <option value="very-low">Very low</option>
+        <option value="low">Low</option>
+        <option value="medium">Medium</option>
+      </select></label>
+      <label><input type="checkbox" id="changes" disabled> Highlight flicker</label>
+    </div>
+    <div class="frames">
+      <figure><figcaption>One frame at a time</figcaption><canvas width="224" height="140" id="single"></canvas></figure>
+      <figure><figcaption>With stabilization</figcaption><canvas width="224" height="140" id="stable"></canvas></figure>
+    </div>
+    <p role="status" id="status">Preparing a short WebGL 2 comparison…</p>
+    <p id="hint">Each view shows the same 224 × 140 area from a synthetic 720p frame.</p>
+  </section>
+  <footer>
+    <p>This loop runs locally and pauses after 20 seconds. A fixed mask isolates the blur effect. Medium skips stabilization. The percentage compares the average size of color changes between frames, measured as root mean square.</p>
+  </footer>
+</main>
+<script type="module" src="./noise20-demo.js"></script>
+</body>
+</html>

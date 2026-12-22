@@ -60,9 +60,9 @@ async function fakeCamera(path) {
   return '--use-file-for-fake-video-capture='+resolve(path)
 }
 
-async function endpoint(browser,source) {
+async function endpoint(browser,source,overrides) {
   const pinned = ['small','xl','xl1024','prototype'].includes(source)
-  const trial = new Map()
+  const trial = new Map(overrides)
   if (source==='prototype') {
     const {beta17} = await import('./source18.mjs')
     const {xlRenderer18,xlKernel18} = await import('./xl18.mjs')
@@ -81,15 +81,15 @@ async function endpoint(browser,source) {
     if (!url.startsWith(home) || !/^(?:benchmarks\/hd\/receiver19\.js|[\w-]+\.js|vendor\/background-effects\/longpipe\/[\w.-]+\.(?:js|bin))$/.test(key)) {
       return route.abort()
     }
-    if (trial.has(key)) return route.fulfill({contentType:'application/javascript',body:trial.get(key)})
     const path = fileURLToPath(new URL('../../'+key,import.meta.url))
     if (pinned && key==='background-models.js') {
       // Anchor the output resolution exactly as in PIN_OUTPUT15.
-      const before = await readFile(path,'utf8')
+      const before = trial.get(key) ?? await readFile(path,'utf8')
       const body = before.replace('return hd && !limited ? 1080 : defaultHeight','return hd ? 1080 : defaultHeight')
       assert.notEqual(body,before)
       return route.fulfill({contentType:'application/javascript',body})
     }
+    if (trial.has(key)) return route.fulfill({contentType:'application/javascript',body:trial.get(key)})
     return route.fulfill({path})
   })
   const page = await context.newPage()
@@ -97,7 +97,8 @@ async function endpoint(browser,source) {
   return page
 }
 
-export async function main(env,role='--local') {
+export async function main(env,role='--local',overrides,variant) {
+  assert.ok(!overrides || role==='--local')
   const opts = settings(env)
   assert.ok(['--local','--sender','--receiver'].includes(role))
   if (role!=='--local') {
@@ -110,8 +111,8 @@ export async function main(env,role='--local') {
   const browser = await chromium.launch({executablePath:env.CHROME_PATH || undefined,args})
   try {
     const tag = JSON.stringify(opts)
-    const sender = role!=='--receiver' && await endpoint(browser,opts.source)
-    const receiver = role!=='--sender' && await endpoint(browser)
+    const sender = role!=='--receiver' && await endpoint(browser,opts.source,overrides)
+    const receiver = role!=='--sender' && await endpoint(browser,undefined,overrides)
     if (sender) await sender.evaluate(()=>{window.fakeReceiver19=true})
     const offer = sender
       ? await sender.evaluate(async opts=>(await import('./benchmarks/hd/receiver19.js')).send(opts),opts)
@@ -125,7 +126,7 @@ export async function main(env,role='--local') {
       sender && sender.evaluate(answer=>window.accept19(answer),answer),
       receiver && receiver.evaluate(opts=>window.measure19(opts),{...opts,paired:!sender})
     ])
-    console.log(JSON.stringify({browser:browser.version(),role,...opts,
+    console.log(JSON.stringify({browser:browser.version(),role,variant,...opts,
       sender:sourceStats || undefined,rows:rows || undefined}))
     if (sender) assert.ok(sourceStats.valid,'Invalid sender. Check dimensions and visibility.')
     if (receiver) {

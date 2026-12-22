@@ -16,12 +16,12 @@ import { CallView, initials, setControlTitle } from './call-view.js'
 import { initializeLocalization, locale, t } from './i18n.js'
 import { createStartupTiming, renderStartupTiming } from './startup-timing.js'
 import { availableDetail, isXL, normalizeDetail, prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
-import { compareRenderers, detectBackgroundSupport, preferredRenderer } from './longpipe-selection.js'
+import { detectBackgroundSupport } from './longpipe-selection.js'
 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.19'
+const version = '0.2.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -79,7 +79,6 @@ let backgroundImageMessage = ''
 let backgroundImageRevision = 0
 let backgroundImageSaves = Promise.resolve()
 let backgroundSupport
-let rendererComparison = null
 let entryFeedback = { message: '', reason: '', values: {} }
 const view = new CallView({
   onPin: renderMedia,
@@ -947,7 +946,7 @@ function mountQualityFields() {
       if (!select) {
         const label = document.createElement('label')
         label.className = 'field'
-        label.append(document.createTextNode(''))
+        label.append(document.createElement('span'))
         select = document.createElement('select')
         select.dataset.qualityKey = key
         select.append(new Option('', ''), ...values.map(value => new Option('', String(value))))
@@ -958,7 +957,7 @@ function mountQualityFields() {
         label.append(select)
         group.append(label)
       }
-      select.parentElement.firstChild.data = t(name)
+      select.parentElement.firstChild.textContent = t(name)
       select.setAttribute('aria-label', t('{kind} {setting}', { kind: t(kind === 'camera' ? 'Camera' : 'Screen share'), setting: t(name) }))
       select.options[0].textContent = t('Auto')
       values.forEach((value, index) => { select.options[index + 1].textContent = t(unit, { value }) })
@@ -968,7 +967,6 @@ function mountQualityFields() {
 
 function selectSettingsTab(selected) {
   if (selected === id('camera-settings-tab')) void checkBackgroundSupport()
-  else cancelComparison()
   for (const tab of settingsTabs) {
     const activeTab = tab === selected
     tab.setAttribute('aria-selected', String(activeTab))
@@ -981,7 +979,7 @@ function selectSettingsTab(selected) {
   selected.focus()
 }
 
-function openSettings(selected) {
+function openSettings(selected = settingsTabs[0]) {
   const data = media.getState()
   for (const field of document.querySelectorAll('[data-quality-key]')) {
     const kind = field.closest('[data-quality]').dataset.quality
@@ -1007,7 +1005,6 @@ async function checkBackgroundSupport() {
 function renderBackground({ mode, blurLevel, outputHeight, status, backend, error, maskWidth }, cameraError) {
   if (status === 'error' && error === 'unavailable') {
     backgroundSupport = { webgl: false, webgpu: false }
-    cancelComparison()
   }
   const supported = status === 'active' || backgroundSupport?.webgl || backgroundSupport?.webgpu
   const unavailable = backgroundSupport && !supported
@@ -1022,8 +1019,7 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   picker.value = mode
   inputPicker.renderBackground(mode, supported, hint.hidden ? '' : hint.textContent)
   id('blur-options').hidden = !supported || mode !== 'blur'
-  for (const option of document.querySelectorAll('[name="blur-level"]')) option.checked = option.value === blurLevel
-  id('background-resolution').hidden = !supported || mode === 'off'
+  id('blur-level').value = blurLevel
   id('background-detail-options').hidden = !supported || mode === 'off'
   id('background-hd').checked = outputHeight === 1080
   if (supported && mode !== 'off') {
@@ -1039,21 +1035,20 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
       hint = t('XL is unavailable here. Automatic detail is active.')
     } else if (isXL(detail.value) && status === 'active' && maskWidth) {
       hint = maskWidth >= 1024 ? t('XL is active.') : t('Using a lighter effect for now.')
-    } else if (detail.value !== 'light') {
-      if (webglXL || webgpuXL) {
-        hint = t('XL refines edges around hair and hands. It downloads about 8 MB on first use.')
-      } else if (backgroundSupport) hint = t('XL requires a computer with a compatible GPU.')
+    } else if (isXL(detail.value)) {
+      hint = t('XL refines edges around hair and hands. It downloads about 8 MB on first use.')
     }
     text(id('background-detail-hint'), hint)
-    text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps. Quality adjusts automatically.', { height: String(height), frameRate }))
+    text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps.', { height: String(height), frameRate }))
   }
-  id('background-image-options').hidden = !supported || mode !== 'replace'
+  const showImage = supported && mode === 'replace'
+  id('background-image-options').hidden = !showImage
+  id('background-image-info').hidden = !showImage
   id('background-image-default').hidden = Boolean(backgroundImage)
   id('background-image-remove').hidden = !backgroundImage
   id('background-image-name').hidden = !backgroundImage
   text(id('background-image-name'), backgroundImage?.name || '')
   text(id('background-image-notice'), backgroundImageMessage ? t(backgroundImageMessage) : '')
-  renderComparison()
 
   const message = id('background-status')
   message.dataset.state = cameraError ? 'error' : status
@@ -1076,57 +1071,6 @@ function applyBackground() {
   const { mode, blurLevel, outputHeight } = backgroundPreference
   media?.setBackground({ mode, blurLevel, outputHeight, detail: activeDetail(),
     image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
-}
-
-function canCompareRenderers() {
-  return backgroundPreference.mode !== 'off' && !isXL(activeDetail()) && backgroundSupport?.webgl && backgroundSupport.webgpu
-}
-
-function renderComparison() {
-  const available = canCompareRenderers()
-  id('renderer-options').hidden = !available
-  if (!available || !id('settings-dialog').open) return
-  id('compare-renderers').setAttribute('aria-disabled', String(Boolean(rendererComparison)))
-  const renderer = backgroundRenderers['longpipe-' + preferredRenderer(backgroundPreference.mode)]
-  text(id('renderer-hint'), t('{renderer} is preferred. Run a local test to choose the faster renderer.', { renderer }))
-}
-
-function cancelComparison() {
-  rendererComparison?.abort()
-  rendererComparison = null
-  id('compare-renderers').setAttribute('aria-disabled', 'false')
-  text(id('comparison-status'), '')
-}
-
-async function compareBackgroundRenderers() {
-  if (rendererComparison || !canCompareRenderers()) return
-  const { mode } = backgroundPreference
-  const controller = new AbortController()
-  rendererComparison = controller
-  const status = id('comparison-status')
-  status.dataset.state = 'loading'
-  text(status, t('Comparing WebGL 2 and WebGPU…'))
-  renderComparison()
-  status.scrollIntoView({ block: 'nearest' })
-  try {
-    const choice = await compareRenderers({ mode, detail: activeDetail(), outputHeight: backgroundPreference.outputHeight, signal: controller.signal })
-    if (controller.signal.aborted) return
-    const renderer = backgroundRenderers['longpipe-' + choice]
-    status.dataset.state = 'active'
-    text(status, mode === 'blur' ? t('Selected {renderer} for blur.', { renderer }) :
-      t('Selected {renderer} for background replacement.', { renderer }))
-    applyBackground()
-  } catch {
-    if (controller.signal.aborted) return
-    status.dataset.state = 'error'
-    text(status, t('Could not compare renderers. Your selection is unchanged.'))
-  } finally {
-    if (rendererComparison === controller) {
-      rendererComparison = null
-      renderComparison()
-      if (document.activeElement === id('compare-renderers')) status.scrollIntoView({ block: 'nearest' })
-    }
-  }
 }
 
 function saveBackgroundImage(image, revision) {
@@ -1186,7 +1130,7 @@ id('organizer-links').addEventListener('click', () => {
   id('more-dialog').close()
   invitations.organizer(links)
 })
-id('more-settings').addEventListener('click', () => { id('more-dialog').close(); openSettings(settingsTabs[0]) })
+id('more-settings').addEventListener('click', () => { id('more-dialog').close(); openSettings() })
 id('more-help').addEventListener('click', () => { id('more-dialog').close(); showHelp() })
 id('header-people').addEventListener('click', () => choosePanel('people', true))
 id('rejoin').addEventListener('click', () => enterMeeting())
@@ -1234,9 +1178,8 @@ id('start-share').addEventListener('click', () => {
   id('share-dialog').close()
   void media.toggleScreen({ audio: id('share-audio').checked })
 })
-id('settings-button').addEventListener('click', () => openSettings(settingsTabs.find(tab => tab.getAttribute('aria-selected') === 'true')))
-id('entry-settings').addEventListener('click', () => openSettings(settingsTabs[0]))
-id('settings-dialog').addEventListener('close', cancelComparison)
+id('settings-button').addEventListener('click', () => openSettings())
+id('entry-settings').addEventListener('click', () => openSettings())
 function showHelp() {
   id('clear-data').hidden = Boolean(active || closing)
   id('clear-after-leave').hidden = !id('clear-data').hidden
@@ -1277,7 +1220,6 @@ id('clear-dialog').addEventListener('cancel', event => { if (clearing) event.pre
 id('confirm-clear').addEventListener('click', async () => {
   if (active || closing || clearing) return
   clearing = true
-  cancelComparison()
   for (const button of id('clear-dialog').querySelectorAll('button')) button.disabled = true
   backgroundImageRevision++
   media.releaseCapture()
@@ -1314,13 +1256,12 @@ function selectBackground(mode) {
   }
   if (mode === backgroundPreference.mode) return
   picker.value = mode
-  cancelComparison()
   backgroundPreference.mode = mode
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 }
 id('background-mode').addEventListener('change', event => selectBackground(event.target.value))
-id('blur-options').addEventListener('change', event => {
+id('blur-level').addEventListener('change', event => {
   backgroundPreference.blurLevel = event.target.value
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
@@ -1330,19 +1271,15 @@ id('background-detail').addEventListener('change', event => {
     event.target.value = activeDetail()
     return
   }
-  cancelComparison()
   backgroundPreference.detail = normalizeDetail(event.target.value)
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
-  renderComparison()
 })
 id('background-hd').addEventListener('change', event => {
-  cancelComparison()
   backgroundPreference.outputHeight = event.target.checked ? 1080 : 720
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })
-id('compare-renderers').addEventListener('click', compareBackgroundRenderers)
 id('background-retry').addEventListener('click', () => {
   id('background-mode').focus()
   void media.retryBackground()
@@ -1501,7 +1438,6 @@ window.addEventListener('hashchange', async () => {
   if (location.href === target) loadLocation()
 })
 window.addEventListener('pagehide', () => {
-  cancelComparison()
   clearInvitePaste()
   discardPreviewKeys?.()
   discardPreviewKeys = null
@@ -1550,6 +1486,8 @@ window.addEventListener('meeting-languagechange', () => {
   renderMedia()
 })
 
+// Start compact on narrow screens. Keep the user's choice when switching tabs.
+id('outgoing-quality').open = window.matchMedia('(min-width: 30rem)').matches
 mountQualityFields()
 freshMedia()
 void readBackgroundImage().then(image => {

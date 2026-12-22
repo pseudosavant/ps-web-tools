@@ -86,7 +86,7 @@ self.addEventListener('message', async ({ data }) => {
       const long = Math.max(data.width, data.height), short = Math.min(data.width, data.height)
       const xl = (long === 1024 && short === 640) || (long === 1280 && short === 768)
       if (xl && data.backend === 'webgpu' && !data.learned) throw new Error('XL requires packed inference')
-      const hd = data.backend === 'webgl' && long === 640 && short === 384
+      const hd = long === 640 && short === 384
       // Fetch only the requested renderer. Its module tree and optional
       // history shader can load while the model bytes are still arriving.
       const useHistory = data.backend === 'webgl' && (hd || xl || (data.learned && long >= 448))

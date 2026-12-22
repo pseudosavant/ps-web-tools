@@ -110,12 +110,18 @@ const isolate = `${plane}${transfer}
                 + sampleAt(uv + d) + sampleAt(uv - d));
   }`
 
-const blur = `${plane}
+// For the light levels only, stabilize the already blurred background
+// inside the vertical pass. Never recycle an unblurred camera pixel.
+function blurShader(stabilize) {
+  return `${plane}
   @group(0) @binding(0) var src: texture_2d<f32>;
   @group(0) @binding(1) var linear: sampler;
   @group(0) @binding(2) var<uniform> taps: array<vec4f, 13>;
   @group(0) @binding(3) var mask: texture_2d<f32>;
-  override horizontal: bool;
+  ${stabilize ? `
+  @group(0) @binding(4) var previous: texture_2d<f32>;
+  @group(0) @binding(5) var<uniform> valid: vec2f;
+  const horizontal = false;` : 'override horizontal: bool;'}
   @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let pixel = 1. / vec2f(textureDimensions(src));
     let dir = select(vec2f(0., pixel.y), vec2f(pixel.x, 0.), horizontal);
@@ -127,10 +133,43 @@ const blur = `${plane}
       sum += taps[i].x * (textureSampleLevel(src, linear, uv + delta, 0.) +
                           textureSampleLevel(src, linear, uv - delta, 0.));
     }
+    ${stabilize ? `
+    if (valid.y > 0. && sum.a > .998) {
+      let old = textureLoad(previous, vec2u(p.xy), 0);
+      if (old.a > .998) {
+        // Scale squared differences by brightness for a roughly constant
+        // tolerance in display space. Discard history on color changes.
+        let d = old.rgb - sum.rgb;
+        let cost = d * d / (old.rgb + sum.rgb + .008);
+        let delta = max(cost.r, max(cost.g, cost.b));
+        let keep = .67 * (1. - smoothstep(.00025, .0018, delta));
+        return vec4f(sum.rgb + keep * d, sum.a);
+      }
+    }` : ''}
     return sum;
   }`
+}
 
-function composite(useBlur) {
+const blur = blurShader(false)
+const quietBlur = blurShader(true)
+
+// Correct only fractional output opacity. The next prediction still uses
+// the model's own history. Never feed the extrapolation back into itself.
+const motion = `
+  @group(0) @binding(4) var earlier: texture_2d<f32>;
+  @group(0) @binding(5) var<uniform> recent: f32;
+  fn movingEdge(uv: vec2f, a: f32) -> f32 {
+    if (recent <= 0. || a <= 0. || a >= 1.) { return a; }
+    let delta = textureSampleLevel(mask, linear, uv, 0.) - textureSampleLevel(earlier, linear, uv, 0.);
+    let d = abs(delta.gba);
+    let w = smoothstep(.0125, .075, max(d.x, max(d.y, d.z)));
+    let advance = w * clamp(delta.r, -.5, .5);
+    let stable = (1. - w) * (1. - smoothstep(.1, .4, abs(delta.r)));
+    let hold = stable * clamp(delta.r, -.20, .20);
+    return clamp(a + .30 * advance - .25 * hold, 0., 1.);
+  }`
+
+function composite(useBlur, adjustMotion) {
   // When all four values are the same endpoint, neither the camera guide
   // nor detail refinement can change the opacity. Center the gather on
   // exactly the same four texels as guided, even at fractional zoom levels.
@@ -161,6 +200,7 @@ function composite(useBlur) {
     @group(0) @binding(3) var back: texture_2d<f32>;
     ${useBlur ? transfer : ''}
     ${detailWGSL}
+    ${adjustMotion ? motion : ''}
     // Joint upsampling with the full camera picture as the color guide.
     fn guided(uv: vec2f, rgb: vec3f) -> f32 {
       let dim = textureDimensions(mask);
@@ -182,7 +222,8 @@ function composite(useBlur) {
       let size = vec2f(textureDimensions(camera));
       let uv = p.xy / size;${endpoints}
       let color = textureLoad(camera, vec2u(p.xy), 0).rgb;
-      let a = refineDetail(uv, color, guided(uv, color));
+      let refined = refineDetail(uv, color, guided(uv, color));
+      let a = ${adjustMotion ? 'movingEdge(uv, refined)' : 'refined'};
       ${background}
     }`
 }
@@ -195,10 +236,10 @@ export async function createGpuEffect(settings) {
         !navigator.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product')) {
       throw new Error('Packed XL unavailable')
     }
-    const [{ installIntegerKernels }, { historyWGSL }] = await Promise.all([
+    const [{ installIntegerKernels }, { historyWGSL, historyShader }] = await Promise.all([
       import('./longpipe-xl.js'), import('./longpipe-history-wg.js')
     ])
-    return createRenderer({ ...settings, optimized: { installIntegerKernels, historyWGSL, requireInteger: true } })
+    return createRenderer({ ...settings, optimized: { installIntegerKernels, historyWGSL, historyShader, requireInteger: true } })
   }
   // For Small, start with a fresh GPU device
   // if this driver's shader compiler or pipeline validation rejects it.
@@ -247,7 +288,11 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     const input = gpu.tensor(height, width, 4)
     const model = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
     const shaders = inferenceShaders(width, height, dtype)
-    if (integer) shaders.matte = 'enable f16; alias T = vec4h;' + optimized.historyWGSL
+    if (integer) {
+      // Small stores opacity in the first of four channels. Packed XL stores one.
+      const history = model.output.c === 1 ? optimized.historyShader(true) : optimized.historyWGSL
+      shaders.matte = 'enable f16; alias T = vec4h;' + history
+    }
     // Start the compositor alongside the integer network. Retain synchronous
     // creation for the floating-point fallback if a driver rejects async work.
     const compositor = jobs.length
@@ -267,13 +312,15 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     }
     const useBlur = mode === 'blur'
     pipeline(shaders.matte)
-    pipeline(composite(useBlur), gpu.canvasFormat)
+    const adjustMotion = optimized?.requireInteger === true
+    pipeline(composite(useBlur, adjustMotion), gpu.canvasFormat)
     if (useBlur) {
       pipeline(isolate)
       pipeline(blur, 'rgba16float', { horizontal: 1 })
       pipeline(blur, 'rgba16float', { horizontal: 0 })
       pipeline(isolate, 'rgba16float', { fine: 1, linearInput: 1 })
       pipeline(isolate, 'rgba16float', { linearInput: 1 })
+      pipeline(quietBlur)
     }
     const resources = (program, ...items) => device.createBindGroup({
       layout: program.getBindGroupLayout(0),
@@ -291,14 +338,14 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     if (backgroundView) device.queue.copyExternalImageToTexture({ source: background },
       { texture: backgroundView }, [background.width, background.height])
     const masks = [0, 1].map(() => texture(width, height).createView())
-    const [ingest, refine, finish, reduce, across, down, fineReduce, lowReduce] = (await Promise.all(jobs)).slice(compositor)
+    const [ingest, refine, finish, reduce, across, down, fineReduce, lowReduce, quiet] = (await Promise.all(jobs)).slice(compositor)
     const smoothing = masks.map(prior => resources(refine, { buffer: input.buffer },
       { buffer: model.output.buffer }, prior, { buffer: history }))
     const error = await device.popErrorScope()
     if (error) throw error
     check()
 
-    let source, reduced, temp, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups
+    let source, reduced, temp, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups, vertical
     let sigma, index = 0, last = -Infinity, reducer
     function resize(w, h) {
       // A live change in blur strength can resize the background grid.
@@ -315,13 +362,16 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       if (useBlur) {
         const scale = reducer === fineReduce ? 2 : 4
         const sw = Math.max(2, Math.round(w / scale)), sh = Math.max(2, Math.round(h / scale))
-        if (reduced?.width !== sw || reduced.height !== sh) {
-          reduced?.destroy()
+        vertical = reducer === reduce ? down : quiet
+        if (reduced?.[0].width !== sw || reduced[0].height !== sh || !!reduced[1] !== (vertical === quiet)) {
+          reduced?.forEach(t => t.destroy())
           temp?.destroy()
-          reduced = texture(sw, sh)
+          reduced = [texture(sw, sh)]
+          if (vertical === quiet) reduced.push(texture(sw, sh))
           temp = texture(sw, sh)
-          acrossGroups = masks.map(mask => resources(across, reduced.createView(), sampler, { buffer: taps }, mask))
-          downGroups = masks.map(mask => resources(down, temp.createView(), sampler, { buffer: taps }, mask))
+          acrossGroups = masks.map((mask, i) => resources(across, (reduced[i] || reduced[0]).createView(), sampler, { buffer: taps }, mask))
+          downGroups = masks.map((mask, i) => resources(vertical, temp.createView(), sampler, { buffer: taps }, mask,
+            ...(vertical === quiet ? [reduced[1 - i].createView(), { buffer: history }] : [])))
         }
         sigma = undefined
         // The sRGB view decodes the four samples before interpolation.
@@ -329,8 +379,11 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         const view = reducer === reduce ? camera : source.createView({ format: 'rgba8unorm-srgb' })
         reduceGroups = masks.map(mask => resources(reducer, view, sampler, mask))
       }
-      const scene = (reduced || backgroundView)?.createView()
-      finishGroups = masks.map(mask => resources(finish, camera, sampler, mask, ...(scene ? [scene] : [])))
+      finishGroups = masks.map((mask, i) => {
+        const scene = (reduced?.[i] || reduced?.[0] || backgroundView)?.createView()
+        return resources(finish, camera, sampler, mask, ...(scene ? [scene] : []),
+          ...(adjustMotion ? [masks[1 - i], { buffer: history }] : []))
+      })
     }
 
     function draw(encoder, program, group, view) {
@@ -363,7 +416,8 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           resize(w, h)
         }
         const now = performance.now()
-        device.queue.writeBuffer(history, 0, new Float32Array([now > last && now - last < 125 ? 0.58 : 0]))
+        const recent = now > last && now - last < 125
+        device.queue.writeBuffer(history, 0, new Float32Array([recent ? 0.58 : 0, recent && !reconfigure ? 1 : 0]))
         last = now
         if (useBlur) {
           const next = blurRadius(w, h, strength)
@@ -380,9 +434,10 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           const encoder = gpu.batchEncoder()
           draw(encoder, refine, smoothing[1 - index], masks[index])
           if (useBlur) {
-            draw(encoder, reducer, reduceGroups[index], reduced.createView())
+            const field = (reduced[index] || reduced[0]).createView()
+            draw(encoder, reducer, reduceGroups[index], field)
             draw(encoder, across, acrossGroups[index], temp.createView())
-            draw(encoder, down, downGroups[index], reduced.createView())
+            draw(encoder, vertical, downGroups[index], field)
           }
           draw(encoder, finish, finishGroups[index], gpu.getCurrentDisplayTexture().createView())
         })

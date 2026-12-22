@@ -65,7 +65,7 @@ function build(gpu, pending) {
   assert.ok(installIntegerKernels(gpu, pending))
   const { wrapper, base } = lib.TIER_CONFIG.xl
   const model = new lib.TierModel(gpu, gpu.tensor(height, width, 4), weights.base, weights.wrapper, wrapper, base)
-  assert.deepEqual([model.output.w, model.output.h, model.output.buffer.size], [width, height, width * height * 8])
+  assert.deepEqual([model.output.w, model.output.h, model.output.buffer.size], [width, height, width * height * 2])
   return model
 }
 
@@ -139,10 +139,16 @@ test('XL dispatches, dependencies and upload bytes match beta 18 in both orienta
     model.run()
     assert.equal(calls.length, 112)
     assert.equal(calls.filter(c => c.code.includes('dot4I8Packed')).length, 78)
-    assert.equal(fingerprint(calls), expected)
+    // The final pass writes four pixels per thread instead of two.
+    const last = calls.at(-1)
+    assert.deepEqual(last.size.slice(0, 2), [w / 64, h / 8])
+    assert.match(last.code, /dst:array<f16>/)
+    const size = [...last.size]
+    size[0] *= 2
+    assert.equal(fingerprint([...calls.slice(0, -1), { ...last, size }]), expected)
     checkScratch(calls, w * h)
     assert.equal(allocations.length, 220)
-    assert.equal(allocations.reduce((a, b) => a + b), Math.max(w, h) === 1280 ? 36268272 : 26720528)
+    assert.equal(allocations.reduce((a, b) => a + b), Math.max(w, h) === 1280 ? 30370032 : 22788368)
   }
 })
 

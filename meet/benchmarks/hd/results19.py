@@ -38,16 +38,23 @@ def collect(run, windows, calls):
     assert trace['height'] in (720,1080) and trace['blurLevel'] in ('very-low','low','very-high')
     sender = trace['sender']
     assert sender['visible'] and sender['valid']
-    if trace['source'] in ('xl','xl1024','prototype','adaptive'):
+    if trace.get('variant')=='automaticGL':
+        assert trace['source']=='adaptive' and sender['backend']=='longpipe-webgl'
+    elif trace['source'] in ('xl','xl1024','prototype','adaptive'):
         assert sender['packedXL'] and sender['backend']=='longpipe-webgpu'
     masks = sender['masks']
-    assert all(x['width'] in (None,384,448,512,1024,1280) for x in masks)
+    assert all(x['width'] in (None,384,448,512,640,1024,1280) for x in masks)
     assert all(x['size'] in ('1920x1080','1280x720') for x in sender['outputs'])
     rows = trace['rows']
     assert len(rows)==4*trace['count']
     order = [480,1920,1920,480] if trace['reverse'] else [1920,480,480,1920]
     key = dict(run=run, source=trace['source'], height=trace['height'],
                blur=trace['blurLevel'] if trace['source']!='raw' else '', reverse=int(trace['reverse']))
+    if 'variant' in trace:
+        assert trace['variant'] in ('release','reference','stock','cadence','light','raw','automatic','automaticGL','packed')
+        # The first traces predate the final decoder choice.
+        variant = 'reference' if trace['variant']=='release' else trace['variant']
+        key.update(variant=variant,backend=sender['backend'])
     for i, row in enumerate(rows):
         assert (row['block'],row['n'])==divmod(i,trace['count'])
         assert row['width']==order[row['block']] and row['visible'] and row['valid']
@@ -80,8 +87,10 @@ def main():
     windows, calls = [], []
     for run in runs:
         collect(run, windows, calls)
-    csv_table('windows19',windows)
-    csv_table('playback19',calls)
+    suffix='20' if 'variant' in calls[0] else '19'
+    assert all(('variant' in row)==(suffix=='20') for row in calls)
+    csv_table('windows'+suffix,windows)
+    csv_table('playback'+suffix,calls)
     for row in calls[::3]:
         print(row['run'], row['displayed'], 'fps', row['hdWindows'], '/', row['windows'],
               'HD windows', row['stalls'], 'stalls', row['maskTimeline'])

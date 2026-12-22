@@ -79,6 +79,19 @@ async function check(locale, width, supported = true) {
         { mode: value, blurLevel: 'very-low', blurScale: 2, detail: 'light', outputHeight: 1080 })
       if (!mobile) assert.ok(await camera.evaluate(button => document.activeElement === button))
     }
+    await page.click('#entry-settings')
+    const sections = page.locator('#settings-tabs [role="tab"]')
+    assert.deepEqual(await sections.evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-controls'))),
+      ['camera-settings', 'audio-settings', 'display-settings', 'additional-settings'])
+    assert.ok(await page.isVisible('#camera-settings'))
+    await page.keyboard.press(locale === 'ar' ? 'ArrowLeft' : 'ArrowRight')
+    assert.ok(await page.isVisible('#audio-settings'))
+    await page.keyboard.press('End')
+    assert.ok(await page.isVisible('#settings-language'))
+    await page.keyboard.press('Escape')
+    await page.click('#entry-settings')
+    assert.ok(await page.isVisible('#camera-settings'))
+    await page.keyboard.press('Escape')
     await open('blur')
     await choose('off')
     if (supported) {
@@ -89,15 +102,33 @@ async function check(locale, width, supported = true) {
       await open('blur')
       await page.click('#input-settings')
       assert.ok(await page.isVisible('#camera-settings'))
-      assert.ok(await page.isChecked('[name="blur-level"][value="very-low"]'))
+      assert.equal(await page.inputValue('#blur-level'), 'very-low')
       assert.equal(await page.locator('#display-settings [data-quality]').count(), 0)
       assert.equal(await page.locator('#camera-settings [data-quality]').count(), 2)
-      assert.equal(await page.locator('#camera-settings fieldset:has([data-quality])').count(), 1)
+      assert.equal(await page.locator('#outgoing-quality').evaluate(panel => panel.open), !mobile)
+      if (!mobile) {
+        const top = name => page.locator('#' + name).evaluate(el => el.getBoundingClientRect().top)
+        assert.equal(await top('background-mode'), await top('blur-level'))
+      }
+      await page.selectOption('#background-mode', 'replace')
+      assert.ok(await page.isHidden('#blur-level'))
+      assert.ok(await page.isVisible('#background-image-choose'))
+      await page.setInputFiles('#background-image-file', resolve(root, 'icon-192.png'))
+      await page.waitForSelector('#background-image-remove')
+      assert.equal(await page.textContent('#background-image-name'), 'icon-192.png')
+      await page.click('#background-image-remove')
+      assert.ok(await page.isVisible('#background-image-default'))
+      assert.ok(await page.isHidden('#background-image-remove'))
+      await page.selectOption('#background-mode', 'blur')
+      assert.equal(await page.inputValue('#blur-level'), 'very-low')
+      assert.ok(await page.isHidden('#background-image-choose'))
+      assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollHeight <= body.clientHeight))
+      if (mobile) await page.click('#outgoing-quality summary')
       const fields = page.locator('#camera-settings [data-quality-key]')
       assert.equal(await fields.count(), 6)
       assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollWidth <= body.clientWidth))
       if (locale === 'en') {
-        assert.deepEqual(await fields.evaluateAll(nodes => nodes.map(field => field.parentElement.firstChild.data)),
+        assert.deepEqual(await fields.evaluateAll(nodes => nodes.map(field => field.parentElement.firstChild.textContent)),
           Array(2).fill(['Maximum resolution', 'Maximum frame rate', 'Maximum bit rate']).flat())
       }
       const cameraLimit = page.locator('[data-quality=camera] [data-quality-key=height]')
@@ -113,6 +144,8 @@ async function check(locale, width, supported = true) {
     }
     await page.click('#preview [data-input-options="audio"]')
     assert.ok(await effects.isHidden())
+    await page.click('#input-settings')
+    assert.ok(await page.isVisible('#audio-settings'))
     await page.keyboard.press('Escape')
     assert.equal(await page.evaluate(() => window.captures), 0)
     assert.deepEqual(errors, [])

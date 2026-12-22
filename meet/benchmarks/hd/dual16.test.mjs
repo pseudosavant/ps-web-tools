@@ -3,7 +3,7 @@ import test from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {keySchedule,fusion16} from './dual16.js'
 import {settings16,overrides16,dualRenderer} from './trial16.mjs'
-import {readFile} from 'node:fs/promises'
+import {beta17} from './source18.mjs'
 
 const dir=fileURLToPath(new URL('../../',import.meta.url))
 test('key cadence resets immediately for new streams, reversed clocks and long gaps',()=>{
@@ -30,7 +30,7 @@ test('only a fitted policy accepts a learned uncertainty map',()=>{
 
 test('a dual trial skips primary network on the XL frame and never uses a raw image as a mask',async()=>{
   const opts=await settings16('k4full+flow')
-  const src=await readFile(new URL('../../longpipe-webgl.js',import.meta.url),'utf8')
+  const src=beta17('longpipe-webgl.js')
   const code=dualRenderer(src,opts.dual)
   assert.match(code,/if\(!key\) network.run\(\)/)
   assert.match(code,/let matte = key \? null : history.run/)

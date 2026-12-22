@@ -134,6 +134,7 @@ function backgroundBlur(gl) {
   const blur = pass(gl, `
     uniform vec2 direction;
     uniform vec4 kernel[13];
+    uniform bool stabilize;
     void main() {
       vec4 color = texture(source, uv) * kernel[0].x;
       // Narrow the spread near the person while preserving background strength.
@@ -143,19 +144,34 @@ function backgroundBlur(gl) {
         color += (texture(source, uv + delta) + texture(source, uv - delta)) * kernel[i].x;
       }
       result = color;
+      // Same history rejection as the WebGPU vertical filter. Only keep
+      // the blurred field well away from current and previous silhouettes.
+      if (stabilize && color.a > .998) {
+        vec4 old = texelFetch(backdrop, ivec2(gl_FragCoord.xy), 0);
+        if (old.a > .998) {
+          vec3 d = old.rgb - color.rgb;
+          vec3 cost = d * d / (old.rgb + color.rgb + .008);
+          float delta = max(cost.r, max(cost.g, cost.b));
+          float keep = .67 * (1. - smoothstep(.00025, .0018, delta));
+          result.rgb += keep * d;
+        }
+      }
     }`)
+  const stabilize = blur.uniform('stabilize')
   const direction = blur.uniform('direction')
   const sampleStep = isolate.uniform('stepUV')
   const kernel = blur.uniform('kernel[0]')
-  let a, b, sigma
-  return (source, matte, width, height, strength, inputWidth, inputHeight) => {
+  let a, b, prior, sigma, last = -Infinity, previousWidth, previousHeight
+  function filter(source, matte, width, height, strength, inputWidth, inputHeight) {
+    const now = performance.now()
+    const quiet = fineBlur(strength)
     const fine = halfGrid(strength)
     const scale = fine ? 2 : 4
     const w = Math.max(2, Math.round(width / scale))
     const h = Math.max(2, Math.round(height / scale))
-    if (w !== a?.w || h !== a?.h) {
+    if (w !== a?.w || h !== a?.h || quiet !== !!prior) {
       sigma = undefined
-      for (const old of [a, b]) {
+      for (const old of [a, b, prior]) {
         if (!old) continue
         gl.deleteFramebuffer(old.fbo)
         gl.deleteTexture(old.texture)
@@ -168,8 +184,10 @@ function backgroundBlur(gl) {
       }
       a = buffer()
       b = buffer()
+      prior = quiet ? buffer() : null
+      last = -Infinity
     }
-    if (fineBlur(strength)) {
+    if (quiet) {
       const cells = fine ? 1 : 2
       gl.useProgram(light.program)
       gl.uniform1i(quarter, fine ? 0 : 1)
@@ -182,16 +200,27 @@ function backgroundBlur(gl) {
     }
     gl.useProgram(blur.program)
     const radius = blurRadius(width, height, strength)
+    const valid = quiet && radius === sigma && now > last && now - last < 125 &&
+      inputWidth === previousWidth && inputHeight === previousHeight
+    last = now
+    previousWidth = inputWidth
+    previousHeight = inputHeight
     if (radius !== sigma) {
       sigma = radius
       gl.uniform4fv(kernel, fine ? fineGaussian(radius) : gaussian(radius))
     }
     gl.uniform2f(direction, 1 / w, 0)
-    blur.draw(b, a.texture, matte)
+    gl.uniform1i(stabilize, 0)
+    blur.draw(b, a.texture, matte, a.texture)
     gl.uniform2f(direction, 0, 1 / h)
-    blur.draw(a, b.texture, matte)
-    return a.texture
+    if (valid) gl.uniform1i(stabilize, 1)
+    blur.draw(a, b.texture, matte, prior?.texture ?? b.texture)
+    const output = a.texture
+    if (quiet) [a, prior] = [prior, a]
+    return output
   }
+  filter.reset = () => { last = -Infinity }
+  return filter
 }
 
 export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte }) {
@@ -274,7 +303,10 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
     return {
       close,
       optimize: network.optimize,
-      resetHistory() { history.reset?.() },
+      resetHistory() {
+        history.reset?.()
+        blur?.reset()
+      },
       async sync() {
         await gpu.sync()
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
@@ -293,7 +325,10 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         resize.draw(scaled, source)
         gl.bindSampler(0, null)
         network.run()
-        if (resized) history.reset?.()
+        if (resized) {
+          history.reset?.()
+          blur?.reset()
+        }
         const matte = history.run()
         for (let i = 0; i < 3; i++) gl.bindSampler(i, sampler)
         const backdrop = blur ? blur(source, matte, w, h, strength, inputWidth, inputHeight) : image

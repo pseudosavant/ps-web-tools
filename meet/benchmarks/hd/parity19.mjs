@@ -90,7 +90,7 @@ try {
           if (output.width !== w || output.height !== h) throw Error('Incorrect display size')
           ctx.drawImage(output, 0, 0)
           const alpha = await mask()
-          if (alpha.length !== width * height * 4) throw Error('Incorrect mask size')
+          if (alpha.length !== width * height * 4 && alpha.length !== width * height) throw Error('Incorrect mask size')
           return { alpha, pixels: ctx.getImageData(0, 0, w, h).data }
         } finally { output.close() }
       }
@@ -106,8 +106,9 @@ try {
               now += 1000 / 30
               const a = await read(pair[0], frame, level)
               const b = await read(pair[1], frame, level)
+              if (a.alpha.length !== 4 * b.alpha.length) throw Error('Expected scalar XL opacity')
               for (let i = 0; i < a.alpha.length; i += 4) {
-                const d = Math.abs(a.alpha[i] - b.alpha[i])
+                const d = Math.abs(a.alpha[i] - b.alpha[i / 4])
                 if (!Number.isFinite(d)) throw Error('Invalid opacity')
                 if (d) maskDiff++
                 maxAlpha = Math.max(maxAlpha, d)

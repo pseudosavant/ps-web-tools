@@ -150,13 +150,12 @@ for (const backend of ['webgl', 'webgpu']) {
     assert.equal(effect.backend, 'longpipe-' + backend)
     assert.equal(workers[0].measure, true)
     for (let i = 0; i < 13; i++) await tick(i * 34)
-    const upgraded = backend === 'webgl' ? [640, 384] : [512, 288]
+    const upgraded = [640, 384]
     assert.deepEqual(workers.map(w => w.shape), [[448, 256], upgraded])
     assert.equal(workers[0].terminations, 1)
     ms = 65
     for (let i = 13; i < 27; i++) await tick(i * 34)
     const sizes = [[448, 256], upgraded, [512, 288], [448, 256]]
-    if (backend === 'webgpu') sizes.splice(2, 2, [448, 256], [384, 224])
     assert.deepEqual(workers.map(w => w.shape), sizes)
     assert.deepEqual(workers.map(w => w.terminations), [1, 1, 1, 0])
     assert.ok(workers.every(w => w.backend === backend))

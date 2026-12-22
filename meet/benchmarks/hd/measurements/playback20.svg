@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 546" role="img" aria-labelledby="title desc">
+<title id="title">XL playback on a Ryzen 5 5500U</title><desc id="desc">Two local WebRTC runs. Each value is displayed frames per second in a ten-second window. Resolution shows whether the receiver stayed at 1080p, stayed at 720p, or saw both. Data are in windows20.csv.</desc>
+<rect x="0" y="0" width="940" height="546" fill="#f6f9ff" rx="20"/>
+<g font-family="Segoe UI,Arial,sans-serif">
+<text x="32" y="44" fill="#112e50" font-size="27" font-weight="700" text-anchor="start">XL playback with 1080p enabled</text>
+<text x="32" y="71" fill="#52617d" font-size="16" font-weight="500" text-anchor="start">Edge on Ryzen 5 5500U   /   Low blur   /   Each point covers 10 seconds</text>
+<text x="33" y="118" fill="#112e50" font-size="17" font-weight="700" text-anchor="start">Run A</text>
+<rect x="111" y="99" width="196" height="147" fill="#edf3fc" rx="6"/>
+<text x="209" y="119" fill="#52617d" font-size="14" font-weight="600" text-anchor="middle">Full tile</text>
+<rect x="309" y="99" width="196" height="147" fill="#ffffff" rx="6"/>
+<text x="407" y="119" fill="#52617d" font-size="14" font-weight="600" text-anchor="middle">Compact tile</text>
+<rect x="507" y="99" width="196" height="147" fill="#edf3fc" rx="6"/>
+<text x="605" y="119" fill="#52617d" font-size="14" font-weight="600" text-anchor="middle">Compact tile</text>
+<rect x="705" y="99" width="196" height="147" fill="#ffffff" rx="6"/>
+<text x="803" y="119" fill="#52617d" font-size="14" font-weight="600" text-anchor="middle">Full tile</text>
+<text x="93" y="151" fill="#52617d" font-size="13" font-weight="500" text-anchor="end">30 fps</text>
+<rect x="110" y="146" width="792" height="1" fill="#6784aa" rx="0"/>
+<text x="93" y="191.5" fill="#52617d" font-size="13" font-weight="500" text-anchor="end">24 fps</text>
+<rect x="110" y="186.5" width="792" height="1" fill="#d5e2f4" rx="0"/>
+<text x="93" y="232" fill="#52617d" font-size="13" font-weight="500" text-anchor="end">18 fps</text>
+<rect x="110" y="227" width="792" height="1" fill="#d5e2f4" rx="0"/>
+<polyline points="143,226.3 209,169 275,178.5 341,152.8 407,148.1 473,151.5 539,151.5 605,150.1 671,150.1 737,149.4 803,155.5 869,150.1" fill="none" stroke="#184ea6" stroke-width="2.5"/>
+<text x="93" y="269" fill="#112e50" font-size="14" font-weight="600" text-anchor="end">Video</text>
+<rect x="112" y="250" width="62" height="28" fill="#fcecca" rx="5"/>
+<text x="143" y="269" fill="#85500d" font-size="13" font-weight="600" text-anchor="middle">Mixed</text>
+<circle cx="143" cy="226.3" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="143" y="216.3" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">18.1</text>
+</g>
+<rect x="178" y="250" width="62" height="28" fill="#e3e9f6" rx="5"/>
+<text x="209" y="269" fill="#112e50" font-size="13" font-weight="600" text-anchor="middle">720p</text>
+<circle cx="209" cy="169" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="209" y="159" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">26.6</text>
+</g>
+<rect x="244" y="250" width="62" height="28" fill="#fcecca" rx="5"/>
+<text x="275" y="269" fill="#85500d" font-size="13" font-weight="600" text-anchor="middle">Mixed</text>
+<circle cx="275" cy="178.5" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="275" y="168.5" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">25.2</text>
+</g>
+<rect x="310" y="250" width="62" height="28" fill="#e3e9f6" rx="5"/>
+<text x="341" y="269" fill="#112e50" font-size="13" font-weight="600" text-anchor="middle">720p</text>
+<circle cx="341" cy="152.8" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="341" y="142.8" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.0</text>
+</g>
+<rect x="376" y="250" width="62" height="28" fill="#e3e9f6" rx="5"/>
+<text x="407" y="269" fill="#112e50" font-size="13" font-weight="600" text-anchor="middle">720p</text>
+<circle cx="407" cy="148.1" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="407" y="138.1" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.7</text>
+</g>
+<rect x="442" y="250" width="62" height="28" fill="#fcecca" rx="5"/>
+<text x="473" y="269" fill="#85500d" font-size="13" font-weight="600" text-anchor="middle">Mixed</text>
+<circle cx="473" cy="151.5" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="473" y="141.5" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.2</text>
+</g>
+<rect x="508" y="250" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="539" y="269" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="539" cy="151.5" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="539" y="141.5" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.2</text>
+</g>
+<rect x="574" y="250" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="605" y="269" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="605" cy="150.1" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="605" y="140.1" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.4</text>
+</g>
+<rect x="640" y="250" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="671" y="269" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="671" cy="150.1" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="671" y="140.1" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.4</text>
+</g>
+<rect x="706" y="250" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="737" y="269" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="737" cy="149.4" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="737" y="139.4" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.5</text>
+</g>
+<rect x="772" y="250" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="803" y="269" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="803" cy="155.5" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="803" y="145.5" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">28.6</text>
+</g>
+<rect x="838" y="250" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="869" y="269" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="869" cy="150.1" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="869" y="140.1" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.4</text>
+</g>
+<text x="33" y="328" fill="#112e50" font-size="17" font-weight="700" text-anchor="start">Run B</text>
+<rect x="111" y="309" width="196" height="147" fill="#edf3fc" rx="6"/>
+<text x="209" y="329" fill="#52617d" font-size="14" font-weight="600" text-anchor="middle">Compact tile</text>
+<rect x="309" y="309" width="196" height="147" fill="#ffffff" rx="6"/>
+<text x="407" y="329" fill="#52617d" font-size="14" font-weight="600" text-anchor="middle">Full tile</text>
+<rect x="507" y="309" width="196" height="147" fill="#edf3fc" rx="6"/>
+<text x="605" y="329" fill="#52617d" font-size="14" font-weight="600" text-anchor="middle">Full tile</text>
+<rect x="705" y="309" width="196" height="147" fill="#ffffff" rx="6"/>
+<text x="803" y="329" fill="#52617d" font-size="14" font-weight="600" text-anchor="middle">Compact tile</text>
+<text x="93" y="361" fill="#52617d" font-size="13" font-weight="500" text-anchor="end">30 fps</text>
+<rect x="110" y="356" width="792" height="1" fill="#6784aa" rx="0"/>
+<text x="93" y="401.5" fill="#52617d" font-size="13" font-weight="500" text-anchor="end">24 fps</text>
+<rect x="110" y="396.5" width="792" height="1" fill="#d5e2f4" rx="0"/>
+<text x="93" y="442" fill="#52617d" font-size="13" font-weight="500" text-anchor="end">18 fps</text>
+<rect x="110" y="437" width="792" height="1" fill="#d5e2f4" rx="0"/>
+<polyline points="143,355.3 209,366.2 275,365.5 341,364.8 407,362.8 473,356.1 539,357.4 605,358.8 671,360.8 737,356.1 803,356.7 869,361.5" fill="none" stroke="#184ea6" stroke-width="2.5"/>
+<text x="93" y="479" fill="#112e50" font-size="14" font-weight="600" text-anchor="end">Video</text>
+<rect x="112" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="143" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="143" cy="355.3" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="143" y="345.3" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">30.1</text>
+</g>
+<rect x="178" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="209" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="209" cy="366.2" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="209" y="356.2" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">28.5</text>
+</g>
+<rect x="244" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="275" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="275" cy="365.5" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="275" y="355.5" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">28.6</text>
+</g>
+<rect x="310" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="341" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="341" cy="364.8" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="341" y="354.8" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">28.7</text>
+</g>
+<rect x="376" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="407" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="407" cy="362.8" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="407" y="352.8" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.0</text>
+</g>
+<rect x="442" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="473" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="473" cy="356.1" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="473" y="346.1" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">30.0</text>
+</g>
+<rect x="508" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="539" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="539" cy="357.4" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="539" y="347.4" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.8</text>
+</g>
+<rect x="574" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="605" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="605" cy="358.8" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="605" y="348.8" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.6</text>
+</g>
+<rect x="640" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="671" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="671" cy="360.8" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="671" y="350.8" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.3</text>
+</g>
+<rect x="706" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="737" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="737" cy="356.1" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="737" y="346.1" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">30.0</text>
+</g>
+<rect x="772" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="803" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="803" cy="356.7" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="803" y="346.7" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.9</text>
+</g>
+<rect x="838" y="460" width="62" height="28" fill="#cef2e6" rx="5"/>
+<text x="869" y="479" fill="#086b5f" font-size="13" font-weight="600" text-anchor="middle">1080p</text>
+<circle cx="869" cy="361.5" r="4.5" stroke="white" stroke-width="1.8" fill="#184ea6"/>
+<g stroke="#f6f9ff" stroke-width="3" paint-order="stroke">
+<text x="869" y="351.5" fill="#112e50" font-size="14" font-weight="650" text-anchor="middle">29.2</text>
+</g>
+<text x="32" y="520" fill="#52617d" font-size="15" font-weight="500" text-anchor="start">Mixed means both 720p and 1080p appeared in the same window. Tile size is independent of video resolution.</text>
+</g></svg>

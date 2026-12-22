@@ -13,6 +13,10 @@ export function alpha17(item,source,mode='alpha16') {
   const half=mode==='alpha16'
   const element=half?'f16':'f32'
   if(item==='longpipe-history-wg.js') {
+    if(source.includes('export function historyShader(')) {
+      const s=swap(source,"const channel = scalar ? '' : '.r'", "const channel = ''")
+      return swap(s,"alpha: array<${scalar ? 'f16' : 'T'}>;",'alpha: array<'+element+'>;')
+    }
     let s=swap(source,'alpha: array<T>;','alpha: array<'+element+'>;')
     s=swap(s,'alpha[index].r','alpha[index]')
     return swap(s,'alpha[i].r','alpha[i]')

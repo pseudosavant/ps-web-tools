@@ -145,20 +145,11 @@ async function check({ mobile = false, unsupported = false } = {}) {
   })
   const settings = async () => {
     await page.click('#entry-settings')
-    await page.click('#camera-settings-tab')
+    assert.ok(await page.isVisible('#camera-settings'))
   }
   const done = () => page.click('#settings-dialog .button-primary[data-close]')
   const mode = page.locator('#background-mode')
   const status = page.locator('#background-status')
-  async function compare() {
-    if (mobile || !await page.isVisible('#compare-renderers')) return
-    await page.click('#compare-renderers')
-    await page.waitForSelector('#comparison-status:is([data-state="active"],[data-state="error"])')
-    const result = await page.textContent('#comparison-status')
-    assert.match(result, /^Selected (WebGL 2|WebGPU) for blur\./)
-    console.log(result)
-    return result.includes('WebGPU') ? /WebGPU/ : /WebGL 2/
-  }
   async function active(portrait, backend = /WebGL 2|WebGPU/) {
     await page.waitForSelector('#background-status:is([data-state="active"],[data-state="error"])', { state: 'attached' })
     const label = await status.textContent()
@@ -181,7 +172,6 @@ async function check({ mobile = false, unsupported = false } = {}) {
     assert.equal(await mode.inputValue(), 'blur')
     for (const option of ['blur', 'replace']) assert.ok(await mode.locator('[value="' + option + '"]').isDisabled())
     assert.ok(await mode.locator('[value="off"]').isEnabled())
-    assert.ok(await page.isHidden('#compare-renderers'))
     await done()
     await page.click('#preview-camera')
     await page.waitForSelector('#background-status[data-state="error"]', { state: 'attached' })
@@ -206,7 +196,7 @@ async function check({ mobile = false, unsupported = false } = {}) {
     const { guestUrl } = await createInvite({}, home)
     await page.goto(guestUrl)
     await settings()
-    assert.equal(await page.locator('#background-gpu').count(), 0)
+    assert.equal(await page.locator('#background-gpu, #compare-renderers').count(), 0)
     if (unsupported) return await checkUnsupported()
     await page.waitForSelector('#background-mode option[value="blur"]:enabled', { state: 'attached' })
     assert.equal(await mode.inputValue(), 'off')
@@ -217,22 +207,22 @@ async function check({ mobile = false, unsupported = false } = {}) {
     const packed = await page.locator('#background-detail option[value="xl-webgpu"]').isEnabled()
     if (mobile) assert.equal(packed, false)
     assert.ok(!await page.isChecked('#background-hd'))
-    assert.ok(await page.isChecked('[name="blur-level"][value="low"]'))
-    const selected = await compare()
+    assert.equal(await page.inputValue('#blur-level'), 'low')
     assert.equal(await page.evaluate(() => window.sources.length), 0)
     await done()
     await page.click('#preview-camera')
-    const renderer = await active(mobile, selected)
+    const renderer = await active(mobile)
+    if (packed) assert.equal(await page.evaluate(() => window.workerLog[0]?.[1]), 'webgpu')
     const low = await page.evaluate(() => {
       window.firstTrack = document.querySelector('#preview-video').srcObject.getVideoTracks()[0]
       return window.contrast()
     })
     assert.ok(low > 90, 'Low blur should preserve the broad stripes')
     await settings()
-    await page.check('[name="blur-level"][value="very-high"]')
+    await page.selectOption('#blur-level', 'very-high')
     await page.waitForFunction(low => (window.contrast() ?? Infinity) < low * .6, low)
     assert.ok(await page.evaluate(() => window.firstTrack === document.querySelector('#preview-video').srcObject.getVideoTracks()[0]))
-    await page.check('[name="blur-level"][value="low"]')
+    await page.selectOption('#blur-level', 'low')
     await page.waitForFunction(low => window.contrast() > low * .75, low)
     await page.evaluate(vertical => window.orient(vertical, 2), mobile)
     async function shortEdge(height) {
@@ -265,7 +255,6 @@ async function check({ mobile = false, unsupported = false } = {}) {
             throw error
           })
         assert.equal(await page.textContent('#background-detail-hint'), 'XL is active.')
-        assert.ok(await page.isHidden('#compare-renderers'))
       }
       assert.ok(!models.some(path => path.endsWith('model_xl.packed.bin')))
       await detail.selectOption('xl-webgpu')

@@ -29,7 +29,7 @@ test('worker overrides keep the unmodified reference isolated and reject unused 
   await assert.rejects(gl18(new Map(),dir,'glTable18+glPair18'))
   await assert.rejects(gl18(new Map(),dir,'glUniform18+glInputBank18'))
   await assert.rejects(gl18(new Map(),dir,'glDecoder18+glFeatureBank18'))
-  const profile=new Map()
+  const profile=new Map([['longpipe-webgl.js',source],[file,await read(file)]])
   await override18(profile,await settings18('glTrace18+glDecoder18+activated18'),dir,{profile:true})
   assert.match(profile.get(file),/\["glTrace18","glDecoder18"\]/)
   assert.match(profile.get('longpipe-worker.js'),/while\(effect\.optimize\(\)\)/)

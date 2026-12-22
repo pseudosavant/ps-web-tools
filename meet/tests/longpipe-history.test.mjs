@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCameraHistory } from '../longpipe-history.js'
 import { createMotionHistory } from '../benchmarks/hd/motion-next.js'
-import { historyWGSL } from '../longpipe-history-wg.js'
+import { historyWGSL, historyShader } from '../longpipe-history-wg.js'
 import { wgMatte } from '../benchmarks/hd/motion-next-wgsl.mjs'
 
 function setup({ fail = false } = {}) {
@@ -103,6 +103,8 @@ test('camera history matches the streamHold fit and bounds both correction direc
   const constants = source => source.match(/-?\d+\.\d{8}/g)
   assert.deepEqual(shaders, lab.shaders)
   assert.equal(historyWGSL, wgMatte('streamHold'))
+  assert.equal(historyShader(true), historyWGSL.replace('alpha: array<T>', 'alpha: array<f16>')
+    .replace('alpha[index].r', 'alpha[index]').replace('alpha[i].r', 'alpha[i]'))
   assert.equal(constants(shaders.fragment).length, 451)
   assert.deepEqual(constants(shaders.fragment), constants(historyWGSL))
   assert.deepEqual(bindings, { video: 0, matte: 1, prior: 2 })

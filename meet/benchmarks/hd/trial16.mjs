@@ -63,7 +63,7 @@ export async function overrides16(trial,opts,dir) {
   if(opts.dual) trial.set('longpipe-webgl.js',dualRenderer(await load('longpipe-webgl.js'),opts.dual))
   if(opts.gpu) {
     let worker=await load('longpipe-worker.js')
-    if(worker.includes('long >= 576')) worker=swap(worker,"data.backend === 'webgl' && long >= 576 && long < 1024","long >= 576 && long < 1024")
+    if(worker.includes("data.backend === 'webgl' && long >= 576")) worker=swap(worker,"data.backend === 'webgl' && long >= 576 && long < 1024","long >= 576 && long < 1024")
     worker=swap(worker,'settings.width = width',"if(!effect.integer) throw Error('Unexpected integer fallback')\n  settings.width = width")
     trial.set('longpipe-worker.js',worker)
     trial.set('longpipe-integer.js',await packed16(opts.gpu))

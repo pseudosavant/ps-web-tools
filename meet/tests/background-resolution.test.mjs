@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { effectResolution, matteResolution } from '../background-models.js'
+import { effectResolution, matteLimit, matteResolution } from '../background-models.js'
+
+test('automatic HD masks require a capable desktop and a 720p output on WebGPU', () => {
+  assert.equal(matteLimit(false, 'webgpu', 720, 'auto', true), 640)
+  assert.equal(matteLimit(false, 'webgpu', 720, 'auto', false), 512)
+  assert.equal(matteLimit(false, 'webgpu', 1080, 'auto', true), 512)
+  assert.equal(matteLimit(true, 'webgpu', 720, 'auto', true), 512)
+  assert.equal(matteLimit(false, 'webgpu', 720, 'light', true), 448)
+  assert.equal(matteLimit(false, 'webgpu', 720, 'xl-webgpu', true), 1024)
+  assert.equal(matteLimit(false, 'webgl', 720, 'auto'), 640)
+  assert.equal(matteLimit(false, 'webgl', 1080, 'auto'), 448)
+})
 
 test('HD responds to sustained pressure and recovers gradually on the same output', () => {
   const limits = effectResolution(720, 1080)

@@ -62,8 +62,8 @@ test('linear-light WebGL fit preserves every 8-bit code on round trip', async ()
   }
 })
 
-test('WebGL samples the whole source at both grid sizes after resizing and rotating', t => {
-  let canvas, footprint, quarter
+function simulatedBlur(t, uniforms) {
+  let canvas
   const gl = new Proxy({
     getExtension: () => true, getProgramParameter: () => true,
     createFramebuffer: () => ({}), createTexture: () => ({}),
@@ -72,8 +72,8 @@ test('WebGL samples the whole source at both grid sizes after resizing and rotat
     get drawingBufferWidth() { return canvas.width },
     get drawingBufferHeight() { return canvas.height },
     getUniformLocation: (_, name) => name,
-    uniform2f(name, x, y) { if (name === 'footprint') footprint = [x, y] },
-    uniform1i(name, x) { if (name === 'quarter') quarter = x }
+    uniform2f(name, x, y) { uniforms[name] = [x, y] },
+    uniform1i(name, x) { uniforms[name] = x }
   }, { get: (target, name) => target[name] ?? (() => {}) })
   const original = Object.getOwnPropertyDescriptor(globalThis, 'OffscreenCanvas')
   t.after(() => {
@@ -94,11 +94,44 @@ test('WebGL samples the whole source at both grid sizes after resizing and rotat
     createTemporalMatte: () => ({ run() {} })
   })
   t.after(() => effect.close())
+  return effect
+}
+
+test('WebGL never reuses blur across size, strength, camera or timing boundaries', t => {
+  const uniforms = {}
+  const effect = simulatedBlur(t, uniforms)
+  let time = 0
+  t.mock.method(performance, 'now', () => time)
+  function check(expected, level = 'low', width = 1280, height = 720, elapsed = 33) {
+    time += elapsed
+    effect.render({ width, height }, blurStrength[level])
+    assert.equal(uniforms.stabilize, expected, level + ' at ' + time)
+  }
+  check(0)
+  check(1)
+  effect.resetHistory()
+  check(0)
+  check(1)
+  check(0, 'very-low')
+  check(1, 'very-low')
+  check(0, 'very-low', 1280, 720, 125)
+  check(0, 'very-low', 720, 1280)
+  check(1, 'very-low', 720, 1280)
+  check(0, 'medium')
+  check(0, 'medium')
+  check(0)
+  check(1)
+})
+
+test('WebGL samples the whole source at both grid sizes after resizing and rotating', t => {
+  const uniforms = {}
+  const effect = simulatedBlur(t, uniforms)
   for (const [width, height, w, h] of [[1920,1080,1280,720],[1080,1920,720,1280],
       [853,481,852,480],[721,1281,721,1281],[1280,720,1280,720]]) {
     for (const [name,strength] of Object.entries(blurStrength)) {
-      footprint = null
+      uniforms.footprint = null
       effect.render({width,height}, strength, {width:w,height:h})
+      const { footprint, quarter } = uniforms
       if (!fineBlur(strength)) {
         assert.equal(footprint, null)
         continue

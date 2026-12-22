@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'">
+  <title>Gentle framing experiment | Room to Meet</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; min-height:100vh; padding:clamp(14px,4vw,42px); background:linear-gradient(130deg,#eef4ff,#f4f6ff 40%,#deedf6); font:1rem/1.5 system-ui,sans-serif; color:#122b54 }
+    main { width:min(100%,800px); margin:auto }
+    h1 { font-size:clamp(1.75rem,4vw,2.6rem); margin:0; letter-spacing:-.04em; line-height:1.25 }
+    header span { font-size:.78rem; text-transform:uppercase; letter-spacing:.1em; font-weight:750; color:#3956a6 }
+    p { color:#384e70; margin:.5em 0 1em; max-width:70ch }
+    section { border-radius:24px; background:white; padding:clamp(12px,3vw,24px); box-shadow:0 8px 32px #304f8a12 }
+    .frames { display:grid; grid-template-columns:1fr 1fr; gap:clamp(8px,2vw,18px) }
+    figure { margin:0; min-width:0 }
+    figure svg { display:block; width:100%; aspect-ratio:1; background:#dbe9f7; border-radius:14px }
+    figcaption { padding-bottom:8px; font-weight:700; font-size:clamp(.8rem,2vw,1rem) }
+    .controls { display:flex; gap:.55rem; flex-wrap:wrap; margin-top:.9rem }
+    label { display:block; font-weight:650; margin-top:1em }
+    input { display:block; margin:0; width:100%; height:2.5rem; accent-color:#315dbd }
+    button { font:inherit; font-weight:620; font-size:.92rem; color:#234381; background:#ecf2ff; border:1px solid #c9d9f8; padding:.6rem 1rem; min-height:44px; border-radius:.85rem; cursor:pointer }
+    button:first-child { background:#284eac; color:white; border-color:#284eac }
+    button:focus-visible, input:focus-visible { outline:3px solid #344899; outline-offset:3px }
+    footer { margin-top:1rem; font-size:.9rem }
+    output { float:right; font-weight:500; font-variant-numeric:tabular-nums; color:#36568d }
+    .source { position:absolute; width:0; height:0; overflow:hidden }
+    @media(max-width:400px) { button { padding:.5rem .75rem } header p { font-size:.92rem } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <span>Room to Meet · Camera lab</span>
+    <h1>Gentle framing</h1>
+    <p>Move the person or try a preset. The right tile waits for a sustained shift before it pans. Both tiles use the same illustration. No camera is needed.</p>
+  </header>
+  <svg class="source" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="wall" x2="1" y2=".75">
+        <stop stop-color="#e9f4f9"/><stop offset="1" stop-color="#abc7da"/>
+      </linearGradient>
+      <linearGradient id="sweater" x2=".8" y2="1">
+        <stop stop-color="#506dcc"/><stop offset="1" stop-color="#253c8b"/>
+      </linearGradient>
+      <g id="scene">
+        <rect width="640" height="360" fill="url(#wall)"/>
+        <path d="M0 0h183v267H0" fill="#f9fcff"/>
+        <path d="M0 0h170v254H0" fill="#92c7df"/>
+        <path d="M0 220q26-23 59-8q53-82 111-47v89H0" fill="#65abb4"/>
+        <path d="M0 235q64-54 116 1l54-5v23H0" fill="#419297"/>
+        <path d="M0 112h170M87 0v254" stroke="#f9fcff" stroke-width="9"/>
+        <rect x="426" y="42" width="118" height="142" rx="4" fill="#fbfaf4"/>
+        <rect x="436" y="52" width="98" height="122" fill="#eedfbb"/>
+        <circle cx="490" cy="92" r="22" fill="#fd987f"/>
+        <path d="M436 156q32-61 98-36v54h-98" fill="#5873a9"/>
+        <path d="M436 142q32-20 98 29v3h-98" fill="#405997"/>
+        <rect x="411" y="283" width="250" height="77" fill="#957669"/>
+        <path d="M412 283h228" stroke="#ba9474" stroke-width="10"/>
+        <path d="M486 267q-66-23-49-68q50 13 49 68M487 271q-5-67 36-78q15 46-36 78M480 271q-11-38-55-36q8 37 55 36" fill="#348881"/>
+        <path d="M453 245h60l-6 32h-48" fill="#fff1e2"/>
+        <g id="person">
+          <path d="M-123 360c6-80 14-96 91-117h64c77 21 85 37 91 117" fill="url(#sweater)"/>
+          <path d="M-30 204v44q30 35 60 0v-44" fill="#ab6252"/>
+          <ellipse cx="-62" cy="160" rx="14" ry="19" fill="#b96b51"/>
+          <ellipse cx="62" cy="160" rx="14" ry="19" fill="#b96b51"/>
+          <path d="M-64 123q3-64 64-64t64 64l-4 54q-5 49-60 57q-55-8-60-57" fill="#ca7959"/>
+          <path d="M-66 154q-29-110 43-105q48-30 86 9q30 17 2 92l-10-41q-20-3-31-23q-12 28-76 26" fill="#352d47"/>
+          <path d="M-42 130q11-6 23 0M19 130q11-6 23 0" stroke="#422f40" stroke-width="5" fill="none" stroke-linecap="round"/>
+          <g fill="#272c43">
+            <circle cx="-27" cy="147" r="5"/><circle cx="27" cy="147" r="5"/>
+          </g>
+          <path d="M-2 153l-5 17h11" stroke="#a55748" stroke-width="4" fill="none" stroke-linecap="round"/>
+          <path d="M-16 189q16 14 32 0" stroke="#793f43" stroke-width="5" stroke-linecap="round" fill="none"/>
+          <path d="M-38 246q38 52 76 0" stroke="#9caef0" stroke-width="8" fill="none"/>
+        </g>
+      </g>
+    </defs>
+  </svg>
+  <section aria-label="Framing comparison">
+    <div class="frames">
+      <figure><figcaption>Fixed crop</figcaption><svg aria-hidden="true" viewBox="140 0 360 360"><use href="#scene"/></svg></figure>
+      <figure><figcaption>Gentle follow</figcaption><svg aria-hidden="true" id="follow" viewBox="140 0 360 360"><use href="#scene"/></svg></figure>
+    </div>
+    <label for="position">Head position <output for="position" id="offset">Centered</output></label>
+    <input type="range" min="34" max="66" value="50" id="position">
+    <div class="controls">
+      <button id="shift">Move and stay</button>
+      <button id="glance">Lean for 0.8 s</button>
+      <button id="reset">Reset</button>
+    </div>
+  </section>
+  <footer><p>The crop moves only when the eyes stay more than 4% of the original frame width off center for 1.2 seconds. It moves at most 6% of the frame width per second. This demo uses simulated eye positions.</p></footer>
+</main>
+<script type="module" src="./framing20-demo.js"></script>
+</body>
+</html>

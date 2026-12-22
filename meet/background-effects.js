@@ -132,7 +132,7 @@ async function openImage(file, signal) {
  */
 export async function createBackgroundEffect(sourceTrack, {
   mode, image, blurLevel, signal, onError, onBackend, onMaskChange, outputHeight, detail = 'auto',
-  renderer = preferredRenderer(mode), excludeRenderer, strictRenderer = false, fixedSize,
+  renderer, excludeRenderer, strictRenderer = false, fixedSize,
 } = {}) {
   if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
   if (sourceTrack?.kind !== 'video' || sourceTrack.readyState !== 'live') {
@@ -144,6 +144,7 @@ export async function createBackgroundEffect(sourceTrack, {
   signal?.throwIfAborted()
   const support = await detectBackgroundSupport()
   signal?.throwIfAborted()
+  renderer ??= preferredRenderer(mode, support)
   const order = renderer === 'webgpu' ? ['webgpu', 'webgl'] : ['webgl', 'webgpu']
   const available = order.filter(name => support[name] && name !== excludeRenderer &&
     (!strictRenderer || name === renderer))
@@ -212,7 +213,7 @@ export async function createBackgroundEffect(sourceTrack, {
 
   function limit() {
     const selected = detail === 'xl-webgpu' && !packedXL ? 'auto' : detail
-    return Math.min(supportedWidth, matteLimit(limits.mobile, engine, output.height, selected))
+    return Math.min(supportedWidth, matteLimit(limits.mobile, engine, output.height, selected, support.packedXL))
   }
 
   async function considerResize(ms, frameInterval) {

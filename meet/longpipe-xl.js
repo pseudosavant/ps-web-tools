@@ -85,19 +85,20 @@ function head(gpu, low, detail, layer, intermediate) {
     layer.weights instanceof Uint16Array && layer.bias instanceof Uint16Array &&
     low.buffer.size === w * h && layer.weights.length === (intermediate ? 108 : 72) &&
     layer.bias.length === (intermediate ? 2 : 1))
+  // Keep only opacity at full resolution. All supported widths divide by 64.
   const output = intermediate
     ? { w, h, c: 4, pair: true, buffer: storage(gpu, w * h) }
-    : gpu.tensor(h, w, 4)
+    : gpu.tensor(h, w, 1)
   const bias = new Uint16Array(4)
   bias.set(layer.bias)
-  const lanes = intermediate ? 1 : 2, dx = 16 * lanes, dy = intermediate ? 16 : 8
+  const lanes = intermediate ? 1 : 4, dx = 16 * lanes, dy = intermediate ? 16 : 8
   const pitch = dx + 2, n = pitch * (dy + 2)
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<vec2h>;
     @group(0) @binding(1) var<storage,read> detail:array<V>;
     @group(0) @binding(2) var<storage,read> weights:array<${intermediate ? 'mat3x2h' : 'V'}>;
     @group(0) @binding(3) var<storage,read> bias:array<V>;
-    @group(0) @binding(4) var<storage,read_write> dst:array<${intermediate ? 'vec2h' : 'V'}>;
+    @group(0) @binding(4) var<storage,read_write> dst:array<${intermediate ? 'vec2h' : 'f16'}>;
     var<workgroup> tile:array<vec2h,${n}>;
     var<workgroup> colors:array<V,${n}>;
     @compute @workgroup_size(16,${dy})
@@ -130,7 +131,7 @@ function head(gpu, low, detail, layer, intermediate) {
           `v += dot(weights[${k}u].xy,tile[i]);
           v += dot(weights[${9+k}u].xyz,colors[i].xyz);`}
         }`)}
-        dst[pos.y*${w}u+pos.x+${l}u] = ${intermediate ? 'max(v,vec2h(0))' : 'V(1./(1.+exp(-v)),0,0,0)'};
+        dst[pos.y*${w}u+pos.x+${l}u] = ${intermediate ? 'max(v,vec2h(0))' : '1./(1.+exp(-v))'};
       }`)}
     }`, [low.buffer, detail.buffer, gpu.upload(layer.weights).buffer, gpu.upload(bias).buffer, output.buffer],
     Math.ceil(w / dx), Math.ceil(h / dy))

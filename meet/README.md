@@ -2,13 +2,13 @@
 
 Free private video calls. No ads, subscriptions, or apps to install.
 
-The unlisted [public beta](https://pseudosavant.github.io/ps-web-tools/meet/) is available directly by URL. You can use it without an account.
+The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is available directly by URL. You can use it without an account.
 
 New meetings use an organizer's private start link and a reusable guest invite. By default, guests join automatically once the organizer starts the call. We recommend fewer than 10 people. There is no participant cap. Music mode and background effects start off. Blur and replacement require WebGL 2 or WebGPU. You can still use the camera without effects on other devices.
 
 Open **Privacy & help** on the home page or in Settings for information on invitations, browser support and connection problems. **Diagnostics and saved data** lets you save a local connection report or clear this tool's saved data. See the [beta security review](SECURITY.md) for the scope and limits of these protections.
 
-Room to Meet starts in the first supported language from the browser’s preferences. Open **Settings → General** to choose a language. Settings is in the page header before a call and in the toolbar during one. **Browser default** follows the browser again. English, Spanish, Brazilian Portuguese, French, German, Arabic, Hindi, Simplified Chinese, and Japanese are available. A language pack is cached when you use it.
+Room to Meet starts in the first supported language from the browser’s preferences. Settings opens on **Camera**, followed by **Audio**, **Display** and **More**. Open **More** to choose a language. Settings is in the page header before a call and in the toolbar during one. **Browser default** follows the browser again. English, Spanish, Brazilian Portuguese, French, German, Arabic, Hindi, Simplified Chinese, and Japanese are available. A language pack is cached when you use it.
 
 ## Run locally
 
@@ -20,11 +20,11 @@ Open **People → Connections → Startup timing** to see how long it took to fi
 
 Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
 
-Run `npm run test:background` with the same browser setup and a working GPU. It opens a guest preview with a generated video feed. It checks the optional renderer comparison, live blur changes, rotation, image replacement, unavailable GPU support and camera release. A simulated model outage checks that the camera stays private. The mobile run emulates a Pixel 7 on the host GPU.
+Run `npm run test:background` with the same browser setup and a working GPU. It opens a guest preview with a generated video feed. It checks automatic renderer selection, live blur changes, rotation, image replacement, unavailable GPU support and camera release. A simulated model outage checks that the camera stays private. The mobile run emulates a Pixel 7 on the host GPU.
 
 ### Before releasing an update
 
-1. Update the beta version in `package.json` and `app.js`. Increment the cache version in `sw.js` when shipping app changes. Keep the manifest, service worker and links relative to the tool folder.
+1. Update the version in `package.json` and `app.js`. Increment the cache version in `sw.js` when shipping app changes. Keep the manifest, service worker and links relative to the tool folder.
 2. Run the tests and the join benchmark. Check the [removal and rejoin scenario](SECURITY.md#regression-checks). Test a fresh install and an update during a call. The new worker takes over after all tabs using the old one close.
 3. Check the hosted HTTPS build from a laptop and from Safari on iPhone or iPad. Try the guest QR code, a saved private start link, permissions, camera recovery, a file transfer, background effects and reconnecting after a lock or app switch.
 4. Repeat on separate connections using home Wi-Fi and a phone hotspot. Check audio and video in both directions. Public discovery and direct connections need a real network test. The offline cache only makes the interface and previously used resources available.
@@ -193,7 +193,7 @@ Use the arrows beside **Mic** and **Camera** in the preview or call to choose an
 
 The camera arrow lets you switch directly between **Off**, **Blur** and **Replace**. Choosing an effect leaves a disabled camera off. Open **Background settings** to choose an image or change the blur strength. Effects start off. When you enable **Blur**, the default strength is **Low**. Choose **Very low**, **Low**, **Medium**, **High** or **Very high** without restarting the camera. Room to Meet remembers the strength in this browser. Previously active Medium and High settings keep the same amount of blur under the new names High and Very high.
 
-Use **Settings → Camera → Outgoing quality** to set separate maximums for your camera and screen share. Resolution, frame rate and bit rate can fall below these limits when your device, connection or the size of a viewer's tile calls for less video.
+On narrow screens, expand **Outgoing quality** to see the controls. Use **Settings → Camera → Outgoing quality** to set separate maximums for your camera and screen share. Resolution, frame rate and bit rate can fall below these limits when your device, connection or the size of a viewer's tile calls for less video.
 
 Switching tabs keeps your call active. Leaving the meeting or navigating away stops your camera, microphone, and screen capture. If the browser temporarily pauses the camera, the preview or your tile shows its status. If the camera stops completely, use the camera control to start it again.
 
@@ -209,9 +209,9 @@ Hold **Space** during a call to temporarily turn on an off microphone. Release i
 
 In **Settings → Camera**, choose **Blur** or **Replace with image**. Use the built-in background or choose a JPG, PNG or WebP file. Your image and preferences stay in this browser. Room to Meet waits for a processed frame before sharing video. If no renderer works, the camera turns off. Check Settings for the reason and use **Retry camera** when available.
 
-Longpipe uses WebGL 2 by default or WebGPU when it is the only supported renderer. With both available and XL off, **Compare renderers** runs a short local speed test for the selected effect. You can run it before turning on the camera. It uses a moving test pattern and the built-in background. It never reads the camera, your chosen image or other participants’ video. Closing Settings cancels the test.
+With **Automatic** detail, a local capability check chooses a renderer. On computers with packed integer dot products, half precision and Float16Array, the app prefers WebGPU. On other devices it prefers WebGL 2 when available. If one path fails, the app can try the other one. It remembers a working fallback separately for blur and replacement. Existing saved renderer choices still apply. Clearing meeting data resets them. The app stores no timings or graphics identifiers. There is no separate speed test during camera startup.
 
-After warmup, the test alternates the order of 12 pairs of four-frame bursts. WebGPU must win at least nine pairs, reduce typical frame time by at least 15% and 1 ms, and keep its 90th percentile within 10% of WebGL 2 or better. The browser remembers the winner separately for blur and replacement. It stores no timings or graphics hardware identifiers. Run the comparison again after changing graphics hardware or drivers. Clearing meeting data resets both choices.
+Very low and Low blur reuse a reduced, already blurred background on the GPU to suppress flicker in still areas. The filter rejects history near people and on large color changes. It clears history on camera changes, pauses and resizing. Medium and stronger levels keep their existing blur. XL WebGPU now writes four opacity values per thread and stores a single number per pixel. This saves 3.75 to 5.625 MiB of GPU memory. The motion correction adjusts the boundary on the current frame only. No camera frames are saved. See the [0.2.0 measurements](benchmarks/hd/STUDY20.md) for noise, motion and playback tests. The [framing demo](benchmarks/hd/framing20.html) uses simulated movement. Live meetings do not track your face.
 
 Desktop effects default to 720p at up to 30 fps. Phones and touch-first tablets default to 480p at up to 15 fps. **Allow 1080p with effects** raises the output ceiling when the camera has enough detail. It keeps the same frame rate limits. The setting stays in this browser. If frame delivery or encoding struggles, the effect steps back down and waits for sustained recovery before trying HD again. The existing per-viewer video limits still apply.
 
@@ -219,12 +219,12 @@ Supported browsers move camera frames directly into the worker. The video elemen
 
 **Edge detail** controls the mask separately from outgoing video size. This browser remembers your choice.
 
-- **Automatic** starts at 448 × 256 on desktop and 384 × 224 on mobile. At 720p on desktop WebGL 2 it can load a 369 KB trained decoder and reach 640 × 384. At 1080p it reserves more time for video and caps the automatic desktop WebGL mask at 448 × 256. Mobile and WebGPU top out at 512 × 288.
+- **Automatic** starts at 448 × 256 on desktop and 384 × 224 on mobile. At 720p on desktop WebGL 2 or packed WebGPU, it can load a 369 KB trained decoder and reach 640 × 384. At 1080p it reserves more time for video and caps the automatic desktop mask at 448 × 256 on WebGL 2 or 512 × 288 on WebGPU. Mobile tops out at 512 × 288.
 - **Lower GPU use** caps the mask at 448 × 256 and keeps the simpler smoothing filter.
 - **XL · WebGPU (experimental)** uses packed 8-bit operations on compatible computers. It requires WebGPU, half precision, packed integer dot products and browser support for `Float16Array`.
 - **XL · WebGL 2 (experimental)** keeps the previous desktop XL renderer available.
 
-Both XL options use the same model download of about 8 MB on first use. A lighter effect runs while XL loads. The mask can reach 1024 × 640 at 720p or 1280 × 768 with 1080p enabled. Settings shows when XL is active. A small source, a failed download or a busy GPU can keep the lighter effect active. Selecting XL leaves the **Compare renderers** preference intact.
+Both XL options use the same model download of about 8 MB on first use. A lighter effect runs while XL loads. The mask can reach 1024 × 640 at 720p or 1280 × 768 with 1080p enabled. Settings shows when XL is active. A small source, a failed download or a busy GPU can keep the lighter effect active. Selecting XL leaves the automatic fallback preference intact.
 
 Beta 19 adds the WebGPU XL option for blur and replacement. Very Low and Low smooth diagonal edges by averaging in linear light. Very Low uses a finer background grid. The camera defaults are unchanged. The [beta 19 study](benchmarks/hd/STUDY19.md) covers visual checks, receiver playback and motion experiments.
 
@@ -238,17 +238,17 @@ Beta 15 speeds up WebGL blur by skipping redundant work where a pixel is entirel
 
 Beta 14 loads model data and rendering code in parallel. It also reuses identical WebGPU pipelines and batches shader compilation. The [beta 14 study](benchmarks/hd/VIDEO.md) covers startup times and experiments with smaller decoders and real motion. The experimental models are separate from the app.
 
-Since beta 13, desktop WebGL 2 uses a [learned motion correction](benchmarks/hd/ACCELERATION.md) on Automatic and XL from 448 pixels up. It uses recent colors and opacity in GPU memory. Only current camera colors appear in the output. A camera change, resize, long pause or scene cut can discard that history. No call footage goes into training.
+Since beta 13, desktop WebGL 2 uses a [learned motion correction](benchmarks/hd/ACCELERATION.md) on Automatic and XL from 448 pixels up. It uses recent colors and opacity in GPU memory. This correction changes the mask only. A camera change, resize, long pause or scene cut can discard that history. No call footage goes into training.
 
 Desktop WebGPU can use the same correction at 448 and 512 with accelerated 8-bit inference. This requires packed integer dot products, half-precision shaders and Float16Array. When unavailable, WebGPU keeps its floating-point renderer. If the accelerated pipeline fails to initialize or process its first frame, the worker can retry with that renderer before releasing any video.
 
 Run `npm run test:shaders` for the GPU parity checks. The [HD experiments](benchmarks/hd/README.md) describe the training procedure, reference images, quality metrics and local WebRTC checks. The experiments used data from Jizhizi Li, Sihan Ma, Jing Zhang and Dacheng Tao, [Privacy-Preserving Portrait Matting](https://arxiv.org/abs/2104.14222), ACM Multimedia 2021.
 
-The Camera tab checks support inside a worker without accessing your camera or loading model files. Both paths require offscreen rendering, bitmap transfer and the ability to capture processed video. WebGL 2 needs floating-point color attachments. WebGPU needs a working adapter and device. The app loads model files only when you use an effect or compare renderers.
+The Camera tab checks support inside a worker without accessing your camera or loading model files. Both paths require offscreen rendering, bitmap transfer and the ability to capture processed video. WebGL 2 needs floating-point color attachments. WebGPU needs a working adapter and device. The app loads model files only when you use an effect.
 
 When neither renderer is supported, Blur and Replace are disabled. A saved effect remains selected to keep your background private. Select **Off** explicitly to use the camera without processing. If a renderer fails during a call, Room to Meet stops sharing its video and tries the other renderer once. If neither works, the camera stays off.
 
-Press **?** to see the toolbar shortcuts. **Settings → General** has the shortcut list and **Live caption help**. The help links show how to enable captions for meeting audio on your own device. You can turn shortcuts off for this browser.
+Press **?** to see the toolbar shortcuts. **Settings → More** has the shortcut list and **Live caption help**. The help links show how to enable captions for meeting audio on your own device. You can turn shortcuts off for this browser.
 
 Use **Fullscreen** in the toolbar to expand the call. Use the button on a camera or screen share to expand just that video. Where supported on iPhone, this opens the native fullscreen player. Safari may keep its address bar for the whole call or if it declines fullscreen video. To open the whole meeting without the Safari toolbar, add Room to Meet to the Home Screen and launch it from there.
 

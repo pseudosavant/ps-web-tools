@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFile} from 'node:fs/promises'
+import {original18} from './source18.mjs'
 import {fileURLToPath} from 'node:url'
 import {temporalPass18,temporalReplay18,temporalShader18} from './temporal18.mjs'
 import {liveCorrection17} from './trial17.mjs'
@@ -8,7 +8,7 @@ import {wgShaders18} from './wgstage18.mjs'
 import {localShader17} from './local17.js'
 
 const dir=fileURLToPath(new URL('../../',import.meta.url))
-const text=name=>readFile(new URL('../../'+name,import.meta.url),'utf8')
+const text=original18
 const shader='benchmarks/hd/correction17.js'
 const replay='benchmarks/hd/renderer.js'
 
