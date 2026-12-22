@@ -2,6 +2,7 @@ import { gaussian } from '../../longpipe-kernel.js'
 import { createMotion } from './flow.js'
 import { createFastMotion } from './fast-flow.js'
 import { learnedDetail } from './detail.js'
+import { fusionShader } from './fusion.js'
 
 // Keep the source, the network's opacity and the background on one WebGL device.
 // Tensors are top-down. Only the final display pass flips the Y coordinate.
@@ -215,23 +216,33 @@ function backgroundBlur(gl, options) {
   }
 }
 
-export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte, options = {} }) {
+export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte, options = {}, createStudent }) {
   if (options.lensFine) options = { ...options, lens: true }
   const canvas = options.surface ?? new OffscreenCanvas(width, height)
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false, failIfMajorPerformanceCaveat: true })
   if (!gl?.getExtension('EXT_color_buffer_float')) throw new Error('WebGL 2 floating-point textures unavailable')
   const gpu = lib.WebGLBackend.create({ canvas, dtype: 'f16' })
-  let closed = false, history
+  let closed = false, history, coarse, student
   function close() {
     if (closed) return
     closed = true
     history?.close?.()
+    coarse?.history.close?.()
+    student?.close()
     gpu.destroy()
   }
   try {
     const input = gpu.tensor(height, width, 4)
     const scaled = target(gl, input.texture, width, height)
     const network = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
+    if (options.fusion) {
+      const [w,h] = width > height ? [448,256] : [256,448]
+      const tensor = gpu.tensor(h,w,4)
+      const net = new lib.TierModel(gpu,tensor,weights.base,weights.wrapper,config.wrapper,config.base)
+      coarse = { w,h,tensor,net, scaled:target(gl,tensor.texture,w,h),
+        history:createTemporalMatte(gpu,tensor,net.output), combine:pass(gl,fusionShader(options.fusion)) }
+    }
+    if (options.student) student = createStudent(gl,options)
     const motionFactory = options.motion === 'fast' ? createFastMotion : createMotion
     history = options.motion
       ? motionFactory({ gpu, lib, network, input, weights, config, width, height, options })
@@ -242,10 +253,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
     let resetMatte, resetting = false, inferences = 0, phase = 0, prior = -Infinity, keyTime = -Infinity
     const resize = downsample(gl, false)
     const blur = mode === 'blur' && !options.mask ? backgroundBlur(gl, options) : null
-    const finish = pass(gl, `
-      uniform vec2 crop;
-      ${options.edge ? edgeDetail : ''}
-      ${lens ? transfer : ''}
+    const upsample = `
       // Follow full-resolution color edges when upsampling the matte.
       // Favor nearby pixels with similar colors, especially around hair.
       float guided(vec2 p, vec3 rgb) {
@@ -263,12 +271,35 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         }
         return acc.x / acc.y;
       }
-      ${options.learned ? learnedDetail : ''}
+      ${options.learned ? learnedDetail : ''}`
+    const studentInput = (coarse || student) && pass(gl, `
+      ${upsample}
+      void main() {
+        vec3 rgb = texture(source,uv).rgb;
+        float a = clamp(guided(uv,rgb),0.,1.);
+        result = vec4(refineDetail(uv,rgb,a));
+      }`)
+    const buffers = []
+    function buffer(i,w,h) {
+      if (!buffers[i]) {
+        const texture = gl.createTexture()
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D,texture)
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,w,h,0,gl.RED,gl.UNSIGNED_BYTE,null)
+        buffers[i] = target(gl,texture,w,h)
+      }
+      return buffers[i]
+    }
+    const finish = pass(gl, `
+      uniform vec2 crop;
+      ${options.edge ? edgeDetail : ''}
+      ${lens ? transfer : ''}
+      ${upsample}
       void main() {
         vec2 p = vec2(uv.x, 1. - uv.y);
         vec3 rgb = texture(source, p).rgb;
-        float a = clamp(guided(p, rgb), 0., 1.);
-        ${options.learned ? 'a = refineDetail(p, rgb, a);' : ''}
+        float a = ${studentInput ? 'texture(matte, p).r' : 'clamp(guided(p, rgb), 0., 1.)'};
+        ${options.learned && !studentInput ? 'a = refineDetail(p, rgb, a);' : ''}
         ${options.edge ? 'a = refineEdge(p, rgb, a);' : ''}
         ${options.mask ? 'result = vec4(vec3(a), 1.);' : `
         vec4 bg = texture(backdrop, (p - .5) * crop + .5);
@@ -298,6 +329,29 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
     return {
       close,
       get inferences() { return inferences },
+      // Only the offline trainer reads these tensors. Store the last
+      // frozen activation, camera RGB and unmodified prediction together.
+      trainingFeatures() {
+        const last = network.steps[1].featLowRes
+        if (last.h !== height/4 || last.w !== width/4 || last.c !== 32) {
+          throw Error('Check Small decoder shape ' + [last.h,last.w,last.c])
+        }
+        const read = t => {
+          const data = new Float32Array(t.w*t.h*t.c)
+          gl.bindFramebuffer(gl.FRAMEBUFFER,gpu.fbo)
+          gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t.texture,0)
+          gl.readPixels(0,0,t.w*t.c/4,t.h,gl.RGBA,gl.FLOAT,data)
+          if (gl.getError() !== gl.NO_ERROR) throw Error('Decoder feature read failed')
+          return data
+        }
+        const features = read(last)
+        const camera = read(input), alpha = read(network.output)
+        for (let i=0; i<camera.length; i+=4) camera[i+3] = alpha[i]
+        const output = new Float16Array(features.length+camera.length)
+        output.set(features)
+        output.set(camera,features.length)
+        return output.buffer
+      },
       reset() {
         phase = 0
         prior = -Infinity
@@ -332,10 +386,40 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
           keyTime = timeMs
           inferences++
         }
-        const matte = options.motion ? history.run(infer, timeMs) : history.run()
+        let matte = options.motion ? history.run(infer, timeMs) : history.run()
         if (resetting && !options.motion) {
           resetMatte ??= rawMatte(gl)
           resetMatte(width, height, matte, input.texture, network.output.texture)
+        }
+        if (studentInput) {
+          if (resized) for (const old of buffers.splice(0)) {
+            gl.deleteTexture(old.texture)
+            gl.deleteFramebuffer(old.fbo)
+          }
+          const fine = buffer(0,w,h)
+          if (coarse) {
+            gl.bindSampler(0,sampler)
+            gl.useProgram(resize.program)
+            gl.uniform2f(stepUV, w>coarse.w ? .25/coarse.w : 0, h>coarse.h ? .25/coarse.h : 0)
+            resize.draw(coarse.scaled,source)
+            gl.bindSampler(0,null)
+            coarse.net.run()
+            const other = coarse.history.run()
+            if (resetting) resetMatte(coarse.w,coarse.h,other,coarse.tensor.texture,coarse.net.output.texture)
+            gl.bindSampler(0,sampler)
+            gl.bindSampler(1,sampler)
+            const low = buffer(1,w,h), result = buffer(2,w,h)
+            studentInput.draw(fine,source,matte)
+            studentInput.draw(low,source,other)
+            coarse.combine.draw(result,fine.texture,low.texture)
+            matte = result.texture
+          } else {
+            gl.bindSampler(0,sampler)
+            gl.bindSampler(1,sampler)
+            studentInput.draw(fine,source,matte)
+            matte = student.draw(source,fine.texture,w,h)
+            gl.activeTexture(gl.TEXTURE0)
+          }
         }
         resetting = false
         phase = (phase + 1) % cadence

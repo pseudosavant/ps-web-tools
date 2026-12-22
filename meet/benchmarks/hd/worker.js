@@ -19,9 +19,27 @@ async function prepare({ config, portrait }) {
     weights = { tier, data: lib.loadWeightsFromBinary(await response.arrayBuffer()) }
   }
   const [w, h] = config.shape ?? (config.xl ? [1280,768] : config.lite ? [384,224] : [448,256])
+  let modelWeights = weights.data
+  if (config.decoder) {
+    const wrapper = { ...modelWeights.wrapper }
+    for (const name of ['expandFeat','upCombine']) {
+      const params = {}
+      for (const type of ['weights','bias']) {
+        const numbers = config.decoder[name][type]
+        if (numbers.length !== wrapper[name][type].length ||
+            numbers.some(n => !Number.isInteger(n) || n < 0 || n > 65535 || (n & 0x7c00) === 0x7c00)) {
+          throw Error('Invalid half-precision parameters for '+name)
+        }
+        params[type] = new Uint16Array(numbers)
+      }
+      wrapper[name] = params
+    }
+    modelWeights = { ...modelWeights, wrapper }
+  }
   effect = await createGpuEffect({
+    createStudent: config.student ? (await import('./student.js')).createStudent : undefined,
     mode: 'blur', width: portrait ? h : w, height: portrait ? w : h, lib,
-    weights: weights.data, config: lib.TIER_CONFIG[tier], createTemporalMatte, options
+    weights: modelWeights, config: lib.TIER_CONFIG[tier], createTemporalMatte, options
   })
 }
 

@@ -37,8 +37,14 @@ const options = {
   xl640: { xl: true, shape: [640,384], learned: true, lens: true },
   xl640HD: { hd: true, xl: true, shape: [640,384], learned: true, lens: true },
   xl832: { xl: true, shape: [832,512], learned: true, lens: true },
+  xl960: { xl: true, shape: [960,576], learned: true, lens: true },
+  xl1024: { xl: true, shape: [1024,608], learned: true, lens: true },
   small512: { shape: [512,288], learned: true, lens: true },
   small640: { shape: [640,384], learned: true, lens: true },
+  small768: { shape: [768,448], learned:true, lens:true },
+  small896: { shape: [896,512], learned:true, lens:true },
+  small640HD: { shape: [640,384], learned:true, lens:true, hd:true },
+  small640H264: { shape: [640,384], learned:true, lens:true, h264:true },
   sparse: { xl: true, motion: true, cadence: 3 },
   hold: { xl: true, motion: 'hold', cadence: 3 },
   adaptive: { xl: true, motion: true, adaptive: true, skipKeyFlow: true, cadence: 4 },
@@ -54,13 +60,35 @@ const options = {
   linkedHD: { hd: true, learned: true, lens: true, linked: true },
   linked264HD: { hd: true, learned: true, lens: true, linked: true, h264: true },
 }
+for (const key of ['teacher','mixed','labels','cnn','cnn2','tuned','tuned2','supervised','supervised2']) {
+  const network = key.startsWith('cnn') ? 'student' : ['teacher','mixed','labels'].includes(key) ? 'fusion' : 'decoder'
+  const student = { shape:[640,384], learned:true, lens:true, [network]:key }
+  options[key] = student
+  options[key+'HD'] = { ...student, hd:true }
+  options[key+'H264'] = { ...student, h264:true }
+  if (network === 'decoder') {
+    for (const [w,h] of [[448,256],[512,288],[576,320],[672,384],[704,416],[736,416],[768,448]]) {
+      options[key+w] = { ...student, shape:[w,h] }
+      if (w === 672) options[key+'672HD'] = { ...options[key+w], hd:true }
+      options['small'+w] ??= { shape:[w,h], learned:true, lens:true }
+    }
+  }
+}
 const suite = env.SUITE || 'play'
 const cases = (env.CASES || 'beta,canvas,direct,hd').split(',')
 const ms = Number(env.DURATION_MS || 5000)
 const runs = Number(env.RUNS || 1)
 const live = ['play','call'].includes(suite)
-assert.ok(live || ['quality','motion','optics'].includes(suite))
+assert.ok(live || ['quality','motion','optics','mask'].includes(suite))
 assert.ok(cases.length && cases.every(name => Object.hasOwn(options, name)))
+for (const name of new Set(cases)) {
+  for (const kind of ['student','fusion','decoder']) {
+    const key = options[name][kind]
+    if (!key) continue
+    const models = env.DISTILL_ROOT || fileURLToPath(new URL('./students/',import.meta.url))
+    options[name][kind] = JSON.parse(await readFile(resolve(models,key+'.json'),'utf8'))
+  }
+}
 assert.ok(live || !cases.includes('raw'))
 assert.ok(Number.isInteger(ms) && ms >= 1000 && Number.isInteger(runs) && runs > 0)
 const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
@@ -168,7 +196,7 @@ try {
             return module.measure(p)
           }, params)
           if (row.samples) {
-            await writeFile(resolve(env.SAMPLES_DIR, name + '.json'), JSON.stringify(row.samples))
+            await writeFile(resolve(env.SAMPLES_DIR, name + '-samples.json'), JSON.stringify(row.samples))
             delete row.samples
           }
           console.log(JSON.stringify({ name, round, bitmap: !!config.bitmap, ...row }))

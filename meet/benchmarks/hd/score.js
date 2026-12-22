@@ -94,7 +94,7 @@ async function stills(config, matte, effect, photos, save) {
     if (portrait !== (w<h)) {
       portrait = w<h
       await matte.init({ ...config, mask:true, videoOutput:!config.original && !config.bitmap },portrait)
-      await effect.init({ ...config, videoOutput:!config.original && !config.bitmap },portrait)
+      if (effect) await effect.init({ ...config, videoOutput:!config.original && !config.bitmap },portrait)
     }
     const ctx = surface(w,h)
     const alpha = pixels(ctx,label)
@@ -103,9 +103,9 @@ async function stills(config, matte, effect, photos, save) {
     const input = new OffscreenCanvas(limit.width,limit.height)
     input.getContext('2d',{alpha:false}).drawImage(ctx.canvas,0,0,limit.width,limit.height)
     const segment = (await run(matte,ctx,input,config,0,true)).bytes
-    const blur = (await run(effect,ctx,input,config,0,true)).bytes
-    const target = reference(rgb,alpha,w,h)
-    if (save && [6,7,9,11].includes(id)) {
+    const blur = effect && (await run(effect,ctx,input,config,0,true)).bytes
+    const target = effect && reference(rgb,alpha,w,h)
+    if (save && effect && [6,7,9,11].includes(id)) {
       const [x,y] = { 6:[185,10], 7:[1110,30], 9:[805,327], 11:[340,335] }[id]
       function patch(bytes) {
         const crop = document.createElement('canvas')
@@ -117,25 +117,51 @@ async function stills(config, matte, effect, photos, save) {
       samples[id] = { mask:patch(segment), blur:patch(blur), label:patch(alpha), target:patch(target) }
     }
     const region = classify(alpha,w,h,18)
+    if (save && !effect) {
+      // Pick the same patch for all candidates, using only the annotation.
+      // Favor the upper part of the silhouette and partially covered edges.
+      let best = -1, x = 0, y = 0
+      for (let top=0;top<h*.65 && top+320<=h;top+=80) {
+        for (let left=0;left+320<=w;left+=80) {
+          let score = 0
+          for (let j=top+48;j<top+272;j+=2) for (let i=left+48;i<left+272;i+=2) {
+            const a = alpha[4*(j*w+i)]/255
+            if (region[j*w+i] === 1) score += .1 + a*(1-a)
+          }
+          if (score > best) { best = score; x = left; y = top }
+        }
+      }
+      const patch = document.createElement('canvas')
+      patch.width = patch.height = 320
+      function png(bytes) {
+        patch.getContext('2d').putImageData(new ImageData(bytes,w,h),-x,-y)
+        return patch.toDataURL()
+      }
+      samples[id] = { mask:png(segment), label:png(alpha), x,y }
+    }
     let outline = 0, leaks = 0, spill = 0, foreground = 0, background = 0, n=0, nf=0, nb=0
+    let full = 0, missing = 0
     for (let i=0; i<w*h; i++) {
       const p = i*4
+      full += Math.abs(segment[p]-alpha[p])
       if (region[i] === 1) {
         outline += Math.abs(segment[p]-alpha[p])
-        for (let j=0; j<3; j++) spill += Math.abs(blur[p+j]-target[p+j])
+        if (effect) for (let j=0; j<3; j++) spill += Math.abs(blur[p+j]-target[p+j])
         n++
       } else if (region[i] === 2) {
-        for (let j=0; j<3; j++) foreground += Math.abs(blur[p+j]-rgb[p+j])
+        missing += Math.max(0, alpha[p]-segment[p])
+        if (effect) for (let j=0; j<3; j++) foreground += Math.abs(blur[p+j]-rgb[p+j])
         nf++
       } else if (region[i] === 3) {
         leaks += Math.max(0, segment[p]-alpha[p])
-        for (let j=0; j<3; j++) background += Math.abs(blur[p+j]-target[p+j])
+        if (effect) for (let j=0; j<3; j++) background += Math.abs(blur[p+j]-target[p+j])
         nb++
       }
     }
-    if (!(n && nf && nb)) throw Error('Empty comparison region')
-    scores.push({ id, outline:100*outline/(255*n), foreground:foreground/(3*nf),
-      edgeRGB:spill/(3*n), backRGB:background/(3*nb), excess:100*leaks/(255*nb) })
+    if (!(n && nf && nb)) throw Error('Empty comparison region for sample '+id)
+    scores.push({ id, outline:100*outline/(255*n), full:100*full/(255*w*h),
+      ...(effect && { foreground:foreground/(3*nf), edgeRGB:spill/(3*n), backRGB:background/(3*nb) }),
+      missing:100*missing/(255*nf), excess:100*leaks/(255*nb) })
   }
   return { ...summarize(scores), photos:scores.map(s=>[s.id,round(s.outline)]), samples }
 }
@@ -194,11 +220,11 @@ async function moving(config, matte) {
 
 export async function measure({config,suite,photos,save}) {
   const matte = createLabWorker()
-  const effect = createLabWorker()
+  const effect = suite === 'mask' ? null : createLabWorker()
   try {
     return suite === 'motion' ? await moving(config,matte) : await stills(config,matte,effect,photos,save)
   } finally {
     matte.close()
-    effect.close()
+    effect?.close()
   }
 }
