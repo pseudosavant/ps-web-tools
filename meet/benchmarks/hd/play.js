@@ -119,6 +119,7 @@ export async function measure({ config, suite, ms }) {
     player.requestVideoFrameCallback(onFrame)
     await Promise.race([delay(pc ? 2000 : 1100), error])
     const from = pc && await window.receiverStats()
+    const outbound = pc && [...(await pc.getStats()).values()].find(s => s.type==='outbound-rtp' && s.kind==='video')
     const first = effect.stats?.()
     if (effect.durations) effect.durations.length = 0
     times.length = 0
@@ -143,6 +144,11 @@ export async function measure({ config, suite, ms }) {
       const to = await window.receiverStats()
       const report = await pc.getStats()
       const rtp = [...report.values()].find(s => s.type === 'outbound-rtp' && s.kind === 'video')
+      const encoded = rtp.framesEncoded-outbound.framesEncoded
+      if (encoded>0) Object.assign(stats, {
+        encoded:round(encoded / elapsed), encodeMs:round(1000*(rtp.totalEncodeTime-outbound.totalEncodeTime)/encoded),
+        receiverGap95:round(to.gap95), receiverStalls:to.stalls
+      })
       Object.assign(stats, { decoded: round(1000 * (to.count - from.count) / (to.time - from.time)),
         callbacks: round(1000 * to.shown / (to.time - from.time)),
         displayed: round(1000 * (to.played - from.played) / (to.time - from.time)), minHeight: to.minHeight,

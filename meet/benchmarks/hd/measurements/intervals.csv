@@ -1,0 +1,13 @@
+model,control,wins,mean,low,high
+retuned,detailed,26,-0.4211,-1.0245,-0.029
+retuned,retunedLabels,28,-0.1353,-0.2359,-0.0562
+packDeep,small640,26,-0.1676,-0.499,0.1908
+packDeep,packLabels,19,0.061,0.0001,0.1227
+packDeep,detailed,34,-1.1329,-1.8456,-0.4686
+packLabels,detailed,34,-1.1939,-1.884,-0.5404
+pack1024,detailed,38,-1.8639,-2.6865,-1.2037
+pack1024,packXL,6,0.5658,0.341,0.8419
+packXL,detailed,38,-2.4297,-3.3239,-1.6595
+patch8wide,small640,10,0.0505,0.0326,0.0693
+wideDirect,packDeep,19,-0.056,-0.1744,0.0557
+nativeDirect,retuned,17,-0.0046,-0.0638,0.0445

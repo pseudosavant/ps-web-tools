@@ -11,7 +11,7 @@ async function load(index, type) {
 }
 
 // A square boundary band of the same scene width at either output resolution.
-function classify(alpha, w, h, radius) {
+export function classify(alpha, w, h, radius) {
   const stride = w + 1
   const sums = new Uint32Array(stride * (h+1))
   for (let y=0; y<h; y++) {
@@ -70,9 +70,9 @@ function pixels(ctx, frame) {
   ctx.drawImage(frame,0,0,width,height)
   return ctx.getImageData(0,0,width,height).data
 }
-async function run(worker, ctx, source, config, i, reset) {
+async function run(worker, ctx, source, config, i, reset, size) {
   const frame = config.original ? await createImageBitmap(source) : new VideoFrame(source, { timestamp: Math.round(i*1e6/30) })
-  const { output, inferences } = await worker.render(frame, i*1000/30, { reset })
+  const { output, inferences } = await worker.render(frame, i*1000/30, { reset, size })
   try { return { bytes: pixels(ctx, output), inferences } } finally { output.close() }
 }
 
@@ -100,10 +100,12 @@ async function stills(config, matte, effect, photos, save) {
     const alpha = pixels(ctx,label)
     const rgb = pixels(ctx,image)
     const limit = outputSize(w,h,config.hd ? 1080 : 720)
-    const input = new OffscreenCanvas(limit.width,limit.height)
-    input.getContext('2d',{alpha:false}).drawImage(ctx.canvas,0,0,limit.width,limit.height)
-    const segment = (await run(matte,ctx,input,config,0,true)).bytes
-    const blur = effect && (await run(effect,ctx,input,config,0,true)).bytes
+    // Direct upload keeps the camera-sized input, but both branches must
+    // render to the same output size before scoring on the reference grid.
+    const input = config.directInput ? new OffscreenCanvas(w,h) : new OffscreenCanvas(limit.width,limit.height)
+    input.getContext('2d',{alpha:false}).drawImage(ctx.canvas,0,0,input.width,input.height)
+    const segment = (await run(matte,ctx,input,config,0,true,limit)).bytes
+    const blur = effect && (await run(effect,ctx,input,config,0,true,limit)).bytes
     const target = effect && reference(rgb,alpha,w,h)
     if (save && effect && [6,7,9,11].includes(id)) {
       const [x,y] = { 6:[185,10], 7:[1110,30], 9:[805,327], 11:[340,335] }[id]
@@ -117,7 +119,7 @@ async function stills(config, matte, effect, photos, save) {
       samples[id] = { mask:patch(segment), blur:patch(blur), label:patch(alpha), target:patch(target) }
     }
     const region = classify(alpha,w,h,18)
-    if (save && !effect) {
+    if (save && (!effect || id>=90)) {
       // Pick the same patch for all candidates, using only the annotation.
       // Favor the upper part of the silhouette and partially covered edges.
       let best = -1, x = 0, y = 0
@@ -138,6 +140,12 @@ async function stills(config, matte, effect, photos, save) {
         return patch.toDataURL()
       }
       samples[id] = { mask:png(segment), label:png(alpha), x,y }
+      if (effect) {
+        for (const [key,bytes] of Object.entries({blur,target,source:rgb})) {
+          patch.getContext('2d').putImageData(new ImageData(bytes,w,h),-x,-y)
+          samples[id][key] = patch.toDataURL('image/webp',.955)
+        }
+      }
     }
     let outline = 0, leaks = 0, spill = 0, foreground = 0, background = 0, n=0, nf=0, nb=0
     let full = 0, missing = 0

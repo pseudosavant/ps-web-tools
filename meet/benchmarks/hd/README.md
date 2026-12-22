@@ -1,5 +1,7 @@
 # Room to Meet background experiments
 
+The [follow-up study](NEXT.md) evaluates deeper distillation, smaller networks, shader changes and actual human motion against 40 fresh portraits and four labeled video sequences.
+
 See the [beta 11 distillation results](DISTILLATION.md) for the nine offline student models, independent test photos and receiver timing comparisons.
 
 December 21, 2026 · Beta 10 at `ccacb24` · Windows · Edge 159.0.4402.55 · AMD Radeon Graphics 164C · ANGLE D3D11 · WebGL 2

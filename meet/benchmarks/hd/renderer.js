@@ -3,6 +3,10 @@ import { createMotion } from './flow.js'
 import { createFastMotion } from './fast-flow.js'
 import { learnedDetail } from './detail.js'
 import { fusionShader } from './fusion.js'
+import { efficientModel } from './specialize.js'
+import { fastFinish } from './fast-detail.js'
+import { sparseLinear } from './fast-detail-light.js'
+import { fuseHead, interleave } from './fused.js'
 
 // Keep the source, the network's opacity and the background on one WebGL device.
 // Tensors are top-down. Only the final display pass flips the Y coordinate.
@@ -147,7 +151,7 @@ function downsample(gl, exclude, options = {}) {
     uniform vec2 stepUV;
     ${options.edge ? edgeDetail : ''}
     ${options.lens ? transfer : ''}
-    ${options.lensFine ? linearSample : ''}
+    ${options.lensFine ? (options.sparseLight ? sparseLinear : linearSample) : ''}
     vec4 sampleAt(vec2 p) {
       vec3 color = texture(source, p).rgb;
       float coverage = ${exclude ? '1. - texture(matte, p).r' : '1.'};
@@ -234,7 +238,12 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
   try {
     const input = gpu.tensor(height, width, 4)
     const scaled = target(gl, input.texture, width, height)
-    const network = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
+    const network = options.selfie ? new lib.MediaPipeSelfie(gpu,input,weights)
+      : options.specialize || options.trim || options.factor
+      ? efficientModel(lib, gpu, input, weights, config, options)
+      : new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
+    if (options.fused) fuseHead(network,gpu,input,weights.wrapper,pass,!!options.xl)
+    if (options.interleave) interleave(network,!!options.xl)
     if (options.fusion) {
       const [w,h] = width > height ? [448,256] : [256,448]
       const tensor = gpu.tensor(h,w,4)
@@ -290,7 +299,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
       }
       return buffers[i]
     }
-    const finish = pass(gl, `
+    const finish = pass(gl, options.fastDetail ? fastFinish(options, upsample, transfer, !!blur) : `
       uniform vec2 crop;
       ${options.edge ? edgeDetail : ''}
       ${lens ? transfer : ''}
@@ -363,16 +372,17 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         await gpu.sync()
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
       },
-      render(frame, strength, timeMs = performance.now()) {
+      render(frame, strength, timeMs = performance.now(), outputSize) {
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
-        const w = frame.displayWidth ?? frame.width, h = frame.displayHeight ?? frame.height
+        const inputWidth = frame.displayWidth ?? frame.width, inputHeight = frame.displayHeight ?? frame.height
+        const w = outputSize?.width ?? inputWidth, h = outputSize?.height ?? inputHeight
         const resized = canvas.width !== w || canvas.height !== h
         if (canvas.width !== w) canvas.width = w
         if (canvas.height !== h) canvas.height = h
         upload(source, frame)
         gl.bindSampler(0, sampler)
         gl.useProgram(resize.program)
-        gl.uniform2f(stepUV, w > width ? .25 / width : 0, h > height ? .25 / height : 0)
+        gl.uniform2f(stepUV, inputWidth > width ? .25 / width : 0, inputHeight > height ? .25 / height : 0)
         resize.draw(scaled, source)
         gl.bindSampler(0, null)
         // Skips are bounded by both frame count and time. The motion model
@@ -381,12 +391,14 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         const infer = history.shouldInfer?.(timeMs, phase === 0) ?? (phase === 0)
         history.prepare?.(infer, timeMs)
         if (infer) {
+          network.update?.(!resized && !resetting && timeMs > prior && timeMs-prior < 70 &&
+            inferences%2 === 1)
           network.run()
           phase = 0
           keyTime = timeMs
           inferences++
         }
-        let matte = options.motion ? history.run(infer, timeMs) : history.run()
+        let matte = options.motion ? history.run(infer, timeMs) : history.run(timeMs)
         if (resetting && !options.motion) {
           resetMatte ??= rawMatte(gl)
           resetMatte(width, height, matte, input.texture, network.output.texture)

@@ -64,7 +64,7 @@ function spread(row, lens, opacity) {
 }
 
 export async function measure({ config }) {
-  if (Object.keys(config).some(k => k !== 'lens' && k !== 'lensFine')) throw Error('Use direct,lens,lensFine for optics')
+  if (Object.keys(config).some(k => !['lens','lensFine','sparseLight'].includes(k))) throw Error('Unknown optics configuration')
   const lens = config.lens || config.lensFine
   const src = chart()
   const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })

@@ -1,0 +1,69 @@
+// Fixed-shape WebGL inference variants for the offline lab only.
+// Preserve the package's operator layout and weights. The vendor code stays
+// untouched. Make constant shapes visible to the shader compiler.
+function staticShader(op) {
+  if (!op.shader || !op.uniformInts || !op.defaultSetup) return op
+  const original = op.program
+  const kept = {}
+  for (const [name, value] of Object.entries(op.uniformInts)) {
+    const re = new RegExp('uniform\\s+int\\s+' + name + '\\s*;')
+    if (Number.isInteger(value) && re.test(op.shader)) {
+      op.shader = op.shader.replace(re, 'const int ' + name + ' = ' + value + ';')
+    } else kept[name] = value
+  }
+  op.uniformInts = kept
+  op.defaultSetup()
+  op.backend.gl.deleteProgram(original)
+  return op
+}
+
+function unpack(obj) {
+  const result = {}
+  for (const k of ['weights','bias']) {
+    const values = obj[k]
+    if (!Array.isArray(values) || values.some(n => (n & 0x7c00) === 0x7c00 || n < 0 || n > 65535 || !Number.isInteger(n))) {
+      throw Error('Invalid factor parameters')
+    }
+    result[k] = new Uint16Array(values)
+  }
+  return result
+}
+
+export function efficientModel(lib, gpu, input, weights, config, options) {
+  const ops = { ...gpu.ops }
+  if (options.specialize) {
+    for (const [key, fn] of Object.entries(ops)) {
+      ops[key] = (...args) => staticShader(fn(...args))
+    }
+  }
+  const backend = Object.create(gpu)
+  backend.ops = ops
+  // The base network has a standalone mask path. TierModel consumes
+  // featLowRes from the earlier layer and produces its own mask.
+  class Base extends config.base {
+    constructor(...args) {
+      super(...args)
+      this.outConv.run = this.alpha.run = () => {}
+    }
+  }
+  const net = new lib.TierModel(backend,input,weights.base,weights.wrapper,config.wrapper,Base)
+  if (options.factor) {
+    const {rank,projection,expandFeat} = options.factor
+    const feat = net.steps[1].featLowRes
+    if (feat?.c !== 32 || ![4,8,12].includes(rank) || projection.weights.length !== 32*rank ||
+        expandFeat.weights.length !== rank*18 || projection.bias.length !== rank || expandFeat.bias.length !== 2) {
+      throw Error('Incompatible model for low rank projection')
+    }
+    const point = ops.Conv2d(feat,unpack(projection), {
+      outChannels:rank, kernel:1, stride:1, padding:0, activation:'none'
+    })
+    const {h,w} = net.steps[2].output
+    const up = ops.BilinearUpsample(point.output,{outW:w,outH:h})
+    const filtered = ops.ConvExpand(up.output,unpack(expandFeat))
+    const high = ops.BilinearUpsample(filtered.output, {outW:input.w,outH:input.h})
+    const mask = ops.UpFinal(high.output,input,weights.wrapper.upCombine)
+    net.steps.splice(2, net.steps.length-2, point, up, filtered, high, mask)
+    net.output = mask.output
+  }
+  return net
+}

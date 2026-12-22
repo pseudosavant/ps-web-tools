@@ -11,8 +11,8 @@ async function prepare({ config, portrait }) {
   pending = undefined
   frameCount = 0
   options = config
-  const tier = config.xl ? 'xl' : 'small'
-  const src = config.xl ? '../../fixture/xl.bin' : '../../vendor/background-effects/longpipe/model_small.f16.bin'
+  const tier = config.selfie || config.tier || (config.xl ? 'xl' : 'small')
+  const src = tier !== 'small' ? '../../fixture/'+tier+'.bin' : '../../vendor/background-effects/longpipe/model_small.f16.bin'
   if (!weights || weights.tier !== tier) {
     const response = await fetch(src)
     if (!response.ok) throw Error('Missing ' + tier + ' weights')
@@ -20,6 +20,7 @@ async function prepare({ config, portrait }) {
   }
   const [w, h] = config.shape ?? (config.xl ? [1280,768] : config.lite ? [384,224] : [448,256])
   let modelWeights = weights.data
+  if (config.deep) modelWeights = overlay(modelWeights, config.deep)
   if (config.decoder) {
     const wrapper = { ...modelWeights.wrapper }
     for (const name of ['expandFeat','upCombine']) {
@@ -36,11 +37,29 @@ async function prepare({ config, portrait }) {
     }
     modelWeights = { ...modelWeights, wrapper }
   }
-  effect = await createGpuEffect({
+  if (config.webgpu && (config.mask || config.surface || config.videoOutput)) throw Error('Select WebGPU for bitmap speed comparisons only')
+  const create = config.webgpu ? (await import('../../longpipe-webgpu.js')).createGpuEffect : createGpuEffect
+  effect = await create({
     createStudent: config.student ? (await import('./student.js')).createStudent : undefined,
     mode: 'blur', width: portrait ? h : w, height: portrait ? w : h, lib,
     weights: modelWeights, config: lib.TIER_CONFIG[tier], createTemporalMatte, options
   })
+}
+
+function overlay(base, params) {
+  if (base instanceof Uint16Array) {
+    if (!Array.isArray(params) || params.length !== base.length ||
+        params.some(n => !Number.isInteger(n) || n < 0 || n > 65535 || (n & 0x7c00) === 0x7c00)) {
+      throw Error('Invalid decoder weight array')
+    }
+    return new Uint16Array(params)
+  }
+  const copy = Array.isArray(base) ? [...base] : { ...base }
+  for (const [key,value] of Object.entries(params)) {
+    if (!Object.hasOwn(base,key)) throw Error('Unexpected decoder layer '+key)
+    copy[key] = overlay(base[key],value)
+  }
+  return copy
 }
 
 self.onmessage = async ({ data }) => {
@@ -55,7 +74,7 @@ self.onmessage = async ({ data }) => {
     if (pending) { await pending; pending = undefined }
     if (data.reset) effect.reset()
     let source = frame
-    if (data.size && (frame.displayWidth !== data.size.width || frame.displayHeight !== data.size.height)) {
+    if (data.size && !options.directInput && (frame.displayWidth !== data.size.width || frame.displayHeight !== data.size.height)) {
       const { width, height } = data.size
       if (!resize || resize.canvas.width !== width || resize.canvas.height !== height) {
         resize = new OffscreenCanvas(width, height).getContext('2d', { alpha: false })
@@ -63,12 +82,14 @@ self.onmessage = async ({ data }) => {
       resize.drawImage(frame, 0, 0, width, height)
       source = resize.canvas
     }
-    output = await effect.render(source, data.strength, data.now)
-    if (++frameCount % 4 === 0) {
+    output = await effect.render(source, data.strength, data.now, options.directInput ? data.size : undefined)
+    if (++frameCount % 8 === 0 && options.waitForGpu) {
+      await effect.sync()
+    } else if (frameCount % 4 === 0) {
       pending = effect.sync()
       pending.catch(() => {})
     }
-    self.postMessage({ output, inferences: effect.inferences }, output ? [output] : [])
+    self.postMessage({ output, inferences: effect.inferences ?? frameCount }, output ? [output] : [])
   } catch (error) {
     self.postMessage({ error: String(error.stack || error) })
   } finally {

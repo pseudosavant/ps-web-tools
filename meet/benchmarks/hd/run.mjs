@@ -5,12 +5,14 @@ import { fileURLToPath } from 'node:url'
 import { resolve, sep } from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
+import { experiments, loadExperiment } from './experiments.mjs'
 
 const env = process.env
 const { chromium } = createRequire(import.meta.url)(env.PLAYWRIGHT_PATH || 'playwright')
 const dir = fileURLToPath(new URL('../../', import.meta.url))
 const home = 'http://127.0.0.1:4173/meet/'
 const options = {
+  ...experiments,
   raw: { raw: true, hd: true },
   live720: { original: true, live: true },
   live1080: { original: true, live: true, hd: true },
@@ -79,9 +81,10 @@ const cases = (env.CASES || 'beta,canvas,direct,hd').split(',')
 const ms = Number(env.DURATION_MS || 5000)
 const runs = Number(env.RUNS || 1)
 const live = ['play','call'].includes(suite)
-assert.ok(live || ['quality','motion','optics','mask'].includes(suite))
+assert.ok(live || ['quality','motion','optics','mask','cost','video'].includes(suite))
 assert.ok(cases.length && cases.every(name => Object.hasOwn(options, name)))
 for (const name of new Set(cases)) {
+  options[name] = await loadExperiment(options[name])
   for (const kind of ['student','fusion','decoder']) {
     const key = options[name][kind]
     if (!key) continue
@@ -94,29 +97,39 @@ assert.ok(Number.isInteger(ms) && ms >= 1000 && Number.isInteger(runs) && runs >
 const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
 const assets = new Map()
 const photos = []
+if (suite === 'cost') {
+  const root = resolve(env.FIXTURES_ROOT)
+  const rows = JSON.parse(await readFile(resolve(root,'manifest.json'),'utf8'))
+  const file = resolve(root, rows.find(p => p.sourceRow === 6).image)
+  assert.ok(file.startsWith(root+sep))
+  assets.set('fixture/cost',file)
+}
 if (live) {
   assert.ok(env.TEST_CAMERA, 'TEST_CAMERA must point to a 1920x1080, 30 fps Y4M file')
   const clip = resolve(env.TEST_CAMERA)
   assert.ok((await stat(clip)).isFile() && clip.endsWith('.y4m'))
   args.push('--use-file-for-fake-video-capture=' + clip)
-} else if (suite !== 'optics') {
+} else if (suite !== 'optics' && suite !== 'cost') {
   assert.ok(env.FIXTURES_ROOT, 'Set FIXTURES_ROOT to a P3M benchmark directory')
   const fixtures = resolve(env.FIXTURES_ROOT)
   const pairs = JSON.parse(await readFile(resolve(fixtures, 'manifest.json'), 'utf8'))
   assert.ok(Array.isArray(pairs))
+  const selected = env.PHOTO_ROWS?.split(',').map(Number)
   for (const pair of pairs) {
     const index = pair.sourceRow
+    if (selected && !selected.includes(index)) continue
     if (index < 6) continue
     assert.ok(Number.isInteger(index) && !photos.some(p => p.id === index))
-    photos.push({ id: index, portrait: pair.width < pair.height })
+    photos.push({ id: index, portrait: pair.width < pair.height, scene:pair.scene, frame:pair.frame, fps:pair.fps })
     for (const type of ['image','alpha']) {
       const path = resolve(fixtures, pair[type])
       assert.ok(path.startsWith(fixtures + sep))
       assets.set('fixture/' + index + '/' + type, path)
     }
   }
-  photos.sort((a,b) => Number(a.portrait)-Number(b.portrait))
+  if (suite !== 'video') photos.sort((a,b) => Number(a.portrait)-Number(b.portrait))
   assert.ok(photos.length, 'No evaluation photos found')
+  if (selected) assert.equal(photos.length,selected.length)
   if (suite === 'motion') assert.ok([6,7,9].every(id => photos.some(p => p.id === id)), 'Missing motion fixtures')
 }
 if (cases.some(name => options[name].xl)) {
@@ -124,6 +137,25 @@ if (cases.some(name => options[name].xl)) {
   const bytes = await readFile(env.XL_WEIGHTS)
   assert.equal(createHash('sha256').update(bytes).digest('hex'), '4f25cb0c267d8966329ea7882afd42a64856786d5de1a276b67eb20f42043fe4')
   assets.set('fixture/xl.bin', resolve(env.XL_WEIGHTS))
+}
+for (const [tier, digest] of Object.entries({
+  medium:'7d8bf5d787da24e679193e70db1e7b9ca62f473ef79d8f14db1604dda8d99dd5',
+  large:'40ad8b9f538cf70b89b09a41f916ab441610c9a92ff4222a27071fa22fe92ae9'
+})) {
+  if (!cases.some(key => options[key].tier === tier)) continue
+  const file = resolve(env[tier.toUpperCase()+'_WEIGHTS'])
+  assert.equal(createHash('sha256').update(await readFile(file)).digest('hex'), digest)
+  assets.set('fixture/'+tier+'.bin', file)
+}
+for (const [variant, digest] of Object.entries({
+  landscape:'a74992eb5f952397d69387aab45c80f6faaec73a9e8bfae263ea28df383fc0cc',
+  square:'b0f9be147827c08667fa8eb46c7cb350c8b4978e657b55214e896a9ea69a4c4d'
+})) {
+  if (!cases.some(key=>options[key].selfie === variant)) continue
+  const suffix = variant === 'square' ? '' : '_landscape'
+  const file = resolve(env.LAB, 'mediapipe_selfie_segmenter'+suffix+'.f16.bin')
+  assert.equal(createHash('sha256').update(await readFile(file)).digest('hex'),digest)
+  assets.set('fixture/'+variant+'.bin',file)
 }
 const browser = await chromium.launch({ executablePath: env.CHROME_PATH || undefined, args })
 try {
@@ -138,6 +170,13 @@ try {
     if (assets.has(item)) return route.fulfill({ path: assets.get(item) })
     const path = resolve(dir, item)
     if (!path.startsWith(dir) || !/\.(?:js|bin)$/.test(path)) return route.abort()
+    if (suite === 'video' && item === 'background-models.js') {
+      // Replay at source cadence independently of fixture decode and readback.
+      const source = await readFile(path,'utf8')
+      const body = source.replace(/run\(\) \{\s+const time = performance.now\(\)/,'run(time) {')
+      assert.notEqual(body,source)
+      return route.fulfill({contentType:'application/javascript',body})
+    }
     await route.fulfill({ path })
   })
   for (let round = 0; round < runs; round++) {
@@ -164,8 +203,10 @@ try {
               const video = window.player = document.createElement('video')
               video.autoplay = video.muted = true
               window.renderedSizes = []
+              window.renderedTimes = []
               const sample = (_, data) => {
                 window.renderedSizes.push(data.height)
+                window.renderedTimes.push(data.expectedDisplayTime)
                 video.requestVideoFrameCallback(sample)
               }
               video.requestVideoFrameCallback(sample)
@@ -181,9 +222,12 @@ try {
             await page.exposeFunction('receiverStats', () => peer.evaluate(async () => {
               const stats = [...(await window.pc.getStats()).values()].find(s => s.type === 'inbound-rtp' && s.kind === 'video')
               const sizes = window.renderedSizes.splice(0)
+              const times = window.renderedTimes.splice(0)
+              const intervals = times.slice(1).map((v,i)=>v-times[i]).sort((a,b)=>a-b)
               const q = window.player.getVideoPlaybackQuality()
               return { count: stats?.framesDecoded || 0, width: stats?.frameWidth, height: stats?.frameHeight,
                 played: q.totalVideoFrames - q.droppedVideoFrames,
+                gap95:intervals[Math.floor(intervals.length*.95)], stalls:intervals.filter(v=>v>=100).length,
                 shown: sizes.length, minHeight: sizes.length ? Math.min(...sizes) : null, time: performance.now() }
             }))
             const row = await page.evaluate(async p => (await import('./benchmarks/hd/play.js')).measure(p), params)
@@ -192,6 +236,8 @@ try {
         } else {
           const row = await page.evaluate(async p => {
             if (p.suite === 'optics') return (await import('./benchmarks/hd/optics.js')).measure(p)
+            if (p.suite === 'cost') return (await import('./benchmarks/hd/cost.js')).measure(p)
+            if (p.suite === 'video') return (await import('./benchmarks/hd/video.js')).measure(p)
             const module = p.suite === 'play' ? await import('./benchmarks/hd/play.js') : await import('./benchmarks/hd/score.js')
             return module.measure(p)
           }, params)

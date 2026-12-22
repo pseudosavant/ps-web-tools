@@ -1,0 +1,89 @@
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const local = fileURLToPath(new URL('./students/', import.meta.url))
+const shape = [448,256]
+const common = { learned:true, lens:true }
+const standard = { ...common, shape }
+const specialized = { ...standard, specialize:true }
+export const experiments = {
+  light8:{lens:true,lensFine:true,sparseLight:true},
+  detailed8:{...common,lensFine:true,sparseLight:true},
+  trimmed:{ ...standard, trim:true },
+  fixed:specialized,
+  fixedHD:{ ...specialized, hd:true },
+  fixed512:{ ...specialized, shape:[512,288] },
+  fixed576:{ ...specialized, shape:[576,320] },
+  fixed640:{ ...specialized, shape:[640,384] },
+  fixedXL:{ ...common, specialize:true, xl:true },
+  fixed960:{ ...common, specialize:true, xl:true, shape:[960,576] },
+  fixed1024:{ ...common, specialize:true, xl:true, shape:[1024,640] },
+  fixed1152:{ ...common, specialize:true, xl:true, shape:[1152,640] },
+  fixedMedium:{ ...common, specialize:true, tier:'medium', shape:[512,320] },
+  fixedLarge:{ ...common, specialize:true, tier:'large', shape:[640,400] },
+  medium:{ ...common, tier:'medium', shape:[512,320] },
+  large:{ ...common, tier:'large', shape:[640,400] },
+  gpu:{ ...standard, webgpu:true },
+  gpu640:{ ...common, shape:[640,384], webgpu:true },
+  gpu1024:{ ...common, xl:true, shape:[1024,640], webgpu:true },
+  gpuXL:{ ...common, xl:true, webgpu:true },
+  selfieSquare:{ ...common, selfie:'square', shape:[256,256] },
+  selfieLandscape:{ ...common, selfie:'landscape', shape:[256,144] },
+  retuned:{ ...standard, trim:true, deep:'deepNative', native:true, fused:true },
+  retunedLabels:{ ...standard, trim:true, deep:'nativeLabels', native:true, fused:true },
+  nativeFast:{ ...specialized, deep:'deepNative', native:true, fused:true },
+  nativeFine:{ ...specialized, deep:'deepNative', native:true, fused:true, lensFine:true, sparseLight:true },
+  nativeDirect:{ ...specialized, deep:'deepNative', native:true, fused:true, directInput:true },
+  native264:{ ...specialized, deep:'deepNative', native:true, fused:true, h264:true },
+  fast264:{ ...specialized, fused:true, h264:true },
+  wide264:{ ...specialized, shape:[640,384], deep:'deep', fused:true, h264:true },
+  hd264:{ ...common, xl:true, specialize:true, shape:[1024,640], fused:true, h264:true },
+  wideDirect:{ ...specialized, shape:[640,384],deep:'deep',fused:true,directInput:true },
+  largeDirect:{ ...common, xl:true, specialize:true, shape:[1024,640],fused:true,directInput:true },
+  small576Natural:{ ...common, shape:[576,320] },
+  xl1024Natural:{ ...common, xl:true, shape:[1024,640] },
+}
+for (const name of ['svd4','svd8','svd12','fitted4','fitted8','fitted12','patch4','patch8','patch12']) {
+  experiments[name] = { ...specialized, factor:name }
+  experiments[name+'wide'] = { ...specialized, factor:name, shape:[640,384] }
+}
+for (const key of ['deep','deepLabels']) {
+  for (const [w,h] of [[448,256],[512,288],[576,320],[640,384],[672,384]]) {
+    experiments[key+w] = { ...specialized, deep:key, shape:[w,h] }
+  }
+}
+for (const [name,base] of Object.entries({
+  pack:experiments.trimmed, pack512:experiments.fixed512, pack640:experiments.fixed640,
+  packXL:experiments.fixedXL, pack960:experiments.fixed960, pack1024:experiments.fixed1024,
+  pack1152:experiments.fixed1152, mid:experiments.fixedMedium,
+  packDeep:experiments.deep640, packLabels:experiments.deepLabels640,
+  narrow:experiments.patch8wide, packFast:experiments.fixed,
+  width512:experiments.deepLabels512, width576:experiments.deepLabels576
+})) {
+  experiments[name] = { ...base, fused:true }
+  if (!base.tier) experiments[name+'Half'] = { ...base, fused:true, interleave:true }
+}
+for (const fastDetail of ['skip','micro','microXL']) {
+  for (const [name,base] of Object.entries({ start:standard, fixed:specialized, ...experiments })) {
+    if (base.fastDetail || base.webgpu || base.selfie || name === 'light8') continue
+    experiments[name+'_'+fastDetail] = { ...base, fastDetail }
+  }
+}
+for (const key of ['pack','packFast','pack640','pack1024','packXL','packLabels','mid','retuned','retunedLabels','narrow']) {
+  experiments[key+'8'] = { ...experiments[key], lensFine:true,sparseLight:true }
+}
+for (const [name,config] of Object.entries(experiments)) {
+  if (!config.hd && name !== 'light8') experiments[name+'HD'] = { ...config, hd:true }
+}
+
+export async function loadExperiment(config) {
+  const opts = { ...config }
+  if (opts.factor) opts.factor = JSON.parse(await readFile(resolve(process.env.LAB || local, opts.factor+'.json'),'utf8'))
+  if (opts.deep) {
+    const dir = opts.native ? process.env.DEEP_NATIVE : process.env.DEEP
+    opts.deep = dir ? JSON.parse(await readFile(resolve(dir,opts.deep+'.json'),'utf8'))
+      : await (await import('./checkpoints.mjs')).readCheckpoint(opts.deep)
+  }
+  return opts
+}
