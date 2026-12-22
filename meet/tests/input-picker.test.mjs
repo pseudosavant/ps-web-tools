@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { inputChoices, revealInputs } from '../input-picker.js'
+import { createInputPicker, inputChoices, revealInputs } from '../input-picker.js'
 
 const devices = [
   { kind: 'audiooutput', deviceId: 'speakers', label: 'Speakers' },
@@ -69,4 +69,39 @@ test('closing the selector while the browser prompts releases any late stream wi
   assert.deepEqual(await request, [])
   assert.equal(stop.mock.callCount(), 1)
   assert.equal(api.enumerateDevices.mock.callCount(), 0)
+})
+
+test('quick background actions keep a saved effect selected during a failed support check', t => {
+  const buttons = ['off', 'blur', 'replace'].map(value => Object.assign(new EventTarget(), {
+    value, setAttribute(key, text) { this[key] = text }
+  }))
+  const hint = { textContent: '' }
+  const elements = {
+    'input-background': { querySelectorAll: () => buttons },
+    'input-background-hint': hint
+  }
+  const document = Object.assign(new EventTarget(), {
+    getElementById: key => elements[key] ??= new EventTarget(), querySelectorAll: () => []
+  })
+  for (const [name, value] of Object.entries({ document, window: new EventTarget(), navigator: {} })) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { configurable: true, value })
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, name, before)
+      else delete globalThis[name]
+    })
+  }
+  const selectBackground = t.mock.fn()
+  const picker = createInputPicker({ selectBackground })
+  const pressed = () => buttons.filter(b => b['aria-pressed'] === 'true').map(b => b.value)
+  picker.renderBackground('blur', false, 'Unavailable')
+  assert.deepEqual(pressed(), ['blur'])
+  assert.deepEqual(buttons.map(b => b.disabled), [false, true, true])
+  assert.equal(hint.textContent, 'Unavailable')
+  picker.renderBackground('replace', true, '')
+  assert.deepEqual(pressed(), ['replace'])
+  assert.ok(buttons.every(b => !b.disabled))
+  assert.equal(hint.textContent, '')
+  buttons[0].dispatchEvent(new Event('click'))
+  assert.equal(selectBackground.mock.callCount(), 0, 'a closed menu cannot turn off protection')
 })

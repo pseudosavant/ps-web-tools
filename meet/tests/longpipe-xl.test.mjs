@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+import * as lib from '../vendor/background-effects/longpipe/model.js'
+import { installIntegerKernels } from '../longpipe-xl.js'
+import { unpackWeights } from '../longpipe-packed.js'
+
+const half = { skip: !globalThis.Float16Array }
+const bytes = await readFile(new URL('../vendor/background-effects/longpipe/model_xl.packed.bin', import.meta.url))
+const weights = unpackWeights(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+
+// Build the packaged XL graph with real weights. No GPU or camera is used.
+function prepare(t, width, height) {
+  const features = new Set(['packed_4x8_integer_dot_product'])
+  for (const [name, value] of Object.entries({
+    navigator: { gpu: { wgslLanguageFeatures: features, getPreferredCanvasFormat: () => 'bgra8unorm' } },
+    GPUBufferUsage: { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 },
+    GPUTextureUsage: { TEXTURE_BINDING: 1, RENDER_ATTACHMENT: 2, COPY_DST: 4 }
+  })) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name)
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete globalThis[name]
+    })
+    Object.defineProperty(globalThis, name, { value, configurable: true })
+  }
+  const calls = [], allocations = []
+  const pass = {
+    setPipeline() {},
+    setBindGroup(_, group) { calls.push(group) },
+    dispatchWorkgroups(...size) {
+      assert.ok(size.every(d => Number.isInteger(d) && d > 0 && d <= 65535))
+      calls.at(-1).size = size
+    },
+    end() {}
+  }
+  const device = {
+    features: new Set(['shader-f16']),
+    createBuffer({ size, mappedAtCreation }) {
+      allocations.push(size)
+      const data = mappedAtCreation && new ArrayBuffer(size)
+      return { size, data, getMappedRange: () => data, unmap() {} }
+    },
+    createShaderModule({ code }) {
+      assert.doesNotMatch(code, /NaN|undefined|Infinity/)
+      return { code }
+    },
+    createComputePipeline: ({ compute }) => ({ getBindGroupLayout: () => compute.module.code }),
+    createBindGroup({ layout, entries }) {
+      const buffers = entries.map(e => e.resource.buffer)
+      assert.equal(new Set(buffers).size, buffers.length)
+      return { code: layout, buffers }
+    },
+    createCommandEncoder: () => ({ beginComputePass: () => pass, finish() {} }),
+    queue: { submit() {} }
+  }
+  const canvas = { width, height, getContext: () => ({ configure() {} }) }
+  const gpu = new lib.WebGPUBackend(device, canvas, 'f16')
+  return { gpu, calls, features, allocations }
+}
+
+function build(gpu, pending) {
+  const { width, height } = gpu.canvas
+  assert.ok(installIntegerKernels(gpu, pending))
+  const { wrapper, base } = lib.TIER_CONFIG.xl
+  const model = new lib.TierModel(gpu, gpu.tensor(height, width, 4), weights.base, weights.wrapper, wrapper, base)
+  assert.deepEqual([model.output.w, model.output.h, model.output.buffer.size], [width, height, width * height * 8])
+  return model
+}
+
+const bindings = /@binding\((\d+)\)\s*var<(?:storage,\s*)?(read_write|read|uniform)>/g
+
+function checkScratch(calls, pixels) {
+  const access = new Map()
+  for (const { code, buffers } of calls) {
+    for (const [, index, mode] of code.matchAll(bindings)) {
+      const buffer = buffers[index]
+      access.set(buffer, (access.get(buffer) || '') + (mode === 'read_write' ? 'W' : 'R'))
+    }
+  }
+  const reused = [...access].filter(([, uses]) => uses.indexOf('W') !== uses.lastIndexOf('W'))
+  assert.deepEqual(reused.map(([buffer]) => buffer.size / pixels).sort((a, b) => a - b),
+    [1 / 16, 3 / 8, 3 / 4, 9 / 4])
+  for (const [buffer, uses] of reused) {
+    assert.equal(uses, 'WR'.repeat(buffer.size === 9 / 4 * pixels ? 23 : 24))
+  }
+}
+
+function fingerprint(calls) {
+  // Fingerprint logical dependencies, dispatch geometry and every uploaded byte.
+  // Assign a new ID on each write so recycled buffers match the lab graph.
+  const hash = createHash('sha256')
+  const ids = new Map()
+  let next = 0
+  for (const { code, buffers, size } of calls) {
+    hash.update(JSON.stringify(size))
+    const declarations = [...code.matchAll(bindings)]
+    assert.equal(declarations.length, buffers.length)
+    for (const [, index, mode] of declarations) {
+      const buffer = buffers[index]
+      if (!ids.has(buffer) || mode === 'read_write') ids.set(buffer, next++)
+      hash.update(JSON.stringify([index, mode, ids.get(buffer)]))
+      if (buffer.data) hash.update(new Uint8Array(buffer.data))
+    }
+  }
+  return hash.digest('hex')
+}
+
+// Digests from the independent beta 18 lab graph with the packaged XL weights.
+// xlStem18+xlCat18+xlRGB18 with xlFlat18 at 1280 and xlShort18 at 1024.
+// Keep the fixtures here so a shallow checkout can run the tests.
+const traces = [
+  [1280, 768, '5bf312c99d6d4ebbc4773dbf86319cd19f2ab3269df3d877aa9f4c8f102906b2'],
+  [768, 1280, '1d127d959886797bc694b286eeffc32e0bd3f02052904602327e08eb81050b24'],
+  [1024, 640, '242e17087ef241c7f497303d76dde95ad077fcbc05eb2ceb4b2d2999c06bcaf6'],
+  [640, 1024, '09c342e67190fb1013d9a970d84df8739b7e19250628edec588b0b0741996dc3']
+]
+
+test('XL dispatches, dependencies and upload bytes match beta 18 in both orientations', half, async t => {
+  for (const [w, h, expected] of traces) {
+    const { gpu, calls, allocations } = prepare(t, w, h)
+    const pending = [], completions = [], shaders = new Set()
+    if (h > w) {
+      // Resolve async compilation out of order. Every layer still needs
+      // its own bindings, including the ones that reuse the same shader.
+      gpu.device.createComputePipelineAsync = descriptor => {
+        const { code } = descriptor.compute.module
+        assert.ok(!shaders.has(code))
+        shaders.add(code)
+        return new Promise(resolve => completions.push(() => resolve(gpu.device.createComputePipeline(descriptor))))
+      }
+    }
+    const model = build(gpu, pending)
+    assert.equal(calls.length, 0)
+    if (h > w) assert.ok(shaders.size > 0 && shaders.size < pending.length)
+    for (const finish of completions.reverse()) finish()
+    await Promise.all(pending)
+    model.run()
+    assert.equal(calls.length, 112)
+    assert.equal(calls.filter(c => c.code.includes('dot4I8Packed')).length, 78)
+    assert.equal(fingerprint(calls), expected)
+    checkScratch(calls, w * h)
+    assert.equal(allocations.length, 220)
+    assert.equal(allocations.reduce((a, b) => a + b), Math.max(w, h) === 1280 ? 36268272 : 26720528)
+  }
+})
+
+test('XL rejects failed compilation before dispatch', half, async t => {
+  const { gpu, calls } = prepare(t, 1024, 640)
+  gpu.device.createComputePipelineAsync = async () => { throw Error('Driver rejected shader') }
+  const pending = []
+  build(gpu, pending)
+  await assert.rejects(Promise.all(pending), /Driver rejected shader/)
+  assert.equal(calls.length, 0)
+})
+
+test('invalid XL input and reconstruction layouts fail before allocation', half, t => {
+  const { gpu, allocations } = prepare(t, 1280, 768)
+  assert.ok(installIntegerKernels(gpu))
+  const original = allocations.length
+  const cfg = { kernel: 3, stride: 2, padding: 1, activation: 'relu', outChannels: 4 }
+  const rgb = { w: 1280, h: 768, c: 4 }
+  const low = { ...rgb, deferred: true, buffer: { size: rgb.w * rgb.h } }
+  const invalid = { weights: new Uint16Array(72), bias: new Uint16Array(1) }
+  assert.throws(() => gpu.ops.Conv2d(rgb, invalid, cfg), /Unexpected XL/)
+  assert.throws(() => gpu.ops.CatConv6to2(low, rgb, invalid), /Unexpected XL/)
+  assert.throws(() => gpu.ops.UpFinal({ ...low, deferred: false }, rgb, invalid), /Unexpected XL/)
+  assert.equal(allocations.length, original)
+})
+
+test('unsupported XL grids and devices leave the original graph untouched', t => {
+  for (const [w, h] of [[640, 384], [1024, 768], [1280, 640], [768, 1279], [1080, 1920]]) {
+    const { gpu } = prepare(t, w, h)
+    const before = { ...gpu.ops }
+    assert.equal(installIntegerKernels(gpu), false)
+    assert.deepEqual(gpu.ops, before)
+  }
+  const { gpu, features } = prepare(t, 1280, 768)
+  const before = { ...gpu.ops }
+  gpu.device.features.clear()
+  assert.equal(installIntegerKernels(gpu), false)
+  gpu.device.features.add('shader-f16')
+  features.clear()
+  assert.equal(installIntegerKernels(gpu), false)
+  assert.deepEqual(gpu.ops, before)
+})

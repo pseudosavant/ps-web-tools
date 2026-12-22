@@ -467,6 +467,26 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 #input-list button:hover, #input-settings:hover { background: var(--panel-hover); }
 #input-hint { margin: 6px 11px; }
 #input-reveal { margin: 4px 10px; }
+#input-background { margin-top: 7px; padding-top: 10px; border-top: 1px solid var(--line); }
+#input-background h3 { margin: 0 10px 7px; font-size: .86rem; }
+#input-background [role=group] { display: flex; gap: 4px; }
+#input-background button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 4px;
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: .86rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#input-background button:enabled[aria-pressed=false]:hover { background: var(--panel-hover); }
+#input-background button[aria-pressed=true] { color: var(--accent-text); background: var(--accent); border-color: var(--accent); font-weight: 750; }
+#input-background button:focus-visible { outline-offset: 1px; }
+#input-background-hint:not(:empty) { margin: 6px 10px; }
 .input-field .button { justify-self: start; }
 .input-field select { text-overflow: ellipsis; }
 .input-field .hint, #input-hint { overflow-wrap: anywhere; }
@@ -479,6 +499,10 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 .settings-tabs button:hover { background: var(--panel-hover); color: var(--ink); }
 .settings-tabs button[aria-selected=true] { color: var(--accent-strong); background: var(--card); border-color: var(--field-line); }
 .settings-tabs button:focus-visible { outline-offset: -3px; }
+@media (max-width: 360px) {
+  .settings-tabs:lang(de) { grid-template-columns: 1.25fr 1fr .85fr 1.05fr; }
+  .settings-tabs:lang(de) button { padding-inline: 1px; }
+}
 .settings-body { min-height: 0; overflow-y: auto; padding: 4px 4px 8px; margin: 8px -4px 0; scroll-padding-block: 5px; }
 .settings-panel { display: grid; gap: 12px; min-width: 0; }
 .settings-panel > .button { justify-self: start; }
@@ -538,6 +562,7 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 .quality-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; }
 .quality-fields .field { display: grid; grid-template-rows: 1fr auto; gap: 4px; font-size: .78rem; overflow-wrap: anywhere; }
 .quality-fields select { min-width: 0; min-height: 38px; margin: 0; padding: 5px; font-size: .82rem; }
+#screen-quality-heading { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 3px; }
 .connections-list li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: .87rem; }
 .notices { pointer-events: none; position: fixed; z-index: 20; top: max(70px, env(safe-area-inset-top)); right: clamp(10px, 2.8vw, 38px); max-width: min(370px, calc(100vw - 20px)); display: grid; gap: 6px; }
 .is-in-call .notices { top: auto; right: 50%; bottom: calc(var(--meeting-dock-height, 120px) + max(12px, env(safe-area-inset-bottom)) + 8px); width: max-content; transform: translateX(50%); }
@@ -631,6 +656,7 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 .chat-message pre code, .chat-format-examples pre code { padding: 0; white-space: inherit; font-size: 1em; }
 .chat-message :is(code, pre), .chat-format-examples :is(code, pre), input[type=url], #invite-input { direction: ltr; unicode-bidi: isolate; }
 @media (forced-colors: active) {
+  #input-background button[aria-pressed=true] { outline: 3px solid Highlight; outline-offset: -4px; }
   .entry-intro h1 { background: none; color: CanvasText; }
   .icon, .stage-icon { forced-color-adjust: none; color: ButtonText; }
   .tile-mic-status { color: CanvasText; }

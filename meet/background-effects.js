@@ -131,7 +131,7 @@ async function openImage(file, signal) {
  * A requested effect never returns the input track, including while loading or after a failure.
  */
 export async function createBackgroundEffect(sourceTrack, {
-  mode, image, blurLevel, signal, onError, onBackend, outputHeight, detail = 'auto',
+  mode, image, blurLevel, signal, onError, onBackend, onMaskChange, outputHeight, detail = 'auto',
   renderer = preferredRenderer(mode), excludeRenderer, strictRenderer = false, fixedSize,
 } = {}) {
   if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
@@ -192,7 +192,9 @@ export async function createBackgroundEffect(sourceTrack, {
 
   // Keep camera capture on the current worker until its replacement has
   // compiled all shaders and finished a blank frame at the target size.
-  let resolution = matteResolution(limits.mobile)
+  const packedXL = detail === 'xl-webgpu' && !!support.packedXL && !limits.mobile
+  const adaptive = size => matteResolution(limits.mobile, size, packedXL && engine === 'webgpu')
+  let resolution = adaptive()
   let activeSize = fixedSize ?? resolution.size
   let standby
   let warming = false
@@ -209,7 +211,8 @@ export async function createBackgroundEffect(sourceTrack, {
   }
 
   function limit() {
-    return Math.min(supportedWidth, matteLimit(limits.mobile, engine, output.height, detail))
+    const selected = detail === 'xl-webgpu' && !packedXL ? 'auto' : detail
+    return Math.min(supportedWidth, matteLimit(limits.mobile, engine, output.height, selected))
   }
 
   async function considerResize(ms, frameInterval) {
@@ -218,6 +221,17 @@ export async function createBackgroundEffect(sourceTrack, {
     resolution.sample(ms, width, height, frameInterval, limit())
     const next = resolution.size
     if (next === activeSize) return
+    if (packedXL && engine === 'webgpu' && activeSize.w === 1024 && next.w < 1024 &&
+        output.height === 1080 && supportedWidth >= 1024) {
+      // For an explicit XL request, try keeping the current graph at 720p
+      // before paying for another compilation and losing edge detail.
+      const smaller = outputSize(width, height, limits.height)
+      if (Math.max(smaller.width, smaller.height) >= activeSize.w && Math.min(smaller.width, smaller.height) >= activeSize.h) {
+        output.preferDetail()
+        resolution = adaptive(activeSize)
+        return
+      }
+    }
     const portrait = width < height
     warming = true
     let replacement
@@ -235,9 +249,13 @@ export async function createBackgroundEffect(sourceTrack, {
       replacement?.close()
       // A missing optional model must leave the current protection in place.
       // Stop retrying it for this effect, but preserve lower quality changes.
-      resolution = matteResolution(limits.mobile, activeSize)
-      if (next.w > activeSize.w) supportedWidth = next.w >= 1024 ? next.w === 1280 ? 1024 : 640 : next.w === 640 ? 512 : activeSize.w
-      else fixed = true
+      resolution = adaptive(activeSize)
+      if (packedXL && engine === 'webgpu' && next.w >= 1024) {
+        // Both grids need the same optional download. Keep a working 1024
+        // graph after a failed upgrade. If 1024 itself fails, try Small.
+        supportedWidth = next.w === 1280 && activeSize.w === 1024 ? 1024 : 512
+      } else if (next.w <= activeSize.w) fixed = true
+      else supportedWidth = next.w === 1280 ? 1024 : next.w === 1024 ? 640 : next.w === 640 ? 512 : activeSize.w
     } finally {
       warming = false
     }
@@ -250,7 +268,7 @@ export async function createBackgroundEffect(sourceTrack, {
     const tooSmall = Math.max(width, height) < next.w || Math.min(width, height) < next.h
     if (portrait !== (width < height) || next.w > limit() || (next.w > activeSize.w && tooSmall)) {
       replacement.close()
-      resolution = matteResolution(limits.mobile, activeSize)
+      resolution = adaptive(activeSize)
       return
     }
     worker.close()
@@ -333,12 +351,31 @@ export async function createBackgroundEffect(sourceTrack, {
     scheduledTimer = setTimeout(() => nextFrame(performance.now()), delay)
   }
 
+  let presentedSize = activeSize, wasPortrait, measuredHeight = output.height
   function present(result, frameInterval) {
     frames.present(result)
     if (frames.manual) outputTrack.requestFrame()
+    if (presentedSize !== activeSize) {
+      presentedSize = activeSize
+      onMaskChange?.(activeSize.w)
+    }
     if (!document.hidden) {
-      output.frame(frameInterval)
-      if (!fixed && !warming && !standby) resolution.frame(frameInterval)
+      const portrait = frames.canvas.width < frames.canvas.height
+      const compiling = warming || !!standby
+      if (packedXL && engine === 'webgpu' && (compiling || portrait !== wasPortrait)) {
+        // This cost belongs to a one-time graph build, including rotation.
+        // Network and encoder pressure still apply throughout the switch.
+        output.restartDelivery()
+        resolution.restartDelivery()
+      } else {
+        output.frame(frameInterval)
+        // Give the current mask a chance at the new output resolution
+        // before changing both the output and the model for one slowdown.
+        if (packedXL && output.height !== measuredHeight) resolution.restartDelivery()
+        if (!fixed && !compiling) resolution.frame(frameInterval)
+      }
+      wasPortrait = portrait
+      measuredHeight = output.height
     }
     if (Number.isFinite(worker.gpuMs)) void considerResize(worker.gpuMs, frameInterval)
   }
@@ -459,6 +496,7 @@ export async function createBackgroundEffect(sourceTrack, {
         firstFrame = await worker.render(frames.capture(video, output.height), strength, startupRemaining(frameDeadline))
         lifetime.throwIfAborted()
         engine = backend
+        if (packedXL) resolution = adaptive(activeSize)
         break
       } catch (error) {
         lastError = effectError(worker ? 'processing' : 'model', 'The GPU effect could not start', error)

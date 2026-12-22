@@ -85,11 +85,11 @@ self.addEventListener('message', async ({ data }) => {
     if (!frame) {
       const long = Math.max(data.width, data.height), short = Math.min(data.width, data.height)
       const xl = (long === 1024 && short === 640) || (long === 1280 && short === 768)
-      if (xl && data.backend !== 'webgl') throw new Error('XL requires WebGL')
+      if (xl && data.backend === 'webgpu' && !data.learned) throw new Error('XL requires packed inference')
       const hd = data.backend === 'webgl' && long === 640 && short === 384
       // Fetch only the requested renderer. Its module tree and optional
       // history shader can load while the model bytes are still arriving.
-      const useHistory = hd || xl || (data.learned && data.backend === 'webgl' && long >= 448)
+      const useHistory = data.backend === 'webgl' && (hd || xl || (data.learned && long >= 448))
       const [weights, { createGpuEffect }, { createCameraHistory }] = await Promise.all([
         loadModel(xl, hd),
         data.backend === 'webgpu' ? import('./longpipe-webgpu.js') : import('./longpipe-webgl.js'),
@@ -142,6 +142,7 @@ self.addEventListener('message', async ({ data }) => {
       // Some drivers validate on first dispatch. Keep the frame private
       // until a fresh floating-point renderer has finished processing it.
       if (!changed || !effect.integer) throw error
+      if (settings.config === lib.TIER_CONFIG.xl) throw error
       output?.close()
       output = undefined
       settings.learned = false

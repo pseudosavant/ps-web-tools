@@ -9,9 +9,10 @@ import {instrumentGPU} from './wg-lab.mjs'
 import {xlRenderer18} from './xl18.mjs'
 import {rescue18,rescueVideo18,rescueModes18} from './rescue18.mjs'
 import {rescueShaders18} from './rescue18-shaders.mjs'
+import {beta17} from './source18.mjs'
 
 const url=new URL('../../longpipe-webgpu.js',import.meta.url)
-const base=await readFile(url,'utf8')
+const base=beta17('longpipe-webgpu.js')
 const video=instrumentGPU(base,'video')
 
 test('requires one packed XL graph and compatible renderer',()=>{

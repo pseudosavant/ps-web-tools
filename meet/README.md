@@ -191,7 +191,9 @@ Before joining, turn on the microphone to see its level. **Test speakers** plays
 
 Use the arrows beside **Mic** and **Camera** in the preview or call to choose an input. The same choices are in **Settings → Audio** and **Settings → Camera**. Choosing a device leaves a muted mic or disabled camera off. If the browser hides the list, **Show devices** briefly opens just that input to reveal the names. The temporary stream stays on your device. Device choices last for this page, including a rejoin. Reloading restores the browser defaults.
 
-The camera arrow also opens **Camera background**. Effects start off. When you enable **Blur**, the default strength is **Low**. Choose **Very low**, **Low**, **Medium**, **High** or **Very high** without restarting the camera. Room to Meet remembers the strength in this browser. Previously active Medium and High settings keep the same amount of blur under the new names High and Very high.
+The camera arrow lets you switch directly between **Off**, **Blur** and **Replace**. Choosing an effect leaves a disabled camera off. Open **Background settings** to choose an image or change the blur strength. Effects start off. When you enable **Blur**, the default strength is **Low**. Choose **Very low**, **Low**, **Medium**, **High** or **Very high** without restarting the camera. Room to Meet remembers the strength in this browser. Previously active Medium and High settings keep the same amount of blur under the new names High and Very high.
+
+Use **Settings → Camera → Outgoing quality** to set separate maximums for your camera and screen share. Resolution, frame rate and bit rate can fall below these limits when your device, connection or the size of a viewer's tile calls for less video.
 
 Switching tabs keeps your call active. Leaving the meeting or navigating away stops your camera, microphone, and screen capture. If the browser temporarily pauses the camera, the preview or your tile shows its status. If the camera stops completely, use the camera control to start it again.
 
@@ -219,7 +221,12 @@ Supported browsers move camera frames directly into the worker. The video elemen
 
 - **Automatic** starts at 448 × 256 on desktop and 384 × 224 on mobile. At 720p on desktop WebGL 2 it can load a 369 KB trained decoder and reach 640 × 384. At 1080p it reserves more time for video and caps the automatic desktop WebGL mask at 448 × 256. Mobile and WebGPU top out at 512 × 288.
 - **Lower GPU use** caps the mask at 448 × 256 and keeps the simpler smoothing filter.
-- **XL (experimental)** tries a larger mask on desktop WebGL 2. It downloads about 8 MB on first use. With enough headroom it can reach 1024 × 640 at 720p or 1280 × 768 with 1080p enabled. The camera can step down under load. Start with Automatic if the video stutters.
+- **XL · WebGPU (experimental)** uses packed 8-bit operations on compatible computers. It requires WebGPU, half precision, packed integer dot products and browser support for `Float16Array`.
+- **XL · WebGL 2 (experimental)** keeps the previous desktop XL renderer available.
+
+Both XL options use the same model download of about 8 MB on first use. A lighter effect runs while XL loads. The mask can reach 1024 × 640 at 720p or 1280 × 768 with 1080p enabled. Settings shows when XL is active. A small source, a failed download or a busy GPU can keep the lighter effect active. Selecting XL leaves the **Compare renderers** preference intact.
+
+Beta 19 adds the WebGPU XL option for blur and replacement. Very Low and Low smooth diagonal edges by averaging in linear light. Very Low uses a finer background grid. The camera defaults are unchanged. The [beta 19 study](benchmarks/hd/STUDY19.md) covers visual checks, receiver playback and motion experiments.
 
 Beta 18 makes background effects faster. WebGPU reuses working memory, processes neighboring pixels together and skips unnecessary blending. WebGL uses more efficient filters for desktop camera sizes. The models, camera defaults and privacy settings are unchanged. The [beta 18 study](benchmarks/hd/STUDY18.md) covers sustained playback, motion quality and experiments with XL.
 

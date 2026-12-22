@@ -1584,6 +1584,58 @@ test('changing the measured renderer and recovering from device loss never publi
   assert.equal(effects.length, 3)
 })
 
+test('a saved WebGPU XL choice uses the automatic renderer when packed operations disappear', async t => {
+  const jobs = []
+  const { media } = environment(t, {
+    backgroundEffect: async (input, settings) => {
+      jobs.push(settings)
+      const track = new Track('video', { processed: true })
+      return { track, backend: 'longpipe-' + settings.renderer, stop: () => track.stop() }
+    }
+  })
+  rememberRenderer('blur', 'webgl')
+  const options = { mode: 'blur', detail: 'xl-webgpu' }
+  await media.setBackground(options)
+  await media.toggleCamera()
+  await untilIdle()
+  assert.equal(jobs[0].renderer, 'webgl')
+  assert.equal(jobs[0].detail, 'auto')
+  await media.setBackground({ ...options, blurLevel: 'high' })
+  await media.setBackground({ ...options, detail: 'auto' })
+  assert.equal(jobs.length, 1)
+  assert.equal(media.getState().background.detail, 'auto')
+})
+
+test('WebGPU XL preserves the automatic preference and ignores late mask changes after recovery', async t => {
+  const jobs = []
+  const { media } = environment(t, {
+    backgroundSupport: async () => ({ webgl: true, webgpu: true, packedXL: true }),
+    backgroundEffect: async (input, settings) => {
+      jobs.push(settings)
+      const track = new Track('video', { processed: true })
+      return { track, maskWidth: 448, backend: 'longpipe-' + settings.renderer, stop: () => track.stop() }
+    }
+  })
+  rememberRenderer('blur', 'webgl')
+  const options = { mode: 'blur', detail: 'xl-webgpu' }
+  await media.setBackground(options)
+  await media.toggleCamera()
+  await untilIdle()
+  assert.equal(jobs[0].renderer, 'webgpu')
+  assert.equal(preferredRenderer('blur'), 'webgl')
+  assert.equal(media.getState().background.maskWidth, 448)
+  jobs[0].onMaskChange(1280)
+  assert.equal(media.getState().background.maskWidth, 1280)
+  jobs[0].onError({ code: 'processing' })
+  await untilIdle()
+  assert.equal(jobs[1].renderer, 'webgl')
+  jobs[0].onMaskChange(1024)
+  await media.setBackground({ ...options, blurLevel: 'high' })
+  assert.equal(jobs.length, 2)
+  assert.equal(media.getState().background.maskWidth, 448)
+  assert.equal(media.getState().background.backend, 'longpipe-webgl')
+})
+
 test('a lost WebGL effect retries once on WebGPU without publishing raw video', async t => {
   const effects = []
   const { media, peers, profile } = environment(t, {

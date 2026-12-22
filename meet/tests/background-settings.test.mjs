@@ -34,7 +34,7 @@ test('new users start with effects off and low blur, and all five strengths pers
 
 test('only explicit detail choices persist through changes in effect and resolution', t => {
   const saveRaw = preferences(t)
-  for (const detail of ['light', 'xl']) {
+  for (const detail of ['light', 'xl', 'xl-webgpu']) {
     for (const mode of ['blur', 'replace', 'off']) {
       const expected = { mode, detail, outputHeight: 1080, blurLevel: 'medium' }
       rememberBackgroundPreference(expected)

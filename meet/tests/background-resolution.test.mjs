@@ -122,6 +122,53 @@ test('one slow warmup window cannot demote 640 but sustained frame loss still ca
   assert.equal(resolution.size.w,640)
 })
 
+test('mask compilation restarts delivery windows without disabling pressure or sustained overload', () => {
+  const output = effectResolution(720, 1080)
+  function late(start) {
+    for (let i = 0; i <= 21; i++) output.frame(1000 / 30, start + i * 50)
+  }
+  late(0)
+  output.restartDelivery()
+  late(2100)
+  assert.equal(output.height, 1080)
+  late(3200)
+  assert.equal(output.height, 720)
+  const transport = effectResolution(720, 1080)
+  transport.samplePressure(1, 0)
+  transport.restartDelivery()
+  transport.samplePressure(1, 1000)
+  transport.restartDelivery()
+  assert.equal(transport.height, 720)
+})
+
+test('packed XL follows sustained cadence, skips the WebGL decoder and waits before recovering', () => {
+  const resolution = matteResolution(false, undefined, true)
+  let now = 0
+  function present(n, elapsed, fence) {
+    for (let i = 0; i < n; i++) {
+      resolution.frame(1000 / 30, now += elapsed)
+      if (i % 4 === 3) resolution.sample(fence, 1920, 1080, 1000 / 30, 1280)
+      assert.notEqual(resolution.size.w, 640)
+    }
+  }
+  present(4, 33, 15)
+  assert.equal(resolution.size.w, 1024)
+  present(112, 33, 25)
+  assert.equal(resolution.size.w, 1024)
+  present(80, 33, 15)
+  assert.equal(resolution.size.w, 1280)
+  present(96, 33, 55)
+  assert.equal(resolution.size.w, 1280)
+  present(64, 50, 29)
+  assert.equal(resolution.size.w, 1024)
+  present(64, 50, 29)
+  assert.equal(resolution.size.w, 512)
+  present(300, 33, 27)
+  assert.equal(resolution.size.w, 512)
+  present(80, 33, 12)
+  assert.equal(resolution.size.w, 1024)
+})
+
 test('a small camera frame cannot trigger a larger network', () => {
   const resolution = matteResolution(false)
   assert.equal(sample(resolution, 80, 10, 180, 320), 384)

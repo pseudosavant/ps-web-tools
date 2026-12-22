@@ -9,6 +9,7 @@ import {profile18} from './profile18.mjs'
 import {wgShaders18,wgStage18} from './wgstage18.mjs'
 import {instrumentGPU} from './wg-lab.mjs'
 import {settings18,trialSettings18,override18} from './trial18.mjs'
+import {beta17} from './source18.mjs'
 
 const dir=fileURLToPath(new URL('../../',import.meta.url))
 const source=()=>readFile(resolve(dir,'longpipe-webgpu.js'),'utf8')
@@ -108,12 +109,14 @@ test('the lab attaches GPU query reads only to synchronized worker batches',asyn
 })
 
 test('recorded frame import methods keep a distinct paired reference',async()=>{
+  // Match the renderer supplied by pin18 for the original input trials.
+  const original=beta17('longpipe-webgpu.js')
   for (const mode of ['single18','external18','resize18']) {
-    const trial=new Map()
+    const trial=new Map([['longpipe-webgpu.js',original]])
     const opts=await settings18('shipped+'+mode,'.')
     await override18(trial,opts,dir,{rgb:true})
     const gpu=trial.get('longpipe-webgpu.js')
-    assert.equal(trial.get('reference18.js'),await source())
+    assert.equal(trial.get('reference18.js'),original)
     assert.equal(gpu.includes('device.importExternalTexture'),mode!=='single18')
     assert.equal(gpu.includes('textureSampleBaseClampToEdge'),mode!=='single18')
     assert.equal(gpu.includes('outputSize18'),mode==='single18')

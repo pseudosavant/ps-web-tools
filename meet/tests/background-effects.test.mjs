@@ -5,7 +5,7 @@ import { createBackgroundEffect } from '../background-effects.js'
 
 // Drive the real frame scheduler and compositor with a deterministic camera and worker.
 async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = replyFrame, renderer = 'webgl',
-  excludeRenderer, strictRenderer, outputHeight, processor, detail } = {}) {
+  excludeRenderer, strictRenderer, outputHeight, processor, detail, onMaskChange } = {}) {
   const frames = []
   const workers = []
   const drawn = []
@@ -43,7 +43,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
       super()
       this.terminations = 0
       if (url.pathname.endsWith('/longpipe-support.js')) {
-        queueMicrotask(() => this.reply({ webgl: true, webgpu: true }))
+        queueMicrotask(() => this.reply({ webgl: true, webgpu: true, packedXL: true }))
         return
       }
       workers.push(this)
@@ -85,7 +85,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
     })
   }
   effect = await createBackgroundEffect(source, { mode, blurLevel, renderer, excludeRenderer, strictRenderer, outputHeight, detail,
-    onError: error => errors.push(error.code) })
+    onMaskChange, onError: error => errors.push(error.code) })
   return {
     source, video, frames, drawn, effect, errors, workers,
     outputSize: () => [output.width, output.height],
@@ -236,6 +236,111 @@ test('failure to load the optional XL model preserves the running effect and dow
   assert.equal(effect.maskWidth,512)
   assert.equal(effect.track.readyState,'live')
   assert.deepEqual(errors,[])
+})
+
+test('WebGPU XL starts protected and adjusts to HD, portrait and a small source on one track', async t => {
+  const widths = []
+  let clock = 0
+  t.mock.method(performance, 'now', () => clock)
+  const { effect, video, workers, tick, errors, source } = await camera(t, {
+    mobile: false, detail: 'xl-webgpu', renderer: 'webgpu', outputHeight: 1080,
+    onMaskChange: width => widths.push(width),
+    full(worker, frame) { replyFrame(worker, frame, 12) }
+  })
+  const track = effect.track
+  assert.notEqual(track, source)
+  assert.equal(effect.maskWidth, 448)
+  async function advance(n) {
+    for (let i = 0; i < n; i++) await tick(clock += 34)
+  }
+  await advance(1)
+  assert.equal(effect.maskWidth, 448, 'warmup must never become the camera')
+  await advance(60)
+  assert.deepEqual(widths, [1024, 1280])
+  effect.setOutputHeight(720)
+  video.videoWidth = 1080
+  video.videoHeight = 1920
+  await advance(2)
+  assert.deepEqual(workers.at(-1).shape, [640, 1024])
+  effect.setOutputHeight(1080)
+  await advance(60)
+  assert.deepEqual(workers.at(-1).shape, [768, 1280])
+  video.videoHeight = 900
+  video.videoWidth = 640
+  await advance(2)
+  assert.deepEqual(widths, [1024, 1280, 1024, 1280, 512])
+  assert.ok(workers.every(w => w.backend === 'webgpu'))
+  assert.equal(track, effect.track)
+  assert.deepEqual(errors, [])
+})
+
+test('failure during the optional WebGPU XL warmup never stops or retries the protected camera', async t => {
+  const { effect, workers, tick, errors, drawn } = await camera(t, {
+    mobile: false, detail: 'xl-webgpu', renderer: 'webgpu', outputHeight: 1080,
+    full(worker, frame) {
+      if (frame && worker.shape[0] >= 1024) worker.reply({ error: 'Unsupported shader' })
+      else replyFrame(worker, frame, 7)
+    }
+  })
+  for (let i = 0; i < 90; i++) await tick(i * 34)
+  assert.deepEqual(workers.map(w => w.shape[0]), [448, 1024, 512])
+  assert.equal(workers[1].terminations, 1)
+  assert.equal(effect.track.readyState, 'live')
+  assert.equal(effect.maskWidth, 512)
+  assert.equal(drawn.length, 91)
+  assert.deepEqual(errors, [])
+})
+
+test('under load the requested XL mask gets a chance at 720p before another rebuild', async t => {
+  let clock = 0, cost = 15
+  t.mock.method(performance, 'now', () => clock)
+  const { effect, workers, tick, outputSize } = await camera(t, {
+    mobile: false, detail: 'xl-webgpu', renderer: 'webgpu', outputHeight: 1080,
+    full(worker, frame) { replyFrame(worker, frame, cost) }
+  })
+  for (let i = 0; i < 4; i++) await tick(clock += 34)
+  assert.equal(effect.maskWidth, 1024)
+  cost = 47
+  for (let i = 0; i < 28; i++) await tick(clock += 56)
+  assert.deepEqual(outputSize(), [1280, 720])
+  assert.equal(effect.maskWidth, 1024)
+  assert.equal(workers.length, 2)
+  cost = 24
+  for (let i = 0; i < 510; i++) await tick(clock += 34)
+  assert.deepEqual(outputSize(), [1920, 1080])
+  assert.equal(effect.maskWidth, 1024)
+})
+
+test('a failed 1024 downgrade from full XL can still recover on Small', async t => {
+  let clock = 0, offline = false
+  t.mock.method(performance, 'now', () => clock)
+  const { effect, workers, tick, errors } = await camera(t, {
+    mobile: false, detail: 'xl-webgpu', renderer: 'webgpu', outputHeight: 1080,
+    full(worker, frame) {
+      if (offline && worker.shape[0] === 1024) worker.reply({ error: 'Model unavailable' })
+      else replyFrame(worker, frame, 15)
+    }
+  })
+  const track = effect.track
+  for (let i = 0; i < 60; i++) await tick(clock += 34)
+  assert.equal(effect.maskWidth, 1280)
+  offline = true
+  effect.setOutputHeight(720)
+  for (let i = 0; i < 50; i++) await tick(clock += 34)
+  assert.deepEqual(workers.map(w => w.shape[0]), [448, 1024, 1280, 1024, 512])
+  assert.equal(effect.maskWidth, 512)
+  assert.equal(effect.track, track)
+  assert.equal(track.readyState, 'live')
+  assert.deepEqual(errors, [])
+})
+
+test('a saved WebGPU XL preference cannot enable XL on mobile', async t => {
+  const { workers, tick } = await camera(t, {
+    detail: 'xl-webgpu', renderer: 'webgpu', outputHeight: 1080,
+    full(worker, frame) { replyFrame(worker, frame, 6) }
+  })
+  for (let i = 0; i < 100; i++) await tick(i * 70)
+  assert.ok(workers.every(w => w.shape[0] <= 512))
 })
 
 test('a malformed first WebGPU output falls back to a working WebGL composite', async t => {

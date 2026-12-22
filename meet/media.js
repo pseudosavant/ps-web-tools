@@ -1,6 +1,6 @@
 import { t } from './i18n.js'
 import { isMobileDevice } from './mobile.js'
-import { normalizeBlurLevel, normalizeOutputHeight, normalizeDetail } from './background-settings.js'
+import { normalizeBlurLevel, normalizeOutputHeight, isXL, availableDetail } from './background-settings.js'
 import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
 import { AdaptiveVideoQuality, profiles } from './video-quality.js'
 
@@ -264,6 +264,7 @@ export class MeetingMedia extends EventTarget {
   #getSessionId
   #createBackgroundEffect
   #backgroundSupport
+  #effectCapabilities
   #sessionId = null
   #room = null
   #action = null
@@ -937,8 +938,15 @@ export class MeetingMedia extends EventTarget {
     try {
       // A saved effect can outlive GPU support. Check before requesting camera access.
       if (kind === 'camera' && !this.#cameraInput && this.#background.mode !== 'off') {
-        const { webgl, webgpu } = await this.#backgroundSupport()
+        const support = await this.#backgroundSupport()
+        const { webgl, webgpu } = support
         if (this.#pending.get(kind) !== token || this.#disposed) return false
+        this.#effectCapabilities = support
+        // A saved preference can start the camera before Settings opens.
+        const detail = availableDetail(this.#background.detail, support, this.#mobile)
+        if (this.#background.detail !== detail) {
+          this.#background = { ...this.#background, detail, renderer: preferredRenderer(this.#background.mode) }
+        }
         if (!webgl && !webgpu && this.#background.mode !== 'off') {
           this.#backgroundStatus = { status: 'error', backend: null, error: 'unavailable' }
           this.#notice('Background effect failed. Camera off.')
@@ -1108,7 +1116,12 @@ export class MeetingMedia extends EventTarget {
       ...this.#background,
       renderer, excludeRenderer,
       signal: work.controller.signal,
-      onError: error => this.#backgroundFailed(work, error)
+      onError: error => this.#backgroundFailed(work, error),
+      onMaskChange: width => {
+        if (this.#backgroundWork !== work || !work.effect || !isXL(settings.detail)) return
+        this.#backgroundStatus.maskWidth = width
+        this.#change()
+      }
     }
     this.#change()
 
@@ -1135,13 +1148,14 @@ export class MeetingMedia extends EventTarget {
         effect.setBlurLevel?.(this.#background.blurLevel)
       }
       if (settings.outputHeight !== this.#background.outputHeight) effect.setOutputHeight?.(this.#background.outputHeight)
-      if (work.renderer !== this.#background.renderer) {
-        if (settings.detail !== 'xl') rememberRenderer(settings.mode, work.renderer)
+      if (work.renderer !== this.#background.renderer && !isXL(settings.detail)) {
+        rememberRenderer(settings.mode, work.renderer)
         this.#background.renderer = work.renderer
       }
       effect.track.addEventListener('ended', settings.onError, { once: true })
       this.#local.camera = new MediaStream([effect.track])
       this.#backgroundStatus = { status: 'active', backend: effect.backend }
+      if (isXL(settings.detail)) this.#backgroundStatus.maskWidth = effect.maskWidth
       this.#updateAudience({ sourceChanged: true })
       this.#change()
     } catch (error) {
@@ -1153,10 +1167,11 @@ export class MeetingMedia extends EventTarget {
 
   setBackground({ mode = 'off', image = null, blurLevel, outputHeight, detail } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
+    detail = availableDetail(detail, this.#effectCapabilities, this.#mobile)
     const next = {
       mode, image, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
-      detail: normalizeDetail(detail),
-      renderer: detail === 'xl' ? 'webgl' : preferredRenderer(mode)
+      detail,
+      renderer: detail === 'xl' ? 'webgl' : detail === 'xl-webgpu' ? 'webgpu' : preferredRenderer(mode)
     }
     const previous = this.#background
     this.#background = next

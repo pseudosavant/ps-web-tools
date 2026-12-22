@@ -1,0 +1,132 @@
+// Exercise the actual preview controls without granting camera or mic access.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createInvite } from '../invite.js'
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
+const home = 'http://127.0.0.1:4173/meet/'
+const { guestUrl } = await createInvite({}, home)
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
+
+async function check(locale, width, supported = true) {
+  const mobile = width < 500
+  const context = await browser.newContext({
+    locale, viewport: { width, height: mobile ? 640 : 780 }, hasTouch: mobile, serviceWorkers: 'block'
+  })
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await context.route('**/*', route => {
+    const url = route.request().url()
+    if (!url.startsWith(home) || url.endsWith('.bin')) {
+      errors.push('Unexpected network or model request')
+      return route.abort()
+    }
+    if (url.endsWith('/longpipe-support.js')) {
+      const body = 'self.postMessage(' + JSON.stringify({ webgl: supported, webgpu: false }) + ')'
+      return route.fulfill({ contentType: 'text/javascript', body })
+    }
+    const path = resolve(root, url.slice(home.length).split(/[?#]/)[0] || 'index.html')
+    if (!path.startsWith(root + sep)) return route.abort()
+    return route.fulfill({ path })
+  })
+  await page.addInitScript(() => {
+    window.captures = 0
+    navigator.mediaDevices.getUserMedia = async () => { window.captures++; throw Error('Unexpected capture') }
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: 'videoinput', deviceId: 'one', label: 'Front camera' },
+      { kind: 'videoinput', deviceId: 'two', label: 'Back camera' }
+    ]
+    localStorage.setItem('ps-web-tools-meeting-camera-background',
+      JSON.stringify({ mode: 'blur', blurLevel: 'very-low', blurScale: 2, detail: 'light', outputHeight: 1080 }))
+  })
+  try {
+    await page.goto(guestUrl)
+    const camera = page.locator('#preview [data-input-options="camera"]')
+    const effects = page.locator('#input-background')
+    const option = value => effects.locator('[value="' + value + '"]')
+    const open = async mode => {
+      if (mobile) await camera.tap()
+      else await camera.click()
+      await page.waitForSelector('#input-list button[value="two"]')
+      await page.waitForFunction(() => document.querySelector('#input-background-hint').textContent ===
+        document.querySelector('#background-support').textContent)
+      if (supported) await page.waitForSelector('#input-background [value="blur"]:enabled')
+      else await page.waitForFunction(() => document.querySelector('#input-background-hint').textContent.includes('WebGL'))
+      assert.equal(await effects.locator('[aria-pressed=true]').count(), 1)
+      assert.equal(await option(mode).getAttribute('aria-pressed'), 'true')
+      assert.equal(await option('blur').isEnabled(), supported)
+      assert.equal(await option('replace').isEnabled(), supported)
+      assert.ok(await option('off').isEnabled())
+      assert.ok(await page.locator('#input-dialog').evaluate(dialog => {
+        const box = dialog.getBoundingClientRect()
+        return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+          dialog.scrollWidth <= dialog.clientWidth && [...dialog.querySelectorAll('#input-background button')]
+            .every(b => b.offsetHeight >= 44 && b.scrollWidth <= b.clientWidth)
+      }))
+    }
+    async function choose(value) {
+      if (mobile) await option(value).tap()
+      else await option(value).press('Enter')
+      await page.waitForSelector('#input-dialog', { state: 'hidden' })
+      assert.ok(await page.isHidden('#settings-dialog'))
+      assert.equal(await page.inputValue('#background-mode'), value)
+      assert.deepEqual(await page.evaluate(() =>
+        JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))),
+        { mode: value, blurLevel: 'very-low', blurScale: 2, detail: 'light', outputHeight: 1080 })
+      if (!mobile) assert.ok(await camera.evaluate(button => document.activeElement === button))
+    }
+    await open('blur')
+    await choose('off')
+    if (supported) {
+      await open('off')
+      await choose('replace')
+      await open('replace')
+      await choose('blur')
+      await open('blur')
+      await page.click('#input-settings')
+      assert.ok(await page.isVisible('#camera-settings'))
+      assert.ok(await page.isChecked('[name="blur-level"][value="very-low"]'))
+      assert.equal(await page.locator('#display-settings [data-quality]').count(), 0)
+      assert.equal(await page.locator('#camera-settings [data-quality]').count(), 2)
+      assert.equal(await page.locator('#camera-settings fieldset:has([data-quality])').count(), 1)
+      const fields = page.locator('#camera-settings [data-quality-key]')
+      assert.equal(await fields.count(), 6)
+      assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollWidth <= body.clientWidth))
+      if (locale === 'en') {
+        assert.deepEqual(await fields.evaluateAll(nodes => nodes.map(field => field.parentElement.firstChild.data)),
+          Array(2).fill(['Maximum resolution', 'Maximum frame rate', 'Maximum bit rate']).flat())
+      }
+      const cameraLimit = page.locator('[data-quality=camera] [data-quality-key=height]')
+      const screenLimit = page.locator('[data-quality=screen] [data-quality-key=height]')
+      await cameraLimit.selectOption('720')
+      await screenLimit.selectOption('1440')
+      await page.click('#settings-dialog .button-primary[data-close]')
+      await open('blur')
+      await page.click('#input-settings')
+      assert.equal(await cameraLimit.inputValue(), '720')
+      assert.equal(await screenLimit.inputValue(), '1440')
+      await page.click('#settings-dialog .button-primary[data-close]')
+    }
+    await page.click('#preview [data-input-options="audio"]')
+    assert.ok(await effects.isHidden())
+    await page.keyboard.press('Escape')
+    assert.equal(await page.evaluate(() => window.captures), 0)
+    assert.deepEqual(errors, [])
+    console.log('Camera menu and outgoing limits passed', { locale, width, supported })
+  } finally {
+    await context.close()
+  }
+}
+
+try {
+  await check('en', 1280)
+  await check('de', 320)
+  await check('ar', 375)
+  await check('en', 360, false)
+} finally {
+  await browser.close()
+}

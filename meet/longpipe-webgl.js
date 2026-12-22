@@ -1,4 +1,4 @@
-import { gaussian } from './longpipe-kernel.js'
+import { blurRadius, fineBlur, fineGaussian, gaussian, halfGrid } from './longpipe-kernel.js'
 import { detailGLSL } from './longpipe-detail.js'
 import { createNetwork } from './longpipe-network.js'
 
@@ -87,6 +87,50 @@ function downsample(gl, exclude) {
 
 function backgroundBlur(gl) {
   const isolate = downsample(gl, true)
+  // We cannot reinterpret a WebGL camera texture through an sRGB view.
+  // Decode before averaging instead. The white-anchored polynomial stays
+  // within 0.14 of a code value on an 8-bit round trip.
+  const light = pass(gl, `
+    uniform vec2 footprint;
+    uniform bool quarter;
+    vec3 decodeSRGB(vec3 c) {
+      vec3 fit = 1. + (c - 1.) * (.99884136 + c * (.97280107 + c * (.39977016 - .10395620 * c)));
+      return mix(fit, c / 12.92, lessThanEqual(c, vec3(.04045)));
+    }
+    vec4 linearBox(ivec2 cell) {
+      vec2 size = vec2(textureSize(source, 0));
+      vec2 p = (vec2(cell) + .5) * footprint / size;
+      float coverage = 1. - textureLod(matte, p, 0.).r;
+      if (coverage == 0.) return vec4(0.);
+      vec3 sum;
+      if (all(equal(footprint, vec2(2.)))) {
+        ivec2 q = cell * 2;
+        sum = decodeSRGB(texelFetch(source, q, 0).rgb)
+            + decodeSRGB(texelFetch(source, q + ivec2(1,0), 0).rgb)
+            + decodeSRGB(texelFetch(source, q + ivec2(0,1), 0).rgb)
+            + decodeSRGB(texelFetch(source, q + ivec2(1,1), 0).rgb);
+      } else {
+        // A larger camera can feed a smaller output directly. Cover each
+        // cell of the actual source even at fractional scaling ratios.
+        vec2 d = .25 * footprint / size;
+        vec2 e = vec2(d.x, -d.y);
+        sum = decodeSRGB(textureLod(source, p + d, 0.).rgb)
+            + decodeSRGB(textureLod(source, p - d, 0.).rgb)
+            + decodeSRGB(textureLod(source, p + e, 0.).rgb)
+            + decodeSRGB(textureLod(source, p - e, 0.).rgb);
+      }
+      return vec4(.25 * sum, 1.) * (coverage * coverage);
+    }
+    void main() {
+      ivec2 cell = ivec2(gl_FragCoord.xy);
+      if (quarter) {
+        cell *= 2;
+        result = .25 * (linearBox(cell) + linearBox(cell + ivec2(1,0))
+                      + linearBox(cell + ivec2(0,1)) + linearBox(cell + ivec2(1,1)));
+      } else result = linearBox(cell);
+    }`)
+  const quarter = light.uniform('quarter')
+  const footprint = light.uniform('footprint')
   const blur = pass(gl, `
     uniform vec2 direction;
     uniform vec4 kernel[13];
@@ -104,10 +148,13 @@ function backgroundBlur(gl) {
   const sampleStep = isolate.uniform('stepUV')
   const kernel = blur.uniform('kernel[0]')
   let a, b, sigma
-  return (source, matte, width, height, strength) => {
-    const w = Math.max(2, Math.round(width / 4))
-    const h = Math.max(2, Math.round(height / 4))
+  return (source, matte, width, height, strength, inputWidth, inputHeight) => {
+    const fine = halfGrid(strength)
+    const scale = fine ? 2 : 4
+    const w = Math.max(2, Math.round(width / scale))
+    const h = Math.max(2, Math.round(height / scale))
     if (w !== a?.w || h !== a?.h) {
+      sigma = undefined
       for (const old of [a, b]) {
         if (!old) continue
         gl.deleteFramebuffer(old.fbo)
@@ -122,14 +169,22 @@ function backgroundBlur(gl) {
       a = buffer()
       b = buffer()
     }
-    gl.useProgram(isolate.program)
-    gl.uniform2f(sampleStep, .25 / w, .25 / h)
-    isolate.draw(a, source, matte)
+    if (fineBlur(strength)) {
+      const cells = fine ? 1 : 2
+      gl.useProgram(light.program)
+      gl.uniform1i(quarter, fine ? 0 : 1)
+      gl.uniform2f(footprint, inputWidth / (cells * w), inputHeight / (cells * h))
+      light.draw(a, source, matte)
+    } else {
+      gl.useProgram(isolate.program)
+      gl.uniform2f(sampleStep, .25 / w, .25 / h)
+      isolate.draw(a, source, matte)
+    }
     gl.useProgram(blur.program)
-    const radius = Math.max(2, Math.round(Math.min(w, h) / 24)) * strength
+    const radius = blurRadius(width, height, strength)
     if (radius !== sigma) {
       sigma = radius
-      gl.uniform4fv(kernel, gaussian(radius))
+      gl.uniform4fv(kernel, fine ? fineGaussian(radius) : gaussian(radius))
     }
     gl.uniform2f(direction, 1 / w, 0)
     blur.draw(b, a.texture, matte)
@@ -241,7 +296,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         if (resized) history.reset?.()
         const matte = history.run()
         for (let i = 0; i < 3; i++) gl.bindSampler(i, sampler)
-        const backdrop = blur ? blur(source, matte, w, h, strength) : image
+        const backdrop = blur ? blur(source, matte, w, h, strength, inputWidth, inputHeight) : image
         const aspect = blur ? 1 : w * background.height / (h * background.width)
         gl.useProgram(finish.program)
         gl.uniform2f(crop, Math.min(1, aspect), Math.min(1, 1 / aspect))

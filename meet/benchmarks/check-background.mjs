@@ -43,17 +43,35 @@ function syntheticCamera(portrait) {
   }
   // Require actual finished pictures from the worker after opening the camera.
   window.composedModes = new Set()
+  window.xlFrames = []
+  window.workerLog = []
   window.directFrames = 0
   window.Worker = class extends Worker {
     constructor(...args) {
       super(...args)
       this.addEventListener('message', ({ data }) => {
-        if (data.output instanceof ImageBitmap && !this.benchmark) window.composedModes.add(this.mode)
+        if (data.ready && !this.benchmark) window.workerLog.push(['ready', this.xl, Math.round(performance.now())])
+        if (data.error) window.workerLog.push(['error', data.error])
+        if (data.output instanceof ImageBitmap && !this.benchmark) {
+          const label = [this.xl, data.output.width, data.output.height, this.warmup].join()
+          if (this.lastSize !== label) window.workerLog.push([label, Math.round(performance.now())])
+          this.lastSize = label
+          window.composedModes.add(this.mode)
+          if (this.xl && !this.warmup) window.xlFrames.push([this.mode, this.xl, data.output.width, data.output.height])
+        }
       })
+    }
+    terminate() {
+      if (this.xl) window.workerLog.push(['terminated', this.xl, Math.round(performance.now())])
+      super.terminate()
     }
     postMessage(message, ...args) {
       if (message.size && message.frame instanceof VideoFrame) window.directFrames++
+      this.warmup = message.warmup
       if (message.backend) {
+        if (!message.benchmark) window.workerLog.push([message.mode, message.backend, message.width, message.height, Math.round(performance.now())])
+        const width = Math.max(message.width, message.height)
+        if (message.backend === 'webgpu' && width >= 1024) this.xl = width
         this.mode = message.mode
         this.benchmark = message.benchmark
       }
@@ -94,7 +112,7 @@ async function check({ mobile = false, unsupported = false } = {}) {
   const page = await context.newPage()
   const errors = []
   const models = []
-  let blockModels = false
+  let blockModels = false, blockXL = false, xlFailures = 0
   page.on('pageerror', error => errors.push(error.message))
   await context.route('**/*', async route => {
     const url = route.request().url()
@@ -109,6 +127,10 @@ async function check({ mobile = false, unsupported = false } = {}) {
       return route.fulfill({ contentType: 'text/javascript', body })
     }
     if (url.includes('/vendor/background-effects/')) models.push(url.slice(home.length))
+    if (blockXL && path.endsWith('model_xl.packed.bin')) {
+      xlFailures++
+      return route.fulfill({ status: 503 })
+    }
     if (blockModels && path.endsWith('.bin')) return route.fulfill({ status: 503 })
     return route.fulfill({ path })
   })
@@ -192,6 +214,8 @@ async function check({ mobile = false, unsupported = false } = {}) {
     await mode.selectOption('blur')
     assert.equal(await page.inputValue('#background-detail'), 'auto')
     assert.equal(await page.locator('#background-detail option[value="xl"]').isDisabled(), mobile)
+    const packed = await page.locator('#background-detail option[value="xl-webgpu"]').isEnabled()
+    if (mobile) assert.equal(packed, false)
     assert.ok(!await page.isChecked('#background-hd'))
     assert.ok(await page.isChecked('[name="blur-level"][value="low"]'))
     const selected = await compare()
@@ -225,6 +249,51 @@ async function check({ mobile = false, unsupported = false } = {}) {
     await shortEdge(mobile ? 480 : 720)
     assert.ok(await page.evaluate(() => window.firstTrack === document.querySelector('#preview-video').srcObject.getVideoTracks()[0]))
     assert.ok(await page.evaluate(() => !window.MediaStreamTrackProcessor || window.directFrames > 1))
+    if (packed) {
+      const detail = page.locator('#background-detail')
+      const xlFrame = async (mode, width, w, h) => {
+        await page.waitForFunction(expected => window.xlFrames.filter(frame =>
+          frame[0] === expected[0] && frame[1] >= expected[1] && frame[2] === expected[2] &&
+          frame[3] === expected[3]).length >= 3, [mode, width, w, h], { timeout: 24000 })
+          .catch(async error => {
+            console.error(JSON.stringify(await page.evaluate(() => ({
+              workers: window.workerLog, seen: [...new Set(window.xlFrames.map(f => f.join()))],
+              status: document.querySelector('#background-status').textContent,
+              hint: document.querySelector('#background-detail-hint').textContent,
+              rate: window.sources[0].getSettings().frameRate,
+            }))))
+            throw error
+          })
+        assert.equal(await page.textContent('#background-detail-hint'), 'XL is active.')
+        assert.ok(await page.isHidden('#compare-renderers'))
+      }
+      assert.ok(!models.some(path => path.endsWith('model_xl.packed.bin')))
+      await detail.selectOption('xl-webgpu')
+      await active(false, /WebGPU/)
+      await xlFrame('blur', 1024, 1280, 720)
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background')).detail), 'xl-webgpu')
+      await page.check('#background-hd')
+      await xlFrame('blur', 1024, 1920, 1080)
+      await page.evaluate(() => window.orient(true, 2))
+      await xlFrame('blur', 1024, 1080, 1920)
+      await mode.selectOption('replace')
+      await xlFrame('replace', 1024, 1080, 1920)
+      await page.uncheck('#background-hd')
+      await xlFrame('replace', 1024, 720, 1280)
+      blockXL = true
+      const failed = page.waitForResponse(response => response.url().endsWith('model_xl.packed.bin') && response.status() === 503)
+      await mode.selectOption('blur')
+      await active(true, /WebGPU/)
+      await page.waitForFunction(() => document.querySelector('#background-detail-hint').textContent === 'Using a lighter effect for now.')
+      await failed
+      await page.waitForFunction(() => document.querySelector('#preview-video').currentTime > 1)
+      assert.equal(xlFailures, 1)
+      assert.equal(await page.evaluate(() => window.rawLeaks), 0)
+      await active(true, /WebGPU/)
+      blockXL = false
+      await detail.selectOption('auto')
+      console.log('Verified WebGPU XL blur, replacement, rotation, resolution change and missing model fallback.')
+    }
     await page.evaluate(portrait => window.orient(portrait), !mobile)
     await active(!mobile)
     await mode.selectOption('replace')
@@ -242,11 +311,24 @@ async function check({ mobile = false, unsupported = false } = {}) {
     assert.ok(models.some(path => path.endsWith('.bin')))
     assert.ok(models.every(path => path.startsWith('vendor/background-effects/longpipe/')))
     assert.equal(await page.evaluate(() => window.firstTrack.readyState), 'ended')
-    await mode.selectOption('off')
+    await done()
+    // A live quick action must reuse the open camera. Only explicit Off
+    // may put the unprocessed track in the preview.
+    async function quick(value) {
+      await page.click('#preview [data-input-options="camera"]')
+      await page.click('#input-background [value="' + value + '"]')
+      await page.waitForSelector('#input-dialog', { state: 'hidden' })
+      assert.equal(await mode.inputValue(), value)
+      assert.ok(await page.isHidden('#settings-dialog'))
+    }
+    await quick('blur')
+    await active(!mobile)
+    await quick('replace')
+    await active(!mobile)
+    await quick('off')
     assert.ok(await page.isHidden('#background-resolution'))
     await page.waitForFunction(() => document.querySelector('#preview-video').srcObject?.getVideoTracks()[0] === window.sources[0])
     assert.equal(await page.evaluate(() => window.sources.length), 1)
-    await done()
     await page.click('#preview-camera')
     await released()
 

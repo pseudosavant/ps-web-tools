@@ -1,8 +1,8 @@
-// Longpipe Small on WebGPU. The encoder packs four channels per word, with
+// Longpipe Small and XL on WebGPU. The encoder packs four channels per word, with
 // one scale per output row. Each decoder branch has its own scale.
 // All signed and unsigned byte intermediates stay on the device.
 function check(condition) {
-  if (!condition) throw new Error('Unexpected Small network layout')
+  if (!condition) throw new Error('Unexpected Small or XL network layout')
 }
 
 const variants = new Map([[384, 224], [448, 256], [512, 288], [640, 384]])
@@ -16,7 +16,7 @@ const storage = (gpu, words) => gpu.device.createBuffer({ size: 4 * words, usage
 const capacity = { expansion: 3 / 2, depthwise: 9 / 16, dynamic: 1 / 4, scale: 1 / 16 }
 
 function scratch(gpu, role, words) {
-  const limit = gpu.canvas.width * gpu.canvas.height * capacity[role]
+  const limit = gpu.canvas.width * gpu.canvas.height * (gpu.xl?.capacity ?? capacity)[role]
   check(Number.isInteger(limit) && words <= limit)
   return gpu.scratch[role] ??= storage(gpu, limit)
 }
@@ -68,6 +68,11 @@ function operation(gpu, output, run, prepare) {
   } }
 }
 
+function skipRange(groups) {
+  // The highest-resolution skip has 24 channels on Small and 32 on XL.
+  return groups === 6 || groups === 8 ? 42 : 36
+}
+
 // Convert 4x4 column-major blocks to signed byte rows. All channel counts
 // below are groups of four. A bounded ReLU6 uses all 256 signed codes by
 // subtracting 128 on input and adding the exact row offset to its bias.
@@ -82,7 +87,7 @@ function coefficients(gpu, layer, a, b, taps, dynamic = false) {
   const params = new Float32Array(channels * (b ? 3 : 2))
   params.set(floats(layer.bias))
   const branches = [[0, a, dynamic ? 1 : 6 / 255, channels]]
-  if (b) branches.push([a, groups, (b === 6 ? 42 : 36) / 127, 2 * channels])
+  if (b) branches.push([a, groups, skipRange(b) / 127, 2 * channels])
   for (const [start, end, step, offset] of branches) {
     for (let c = 0; c < channels; c++) {
       const row = c & 3, base = c >> 2
@@ -150,9 +155,9 @@ function pointwise(gpu, x, layer, skip, expand) {
   check(out % 2 === 0 && !!x.packed !== expand)
   if (skip) check(!expand && skip.w === w && skip.h === h && skip.c === out * 4)
   const params = coefficients(gpu, layer, groups, 0, 1, expand)
-  // Only the 128-channel bottleneck feeds the decoder directly.
+  // Only the bottleneck (128 channels on Small, 256 on XL) feeds the decoder directly.
   // Each other expansion feeds a depthwise layer accepting byte inputs.
-  const narrow = expand && out !== 32
+  const narrow = expand && out !== (gpu.xl ? 64 : 32)
   const output = narrow ? { w, h, c: out * 4, bytes: true, buffer: scratch(gpu, 'expansion', w * h * out) }
     : gpu.tensor(h, w, out * 4)
   const result = narrow ? 'pack4xU8(vec4u(round(vec4f(clamp(value,V(0),V(6)))*42.5)))'
@@ -160,6 +165,9 @@ function pointwise(gpu, x, layer, skip, expand) {
   const packed = expand ? packDynamic(gpu, x) : x
   const buffers = [packed.buffer, ...params, output.buffer]
   if (expand || skip) buffers.push(expand ? packed.scales : skip.buffer)
+  if (gpu.xl?.project && !expand && groups >= 128 && w * h <= 256) {
+    return gpu.xl.project(gpu, buffers, w, h, groups, out, skip, output)
+  }
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<u32>;
     @group(0) @binding(1) var<storage,read> weights:array<vec4u>;
@@ -255,7 +263,7 @@ function byteDepthwise(gpu, x, layer, k, stride) {
   return operation(gpu, output, run)
 }
 
-// Every Small depthwise result feeds a single projection. Emit the packed
+// Each depthwise result feeds a single projection. Emit the packed
 // activation directly to avoid another read, conversion and full-size write.
 function depthwise(gpu, x, layer, config) {
   const { kernel: side, stride, padding } = config
@@ -302,10 +310,11 @@ function depthwise(gpu, x, layer, config) {
 function decoder(gpu, low, high, layer) {
   const { w, h } = low, a = low.c / 4, b = high ? high.c / 4 : 0
   const groups = a + b, out = layer.bias.length / 4
-  check(w % 2 === 0 && !low.packed && (out === 8 || out === 16))
+  const skips = gpu.xl ? { 8: 8, 16: 12, 32: 34 } : { 8: 6, 16: 10 }
+  check(w % 2 === 0 && !low.packed && Object.hasOwn(skips, out))
   if (high) {
     check(low.deferred && low.w === high.w && low.h === high.h && !high.packed &&
-      (out === 8 ? a === 16 && b === 6 : a === 32 && b === 10))
+      a === 2 * out && b === skips[out])
   } else check(a === out)
   const params = coefficients(gpu, layer, a, b, 9)
   const plane = (w + 2) * (h + 2), count = plane * groups
@@ -344,7 +353,7 @@ function decoder(gpu, low, high, layer) {
       } else {
         var u = vec4i(0);
         if (inside) {
-          let v = vec4f(hi[(g-${a}u)*${w*h}u+p]) * ${127 / (b === 6 ? 42 : 36)};
+          let v = vec4f(hi[(g-${a}u)*${w*h}u+p]) * ${127 / skipRange(b)};
           u = vec4i(round(clamp(v, vec4f(-127.), vec4f(127.))));
         }
         dst[pos] = pack4xI8(u);
@@ -368,15 +377,18 @@ function decoder(gpu, low, high, layer) {
         ${name}1 += ${dot('t'+(i+1))};
       }`)}
     }`
+  // For the largest XL mask, flatten the row pairs into one dispatch.
+  // This avoids mostly-empty workgroups on the 20 by 12 feature map.
+  const flat = gpu.xl?.flat
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<vec2u>;
     @group(0) @binding(1) var<storage,read> weights:array<vec4u>;
     @group(0) @binding(2) var<storage,read> params:array<vec4f>;
     @group(0) @binding(3) var<storage,read_write> dst:array<${high ? 'u32' : 'V'}>;
-    @compute @workgroup_size(8,8)
+    @compute @workgroup_size(${flat ? '64,1' : '8,8'})
     fn main(@builtin(global_invocation_id) id:vec3u) {
-      let x = id.x * 2u;
-      let y = id.y;
+      let x = ${flat ? `(id.x % ${w/2}u)` : 'id.x'} * 2u;
+      let y = ${flat ? `id.x / ${w/2}u` : 'id.y'};
       if (x >= ${w}u || y >= ${h}u) { return; }
       ${repeat(2, i => `var a${i}=vec4i(0); var b${i}=vec4i(0);`)}
       for (var row=0u; row<3u; row++) {
@@ -392,7 +404,8 @@ function decoder(gpu, low, high, layer) {
         let channel = V(clamp(result,vec4f(0.),vec4f(6.)));
         dst[i+${j}u] = ${high ? 'pack4xI8(vec4i(round(vec4f(channel)*42.5))-vec4i(128))' : 'channel'};
       }`)}
-    }`, [packed, ...params, output.buffer], Math.ceil(w / 16), Math.ceil(h / 8), out)
+    }`, [packed, ...params, output.buffer],
+    flat ? Math.ceil(w * h / 128) : Math.ceil(w / 16), flat ? 1 : Math.ceil(h / 8), out)
   return operation(gpu, output, run, pack)
 }
 
@@ -405,7 +418,7 @@ function upsample(gpu, input, cfg, layer) {
   // interpolate directly from the original buffer. The logical dimensions
   // double here but the buffer keeps the original spatial resolution.
   if (!layer) {
-    check(c === 128 || c === 64 || c === 32 || (c === 4 && input.pair))
+    check((gpu.xl && c === 256) || c === 128 || c === 64 || c === 32 || (c === 4 && input.pair))
     return { output: { w: w * 2, h: h * 2, c, deferred: true, buffer: input.buffer }, run() {} }
   }
   check(c === 32 && cfg.outChannels === c && cfg.activation === 'relu6' &&
@@ -539,24 +552,36 @@ function head(gpu, input, layer, rgb) {
 // Install before building a Small TierModel, while the canvas still has
 // the network dimensions. Unsupported devices keep the stock WebGPU graph.
 export function installIntegerKernels(backend, jobs) {
+  const { canvas } = backend
+  if (variants.get(Math.max(canvas.width, canvas.height)) !== Math.min(canvas.width, canvas.height)) return false
+  return installPackedGraph(backend, jobs)
+}
+
+// The XL operators live in a separate, lazy-loaded module. Both graphs use
+// the same compiler, quantization, decoder and intermediate buffer allocator.
+export { repeat, storage, kernel, operation, dot }
+
+export function installPackedGraph(backend, jobs, xl) {
   const gpu = Object.create(backend)
   const { device, canvas, ops } = gpu
   if (gpu.dtype !== 'f16' || !device.features.has('shader-f16') || !globalThis.Float16Array ||
-      !globalThis.navigator?.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product') ||
-      variants.get(Math.max(canvas.width, canvas.height)) !== Math.min(canvas.width, canvas.height)) return false
+      !globalThis.navigator?.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product')) return false
+  gpu.xl = xl
   gpu.pipelines = new Map()
   gpu.scratch = {}
   gpu.pending = device.createComputePipelineAsync && jobs
   const { Conv2d, DownAdapter } = ops
   const skip = output => ({ output, run() {} })
   ops.DownAdapter = (x, first, second, cfg) => {
-    check(x.w === canvas.width && x.h === canvas.height && x.c === 4 && cfg.stride === 2)
+    const scale = xl ? 2 : 1
+    check(scale * x.w === canvas.width && scale * x.h === canvas.height && x.c === 4 && cfg.stride === 2)
     return DownAdapter(x, first, second, cfg)
   }
   ops.DepthwiseConv2d = (x, layer, cfg) => depthwise(gpu, x, layer, cfg)
   ops.ProjResidual = (x, residual, layer) => pointwise(gpu, x, layer, residual, false)
   ops.ConcatConv2d = (x, skip, layer) => decoder(gpu, x, skip, layer)
   ops.Conv2d = (x, layer, cfg) => {
+    if (xl && cfg.kernel === 3 && cfg.stride === 2 && cfg.padding === 1) return xl.stem(gpu, x, layer, cfg)
     if (cfg.kernel === 1 && cfg.stride === 1 && cfg.padding === 0) {
       // TierModel consumes featLowRes. The standalone mask is unused.
       if (cfg.outChannels === 4 && cfg.activation === 'none') return skip(x)
@@ -572,6 +597,9 @@ export function installIntegerKernels(backend, jobs) {
   ops.BilinearUpsample = (x, cfg) => upsample(gpu, x, cfg)
   ops.UpsampleConv1x1 = (x, layer, cfg) => upsample(gpu, x, cfg, layer)
   ops.ConvExpand = (x, layer) => byteHead(gpu, x, layer)
-  ops.UpFinal = (x, rgb, layer) => head(gpu, x, layer, rgb)
+  if (xl) {
+    ops.CatConv6to2 = (x, detail, layer) => xl.head(gpu, x, detail, layer, true)
+    ops.UpFinal = (x, rgb, layer) => xl.head(gpu, x, rgb, layer, false)
+  } else ops.UpFinal = (x, rgb, layer) => head(gpu, x, layer, rgb)
   return true
 }

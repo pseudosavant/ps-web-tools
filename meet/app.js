@@ -15,13 +15,13 @@ import { createCallLifetime } from './call-lifetime.js'
 import { CallView, initials, setControlTitle } from './call-view.js'
 import { initializeLocalization, locale, t } from './i18n.js'
 import { createStartupTiming, renderStartupTiming } from './startup-timing.js'
-import { normalizeDetail, prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
+import { availableDetail, isXL, normalizeDetail, prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
 import { compareRenderers, detectBackgroundSupport, preferredRenderer } from './longpipe-selection.js'
 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.18'
+const version = '0.1.0-beta.19'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -58,9 +58,9 @@ const toolbarShortcuts = new Map([
   ['l', ['leave-button', 'Open the leave confirmation']],
 ])
 const hostSettings = {
-  height: ['Resolution', '{value}p', [360, 540, 720, 1080, 1440]],
-  frameRate: ['Frame rate', '{value} fps', [10, 15, 24, 30, 60]],
-  bitrate: ['Bitrate', '{value} kbps', [250, 500, 1000, 1800, 3000, 5000]],
+  height: ['Maximum resolution', '{value}p', [360, 540, 720, 1080, 1440]],
+  frameRate: ['Maximum frame rate', '{value} fps', [10, 15, 24, 30, 60]],
+  bitrate: ['Maximum bit rate', '{value} kbps', [250, 500, 1000, 1800, 3000, 5000]],
 }
 
 let invite = null
@@ -115,6 +115,8 @@ const setCallSession = createCallLifetime({ timer: id('call-time'), keepAwake: i
 const inputPicker = createInputPicker({
   getMedia: () => media,
   showDialogue,
+  checkBackgroundSupport,
+  selectBackground,
   openSettings(kind) {
     openSettings(id(kind + '-settings-tab'))
     if (kind === 'camera') id('background-mode').focus()
@@ -992,9 +994,8 @@ function openSettings(selected) {
 async function checkBackgroundSupport() {
   if (backgroundSupport === undefined) {
     backgroundSupport = null
-    const hint = id('background-support')
-    text(hint, t('Checking background effects…'))
-    hint.hidden = false
+    const data = media.getState()
+    renderBackground(data.background, data.cameraError)
     const detected = await detectBackgroundSupport().catch(() => ({ webgl: false, webgpu: false }))
     // A failed startup while the check was running takes precedence.
     backgroundSupport ??= detected
@@ -1003,7 +1004,7 @@ async function checkBackgroundSupport() {
   renderBackground(data.background, data.cameraError)
 }
 
-function renderBackground({ mode, blurLevel, outputHeight, status, backend, error }, cameraError) {
+function renderBackground({ mode, blurLevel, outputHeight, status, backend, error, maskWidth }, cameraError) {
   if (status === 'error' && error === 'unavailable') {
     backgroundSupport = { webgl: false, webgpu: false }
     cancelComparison()
@@ -1019,6 +1020,7 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   // Keep a saved effect selected even if this device cannot run it. Only
   // choosing Off explicitly may switch the camera to unprocessed video.
   picker.value = mode
+  inputPicker.renderBackground(mode, supported, hint.hidden ? '' : hint.textContent)
   id('blur-options').hidden = !supported || mode !== 'blur'
   for (const option of document.querySelectorAll('[name="blur-level"]')) option.checked = option.value === blurLevel
   id('background-resolution').hidden = !supported || mode === 'off'
@@ -1027,13 +1029,22 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   if (supported && mode !== 'off') {
     const { height, frameRate, mobile } = backgroundLimits(outputHeight)
     const detail = id('background-detail')
-    const xlAvailable = backgroundSupport?.webgl && !mobile
-    detail.querySelector('[value="xl"]').disabled = !xlAvailable
+    const webglXL = !mobile && backgroundSupport?.webgl
+    const webgpuXL = !mobile && backgroundSupport?.packedXL
+    detail.querySelector('[value="xl"]').disabled = !webglXL
+    detail.querySelector('[value="xl-webgpu"]').disabled = !webgpuXL
     detail.value = activeDetail()
-    text(id('background-detail-hint'), xlAvailable ?
-      t('XL uses WebGL 2 and adapts to your GPU. It downloads about 8 MB on first use.') :
-      backgroundPreference.detail === 'xl' && detail.value === 'auto' ?
-        t('XL is unavailable here. Automatic detail is active.') : t('XL requires WebGL 2 on a computer.'))
+    let hint = ''
+    if (isXL(backgroundPreference.detail) && detail.value === 'auto') {
+      hint = t('XL is unavailable here. Automatic detail is active.')
+    } else if (isXL(detail.value) && status === 'active' && maskWidth) {
+      hint = maskWidth >= 1024 ? t('XL is active.') : t('Using a lighter effect for now.')
+    } else if (detail.value !== 'light') {
+      if (webglXL || webgpuXL) {
+        hint = t('XL refines edges around hair and hands. It downloads about 8 MB on first use.')
+      } else if (backgroundSupport) hint = t('XL requires a computer with a compatible GPU.')
+    }
+    text(id('background-detail-hint'), hint)
     text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps. Quality adjusts automatically.', { height: String(height), frameRate }))
   }
   id('background-image-options').hidden = !supported || mode !== 'replace'
@@ -1058,10 +1069,7 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
 }
 
 function activeDetail() {
-  const detail = normalizeDetail(backgroundPreference.detail)
-  // A saved effect can start before settings are opened. The camera pipeline
-  // also checks capabilities. Keep the saved choice if this device changes.
-  return detail === 'xl' && (backgroundLimits().mobile || backgroundSupport?.webgl === false) ? 'auto' : detail
+  return availableDetail(backgroundPreference.detail, backgroundSupport, backgroundLimits().mobile)
 }
 
 function applyBackground() {
@@ -1071,7 +1079,7 @@ function applyBackground() {
 }
 
 function canCompareRenderers() {
-  return backgroundPreference.mode !== 'off' && activeDetail() !== 'xl' && backgroundSupport?.webgl && backgroundSupport.webgpu
+  return backgroundPreference.mode !== 'off' && !isXL(activeDetail()) && backgroundSupport?.webgl && backgroundSupport.webgpu
 }
 
 function renderComparison() {
@@ -1298,16 +1306,20 @@ id('settings-tabs').addEventListener('keydown', event => {
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? last : (index + offset + last + 1) % (last + 1)
   selectSettingsTab(settingsTabs[next])
 })
-id('background-mode').addEventListener('change', event => {
-  if (event.target.selectedOptions[0]?.disabled) {
-    event.target.value = backgroundPreference.mode
+function selectBackground(mode) {
+  const picker = id('background-mode')
+  if (![...picker.options].some(option => option.value === mode && !option.disabled)) {
+    picker.value = backgroundPreference.mode
     return
   }
+  if (mode === backgroundPreference.mode) return
+  picker.value = mode
   cancelComparison()
-  backgroundPreference.mode = event.target.value
+  backgroundPreference.mode = mode
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
-})
+}
+id('background-mode').addEventListener('change', event => selectBackground(event.target.value))
 id('blur-options').addEventListener('change', event => {
   backgroundPreference.blurLevel = event.target.value
   rememberBackgroundPreference(backgroundPreference)

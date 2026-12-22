@@ -51,9 +51,11 @@ export async function revealInputs(devices, kind, signal) {
   }
 }
 
-export function createInputPicker({ getMedia, showDialogue, openSettings }) {
+export function createInputPicker({ getMedia, showDialogue, openSettings, checkBackgroundSupport, selectBackground }) {
   const dialog = id('input-dialog')
   const list = id('input-list')
+  const background = id('input-background')
+  const effects = background.querySelectorAll('button')
   const devices = navigator.mediaDevices
   let trigger
   let visibleKind
@@ -62,6 +64,7 @@ export function createInputPicker({ getMedia, showDialogue, openSettings }) {
   let revision = 0
   let request
   let lastRender
+  let lastBackground
 
   function position() {
     if (!dialog.open) return
@@ -123,6 +126,20 @@ export function createInputPicker({ getMedia, showDialogue, openSettings }) {
     }
   }
 
+  function renderBackground(mode, supported, message) {
+    if (lastBackground?.mode === mode && lastBackground.supported === supported && lastBackground.message === message) return
+    lastBackground = { mode, supported, message }
+    for (const button of effects) {
+      button.setAttribute('aria-pressed', String(button.value === mode))
+      button.disabled = button.value !== 'off' && !supported
+    }
+    const hint = id('input-background-hint')
+    if (hint.textContent !== message) {
+      hint.textContent = message
+      if (dialog.open && !background.hidden) position()
+    }
+  }
+
   async function refresh(reveal = false, opening = false) {
     if (!visibleKind || document.hidden || request) return
     const token = ++revision
@@ -147,8 +164,11 @@ export function createInputPicker({ getMedia, showDialogue, openSettings }) {
         request = null
         render()
         if (dialog.open && (opening || reveal)) {
-          const target = list.querySelector('button[aria-pressed=true]:enabled') ?? list.querySelector('button:enabled')
-          target?.focus({ preventScroll: true })
+          // A delayed device list must not steal focus from a quick action.
+          if (!background.contains(document.activeElement) && document.activeElement !== id('input-settings')) {
+            const target = list.querySelector('button[aria-pressed=true]:enabled') ?? list.querySelector('button:enabled')
+            target?.focus({ preventScroll: true })
+          }
         } else if (reveal && !error) id(visibleKind + '-input').focus()
       }
     }
@@ -167,7 +187,9 @@ export function createInputPicker({ getMedia, showDialogue, openSettings }) {
     }
     if (dialog.open) {
       id('input-heading').textContent = t(kind === 'camera' ? 'Camera' : 'Microphone')
-      id('input-settings').lastElementChild.textContent = t(kind === 'camera' ? 'Camera background' : 'Audio settings')
+      id('input-settings').lastElementChild.textContent = t(kind === 'camera' ? 'Background settings' : 'Audio settings')
+      background.hidden = kind !== 'camera'
+      if (!background.hidden) void checkBackgroundSupport()
     }
     render()
     void refresh(false, true)
@@ -214,6 +236,13 @@ export function createInputPicker({ getMedia, showDialogue, openSettings }) {
     buttons[next[event.key]].focus()
   })
   id('input-reveal').addEventListener('click', () => void refresh(true))
+  for (const button of effects) {
+    button.addEventListener('click', () => {
+      if (!dialog.open || visibleKind !== 'camera' || button.disabled) return
+      dialog.close()
+      selectBackground(button.value)
+    })
+  }
   id('input-settings').addEventListener('click', () => {
     const kind = visibleKind
     dialog.close()
@@ -243,5 +272,5 @@ export function createInputPicker({ getMedia, showDialogue, openSettings }) {
   })
   window.addEventListener('pagehide', () => show(null))
   window.addEventListener('resize', position)
-  return { render, show }
+  return { render, show, renderBackground }
 }

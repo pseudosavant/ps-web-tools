@@ -149,7 +149,10 @@ export async function xlTrial18(trial,dir,config) {
     !opts.layout && !opts.alpha && !opts.kernels18 && !opts.paired18)
   const name='longpipe-worker.js'
   const read=async file=>trial.get(file)??await readFile(resolve(dir,file),'utf8')
-  let worker=change(await read(name),"if (xl && data.backend !== 'webgl') throw new Error('XL requires WebGL')",
+  const base=await read(name)
+  let worker=change(base,base.includes('XL requires WebGL') ?
+    "if (xl && data.backend !== 'webgl') throw new Error('XL requires WebGL')" :
+    "if (xl && data.backend === 'webgpu' && !data.learned) throw new Error('XL requires packed inference')",
     "if (!xl || data.backend !== 'webgpu') throw new Error('Expected the WebGPU XL trial')")
   const [w,h]=config.shape
   assert.ok(xlShapes18.some(([width,height])=>w===width && h===height))

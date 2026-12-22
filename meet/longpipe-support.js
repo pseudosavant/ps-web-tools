@@ -41,18 +41,21 @@ async function checkWebGPU() {
     }).end()
     device.queue.submit([encoder.finish()])
     canvas.transferToImageBitmap().close()
-    return !(await device.popErrorScope())
+    if (await device.popErrorScope()) return false
+    const packedXL = typeof Float16Array === 'function' && adapter.features?.has('shader-f16') &&
+      navigator.gpu.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product')
+    return packedXL ? { webgpu: true, packedXL: true } : { webgpu: true }
   } finally {
     device.destroy()
   }
 }
 
 async function check() {
-  let webgl = false, webgpu = false
+  let webgl = false, capabilities
   try { webgl = checkWebGL() } catch { /* Still try WebGPU. */ }
   self.postMessage({ webgl, pending: true })
-  try { webgpu = await checkWebGPU() } catch { /* WebGL may work independently. */ }
-  self.postMessage({ webgl, webgpu })
+  try { capabilities = await checkWebGPU() } catch { /* WebGL may work independently. */ }
+  self.postMessage({ webgl, ...(capabilities || { webgpu: false }) })
 }
 
 void check()

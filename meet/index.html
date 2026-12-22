@@ -397,6 +397,15 @@ line two
     <div id="input-list" role="group" aria-labelledby="input-heading"></div>
     <p id="input-hint" class="hint" role="status"></p>
     <button id="input-reveal" class="button button-secondary" type="button" aria-describedby="input-hint" hidden>Show devices</button>
+    <div id="input-background" hidden>
+      <h3 id="input-background-label">Background effect</h3>
+      <div role="group" aria-labelledby="input-background-label" aria-describedby="input-background-hint">
+        <button type="button" value="off" aria-pressed="true">Off</button>
+        <button type="button" value="blur" aria-pressed="false" disabled>Blur</button>
+        <button type="button" value="replace" aria-pressed="false" disabled>Replace</button>
+      </div>
+      <p id="input-background-hint" class="hint" role="status"></p>
+    </div>
     <button id="input-settings" type="button" aria-haspopup="dialog"><span class="icon icon-settings" aria-hidden="true"></span><span></span></button>
   </dialog>
 
@@ -474,7 +483,8 @@ line two
               <select id="background-detail" aria-describedby="background-detail-hint">
                 <option value="auto">Automatic</option>
                 <option value="light">Lower GPU use</option>
-                <option value="xl" disabled>XL (experimental)</option>
+                <option value="xl-webgpu" disabled>XL · WebGPU (experimental)</option>
+                <option value="xl" disabled>XL · WebGL 2 (experimental)</option>
               </select>
             </label>
             <p id="background-detail-hint" class="hint"></p>
@@ -492,8 +502,11 @@ line two
           <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>
         </fieldset>
         <fieldset><legend>Outgoing quality</legend>
-          <p class="hint">The connection and tile size adjust quality within these limits.</p>
-          <div data-quality="camera" class="quality-fields"></div>
+          <p class="hint">Your device, connection and tile size may lower the actual quality.</p>
+          <h3 id="camera-quality-heading">Camera</h3>
+          <div data-quality="camera" class="quality-fields" role="group" aria-labelledby="camera-quality-heading"></div>
+          <h3 id="screen-quality-heading">Screen share</h3>
+          <div data-quality="screen" class="quality-fields" role="group" aria-labelledby="screen-quality-heading"></div>
         </fieldset>
       </section>
       <section id="audio-settings" class="settings-panel" role="tabpanel" aria-labelledby="audio-settings-tab" hidden>
@@ -524,11 +537,6 @@ line two
           <label class="check"><input id="show-video-metrics" type="checkbox"> Show video metrics on tiles</label>
           <label class="check"><input id="hide-self" type="checkbox" aria-describedby="hide-self-help"> Hide self view</label>
           <p id="hide-self-help" class="hint">Others can still see you when your camera is on. Your tile stays visible when you are alone.</p>
-        </fieldset>
-        <fieldset><legend>Outgoing quality</legend>
-          <h3>Screen share</h3>
-          <p class="hint">The connection and tile size adjust quality within these limits.</p>
-          <div data-quality="screen" class="quality-fields"></div>
         </fieldset>
       </section>
     </div>

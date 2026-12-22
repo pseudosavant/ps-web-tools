@@ -17,8 +17,21 @@ export function normalizeOutputHeight(height) {
   return height === 1080 ? 1080 : 720
 }
 
+export function isXL(detail) {
+  return detail === 'xl' || detail === 'xl-webgpu'
+}
+
 export function normalizeDetail(value) {
-  return value === 'light' || value === 'xl' ? value : 'auto'
+  return value === 'light' || isXL(value) ? value : 'auto'
+}
+
+// An XL preference can outlive the driver or move to a different browser.
+// Keep the choice while probing, then fall back without changing storage.
+export function availableDetail(value, support, mobile) {
+  const detail = normalizeDetail(value)
+  if (!isXL(detail)) return detail
+  const supported = detail === 'xl' ? support?.webgl : support?.packedXL
+  return mobile || (support && !supported) ? 'auto' : detail
 }
 
 // No override means adaptive detail, including for existing preferences.

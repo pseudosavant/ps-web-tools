@@ -19,7 +19,7 @@ export async function trialRenderer(dir,config,variant) {
   if(config.cascade) {
     const guide = source.match(/float guided\([^]*?return acc\.x \/ acc\.y;\s*}/)?.[0]
     assert.ok(guide)
-    replace("import { gaussian }", "import { makeLevel } from './benchmarks/hd/pyramid15.js'\nimport { gaussian }")
+    replace("import { detailGLSL }", "import { makeLevel } from './benchmarks/hd/pyramid15.js'\nimport { detailGLSL }")
     replace('const finish = pass(gl,', 'const level = makeLevel(gl,pass,target,width,height,'+
       JSON.stringify(guide)+','+(fitted ? JSON.stringify(fitted) : 'detailGLSL')+')\n    const finish = pass(gl,')
     replace('const matte = history.run()', 'let matte = history.run()')

@@ -34,7 +34,7 @@ const source = await readFile(new URL('../longpipe-support.js', import.meta.url)
 // Exercise the actual capability worker. No adapter names or camera frames
 // may be disclosed. Each API must stand on its own if the other is missing.
 async function detect({ gl = true, float = true, complete = true, gpu = true,
-  fallback = false, transfer = true, validation = false, denied = false } = {}) {
+  fallback = false, transfer = true, validation = false, denied = false, packed = false, half = false, array = false } = {}) {
   let released = 0
   let devices = 0
   let result
@@ -63,7 +63,9 @@ async function detect({ gl = true, float = true, complete = true, gpu = true,
     }
   }
   const navigator = { gpu: gpu ? {
+    wgslLanguageFeatures: new Set(packed ? ['packed_4x8_integer_dot_product'] : []),
     requestAdapter: async () => ({
+      features: new Set(half ? ['shader-f16'] : []),
       info: { isFallbackAdapter: fallback },
       requestDevice: async () => {
         if (denied) throw new Error('Device unavailable')
@@ -73,11 +75,20 @@ async function detect({ gl = true, float = true, complete = true, gpu = true,
     }), getPreferredCanvasFormat: () => 'rgba8unorm'
   } : undefined }
   await runInNewContext(source.replace('void check()', 'check()'), {
-    navigator, OffscreenCanvas, self: { postMessage: data => { result = { ...data } } }
+    navigator, OffscreenCanvas, Float16Array: array ? Uint16Array : undefined, self: { postMessage: data => { result = { ...data } } }
   })
   assert.equal(released, devices)
   return result
 }
+
+test('packed XL availability requires half precision, packed dot products and a working device', async () => {
+  const all = { half: true, packed: true, array: true }
+  assert.deepEqual(await detect({ ...all, gl: false }), { webgl: false, webgpu: true, packedXL: true })
+  for (const feature of Object.keys(all)) {
+    assert.deepEqual(await detect({ ...all, [feature]: false }), { webgl: true, webgpu: true })
+  }
+  assert.deepEqual(await detect({ ...all, validation: true }), { webgl: true, webgpu: false })
+})
 
 test('the probe accepts either GPU API independently and rejects incomplete implementations', async () => {
   const neither = { webgl: false, webgpu: false }

@@ -66,10 +66,15 @@ try {
           return ctx.getImageData(0, 0, chart.width, chart.height).data
         } finally { output.close() }
       }
-      for (const [level, strength] of Object.entries(mode === 'blur' ? blurStrength : { replace: 0 })) {
-        const expected = await pixels(baseline, camera, strength)
+      const levels = Object.entries(mode === 'blur' ? blurStrength : { replace: 0 })
+      if (mode === 'blur') levels.push(['low', blurStrength.low], ['medium', blurStrength.medium])
+      for (const [level, strength] of levels) {
+        // The earlier lab reference uses quarter-size blur for all radii.
+        // At the two finer settings compare to WebGL on the bitmap path.
+        const fine = level === 'very-low' || level === 'low'
+        const expected = await pixels(fine ? renderers.webgl : baseline, camera, strength)
         for (const [api, effect] of Object.entries(renderers)) {
-          const actual = await pixels(effect, level === 'low' ? camera : frame, strength)
+          const actual = await pixels(effect, level === 'low' && api === 'webgpu' ? camera : frame, strength)
           let edge = 0, total = 0
           for (let i = 0; i < actual.length; i++) {
             const diff = Math.abs(actual[i] - expected[i])

@@ -1,4 +1,4 @@
-import { gaussian } from './longpipe-kernel.js'
+import { blurRadius, fineBlur, fineGaussian, gaussian, halfGrid } from './longpipe-kernel.js'
 import { detailWGSL } from './longpipe-detail.js'
 
 // Longpipe's WebGPU model and the compositor share a device. Only the final
@@ -86,13 +86,22 @@ const isolate = `${plane}${transfer}
   @group(0) @binding(0) var camera: texture_2d<f32>;
   @group(0) @binding(1) var linear: sampler;
   @group(0) @binding(2) var mask: texture_2d<f32>;
+  override fine: bool = false;
+  override linearInput: bool = false;
   fn sampleAt(uv: vec2f) -> vec4f {
     let coverage = 1. - textureSampleLevel(mask, linear, uv, 0.).r;
     if (coverage == 0.) { return vec4f(0.); }
-    let color = decodeSRGB(textureSampleLevel(camera, linear, uv, 0.).rgb);
+    let value = textureSampleLevel(camera, linear, uv, 0.).rgb;
+    if (linearInput) { return vec4f(value, 1.) * (coverage * coverage); }
+    let color = decodeSRGB(value);
     return vec4f(color, 1.) * (coverage * coverage);
   }
   @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    if (fine) {
+      // One bilinear sample covers each 2×2 cell of the camera.
+      let halfSize = max(vec2f(2.), floor(vec2f(textureDimensions(camera)) / 2. + .5));
+      return sampleAt(p.xy / halfSize);
+    }
     let size = max(vec2f(2.), floor(vec2f(textureDimensions(camera)) / 4. + .5));
     let uv = p.xy / size;
     let stepUV = .25 / size;
@@ -179,7 +188,19 @@ function composite(useBlur) {
 }
 
 export async function createGpuEffect(settings) {
-  // The optimized graph is specific to Small. Start with a fresh GPU device
+  // XL is optional. Reject an unsupported graph so the current protected
+  // worker keeps running instead of allocating a floating-point XL graph.
+  if (settings.config && settings.config === settings.lib.TIER_CONFIG?.xl) {
+    if (!settings.learned || !globalThis.Float16Array ||
+        !navigator.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product')) {
+      throw new Error('Packed XL unavailable')
+    }
+    const [{ installIntegerKernels }, { historyWGSL }] = await Promise.all([
+      import('./longpipe-xl.js'), import('./longpipe-history-wg.js')
+    ])
+    return createRenderer({ ...settings, optimized: { installIntegerKernels, historyWGSL, requireInteger: true } })
+  }
+  // For Small, start with a fresh GPU device
   // if this driver's shader compiler or pipeline validation rejects it.
   if (settings.learned && settings.config === settings.lib.TIER_CONFIG?.small &&
       Math.max(settings.width, settings.height) >= 448 && globalThis.Float16Array &&
@@ -199,6 +220,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) throw new Error('WebGPU unavailable')
   const half = adapter.features.has('shader-f16')
+  if (!half && optimized?.requireInteger) throw new Error('XL requires shader-f16')
   const device = await adapter.requestDevice({ requiredFeatures: half ? ['shader-f16'] : [] })
   let failure, closed = false
   function close() {
@@ -221,6 +243,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     const dtype = half ? 'f16' : 'f32'
     const gpu = await lib.WebGPUBackend.create({ device, canvas, dtype })
     const integer = !!optimized?.installIntegerKernels(gpu, jobs)
+    if (!integer && optimized?.requireInteger) throw new Error('Packed XL unavailable')
     const input = gpu.tensor(height, width, 4)
     const model = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
     const shaders = inferenceShaders(width, height, dtype)
@@ -249,6 +272,8 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       pipeline(isolate)
       pipeline(blur, 'rgba16float', { horizontal: 1 })
       pipeline(blur, 'rgba16float', { horizontal: 0 })
+      pipeline(isolate, 'rgba16float', { fine: 1, linearInput: 1 })
+      pipeline(isolate, 'rgba16float', { linearInput: 1 })
     }
     const resources = (program, ...items) => device.createBindGroup({
       layout: program.getBindGroupLayout(0),
@@ -258,15 +283,15 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
     const history = uniform(16)
     const taps = useBlur && uniform(13 * 16)
-    const texture = (w, h, format = 'rgba16float') => device.createTexture({
-      size: [w, h], format,
+    const texture = (w, h, format = 'rgba16float', viewFormats = []) => device.createTexture({
+      size: [w, h], format, viewFormats,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
     })
     const backgroundView = background && texture(background.width, background.height, 'rgba8unorm')
     if (backgroundView) device.queue.copyExternalImageToTexture({ source: background },
       { texture: backgroundView }, [background.width, background.height])
     const masks = [0, 1].map(() => texture(width, height).createView())
-    const [ingest, refine, finish, reduce, across, down] = (await Promise.all(jobs)).slice(compositor)
+    const [ingest, refine, finish, reduce, across, down, fineReduce, lowReduce] = (await Promise.all(jobs)).slice(compositor)
     const smoothing = masks.map(prior => resources(refine, { buffer: input.buffer },
       { buffer: model.output.buffer }, prior, { buffer: history }))
     const error = await device.popErrorScope()
@@ -274,27 +299,38 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     check()
 
     let source, reduced, temp, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups
-    let sigma, index = 0, last = -Infinity
+    let sigma, index = 0, last = -Infinity, reducer
     function resize(w, h) {
-      source?.destroy()
-      reduced?.destroy()
-      temp?.destroy()
-      canvas.width = w
-      canvas.height = h
-      source = texture(w, h, 'rgba8unorm')
+      // A live change in blur strength can resize the background grid.
+      // Keep the camera texture, model and mask history in that case.
+      if (!source || source.width !== w || source.height !== h) {
+        source?.destroy()
+        canvas.width = w
+        canvas.height = h
+        source = texture(w, h, 'rgba8unorm', useBlur ? ['rgba8unorm-srgb'] : [])
+        last = -Infinity
+      }
       const camera = source.createView()
       ingestGroup = resources(ingest, camera, sampler, { buffer: input.buffer })
       if (useBlur) {
-        const small = () => texture(Math.max(2, Math.round(w / 4)), Math.max(2, Math.round(h / 4)))
-        reduced = small()
-        temp = small()
-        reduceGroups = masks.map(mask => resources(reduce, camera, sampler, mask))
-        acrossGroups = masks.map(mask => resources(across, reduced.createView(), sampler, { buffer: taps }, mask))
-        downGroups = masks.map(mask => resources(down, temp.createView(), sampler, { buffer: taps }, mask))
+        const scale = reducer === fineReduce ? 2 : 4
+        const sw = Math.max(2, Math.round(w / scale)), sh = Math.max(2, Math.round(h / scale))
+        if (reduced?.width !== sw || reduced.height !== sh) {
+          reduced?.destroy()
+          temp?.destroy()
+          reduced = texture(sw, sh)
+          temp = texture(sw, sh)
+          acrossGroups = masks.map(mask => resources(across, reduced.createView(), sampler, { buffer: taps }, mask))
+          downGroups = masks.map(mask => resources(down, temp.createView(), sampler, { buffer: taps }, mask))
+        }
+        sigma = undefined
+        // The sRGB view decodes the four samples before interpolation.
+        // Inference and the sharp foreground still see the original bytes.
+        const view = reducer === reduce ? camera : source.createView({ format: 'rgba8unorm-srgb' })
+        reduceGroups = masks.map(mask => resources(reducer, view, sampler, mask))
       }
       const scene = (reduced || backgroundView)?.createView()
       finishGroups = masks.map(mask => resources(finish, camera, sampler, mask, ...(scene ? [scene] : [])))
-      last = -Infinity
     }
 
     function draw(encoder, program, group, view) {
@@ -319,7 +355,10 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         check()
         const w = frame.displayWidth ?? frame.width, h = frame.displayHeight ?? frame.height
         const changed = !source || source.width !== w || source.height !== h
-        if (changed) {
+        const nextReducer = halfGrid(strength) ? fineReduce : fineBlur(strength) ? lowReduce : reduce
+        const reconfigure = changed || nextReducer !== reducer
+        if (reconfigure) {
+          reducer = nextReducer
           device.pushErrorScope('validation')
           resize(w, h)
         }
@@ -327,8 +366,8 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         device.queue.writeBuffer(history, 0, new Float32Array([now > last && now - last < 125 ? 0.58 : 0]))
         last = now
         if (useBlur) {
-          const next = Math.max(2, Math.round(Math.min(reduced.width, reduced.height) / 24)) * strength
-          if (next !== sigma) device.queue.writeBuffer(taps, 0, gaussian(next))
+          const next = blurRadius(w, h, strength)
+          if (next !== sigma) device.queue.writeBuffer(taps, 0, reducer === fineReduce ? fineGaussian(next) : gaussian(next))
           sigma = next
         }
         device.queue.copyExternalImageToTexture({ source: frame }, { texture: source }, [w, h])
@@ -341,7 +380,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           const encoder = gpu.batchEncoder()
           draw(encoder, refine, smoothing[1 - index], masks[index])
           if (useBlur) {
-            draw(encoder, reduce, reduceGroups[index], reduced.createView())
+            draw(encoder, reducer, reduceGroups[index], reduced.createView())
             draw(encoder, across, acrossGroups[index], temp.createView())
             draw(encoder, down, downGroups[index], reduced.createView())
           }
@@ -351,7 +390,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         // Capture before yielding so the browser cannot expire the current
         // presentation texture while we wait for first-use validation.
         const output = canvas.transferToImageBitmap()
-        if (changed) {
+        if (reconfigure) {
           try {
             const error = await device.popErrorScope()
             if (error) throw error

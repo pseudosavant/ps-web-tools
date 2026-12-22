@@ -10,17 +10,17 @@ export function detectBackgroundSupport() {
   // WebGPU adapter request must not take a working WebGL renderer with it.
   return support ??= new Promise(resolve => {
     let worker, webgl = false
-    const finish = (webgpu = false) => {
+    const finish = (webgpu = false, packedXL = false) => {
       clearTimeout(timer)
       worker?.terminate()
-      resolve({ webgl, webgpu })
+      resolve(packedXL && webgpu ? { webgl, webgpu, packedXL } : { webgl, webgpu })
     }
     const timer = setTimeout(() => finish(), 4000)
     try {
       worker = new Worker(new URL('./longpipe-support.js', import.meta.url), { type: 'module' })
       worker.addEventListener('message', ({ data }) => {
         webgl = data?.webgl === true
-        if (!data?.pending) finish(data?.webgpu === true)
+        if (!data?.pending) finish(data?.webgpu === true, data?.packedXL === true)
       })
       worker.addEventListener('error', event => { event.preventDefault(); finish() })
       worker.addEventListener('messageerror', () => finish())

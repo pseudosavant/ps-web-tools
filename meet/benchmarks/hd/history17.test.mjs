@@ -9,6 +9,7 @@ import {efficientModel} from './specialize.js'
 import {instrumentGPU} from './wg-lab.mjs'
 import {head17,history17,normalized17} from './history17.mjs'
 import {error17} from './history17-light.mjs'
+import {beta17} from './source18.mjs'
 
 // Construct real tier graphs without calling a GPU or allocating frame buffers.
 function backend() {
@@ -79,9 +80,10 @@ test('history trials reach the intended targets in both measurement paths',async
   }
 })
 
-test('WebGPU history and blur attachments agree with pipeline formats',async()=>{
+test('WebGPU history and blur attachments agree with pipeline formats',()=>{
   const file='../../longpipe-webgpu.js'
-  const original=await readFile(new URL(file,import.meta.url),'utf8')
+  // The storage trial uses the fixed quarter-size blur in the legacy renderer.
+  const original=beta17('longpipe-webgpu.js')
   for (const mode of ['wg8','wgb8']) {
     const source=history17(original,mode,file)
     assert.equal(history17(instrumentGPU(original,'video'),mode,file),instrumentGPU(source,'video'))
