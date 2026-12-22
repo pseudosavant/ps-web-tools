@@ -221,7 +221,9 @@ Supported browsers move camera frames directly into the worker. The video elemen
 - **Lower GPU use** caps the mask at 448 × 256 and keeps the simpler smoothing filter.
 - **XL (experimental)** tries a larger mask on desktop WebGL 2. It downloads about 8 MB on first use. With enough headroom it can reach 1024 × 640 at 720p or 1280 × 768 with 1080p enabled. The camera can step down under load. Start with Automatic if the video stutters.
 
-In beta 13, desktop WebGL 2 uses a [learned motion correction](benchmarks/hd/ACCELERATION.md) on Automatic and XL from 448 pixels up. It uses recent colors and opacity in GPU memory. Only current camera colors appear in the output. A camera change, resize, long pause or scene cut can discard that history. No call footage goes into training.
+Beta 14 loads model data and rendering code in parallel. It also reuses identical WebGPU pipelines and batches shader compilation. The [beta 14 study](benchmarks/hd/VIDEO.md) covers startup times and experiments with smaller decoders and real motion. The experimental models are separate from the app.
+
+Since beta 13, desktop WebGL 2 uses a [learned motion correction](benchmarks/hd/ACCELERATION.md) on Automatic and XL from 448 pixels up. It uses recent colors and opacity in GPU memory. Only current camera colors appear in the output. A camera change, resize, long pause or scene cut can discard that history. No call footage goes into training.
 
 Desktop WebGPU can use the same correction at 448 and 512 with accelerated 8-bit inference. This requires packed integer dot products, half-precision shaders and Float16Array. When unavailable, WebGPU keeps its floating-point renderer. If the accelerated pipeline fails to initialize or process its first frame, the worker can retry with that renderer before releasing any video.
 

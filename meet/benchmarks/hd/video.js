@@ -65,7 +65,9 @@ export async function group({configs,photos}) {
   }
   try {
     for(const [i,worker] of workers.entries()) await worker.init({...configs[i],mask:true,replay:true})
-    for (const photo of photos) {
+    const pair = photo=>Promise.all([decode(photo,'image'),decode(photo,'alpha')])
+    let loading = pair(photos[0])
+    for (const [index,photo] of photos.entries()) {
       const {scene,frame,fps} = photo
       const reset = previous?.scene!==scene
       if (!Number.isInteger(scene) || frame !== (reset ? 0 : previous.frame+1) || !(fps>0)) throw Error('Invalid clip')
@@ -73,7 +75,11 @@ export async function group({configs,photos}) {
         if (current) current.forEach((metric,i)=>scenes[i].push(metric.end()))
         current = workers.map(()=>metrics(scene))
       }
-      const [image,label] = await Promise.all([decode(photo,'image'),decode(photo,'alpha')])
+      const [image,label] = await loading
+      if (index+1 < photos.length) {
+        loading = pair(photos[index+1])
+        loading.catch(()=>{})
+      }
       const alpha = take(label)
       ctx.drawImage(image,0,0)
       const input = new VideoFrame(canvas,{timestamp:Math.round(frame*1e6/fps)})

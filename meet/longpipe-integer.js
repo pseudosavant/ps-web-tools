@@ -20,13 +20,26 @@ function upload(gpu, data) {
 }
 
 function kernel(gpu, source, buffers, x, y = 1, z = 1) {
-  const { device } = gpu
-  const module = device.createShaderModule({ code: 'enable f16; alias V = vec4h;\n' + source })
-  const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } })
-  const group = device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0),
-    entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } }))
-  })
+  const { device, pipelines, pending } = gpu
+  // Repeated blocks share code and layout. Their buffers and dispatches
+  // remain separate. The cache lives only on this graph and GPU device.
+  let compiled = pipelines.get(source)
+  if (!compiled) {
+    const module = device.createShaderModule({ code: 'enable f16; alias V = vec4h;\n' + source })
+    const descriptor = { layout: 'auto', compute: { module, entryPoint: 'main' } }
+    compiled = pending ? device.createComputePipelineAsync(descriptor) : device.createComputePipeline(descriptor)
+    pipelines.set(source, compiled)
+  }
+  let pipeline, group
+  function bind(result) {
+    pipeline = result
+    group = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } }))
+    })
+  }
+  if (pending) pending.push(compiled.then(bind))
+  else bind(compiled)
   return pass => {
     pass.setPipeline(pipeline)
     pass.setBindGroup(0, group)
@@ -352,11 +365,14 @@ function head(gpu, input, layer, rgb) {
 
 // Install before building a Small TierModel, while the canvas still has
 // the network dimensions. Unsupported devices keep the stock WebGPU graph.
-export function installIntegerKernels(gpu) {
+export function installIntegerKernels(backend, jobs) {
+  const gpu = Object.create(backend)
   const { device, canvas, ops } = gpu
   if (gpu.dtype !== 'f16' || !device.features.has('shader-f16') || !globalThis.Float16Array ||
       !globalThis.navigator?.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product') ||
       variants.get(Math.max(canvas.width, canvas.height)) !== Math.min(canvas.width, canvas.height)) return false
+  gpu.pipelines = new Map()
+  gpu.pending = device.createComputePipelineAsync && jobs
   const { Conv2d, DownAdapter } = ops
   const skip = output => ({ output, run() {} })
   ops.DownAdapter = (x, first, second, cfg) => {

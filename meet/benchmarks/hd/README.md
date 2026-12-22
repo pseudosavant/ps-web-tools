@@ -1,6 +1,6 @@
 # Room to Meet background experiments
 
-Start with [beta 13 GPU acceleration and motion quality](ACCELERATION.md) for the current features, 16-scene evaluation and call measurements on integrated Radeon graphics.
+Start with the [beta 14 study](VIDEO.md) for the latest startup and call measurements, video training and smaller decoders. The [beta 13 study](ACCELERATION.md) covers GPU acceleration and a 16-scene motion evaluation on integrated Radeon graphics.
 
 [Beta 12 video segmentation](MOVEMENT.md) covers the previous eight-scene comparisons, [recurrent models](temporal.md) and [quantization results](quant.md). Earlier studies below refer to their original builds.
 

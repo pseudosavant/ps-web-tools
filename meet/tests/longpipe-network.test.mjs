@@ -14,8 +14,9 @@ const xl = unpackWeights(await read('model_xl.packed.bin'))
 
 // Run the actual graph builders without a display. Record allocations,
 // dispatches and deferred program swaps. Browser checks cover the pixels.
-function build({ optimized = true, width = 640, height = 384, parallel = false, reject = false, extra = false } = {}) {
-  const stats = { programs: 0, dispatches: 0, swaps: 0, kernels: [], shaders: [] }
+function build({ optimized = true, width = 640, height = 384, parallel = false,
+  reject = false, rejectFirstLink = false, extra = false } = {}) {
+  const stats = { programs: 0, dispatches: 0, swaps: 0, kernels: [], shaders: [], links: 0, checks: [], removed: 0 }
   const gl = new Proxy({
     getExtension: () => parallel ? { COMPLETION_STATUS_KHR: 9 } : null,
     createShader: type => ({ type }),
@@ -25,7 +26,13 @@ function build({ optimized = true, width = 640, height = 384, parallel = false, 
     createProgram() { stats.programs++; return { attached: [] } },
     attachShader: (p, s) => p.attached.push(s),
     getAttachedShaders: p => p.attached,
-    getProgramParameter: (_, key) => key === 9 ? !!stats.ready : !stats.fail,
+    linkProgram: () => stats.links++,
+    deleteProgram: () => stats.removed++,
+    getProgramParameter(_, key) {
+      if (key === 9) return !!stats.ready
+      stats.checks.push(stats.links)
+      return !stats.fail && !(rejectFirstLink && stats.checks.length === 1)
+    },
     deleteFramebuffer: () => stats.swaps++,
     drawArrays: () => stats.dispatches++,
     uniform4fv: (_, values) => stats.kernels.push(values),
@@ -43,6 +50,7 @@ function build({ optimized = true, width = 640, height = 384, parallel = false, 
   const weights = extra ? xl : small
   const graph = optimized ? createNetwork(gpu, input, weights, config, lib, pass, () => ({}), {}) :
     new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
+  assert.equal(gpu.gl,gl)
   assert.deepEqual([graph.output.w, graph.output.h], [width, height])
   graph.run()
   return { graph, stats }
@@ -65,6 +73,30 @@ test('a rejected fused kernel retains the original graph and never skips the dec
   const fallback = build({ reject:true }).stats
   assert.equal(stock.dispatches, fallback.dispatches)
   assert.equal(stock.programs, fallback.programs)
+})
+
+test('parallel compilation checks every linked program after queueing the whole graph', () => {
+  for (const width of [448,640,1024]) {
+    const shape = { width, height: width === 448 ? 256 : width === 640 ? 384 : 640, extra: width === 1024 }
+    const serial = build(shape).stats
+    const { stats } = build({ ...shape, parallel:true })
+    assert.equal(serial.checks[0],1)
+    assert.equal(stats.links,serial.links)
+    assert.equal(stats.checks.length,stats.links)
+    assert.ok(stats.checks.every(count => count === stats.links))
+    assert.equal(stats.dispatches,serial.dispatches)
+  }
+})
+
+test('a failed batch releases its programs and rebuilds with the original checks before drawing', () => {
+  const serial = build({ optimized:false }).stats
+  const { graph, stats } = build({ parallel:true, rejectFirstLink:true })
+  assert.equal(graph.optimize,undefined)
+  assert.ok(stats.removed > 0)
+  assert.equal(stats.removed,stats.checks[0])
+  assert.equal(stats.links,stats.removed + serial.links)
+  assert.equal(stats.checks.length,1 + serial.checks.length)
+  assert.equal(stats.dispatches,serial.dispatches)
 })
 
 test('specialized programs replace only completed, successfully linked shaders', () => {

@@ -1,0 +1,5 @@
+run,name,round,bitmap,width,height,fps,startup,maskWidth,gap95,requestedMs,frames640,frames768,frames1280
+preview,live640,0,False,1280,720,30.08,1756.3,640,70.7,12000,361,,
+preview,v768_leanQAT_streamHold,0,False,1280,720,29.66,561.7,768,71,12000,,356,
+preview,v768_leanQAT_rapidHold,0,False,1280,720,29.66,658.8,768,70.9,12000,,356,
+preview,liveFull,0,False,1280,720,26.5,817.1,1280,70.9,12000,,,318

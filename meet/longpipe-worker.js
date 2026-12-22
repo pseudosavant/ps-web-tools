@@ -41,8 +41,11 @@ async function modelBytes(file, expected) {
 
 async function loadModel(xl, hd) {
   if (xl) {
-    const bytes = await modelBytes('model_xl.packed.bin', '4c5dd0c85a8f09847621dc9d495747c6d7fe45ddaeaecf185b4ba23b2ee9c9f0')
-    return (await import('./longpipe-packed.js')).unpackWeights(bytes)
+    const [bytes, { unpackWeights }] = await Promise.all([
+      modelBytes('model_xl.packed.bin', '4c5dd0c85a8f09847621dc9d495747c6d7fe45ddaeaecf185b4ba23b2ee9c9f0'),
+      import('./longpipe-packed.js')
+    ])
+    return unpackWeights(bytes)
   }
   const [small, parameters] = await Promise.all([
     modelBytes('model_small.f16.bin'),
@@ -70,9 +73,7 @@ async function loadModel(xl, hd) {
 // Compile one orientation at a time. Reuse downloaded weights after rotation.
 async function prepare(width, height) {
   effect?.close()
-  const { createGpuEffect } = settings.backend === 'webgpu'
-    ? await import('./longpipe-webgpu.js') : await import('./longpipe-webgl.js')
-  effect = await createGpuEffect({ ...settings, width, height, lib })
+  effect = await settings.createGpuEffect({ ...settings, width, height, lib })
   settings.width = width
   settings.height = height
 }
@@ -86,16 +87,20 @@ self.addEventListener('message', async ({ data }) => {
       const xl = (long === 1024 && short === 640) || (long === 1280 && short === 768)
       if (xl && data.backend !== 'webgl') throw new Error('XL requires WebGL')
       const hd = data.backend === 'webgl' && long === 640 && short === 384
-      const weights = await loadModel(xl, hd)
+      // Fetch only the requested renderer. Its module tree and optional
+      // history shader can load while the model bytes are still arriving.
+      const useHistory = hd || xl || (data.learned && data.backend === 'webgl' && long >= 448)
+      const [weights, { createGpuEffect }, { createCameraHistory }] = await Promise.all([
+        loadModel(xl, hd),
+        data.backend === 'webgpu' ? import('./longpipe-webgpu.js') : import('./longpipe-webgl.js'),
+        useHistory ? import('./longpipe-history.js').catch(() => ({})) : {}
+      ])
       let history = createTemporalMatte
-      if (hd || xl || (data.learned && data.backend === 'webgl' && long >= 448)) {
-        const { createCameraHistory } = await import('./longpipe-history.js').catch(() => ({}))
-        if (createCameraHistory) history = (gpu, rgb, alpha) => {
-          try { return createCameraHistory(gpu, rgb, alpha) }
-          catch { return createTemporalMatte(gpu, rgb, alpha) }
-        }
+      if (createCameraHistory) history = (gpu, rgb, alpha) => {
+        try { return createCameraHistory(gpu, rgb, alpha) }
+        catch { return createTemporalMatte(gpu, rgb, alpha) }
       }
-      settings = { ...data, weights, createTemporalMatte: history, config: xl ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small }
+      settings = { ...data, weights, createGpuEffect, createTemporalMatte: history, config: xl ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small }
       await prepare(data.width, data.height)
       self.postMessage({ ready: true })
       return

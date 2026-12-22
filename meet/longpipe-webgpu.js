@@ -199,32 +199,42 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     if (closed) throw new Error('Background processing stopped')
   }
 
+  const jobs = []
   try {
     check()
     device.pushErrorScope('validation')
     const dtype = half ? 'f16' : 'f32'
     const gpu = await lib.WebGPUBackend.create({ device, canvas, dtype })
-    const integer = !!optimized?.installIntegerKernels(gpu)
+    const integer = !!optimized?.installIntegerKernels(gpu, jobs)
     const input = gpu.tensor(height, width, 4)
     const model = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
     const shaders = inferenceShaders(width, height, dtype)
     if (integer) shaders.matte = 'enable f16; alias T = vec4h;' + optimized.historyWGSL
-    const ingest = device.createComputePipeline({
+    // Start the compositor alongside the integer network. Retain synchronous
+    // creation for the floating-point fallback if a driver rejects async work.
+    const compositor = jobs.length
+    const compute = (integer && device.createComputePipelineAsync) || device.createComputePipeline
+    const render = (integer && device.createRenderPipelineAsync) || device.createRenderPipeline
+    jobs.push(compute.call(device, {
       layout: 'auto', compute: { module: device.createShaderModule({ code: shaders.input }), entryPoint: 'ingest' }
-    })
+    }))
+    const modules = new Map()
     const pipeline = (code, format = 'rgba16float', constants = {}) => {
-      const module = device.createShaderModule({ code })
-      return device.createRenderPipeline({
+      if (!modules.has(code)) modules.set(code, device.createShaderModule({ code }))
+      const module = modules.get(code)
+      jobs.push(render.call(device, {
         layout: 'auto', vertex: { module, entryPoint: 'vs' },
         fragment: { module, entryPoint: 'fs', targets: [{ format }], constants }
-      })
+      }))
     }
     const useBlur = mode === 'blur'
-    const refine = pipeline(shaders.matte)
-    const reduce = useBlur && pipeline(isolate)
-    const across = useBlur && pipeline(blur, 'rgba16float', { horizontal: 1 })
-    const down = useBlur && pipeline(blur, 'rgba16float', { horizontal: 0 })
-    const finish = pipeline(composite(useBlur), gpu.canvasFormat)
+    pipeline(shaders.matte)
+    pipeline(composite(useBlur), gpu.canvasFormat)
+    if (useBlur) {
+      pipeline(isolate)
+      pipeline(blur, 'rgba16float', { horizontal: 1 })
+      pipeline(blur, 'rgba16float', { horizontal: 0 })
+    }
     const resources = (program, ...items) => device.createBindGroup({
       layout: program.getBindGroupLayout(0),
       entries: items.map((resource, binding) => ({ binding, resource }))
@@ -241,6 +251,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     if (backgroundView) device.queue.copyExternalImageToTexture({ source: background },
       { texture: backgroundView }, [background.width, background.height])
     const masks = [0, 1].map(() => texture(width, height).createView())
+    const [ingest, refine, finish, reduce, across, down] = (await Promise.all(jobs)).slice(compositor)
     const smoothing = masks.map(prior => resources(refine, { buffer: input.buffer },
       { buffer: model.output.buffer }, prior, { buffer: history }))
     const error = await device.popErrorScope()
@@ -339,6 +350,9 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       }
     }
   } catch (error) {
+    // If synchronous setup failed partway through, also consume outstanding
+    // compiler rejections before retrying with a fresh floating-point graph.
+    void Promise.allSettled(jobs)
     close()
     throw error
   }

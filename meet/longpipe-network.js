@@ -92,13 +92,52 @@ function specialize(gl, operations, extension) {
   }
 }
 
+// The pinned vendor graph queries compile and link status synchronously
+// after every layer. Let the driver see all the programs before waiting.
+// A successful link also validates both attached shaders. This adapter is
+// local to construction and is removed before any model can be executed.
+function batchLinks(gpu, build) {
+  const gl = gpu.gl
+  const programs = []
+  const adapter = {
+    getShaderParameter(shader, key) {
+      return key === gl.COMPILE_STATUS || gl.getShaderParameter(shader, key)
+    },
+    getProgramParameter(program, key) {
+      if (key !== gl.LINK_STATUS) return gl.getProgramParameter(program, key)
+      programs.push(program)
+      return true
+    }
+  }
+  gpu.gl = new Proxy(adapter, {
+    get(target, name) {
+      if (Object.hasOwn(target, name)) return target[name]
+      const value = gl[name]
+      return target[name] = typeof value === 'function' ? value.bind(gl) : value
+    }
+  })
+  try {
+    const model = build()
+    for (const program of programs) {
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error('Network program failed to link')
+    }
+    return model
+  } catch (error) {
+    for (const program of programs) gl.deleteProgram(program)
+    throw error
+  } finally {
+    gpu.gl = gl
+  }
+}
+
 export function createNetwork(gpu, input, weights, config, lib, pass, target, sampler) {
   const { gl } = gpu
   const stock = () => new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
   const variant = config.wrapper?.variant
   if (variant !== 'A' && variant !== 'E') return stock()
   const operations = []
-  const extension = Math.max(input.w, input.h) >= 640 && gl.getExtension('KHR_parallel_shader_compile')
+  const parallel = gl.getExtension('KHR_parallel_shader_compile')
+  const extension = Math.max(input.w, input.h) >= 640 && parallel
   const ops = { ...gpu.ops }
   if (extension) {
     for (const name of ['Conv2d', 'DepthwiseConv2d', 'ProjResidual', 'ConcatConv2d', 'ConvExpand']) {
@@ -143,7 +182,12 @@ export function createNetwork(gpu, input, weights, config, lib, pass, target, sa
   ops.UpFinal = fused(final)
   const backend = Object.create(gpu)
   backend.ops = ops
-  const model = new lib.TierModel(backend, input, weights.base, weights.wrapper, config.wrapper, config.base)
+  const build = () => new lib.TierModel(backend, input, weights.base, weights.wrapper, config.wrapper, config.base)
+  let model
+  if (parallel) {
+    try { model = batchLinks(gpu, build) }
+    catch { return stock() }
+  } else model = build()
   if (extension) model.optimize = specialize(gl, operations, extension)
   return model
 }

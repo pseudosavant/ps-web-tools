@@ -51,6 +51,13 @@ export function efficientModel(lib, gpu, input, weights, config, options) {
       return {output:up.output,run(){point.run();up.run()}}
     }
   }
+  if (options.compact) {
+    const conv = ops.Conv2d, join = ops.ConcatConv2d
+    const {bottleneck, decoder:{blocks}} = weights.base
+    const narrower = new Set([bottleneck, ...blocks.map(b => b.conv2)])
+    ops.Conv2d = (x,w,cfg)=>conv(x,w,narrower.has(w) ? {...cfg,outChannels:w.bias.length} : cfg)
+    ops.ConcatConv2d = (a,b,w,cfg)=>join(a,b,w,{...cfg,outChannels:w.bias.length})
+  }
   if (options.point) {
     const conv = ops.Conv2d, join = ops.ConcatConv2d
     ops.Conv2d = (x,w,params)=>conv(x,w,params.kernel===3 && w.weights.length===x.c*params.outChannels

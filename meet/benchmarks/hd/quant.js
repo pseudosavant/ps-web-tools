@@ -5,6 +5,7 @@ import { unpackWeights } from '../../longpipe-packed.js'
 const block = 32
 function precision(mode, path, count) {
   if (mode === 'fp16' || count % block !== 0 || count < 256) return 16
+  if (/^compact[468]$/.test(mode)) return path.startsWith('base.') ? Number(mode.at(-1)) : 16
   if (mode === 'safe') return path.startsWith('base.decoder.blocks.') ? 8 : 16
   if (mode === 'body') return count>=32000 && path.endsWith('.expand') ? 8 : 16
   if (mode === 'proj') return count>=32000 && path.endsWith('.proj') ? 8 : 16

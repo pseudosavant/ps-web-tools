@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import * as lib from '../vendor/background-effects/longpipe/model.js'
 import { installIntegerKernels } from '../longpipe-integer.js'
+import { createGpuEffect } from '../longpipe-webgpu.js'
 import { quantizeRows } from '../benchmarks/hd/int-network.js'
 import { decoderWeights } from '../benchmarks/hd/wg-decoder.js'
 
@@ -17,7 +18,12 @@ function prepare(t, width = 640, height = 384) {
   const features = new Set(['packed_4x8_integer_dot_product'])
   for (const [name, value] of Object.entries({
     navigator: { gpu: { wgslLanguageFeatures: features, getPreferredCanvasFormat: () => 'bgra8unorm' } },
-    GPUBufferUsage: { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 }
+    GPUBufferUsage: { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: 8 },
+    GPUTextureUsage: { TEXTURE_BINDING: 1, RENDER_ATTACHMENT: 2, COPY_DST: 4 },
+    OffscreenCanvas: class {
+      constructor(w,h) { this.width = w; this.height = h }
+      getContext() { return { configure() {} } }
+    }
   })) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, name)
     t.after(() => {
@@ -61,14 +67,18 @@ function prepare(t, width = 640, height = 384) {
   return { gpu, groups, calls, features }
 }
 
-function build(gpu) {
+function setupModel(gpu, pending) {
   const { width, height } = gpu.canvas
-  assert.ok(installIntegerKernels(gpu))
+  assert.ok(installIntegerKernels(gpu, pending))
   const input = gpu.tensor(height, width, 4)
   const { wrapper, base } = lib.TIER_CONFIG.small
   const model = new lib.TierModel(gpu, input, weights.base, weights.wrapper, wrapper, base)
-  model.run()
   assert.deepEqual([model.output.w, model.output.h], [width,height])
+  return model
+}
+
+function build(gpu) {
+  setupModel(gpu).run()
 }
 
 test('the integer graph runs all 26 packed layers at each supported size and orientation', half, t => {
@@ -80,6 +90,79 @@ test('the integer graph runs all 26 packed layers at each supported size and ori
       assert.equal(groups.filter(g => g.code.includes('dot4I8Packed')).length,26)
     }
   }
+})
+
+test('one async compilation per unique kernel retains per-layer bindings and dispatch order', half, async t => {
+  const sync = prepare(t,448,256)
+  build(sync.gpu)
+  const { gpu, groups, calls } = prepare(t,448,256)
+  const device = gpu.device
+  const shaders = new Set(), completions = [], pending = []
+  device.createComputePipelineAsync = descriptor => {
+    const { code } = descriptor.compute.module
+    assert.ok(!shaders.has(code))
+    shaders.add(code)
+    return new Promise(resolve => completions.push(() => resolve(device.createComputePipeline(descriptor))))
+  }
+  const model = setupModel(gpu, pending)
+  assert.ok(shaders.size > 0 && shaders.size < pending.length)
+  assert.equal(calls.length,0)
+  t.diagnostic(`Compiled ${shaders.size} unique kernels for ${pending.length} operations`)
+  for (const finish of completions.reverse()) finish()
+  await Promise.all(pending)
+  model.run()
+  assert.equal(groups.length,sync.groups.length)
+  assert.deepEqual(calls,sync.calls)
+  const seen = new Map()
+  for (const { code, buffers } of groups) {
+    if (seen.has(code)) assert.notEqual(buffers.at(-1), seen.get(code))
+    seen.set(code,buffers.at(-1))
+  }
+  assert.ok(seen.size < groups.length)
+})
+
+test('failure to compile a queued kernel rejects readiness before any dispatch', half, async t => {
+  const { gpu, calls } = prepare(t,448,256)
+  gpu.device.createComputePipelineAsync = async () => { throw new Error('Test driver failure') }
+  const pending = []
+  setupModel(gpu, pending)
+  await assert.rejects(Promise.all(pending), /Test driver failure/)
+  assert.equal(calls.length,0)
+})
+
+test('a rejected asynchronous compositor rebuilds synchronously on a fresh device', half, async t => {
+  const { gpu, calls } = prepare(t,448,256)
+  const devices = []
+  navigator.gpu.requestAdapter = async () => ({
+    features: gpu.device.features,
+    async requestDevice() {
+      const device = {
+        ...gpu.device,
+        lost: new Promise(() => {}),
+        addEventListener() {},
+        pushErrorScope() {},
+        async popErrorScope() {},
+        createSampler: () => ({}),
+        createTexture: () => ({ createView: () => ({}) }),
+        createBindGroup: () => ({}),
+        createRenderPipeline: () => ({ getBindGroupLayout: () => ({}) }),
+        async createComputePipelineAsync(desc) { return this.createComputePipeline(desc) },
+        async createRenderPipelineAsync() { throw new Error('Async driver failure') },
+        destroy() { this.closed = true }
+      }
+      devices.push(device)
+      return device
+    }
+  })
+  const effect = await createGpuEffect({
+    width:448, height:256, mode:'blur', learned:true, config:lib.TIER_CONFIG.small, lib, weights
+  })
+  assert.equal(devices.length,2)
+  assert.ok(devices[0].closed && !devices[1].closed)
+  assert.equal(effect.integer,false)
+  assert.equal(calls.length,0)
+  effect.close()
+  assert.ok(devices[1].closed)
 })
 
 test('unsupported devices and sizes retain their original operators', t => {

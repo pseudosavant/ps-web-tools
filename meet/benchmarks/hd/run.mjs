@@ -4,13 +4,14 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { resolve, sep } from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
-import { experiments, loadExperiment } from './experiments.mjs'
+import { createHash, randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { experiments, loadExperiment, videoExperiment } from './experiments.mjs'
 
 const env = process.env
 const { chromium } = createRequire(import.meta.url)(env.PLAYWRIGHT_PATH || 'playwright')
 const dir = fileURLToPath(new URL('../../', import.meta.url))
-const home = 'http://127.0.0.1:4173/meet/'
+let home = 'http://127.0.0.1:4173/meet/'
 const options = {
   ...experiments,
   raw: { raw: true, hd: true },
@@ -96,6 +97,10 @@ const ms = Number(env.DURATION_MS || 5000)
 const runs = Number(env.RUNS || 1)
 const live = ['play','call'].includes(suite)
 assert.ok(live || ['quality','motion','optics','mask','cost','video'].includes(suite))
+for (const key of cases) {
+  const fit = videoExperiment(key)
+  if (fit) options[key] = fit
+}
 assert.ok(cases.length && cases.every(name => Object.hasOwn(options, name)))
 for (const name of new Set(cases)) {
   options[name] = await loadExperiment(options[name])
@@ -172,15 +177,41 @@ for (const [variant, digest] of Object.entries({
   assets.set('fixture/'+variant+'.bin',file)
 }
 const browser = await chromium.launch({ executablePath: env.CHROME_PATH || undefined, args })
+let fixtures
 try {
+  if (suite === 'video' && env.DIRECT_FIXTURES === '1') {
+    // Keep bulky lossless labels out of the automation protocol. The loopback
+    // server can serve only the exact manifest pairs during this one run.
+    const prefix = '/'+randomUUID()+'/meet/'
+    fixtures = createServer(async (req,res)=>{
+      const key = req.url.slice(prefix.length)
+      if (req.method !== 'GET' || !req.url.startsWith(prefix) ||
+          !/^fixture\/\d+\/(image|alpha)$/.test(key) || !assets.has(key)) {
+        res.writeHead(404).end()
+        return
+      }
+      try {
+        const bytes=await readFile(assets.get(key))
+        res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store','Content-Length':bytes.length})
+        res.end(bytes)
+      } catch { res.writeHead(500).end() }
+    })
+    await new Promise((ok,fail)=>fixtures.once('error',fail).listen(0,'127.0.0.1',ok))
+    home='http://127.0.0.1:'+fixtures.address().port+prefix
+  }
   const { gpu } = await (await browser.newBrowserCDPSession()).send('SystemInfo.getInfo')
   console.log(JSON.stringify({ browser: browser.version(), renderer: gpu.auxAttributes.glRenderer, suite, ms, runs }))
   const context = await browser.newContext({ serviceWorkers: 'block' })
+  let trial
   await context.route('**/*', async route => {
     const url = route.request().url()
     if (!url.startsWith(home)) return route.abort()
     const item = url.slice(home.length)
     if (!item) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
+    if (trial?.has(item)) return route.fulfill({
+      body:trial.get(item),contentType:item.endsWith('.js')?'application/javascript':'application/octet-stream'
+    })
+    if (fixtures && /^fixture\/\d+\/(image|alpha)$/.test(item)) return route.continue()
     if (assets.has(item)) return route.fulfill({ path: assets.get(item) })
     const path = resolve(dir, item)
     if (!path.startsWith(dir) || !/\.(?:js|bin)$/.test(path)) return route.abort()
@@ -227,7 +258,14 @@ try {
     }
   } else for (let round = 0; round < runs; round++) {
     for (const name of round % 2 ? cases.toReversed() : cases) {
-      const config = { ...options[name] }
+      let config = { ...options[name] }
+      trial = undefined
+      if (live && /^v\d+_/.test(name)) {
+        const {trialModules} = await import('./trial14.mjs')
+        trial = await trialModules(config,dir)
+        const [w,h] = config.shape
+        config = { original:true, fixedSize:{w,h}, hd:env.HD_OUTPUT==='1', h264:env.PREFER_H264==='1' }
+      }
       if (env.OUTPUT === 'bitmap' && !config.original && !config.raw && !config.linked && suite !== 'optics') config.bitmap = true
       if (config.linked) assert.ok(live, 'Transferred canvas is only used for live tests')
       if (config.live) assert.ok(live, 'Use play or call with the live camera pipeline')
@@ -296,4 +334,7 @@ try {
       } finally { await page.close() }
     }
   }
-} finally { await browser.close() }
+} finally {
+  fixtures?.close()
+  await browser.close()
+}

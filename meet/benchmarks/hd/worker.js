@@ -20,6 +20,14 @@ async function prepare({ config, portrait }) {
   }
   const [w, h] = config.shape ?? (config.xl ? [1280,768] : config.lite ? [384,224] : [448,256])
   let modelWeights = weights.data
+  if (config.compact) {
+    const { base:{bottleneck, decoder} } = config.compact
+    const reserve = layer => ({weights:new Uint16Array(layer.weights.length),bias:new Uint16Array(layer.bias.length)})
+    const blocks = decoder.blocks.map(({conv1,conv2})=>({conv1:reserve(conv1),conv2:reserve(conv2)}))
+    const base = {...modelWeights.base,bottleneck:reserve(bottleneck),
+      decoder:{...modelWeights.base.decoder,blocks,finalUpsample:reserve(decoder.finalUpsample)}}
+    modelWeights = overlay({...modelWeights,base},config.compact)
+  }
   if (config.point) {
     const {base,wrapper} = config.point
     const {blocks} = base.decoder
@@ -53,9 +61,10 @@ async function prepare({ config, portrait }) {
   }
   if (config.webgpu && (config.surface || config.videoOutput)) throw Error('Select WebGPU for bitmap speed comparisons only')
   const create = config.webgpu ? (await import('../../longpipe-webgpu.js')).createGpuEffect : createGpuEffect
+  const next = config.motionNext && (await import('./motion-next.js')).createMotionHistory
   effect = await create({
     createStudent: config.student ? (await import('./student.js')).createStudent : undefined,
-    historyFactory: config.motionNext ? (await import('./motion-next.js')).createMotionHistory :
+    historyFactory: next ? (...args)=>next(...args,config.realFit) :
       config.temporal ? (await import('./temporal.js')).createLearnedHistory : undefined,
     learned: !!config.verifyInteger,
     mode: 'blur', width: portrait ? h : w, height: portrait ? w : h, lib,

@@ -5,8 +5,8 @@ import { pathToFileURL } from 'node:url'
 import { wgMatte } from './motion-next-wgsl.mjs'
 import { assemble, motionShader, vertex } from './motion-next.js'
 
-export function runtime(name) {
-  const fragment = motionShader(name)
+export function runtime(name, realFit) {
+  const fragment = motionShader(name, realFit)
   assert.doesNotMatch(fragment, /undefined|NaN|Infinity/)
   const code = assemble.toString()
   const signature = 'function assemble(gpu, rgb, alpha, fragment)'

@@ -45,14 +45,20 @@ export const vertex = `
   }`
 
 
-export function motionShader(kind) {
+export function motionShader(kind, realFit) {
   const base = { hold: 'stride', still: 'sprint', quiet: 'surge',
     shieldHold: 'shield', rushHold: 'rush', skimHold: 'skim',
     anchorHold: 'anchor', glideHold: 'glide', streamHold: 'stream' }
-  const hedge = Object.hasOwn(base, kind)
-  if (hedge) kind = base[kind]
-  if (!Object.hasOwn(fits, kind)) throw Error('Unknown motion fit ' + kind)
-  const fit = fits[kind]
+  const hedge = realFit ? kind.endsWith('Hold') : Object.hasOwn(base, kind)
+  if (!realFit && hedge) kind = base[kind]
+  if (!realFit && !Object.hasOwn(fits, kind)) throw Error('Unknown motion fit ' + kind)
+  const fit = realFit ?? fits[kind]
+  if (realFit && (!Array.isArray(fit.rows) || ![8,16,32].includes(fit.rows.length) ||
+      !Array.isArray(fit.offset) || fit.offset.length !== 3 || !fit.offset.every(Number.isFinite) ||
+      !fit.rows.every(row => Array.isArray(row) && [20,28].includes(row.length) &&
+        row.length === fit.rows[0].length && row.every(Number.isFinite)))) {
+    throw Error('Invalid video motion cell')
+  }
   const width = fit.rows[0].length - 4
   return `
   precision highp float;
@@ -120,8 +126,8 @@ ${hedge ? `
   }`
 }
 
-export function createMotionHistory(gpu, rgb, alpha, kind) {
-  return assemble(gpu, rgb, alpha, motionShader(kind))
+export function createMotionHistory(gpu, rgb, alpha, kind, realFit) {
+  return assemble(gpu, rgb, alpha, motionShader(kind, realFit))
 }
 
 export function assemble(gpu, rgb, alpha, fragment) {

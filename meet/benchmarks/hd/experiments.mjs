@@ -131,8 +131,32 @@ for (const [name,config] of Object.entries(experiments)) {
   if (!config.hd && name !== 'light8') experiments[name+'HD'] = { ...config, hd:true }
 }
 
+// Named fitted decoders and recurrent cells live outside the website.
+export function videoExperiment(name) {
+  const match = /^v(448|576|640|672|704|768|832|1024|1280)_([a-zA-Z0-9]+)_([a-zA-Z0-9]+)$/.exec(name)
+  if (!match) return
+  const [,size,student,temporal] = match
+  const shape = [+size,({448:256,576:320,640:384,672:384,704:416,768:448,832:480,1024:640,1280:768})[size]]
+  if ((student === 'xl') !== (+size >= 1024) || (student === 'small') !== (+size === 448)) return
+  const base = student === 'xl' ? experiments.packXL_q8 : student === 'small' ? experiments.packFast : experiments.packDeep
+  const opts = {...base,shape,temporal,motionNext:true}
+  if (!['xl','small','deep'].includes(student)) {
+    delete opts.deep
+    opts.compactId = student
+    opts.compact = student
+  }
+  if (temporal !== 'streamHold') opts.fitKey = temporal.replace(/Hold$/,'')
+  return opts
+}
+
 export async function loadExperiment(config) {
   const opts = { ...config }
+  if (opts.compact) opts.compact = JSON.parse(await readFile(resolve(process.env.LAB,'compact',opts.compact+'.json'),'utf8'))
+  if (opts.fitKey) {
+    const real = JSON.parse(await readFile(resolve(process.env.LAB,'real','real-motion-weights.json'),'utf8'))
+    opts.realFit = real[opts.fitKey]
+    if (!opts.realFit?.rows?.length) throw Error('Missing trained motion cell '+opts.fitKey)
+  }
   if (opts.history) opts.historyShader=(await import('./motion-next-wgsl.mjs')).wgMatte(opts.history)
   if (opts.calibration) opts.calibration = JSON.parse(await readFile(process.env.CALIBRATION,'utf8'))
   if (opts.point) opts.point = JSON.parse(await readFile(resolve(process.env.LAB,opts.point+'.json'),'utf8'))

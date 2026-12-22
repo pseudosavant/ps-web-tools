@@ -9,12 +9,17 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH 
 const root = fileURLToPath(new URL('../../',import.meta.url))
 const folder = resolve(process.env.SEQUENCE_ROOT)
 const rows = JSON.parse(await readFile(resolve(folder,'manifest.json'),'utf8'))
+const video = process.env.VIDEO_TRAIN === '1'
 const origin = 'http://127.0.0.1:4173/meet/'
 const files = new Map()
 for (const row of rows) {
   const id = row.sourceRow
   const subject = Math.floor(id/8)
-  assert.ok(Number.isInteger(id) && ((subject>=500 && subject<660) || (subject>=70 && subject<90)))
+  assert.ok(Number.isInteger(id))
+  if (video) {
+    assert.ok(id >= 100000 && ['training','validation'].includes(row.split))
+    assert.ok(row.width === 640 && row.height === 384 && row.videoFrame === row.frame+44)
+  } else assert.ok((subject>=500 && subject<660) || (subject>=70 && subject<90))
   const path = resolve(folder,row.image)
   assert.ok(path.startsWith(folder+sep) && !files.has('picture/'+id))
   files.set('picture/'+id,path)
