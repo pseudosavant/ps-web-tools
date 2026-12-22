@@ -1,6 +1,6 @@
 # Room to Meet background experiments
 
-Start with the [beta 15 study](MULTI.md) for multiresolution masks, training on webcam recordings, faster blur and 1080p calls. The [beta 14 study](VIDEO.md) covers startup times, video training and smaller decoders. The [beta 13 study](ACCELERATION.md) covers GPU acceleration and a 16-scene motion evaluation on integrated Radeon graphics.
+Start with the [beta 16 study](STUDY16.md) for encoder training, learned uncertainty, alternating XL and smaller models, packed integer kernels and 1080p playback. The [beta 15 study](MULTI.md) covers multiresolution masks, training on webcam recordings, faster blur and 1080p calls. The [beta 14 study](VIDEO.md) covers startup times, video training and smaller decoders. The [beta 13 study](ACCELERATION.md) covers GPU acceleration and a 16-scene motion evaluation on integrated Radeon graphics.
 
 [Beta 12 video segmentation](MOVEMENT.md) covers the previous eight-scene comparisons, [recurrent models](temporal.md) and [quantization results](quant.md). Earlier studies below refer to their original builds.
 

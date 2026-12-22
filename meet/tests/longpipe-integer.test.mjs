@@ -81,13 +81,13 @@ function build(gpu) {
   setupModel(gpu).run()
 }
 
-test('the integer graph runs all 26 packed layers at each supported size and orientation', half, t => {
+test('the integer graph runs all 37 packed layers at each supported size and orientation', half, t => {
   for (const shape of [[384,224],[448,256],[512,288],[640,384]]) {
     for (const [w,h] of [shape,shape.toReversed()]) {
       const { gpu, groups, calls } = prepare(t,w,h)
       build(gpu)
       assert.equal(calls.length,groups.length)
-      assert.equal(groups.filter(g => g.code.includes('dot4I8Packed')).length,26)
+      assert.equal(groups.filter(g => g.code.includes('dot4I8Packed')).length,37)
     }
   }
 })
@@ -205,7 +205,8 @@ test('unexpected layouts and invalid half values fail before GPU uploads', half,
 test('encoder and spatial coefficients match the measured graph byte for byte', half, t => {
   const { gpu, groups } = prepare(t)
   build(gpu)
-  const rows = groups.filter(g => g.code.includes('dot4I8Packed')).map(g => g.buffers)
+  const rows = groups.filter(g => g.code.includes('dot4I8Packed') &&
+    g.code.includes('weights:array<vec4u>') && !g.code.includes('fn loadPixel')).map(g => g.buffers)
   const { encoder, bottleneck, decoder } = weights.base
   const layers = [encoder.s0.pw, ...[encoder.s1,encoder.s2,encoder.s3,encoder.s4]
     .flatMap(stage => stage.flatMap(block => [block.expand,block.proj])), bottleneck]
@@ -225,4 +226,46 @@ test('encoder and spatial coefficients match the measured graph byte for byte', 
     }
   }
   assert.equal(rows.length,0)
+})
+
+test('the extra packed stages halve expansion storage and retain padding in both decoder blocks', half, t => {
+  const {gpu, groups} = prepare(t,448,256)
+  build(gpu)
+  const depth = groups.filter(g => g.code.includes('fn loadPixel'))
+  assert.equal(depth.length,10)
+  assert.equal(depth.reduce((n,g) => n + g.buffers[0].size, 0),1731072)
+  const head = groups.find(g => g.code.includes('weights:array<vec2u>'))
+  assert.equal(head.buffers[0].size,224 * 128 * 32)
+  assert.equal(head.buffers[1].size,576)
+  const blocks = groups.filter(g => g.code.includes('let channel = V('))
+  assert.equal(blocks.length,4)
+  for (const i of [0,2]) {
+    const padded = blocks[i].buffers[3]
+    assert.equal(blocks[i+1].buffers[0],padded)
+    assert.ok(new Uint8Array(padded.data).every(b => b === 128))
+  }
+})
+
+test('quantized depthwise and feature rows keep the signed offsets for zero padding', half, t => {
+  const {gpu, groups} = prepare(t,448,256)
+  build(gpu)
+  const layers = [1,2,3,4].flatMap(i => weights.base.encoder['s'+i].map(block => block.dw))
+  layers.push(weights.wrapper.expandFeat)
+  const channels = groups.filter(g => g.code.includes('fn loadPixel') || g.code.includes('weights:array<vec2u>'))
+  assert.equal(channels.length,layers.length)
+  for (const [i,layer] of layers.entries()) {
+    const params = new Float32Array(channels[i].buffers[2].data)
+    const packed = new Int8Array(channels[i].buffers[1].data)
+    const bias = new Float16Array(layer.bias.buffer,layer.bias.byteOffset,layer.bias.length)
+    const count = layer.weights.length / bias.length
+    for (let c=0;c<bias.length;c++) {
+      let sum=0
+      for (let j=0;j<Math.ceil(count/4)*4;j++) {
+        const q=packed[(Math.floor(j/4)*bias.length+c)*4+j%4]
+        if (j>=count) assert.equal(q,0)
+        sum+=q
+      }
+      assert.equal(params[c],Math.fround(bias[c]+128*sum*params[c+bias.length]))
+    }
+  }
 })

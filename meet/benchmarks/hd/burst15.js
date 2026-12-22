@@ -6,7 +6,7 @@ import { blurStrength } from '../../background-settings.js'
 export async function measure({config,ms}) {
   const {w:width,h:height} = config.fixedSize
   const worker = await startCompositeWorker({
-    backend:'webgl',mode:'blur',learned:true,width,height,
+    backend:config.backend??'webgl',mode:'blur',learned:true,width,height,
     signal:new AbortController().signal,benchmark:true
   })
   let input

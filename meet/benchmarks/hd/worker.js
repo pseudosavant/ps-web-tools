@@ -12,11 +12,12 @@ async function prepare({ config, portrait }) {
   frameCount = 0
   options = config
   const tier = config.selfie || config.tier || (config.xl ? 'xl' : 'small')
-  const src = tier !== 'small' ? '../../fixture/'+tier+'.bin' : '../../vendor/background-effects/longpipe/model_small.f16.bin'
-  if (!weights || weights.tier !== tier) {
+  const encoder = config.study16?.encoder
+  const src = encoder ? '../../fixture/encoder-'+encoder+'.bin' : tier !== 'small' ? '../../fixture/'+tier+'.bin' : '../../vendor/background-effects/longpipe/model_small.f16.bin'
+  if (!weights || weights.tier !== tier || weights.encoder!==encoder) {
     const response = await fetch(src)
     if (!response.ok) throw Error('Missing ' + tier + ' weights')
-    weights = { tier, data: lib.loadWeightsFromBinary(await response.arrayBuffer()) }
+    weights = { tier, encoder, data: lib.loadWeightsFromBinary(await response.arrayBuffer()) }
   }
   const [w, h] = config.shape ?? (config.xl ? [1280,768] : config.lite ? [384,224] : [448,256])
   let modelWeights = weights.data
@@ -60,6 +61,10 @@ async function prepare({ config, portrait }) {
     modelWeights = { ...modelWeights, wrapper }
   }
   if (config.webgpu && (config.surface || config.videoOutput)) throw Error('Select WebGPU for bitmap speed comparisons only')
+  if (config.study16?.dual) {
+    const {anchorWeights}=await import('./dual16.js')
+    options.keyWeights=await anchorWeights()
+  }
   const create = config.webgpu ? (await import('../../longpipe-webgpu.js')).createGpuEffect : createGpuEffect
   const next = config.motionNext && (await import('./motion-next.js')).createMotionHistory
   effect = await create({

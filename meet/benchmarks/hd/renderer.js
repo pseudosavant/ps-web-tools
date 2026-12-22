@@ -1,3 +1,4 @@
+import { dual16 } from './dual16.js'
 import { gaussian } from '../../longpipe-kernel.js'
 import { pyramidGLSL, makeLevel } from './pyramid15.js'
 import { createMotion } from './flow.js'
@@ -338,6 +339,8 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
       if (!background) throw new Error('Missing replacement background')
       upload(image, background)
     }
+    const dual = options.study16?.dual && dual16({gpu,pass,target,sampler,lib,resize,width,height,
+      weights:options.keyWeights,settings:options.study16.dual})
     let first = true
     return {
       close,
@@ -394,7 +397,8 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         if (resized || timeMs < prior || timeMs - prior > 125 || timeMs - keyTime >= 250) phase = 0
         const infer = history.shouldInfer?.(timeMs, phase === 0) ?? (phase === 0)
         history.prepare?.(infer, timeMs)
-        if (infer) {
+        const key16 = dual?.choose(timeMs,resized || resetting)
+        if (infer && !key16) {
           network.update?.(!resized && !resetting && timeMs > prior && timeMs-prior < 70 &&
             inferences%2 === 1)
           network.run()
@@ -402,8 +406,8 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
           keyTime = timeMs
           inferences++
         }
-        let matte = options.motion ? history.run(infer, timeMs) : history.run(timeMs)
-        if (resetting && !options.motion) {
+        let matte = key16 ? null : options.motion ? history.run(infer, timeMs) : history.run(timeMs)
+        if (!key16 && resetting && !options.motion) {
           resetMatte ??= rawMatte(gl)
           resetMatte(width, height, matte, input.texture, network.output.texture)
         }
@@ -441,6 +445,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         phase = (phase + 1) % cadence
         prior = timeMs
         for (let i = 0; i < 4; i++) gl.bindSampler(i, sampler)
+        if(dual) matte = dual.run(source,matte,inputWidth,inputHeight)
         if(level) matte = level(source,matte)
         const fit = guide?.(matte) ?? null
         const backdrop = blur ? blur(source, matte, w, h, strength, fit) : image

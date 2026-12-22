@@ -82,6 +82,7 @@ async function connect(track, config) {
   const p = sender.getParameters()
   p.encodings[0].maxBitrate = profiles.camera.normal.bitrate * 1000
   p.encodings[0].maxFramerate = profiles.camera.normal.frameRate
+  if (config.delivery?.includes('free')) p.encodings[0].maxFramerate=60
   p.degradationPreference = 'maintain-resolution'
   await sender.setParameters(p)
   await pc.setLocalDescription(await pc.createOffer())
@@ -129,6 +130,7 @@ export async function measure({ config, suite, ms }) {
     if (effect.durations) effect.durations.length = 0
     times.length = 0
     for (const key of Object.keys(masks)) delete masks[key]
+    if(globalThis.delivery16) globalThis.delivery16.length=0
     const start = performance.now()
     await Promise.race([delay(ms), error])
     const elapsed = (performance.now() - start) / 1000
@@ -137,6 +139,13 @@ export async function measure({ config, suite, ms }) {
     const gaps = times.slice(1).map((t,i) => t - times[i]).sort((a,b) => a - b)
     const stats = { width: player.videoWidth, height: player.videoHeight, fps: round(count / elapsed),
       startup, maskWidth:effect.maskWidth, maskCounts:effect.maskWidth ? masks : undefined, gap95: round(gaps[Math.floor(gaps.length * .95)]) }
+    if (globalThis.delivery16?.length) {
+      const history=globalThis.delivery16
+      const intervals=history.slice(1).map(([t],i)=>t-history[i][0]).sort((a,b)=>a-b)
+      stats.processed=round(history.length/elapsed)
+      stats.processedGap95=round(intervals[Math.floor(.95*intervals.length)])
+      if(history.some(([,key])=>key!==undefined)) stats.keyPercent=round(100*history.filter(([,key])=>key).length/history.length)
+    }
     const permitted = config.original && config.hd && !config.pinned ? [720,1080] : [config.hd ? 1080 : 720]
     if (count < 2 || !permitted.includes(stats.height)) throw Error('Unexpected playback ' + JSON.stringify(stats))
     if (first) {
@@ -160,6 +169,12 @@ export async function measure({ config, suite, ms }) {
         displayed: round(1000 * (to.played - from.played) / (to.time - from.time)), minHeight: to.minHeight,
         remote: [to.width, to.height], limitation: rtp.qualityLimitationReason, encoder: rtp.encoderImplementation,
         codec: report.get(rtp.codecId)?.mimeType })
+      if (to.count>from.count && to.emitted>from.emitted) Object.assign(stats,{
+        jitterMs:round(1000*(to.jitter-from.jitter)/(to.emitted-from.emitted)),
+        decodeMs:round(1000*(to.decode-from.decode)/(to.count-from.count)),
+        drops:to.dropped-from.dropped,
+        receiveToShow:to.latency?.map(round)
+      })
       if (!stats.decoded) throw Error('No frames decoded')
       if (!permitted.includes(to.minHeight) || !permitted.includes(to.height) || to.width !== to.height * 16 / 9) {
         throw new Error('Unexpected remote resolution ' + JSON.stringify(stats))

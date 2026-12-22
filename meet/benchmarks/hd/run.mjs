@@ -97,9 +97,25 @@ const ms = Number(env.DURATION_MS || 5000)
 const runs = Number(env.RUNS || 1)
 const live = ['play','call'].includes(suite)
 assert.ok(live || ['quality','motion','optics','mask','cost','video','burst'].includes(suite))
+const assets = new Map()
 for (const key of cases) {
   const [base,refine,level] = key.split('~')
   const fit = videoExperiment(base)
+  const flags16 = key.split('~')[4]
+  if (flags16 && fit) {
+    const {settings16} = await import('./trial16.mjs')
+    fit.study16 = await settings16(flags16,env.LAB)
+    if (fit.study16.gpu) {
+      fit.webgpu=true
+      fit.verifyInteger=true
+    }
+    if (fit.study16.encoder) {
+      const id = fit.study16.encoder
+      const bytes = await readFile(resolve(env.LAB,'encoder',id+'.bin'))
+      assert.equal(bytes.length,(await stat(resolve(dir,'vendor/background-effects/longpipe/model_small.f16.bin'))).size)
+      assets.set('fixture/encoder-'+id+'.bin',resolve(env.LAB,'encoder',id+'.bin'))
+    }
+  }
   if(fit && refine) {
     assert.ok(['near','pyramid','protect','wide','stock'].includes(refine))
     if(refine!=='stock') fit.pyramid = JSON.parse(await readFile(resolve(env.LAB,refine+'.json'),'utf8'))
@@ -122,10 +138,9 @@ for (const name of new Set(cases)) {
 assert.ok(live || !cases.includes('raw'))
 assert.ok(Number.isInteger(ms) && ms >= 1000 && Number.isInteger(runs) && runs > 0)
 const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
-const assets = new Map()
 const photos = []
 if (suite === 'burst') {
-  assets.set('fixture/burst',resolve(env.LAB,'data/hd/camera-6-00.png'))
+  assets.set('fixture/burst',resolve(env.BURST16 || env.LAB,'data/hd/camera-6-00.png'))
 } else if (suite === 'cost') {
   const root = resolve(env.FIXTURES_ROOT)
   const rows = JSON.parse(await readFile(resolve(root,'manifest.json'),'utf8'))
@@ -231,7 +246,13 @@ try {
       const body=execFileSync('git',['show','3e7cb9d28ee9ab2252d83acd458494ded14f7b4c:meet/'+item])
       return route.fulfill({contentType:'application/javascript',body})
     }
-    if (item === 'longpipe-webgpu.js' && cases.some(k => options[k].webgpu)) {
+    if (item==='longpipe-integer.js' && !live && suite!=='burst' && cases.some(k=>options[k].study16?.gpu)) {
+      const mode=options[cases[0]].study16.gpu
+      assert.ok(cases.every(k=>options[k].study16?.gpu===mode))
+      const {packed16}=await import('./trial16.mjs')
+      return route.fulfill({contentType:'application/javascript',body:await packed16(mode)})
+    }
+    if (item === 'longpipe-webgpu.js' && !live && suite!=='burst' && cases.some(k => options[k].webgpu)) {
       // Instrument the actual WebGPU compositor only inside this private lab.
       const { instrumentGPU } = await import('./wg-lab.mjs')
       const body = instrumentGPU(await readFile(path,'utf8'), suite)
@@ -281,14 +302,18 @@ try {
       if ((live || suite==='burst') && /^v\d+_/.test(name)) {
         const {trialModules} = await import('./trial14.mjs')
         trial = await trialModules(config,dir)
-        const blur15 = name.split('~')[3] ?? env.BLUR15
+        const blur15 = name.split('~')[3] || env.BLUR15
         if(config.pyramid || config.cascade || blur15) {
           const { trialRenderer } = await import('./trial15.mjs')
           trial.set('longpipe-webgl.js',await trialRenderer(dir,config,blur15))
         }
+        if (config.study16) {
+          const {overrides16}=await import('./trial16.mjs')
+          await overrides16(trial,config.study16,dir)
+        }
         const [w,h] = config.shape
         config = { original:true, fixedSize:{w,h}, hd:env.HD_OUTPUT==='1', h264:env.PREFER_H264==='1',
-          strength15:env.STRENGTH15, pinned:env.PIN_OUTPUT15==='1' }
+          backend:config.study16?.gpu?'webgpu':'webgl',strength15:env.STRENGTH15, pinned:env.PIN_OUTPUT15==='1',delivery:config.study16?.delivery }
       }
       if (env.OUTPUT === 'bitmap' && !config.original && !config.raw && !config.linked && suite !== 'optics') config.bitmap = true
       if (config.linked) assert.ok(live, 'Transferred canvas is only used for live tests')
@@ -306,34 +331,45 @@ try {
               ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }) : route.abort())
             const peer = await receiver.newPage()
             await peer.goto(home)
-            await page.exposeFunction('answer', offer => peer.evaluate(async offer => {
+            await page.exposeFunction('answer', offer => peer.evaluate(async ({offer,delivery}) => {
               const pc = window.pc = new RTCPeerConnection({ iceServers: [] })
               const video = window.player = document.createElement('video')
               video.autoplay = video.muted = true
               window.renderedSizes = []
               window.renderedTimes = []
+              window.playoutDelays = []
               const sample = (_, data) => {
                 window.renderedSizes.push(data.height)
                 window.renderedTimes.push(data.expectedDisplayTime)
+                if(Number.isFinite(data.receiveTime)) window.playoutDelays.push(data.expectedDisplayTime-data.receiveTime)
                 video.requestVideoFrameCallback(sample)
               }
               video.requestVideoFrameCallback(sample)
               document.body.append(video)
-              pc.ontrack = ({ track }) => { video.srcObject = new MediaStream([track]) }
+              pc.ontrack = ({ track,receiver }) => {
+                if(delivery?.includes('zero') || delivery?.includes('buffer')) {
+                  if (!('jitterBufferTarget' in receiver)) throw Error('No jitter target')
+                  receiver.jitterBufferTarget=delivery.includes('zero') ? 0 : 45
+                }
+                video.srcObject = new MediaStream([track])
+              }
               await pc.setRemoteDescription(offer)
               await pc.setLocalDescription(await pc.createAnswer())
               if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
                 pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve() }
               })
               return pc.localDescription.toJSON()
-            }, offer))
+            }, {offer,delivery:config.delivery}))
             await page.exposeFunction('receiverStats', () => peer.evaluate(async () => {
               const stats = [...(await window.pc.getStats()).values()].find(s => s.type === 'inbound-rtp' && s.kind === 'video')
               const sizes = window.renderedSizes.splice(0)
               const times = window.renderedTimes.splice(0)
               const intervals = times.slice(1).map((v,i)=>v-times[i]).sort((a,b)=>a-b)
               const q = window.player.getVideoPlaybackQuality()
-              return { count: stats?.framesDecoded || 0, width: stats?.frameWidth, height: stats?.frameHeight,
+              const delays=window.playoutDelays.splice(0).sort((a,b)=>a-b)
+              return { decode:stats?.totalDecodeTime,jitter:stats?.jitterBufferDelay,emitted:stats?.jitterBufferEmittedCount,
+                dropped:q.droppedVideoFrames,latency:delays.length?[.5,.95].map(q=>delays[Math.floor(q*delays.length)]):undefined,
+                count: stats?.framesDecoded || 0, width: stats?.frameWidth, height: stats?.frameHeight,
                 played: q.totalVideoFrames - q.droppedVideoFrames,
                 gap95:intervals[Math.floor(intervals.length*.95)], stalls:intervals.filter(v=>v>=100).length,
                 shown: sizes.length, minHeight: sizes.length ? Math.min(...sizes) : null, time: performance.now() }
