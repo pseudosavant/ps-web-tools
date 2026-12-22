@@ -11,10 +11,11 @@ function decode(photo, kind) {
   image.src = './fixture/'+photo.id+'/'+kind
   return image.decode().then(()=>image)
 }
-function metrics(scene) {
+export function metrics(scene, native, direction=false) {
   const result = {scene, frames:0}
   const sums = new Float64Array(7)
   const counts = new Float64Array(7)
+  let entering=0,leaving=0,lagIn=0,lagOut=0
   let last
   return {
     add(mask,alpha,region) {
@@ -33,13 +34,27 @@ function metrics(scene) {
           counts[4]++
           const delta = Math.abs(last.alpha[p]-alpha[p])
           if (delta<=2) { sums[5]+=residual; counts[5]++ }
-          if (delta>=64) { sums[6]+=error; counts[6]++ }
+          if (delta>=64) {
+            sums[6]+=error
+            counts[6]++
+            // Lost opacity on entry and residual opacity on exit are the
+            // two directions of lag. Overshooting in the other direction
+            // still counts in the absolute motion error above.
+            if (direction) {
+              if (alpha[p]>last.alpha[p]) { entering++; lagIn+=Math.max(0,-d) }
+              else { leaving++; lagOut+=Math.max(0,d) }
+            }
+          }
         }
       }
       last = {mask,alpha,region}
     },
     end() {
+      if (native) result.motionPixels=counts[6]
+      if (direction) Object.assign(result,{entering,leaving,lagIn,lagOut})
       for (const [i,k] of fields.entries()) {
+        // A truly still reference has no fast-motion samples to score.
+        if (native && k==='motion' && !counts[i]) { result[k]=null; continue }
         if (!counts[i]) throw Error('Empty video region '+k)
         result[k]=round(sums[i]*100/(255*counts[i]))
       }
@@ -75,7 +90,7 @@ export async function group({configs,photos}) {
       if (!Number.isInteger(scene) || frame !== (reset ? 0 : previous.frame+1) || !(fps>0)) throw Error('Invalid clip')
       if (reset) {
         if (current) current.forEach((metric,i)=>scenes[i].push(metric.end()))
-        current = workers.map(()=>metrics(scene))
+        current = workers.map(()=>metrics(scene,photo.native,photo.direction))
       }
       const [image,label] = await loading
       if (index+1 < photos.length) {
@@ -106,6 +121,14 @@ export async function group({configs,photos}) {
     return scenes.map((rows,i)=>{
       rows.push(current[i].end())
       const means = Object.fromEntries(fields.map(k=>[k,round(avg(rows,k))]))
+      if(photos[0].native) {
+        const moving=rows.filter(r=>r.motionPixels)
+        if(!moving.length) throw Error('No motion labels in native set')
+        means.motion=round(avg(moving,'motion'))
+        const n=moving.reduce((sum,row)=>sum+row.motionPixels,0)
+        means.pooledMotion=round(moving.reduce((sum,row)=>sum+row.motion*row.motionPixels,0)/n)
+        means.movingScenes=moving.length
+      }
       const [error,count] = sums[i]
       return {...means, ...(count ? {probeError:round(error*100/(255*count)),count} : {}),scenes:rows}
     })

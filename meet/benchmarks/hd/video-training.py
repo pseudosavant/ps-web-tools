@@ -18,7 +18,7 @@ BLIND = {19, 22, 32, 35, 41, 44}
 N = 32
 
 
-def process(row, scene, dest, root, split):
+def process(row, scene, dest, root, split, *, native=False, length=N, start=44):
     index = row['video_id']
     objs = row['objects']
     ids = '+'.join(o['object_id'] for o in objs)
@@ -32,15 +32,18 @@ def process(row, scene, dest, root, split):
     y = max(0, min(1080-h, obj['y']+(obj['box_height']-h)//2))
     crop = (x, y, x+w, y+h)
     size = (1280,720) if split == 'blind' else (640,384)
-    start = 44
+    if native:
+        crop = (0,0,1920,1080)
+        size = w,h = 1920,1080
+    assert 0 <= start < start+length <= 120
     video = root / 'input.mp4'
     video.write_bytes(row['video']['bytes'])
     query = ['ffmpeg','-nostdin','-v','error','-threads','2','-i',str(video),'-filter_threads','1',
-             '-vf',f'trim=start_frame={start}:end_frame={start+N}', '-fps_mode','passthrough',
+             '-vf',f'trim=start_frame={start}:end_frame={start+length}', '-fps_mode','passthrough',
              '-f','rawvideo','-pix_fmt','rgb24','-']
     out = []
     with subprocess.Popen(query, stdout=subprocess.PIPE) as proc:
-        for t in range(N):
+        for t in range(length):
             image = Image.frombytes('RGB',(1920,1080),proc.stdout.read(1920*1080*3))
             image = image.crop(crop).resize(size,Image.Resampling.BILINEAR)
             inverse = Image.new('L',(w,h),255)

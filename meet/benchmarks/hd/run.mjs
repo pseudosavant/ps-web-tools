@@ -103,8 +103,8 @@ for (const key of cases) {
   const fit = videoExperiment(base)
   const flags16 = key.split('~')[4]
   if (flags16 && fit) {
-    const {settings16} = await import('./trial16.mjs')
-    fit.study16 = await settings16(flags16,env.LAB)
+    const {settings17} = await import('./trial17.mjs')
+    fit.study16 = await settings17(flags16,env.LAB)
     if (fit.study16.gpu) {
       fit.webgpu=true
       fit.verifyInteger=true
@@ -164,7 +164,7 @@ if (live) {
     if (selected && !selected.includes(index)) continue
     if (index < 6) continue
     assert.ok(Number.isInteger(index) && !photos.some(p => p.id === index))
-    photos.push({ id: index, portrait: pair.width < pair.height, scene:pair.scene, frame:pair.frame, fps:pair.fps, width:pair.width, height:pair.height })
+    photos.push({ id: index, portrait: pair.width < pair.height, native:pair.split==='native', direction:pair.direction===true, scene:pair.scene, frame:pair.frame, fps:pair.fps, width:pair.width, height:pair.height })
     for (const type of ['image','alpha']) {
       const path = resolve(fixtures, pair[type])
       assert.ok(path.startsWith(fixtures + sep))
@@ -228,6 +228,18 @@ try {
   console.log(JSON.stringify({ browser: browser.version(), renderer: gpu.auxAttributes.glRenderer, suite, ms, runs }))
   const context = await browser.newContext({ serviceWorkers: 'block' })
   let trial
+  const alpha=!live && suite!=='burst' && options[cases[0]].study16?.alpha
+  const layout=!live && suite!=='burst' && options[cases[0]].study16?.layout
+  if(!live && suite!=='burst') assert.ok(cases.every(k=>options[k].study16?.alpha===alpha),
+    'Separate quality replay by final mask storage')
+  if(!live && suite!=='burst') assert.ok(cases.every(k=>options[k].study16?.layout===layout),
+    'Separate quality replay by texture layout')
+  async function renderSource(path,item) {
+    const code=await readFile(path,'utf8')
+    if(!layout) return code
+    const {history17}=await import('./history17.mjs')
+    return history17(code,layout,item)
+  }
   await context.route('**/*', async route => {
     const url = route.request().url()
     if (!url.startsWith(home)) return route.abort()
@@ -246,6 +258,10 @@ try {
       const body=execFileSync('git',['show','3e7cb9d28ee9ab2252d83acd458494ded14f7b4c:meet/'+item])
       return route.fulfill({contentType:'application/javascript',body})
     }
+    if (alpha && ['longpipe-history-wg.js','longpipe-integer.js'].includes(item)) {
+      const {alpha17}=await import('./alpha17.mjs')
+      return route.fulfill({contentType:'application/javascript',body:alpha17(item,await readFile(path,'utf8'),alpha)})
+    }
     if (item==='longpipe-integer.js' && !live && suite!=='burst' && cases.some(k=>options[k].study16?.gpu)) {
       const mode=options[cases[0]].study16.gpu
       assert.ok(cases.every(k=>options[k].study16?.gpu===mode))
@@ -255,8 +271,11 @@ try {
     if (item === 'longpipe-webgpu.js' && !live && suite!=='burst' && cases.some(k => options[k].webgpu)) {
       // Instrument the actual WebGPU compositor only inside this private lab.
       const { instrumentGPU } = await import('./wg-lab.mjs')
-      const body = instrumentGPU(await readFile(path,'utf8'), suite)
+      const body = instrumentGPU(await renderSource(path,item), suite)
       return route.fulfill({contentType:'application/javascript',body})
+    }
+    if (layout && ['benchmarks/hd/renderer.js','benchmarks/hd/motion-next.js','benchmarks/hd/temporal.js'].includes(item)) {
+      return route.fulfill({contentType:'application/javascript',body:await renderSource(path,item)})
     }
     if (suite === 'call' && item === 'background-models.js' && env.PIN_OUTPUT15 === '1') {
       // Hold a requested HD output even under pressure, only in the lab.
@@ -310,6 +329,8 @@ try {
         if (config.study16) {
           const {overrides16}=await import('./trial16.mjs')
           await overrides16(trial,config.study16,dir)
+          const {override17}=await import('./trial17.mjs')
+          await override17(trial,config.study16,dir)
         }
         const [w,h] = config.shape
         config = { original:true, fixedSize:{w,h}, hd:env.HD_OUTPUT==='1', h264:env.PREFER_H264==='1',

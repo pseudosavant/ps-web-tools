@@ -83,6 +83,12 @@ export async function overrides16(trial,opts,dir) {
 }
 
 export async function packed16(mode) {
+  if(mode.endsWith('17')) {
+    const {integer17}=await import('./trial17.mjs')
+    const source=await integer17(mode)
+    assert.ok(source,'Unknown kernel combination')
+    return source
+  }
   if(mode==='shipped') return readFile(new URL('../../longpipe-integer.js',import.meta.url),'utf8')
   const {variant,beta15Integer}=await import('./kernels16.mjs')
   const kernels={gpu:'int',packed:'compact',head:'compact+head',dots:'compact+dot',

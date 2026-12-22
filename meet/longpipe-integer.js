@@ -282,6 +282,7 @@ function depthwise(gpu, x, layer, config) {
   return operation(gpu, output, run)
 }
 
+// Interpolate from the low branch while packing it for the first convolution.
 // The first convolution in each decoder block merges a ReLU6 tensor and
 // a signed skip tensor. The second convolution has only the first branch.
 // Border entries encode zero in each branch's own integer format.
@@ -290,7 +291,7 @@ function decoder(gpu, low, high, layer) {
   const groups = a + b, out = layer.bias.length / 4
   check(w % 2 === 0 && !low.packed && (out === 8 || out === 16))
   if (high) {
-    check(low.w === high.w && low.h === high.h && !high.packed &&
+    check(low.deferred && low.w === high.w && low.h === high.h && !high.packed &&
       (out === 8 ? a === 16 && b === 6 : a === 32 && b === 10))
   } else check(a === out)
   const params = coefficients(gpu, layer, a, b, 9)
@@ -318,7 +319,14 @@ function decoder(gpu, low, high, layer) {
       let inside = x < ${w}u && y < ${h}u;
       if (g < ${a}u) {
         var u = vec4i(-128);
-        if (inside) { u += vec4i(round(vec4f(lo[p*${a}u+g])*42.5)); }
+        if (inside) {
+          let xy=vec2u(x,y);
+          let r=xy/2u;
+          let t=vec2u(clamp(vec2i(r)+2*vec2i(xy%2u)-vec2i(1),vec2i(0),vec2i(${w/2-1},${h/2-1})));
+          let left=.75*vec4f(lo[(r.y*${w/2}u+r.x)*${a}u+g])+.25*vec4f(lo[(r.y*${w/2}u+t.x)*${a}u+g]);
+          let right=.75*vec4f(lo[(t.y*${w/2}u+r.x)*${a}u+g])+.25*vec4f(lo[(t.y*${w/2}u+t.x)*${a}u+g]);
+          u += vec4i(round(vec4f(V(.75*left+.25*right))*42.5));
+        }
         dst[pos] = pack4xI8(u);
       } else {
         var u = vec4i(0);
@@ -370,23 +378,22 @@ function decoder(gpu, low, high, layer) {
 function upsample(gpu, input, cfg, layer) {
   const { w, h, c } = input, groups = c / 4
   check(!input.packed && cfg.outH === h * 2 && cfg.outW === w * 2)
-  // Only the final 32-channel interpolation feeds the packed feature head.
-  const encode = !layer && c === 32
-  const output = encode ? { w: w * 2, h: h * 2, c, bytes: true, buffer: storage(gpu, w * h * c) }
-    : gpu.tensor(2 * h, 2 * w, c)
-  const store = encode ? 'dst[pixel]=pack4xI8(vec4i(round(vec4f(t)*42.5))-vec4i(128));' : 'dst[pixel]=t;'
-  const buffers = [input.buffer]
-  if (layer) {
-    check(c === 32 && cfg.outChannels === c && cfg.activation === 'relu6' &&
-      layer.bias.length === c && layer.weights.length === c * c)
-    buffers.push(gpu.upload(layer.weights).buffer, gpu.upload(layer.bias).buffer)
+  // A plain 2x resize has just one reader. Let that shader
+  // interpolate directly from the original buffer. The logical dimensions
+  // double here but the buffer keeps the original spatial resolution.
+  if (!layer) {
+    check(c === 128 || c === 64 || c === 32 || (c === 4 && input.pair))
+    return { output: { w: w * 2, h: h * 2, c, deferred: true, buffer: input.buffer }, run() {} }
   }
+  check(c === 32 && cfg.outChannels === c && cfg.activation === 'relu6' &&
+    layer.bias.length === c && layer.weights.length === c * c)
+  const output = gpu.tensor(2 * h, 2 * w, c)
+  const buffers = [input.buffer, gpu.upload(layer.weights).buffer, gpu.upload(layer.bias).buffer]
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<V>;
-    ${layer ? `
     @group(0) @binding(1) var<storage,read> weights:array<mat4x4h>;
-    @group(0) @binding(2) var<storage,read> bias:array<V>;` : ''}
-    @group(0) @binding(${buffers.length}) var<storage,read_write> dst:array<${encode ? 'u32' : 'V'}>;
+    @group(0) @binding(2) var<storage,read> bias:array<V>;
+    @group(0) @binding(${buffers.length}) var<storage,read_write> dst:array<V>;
     @compute @workgroup_size(8,8)
     fn main(@builtin(global_invocation_id) id:vec3u) {
       if (id.x >= ${2*w}u || id.y >= ${2*h}u) { return; }
@@ -396,70 +403,100 @@ function upsample(gpu, input, cfg, layer) {
       let b = (p.y*${w}u+q.x)*${groups}u;
       let d = (q.y*${w}u+p.x)*${groups}u;
       let e = (q.y*${w}u+q.x)*${groups}u;
-      let g = id.z * ${layer ? 4 : 1}u;
+      let g = id.z * 4u;
       let pixel = (id.y*${w*2}u+id.x)*${groups}u+g;
-      ${layer ? repeat(4, i => `var v${i}=bias[g+${i}u];`) : ''}
-      ${layer ? `for(var i=0u; i<${groups}u; i++) {` : '{ let i=g;'}
+      ${repeat(4, i => `var v${i}=bias[g+${i}u];`)}
+      for(var i=0u; i<${groups}u; i++) {
         let lo = 0.75*vec4f(src[a+i]) + 0.25*vec4f(src[b+i]);
         let hi = 0.75*vec4f(src[d+i]) + 0.25*vec4f(src[e+i]);
         let t = V(0.75*lo + 0.25*hi);
-        ${layer ? repeat(4, i => `v${i}+=weights[(g+${i}u)*${groups}u+i]*t;`) : store}
+        ${repeat(4, i => `v${i}+=weights[(g+${i}u)*${groups}u+i]*t;`)}
       }
-      ${layer ? repeat(4, i => `dst[pixel+${i}u]=clamp(v${i},V(0),V(6));`) : ''}
-    }`, [...buffers, output.buffer], Math.ceil(w / 4), Math.ceil(h / 4), layer ? groups / 4 : groups)
+      ${repeat(4, i => `dst[pixel+${i}u]=clamp(v${i},V(0),V(6));`)}
+    }`, [...buffers, output.buffer], Math.ceil(w / 4), Math.ceil(h / 4), groups / 4)
   return operation(gpu, output, run)
 }
 
-// Each pixel contributes eight words of 32 channels to two output features.
+// Interpolate and pack a 16x16 tile of 32 features with a one-pixel halo.
+// Eight words per pixel take 10,368 bytes in workgroup memory. Every
+// invocation must reach the barrier before any per-pixel bounds check.
 // Border samples encode real zero in the signed format.
 function byteHead(gpu, x, layer) {
   const { w, h } = x
-  check(x.bytes && x.c === 32)
+  check(x.deferred && x.c === 32)
   const { packed, params } = byteRows(layer, 288, 2, (i, c) => i * 2 + c,
     (i, c) => (i >> 2) * 8 + c * 4 + (i & 3), 576)
-  const output = gpu.tensor(h, w, 4)
+  const output = { w, h, c: 4, pair: true, buffer: storage(gpu, w * h) }
   const run = kernel(gpu, `
-    @group(0) @binding(0) var<storage,read> src:array<u32>;
+    @group(0) @binding(0) var<storage,read> src:array<V>;
     @group(0) @binding(1) var<storage,read> weights:array<vec2u>;
     @group(0) @binding(2) var<storage,read> params:array<vec2f>;
-    @group(0) @binding(3) var<storage,read_write> dst:array<V>;
-    @compute @workgroup_size(8,8)
-    fn main(@builtin(global_invocation_id) id:vec3u) {
+    @group(0) @binding(3) var<storage,read_write> dst:array<vec2h>;
+    var<workgroup> feature:array<u32,2592>;
+    @compute @workgroup_size(16,16)
+    fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) local:vec3u) {
+      for(var i=local.y*16u+local.x;i<2592u;i+=256u) {
+        let uv=id.xy-local.xy+vec2u(i/8u%18u,i/144u)-vec2u(1u);
+        var word=0x80808080u;
+        if(uv.x<${w}u && uv.y<${h}u) {
+          let p=uv/2u;
+          let q=vec2u(clamp(vec2i(p)+2*vec2i(uv%2u)-vec2i(1),vec2i(0),vec2i(${w/2-1},${h/2-1})));
+          let a=(p.y*${w/2}u+p.x)*8u+i%8u;
+          let b=(p.y*${w/2}u+q.x)*8u+i%8u;
+          let d=(q.y*${w/2}u+p.x)*8u+i%8u;
+          let e=(q.y*${w/2}u+q.x)*8u+i%8u;
+          let lo=.75*vec4f(src[a])+.25*vec4f(src[b]);
+          let hi=.75*vec4f(src[d])+.25*vec4f(src[e]);
+          word=pack4xI8(vec4i(round(vec4f(V(.75*lo+.25*hi))*42.5))-vec4i(128));
+        }
+        feature[i]=word;
+      }
+      workgroupBarrier();
       if (id.x >= ${w}u || id.y >= ${h}u) { return; }
       var v = vec2i(0);
       for (var k=0u; k<9u; k++) {
-        let x = id.x+k%3u-1u;
-        let y = id.y+k/3u-1u;
-        let inside = x < ${w}u && y < ${h}u;
-        let p = (y*${w}u+x)*8u;
-        for (var j=0u; j<8u; j++) {
-          var a = 0x80808080u;
-          if (inside) { a = src[p+j]; }
+        let p=((local.y+k/3u)*18u+local.x+k%3u)*8u;
+        for(var j=0u;j<8u;j++) {
+          let a=feature[p+j];
           let m = weights[8u*k+j];
           v += vec2i(dot4I8Packed(a,m.x),dot4I8Packed(a,m.y));
         }
       }
       let z = max(vec2f(0.),params[0]+vec2f(v)*params[1]);
-      dst[id.y*${w}u+id.x] = V(vec2h(z),0,0);
-    }`, [x.buffer, upload(gpu, packed), upload(gpu, params), output.buffer], Math.ceil(w / 8), Math.ceil(h / 8))
+      dst[id.y*${w}u+id.x] = vec2h(z);
+    }`, [x.buffer, upload(gpu, packed), upload(gpu, params), output.buffer], Math.ceil(w / 16), Math.ceil(h / 16))
   return operation(gpu, output, run)
 }
 
+// The model stores two features in four lanes. Retain the two useful lanes
+// only. Reconstruct at output size in shared memory for the 3x3 final pass.
 function head(gpu, input, layer, rgb) {
   const { w, h, c } = input
-  check(c === 4 && rgb.w === w && rgb.h === h && layer.bias.length === 1 && layer.weights.length === 72)
+  check(input.deferred && c === 4 && rgb.w === w && rgb.h === h && layer.bias.length === 1 && layer.weights.length === 72)
   const output = gpu.tensor(h, w, 4)
   const bias = new Uint16Array(4)
   bias.set(layer.bias)
   const buffers = [input.buffer, gpu.upload(layer.weights).buffer, gpu.upload(bias).buffer, rgb.buffer]
   const run = kernel(gpu, `
-    @group(0) @binding(0) var<storage,read> src:array<V>;
+    @group(0) @binding(0) var<storage,read> src:array<vec2h>;
     @group(0) @binding(1) var<storage,read> weights:array<V>;
     @group(0) @binding(2) var<storage,read> bias:array<V>;
     @group(0) @binding(3) var<storage,read> rgb:array<V>;
     @group(0) @binding(${buffers.length}) var<storage,read_write> dst:array<V>;
-    @compute @workgroup_size(8,8)
-    fn main(@builtin(global_invocation_id) id:vec3u) {
+    var<workgroup> tile:array<vec2h,324>;
+    @compute @workgroup_size(16,16)
+    fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) local:vec3u) {
+      for(var i=local.y*16u+local.x;i<324u;i+=256u){
+        let xy=id.xy-local.xy+vec2u(i%18u,i/18u)-vec2u(1u);
+        if (xy.x<${w}u && xy.y<${h}u) {
+          let p=xy/2u;
+          let q=vec2u(clamp(vec2i(p)+2*vec2i(xy%2u)-vec2i(1),vec2i(0),vec2i(${w/2-1},${h/2-1})));
+          let lo=.75*vec2f(src[p.y*${w/2}u+p.x])+.25*vec2f(src[p.y*${w/2}u+q.x]);
+          let hi=.75*vec2f(src[q.y*${w/2}u+p.x])+.25*vec2f(src[q.y*${w/2}u+q.x]);
+          tile[i]=vec2h(.75*lo+.25*hi);
+        }
+      }
+      workgroupBarrier();
       if (id.x >= ${w}u || id.y >= ${h}u) { return; }
       var v = bias[0].x;
       ${repeat(9, i => `{
@@ -467,12 +504,12 @@ function head(gpu, input, layer, rgb) {
         let y = id.y + ${Math.floor(i/3)}u - 1u;
         if (x < ${w}u && y < ${h}u) {
           let p = y * ${w}u + x;
-          v += dot(weights[${i}].xy, src[p].xy);
+          v += dot(weights[${i}].xy, tile[(local.y+${Math.floor(i/3)}u)*18u+local.x+${i%3}u]);
           v += dot(weights[${i+9}].xyz, rgb[p].xyz);
         }
       }`)}
       dst[id.y*${w}u+id.x] = V(1./(1.+exp(-v)),0,0,0);
-    }`, [...buffers, output.buffer], Math.ceil(w / 8), Math.ceil(h / 8))
+    }`, [...buffers, output.buffer], Math.ceil(w / 16), Math.ceil(h / 16))
   return operation(gpu, output, run)
 }
 

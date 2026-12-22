@@ -221,6 +221,8 @@ Supported browsers move camera frames directly into the worker. The video elemen
 - **Lower GPU use** caps the mask at 448 × 256 and keeps the simpler smoothing filter.
 - **XL (experimental)** tries a larger mask on desktop WebGL 2. It downloads about 8 MB on first use. With enough headroom it can reach 1024 × 640 at 720p or 1280 × 768 with 1080p enabled. The camera can step down under load. Start with Automatic if the video stutters.
 
+Beta 17 combines four resize operations with the WebGPU calculations that use them. It reduces working memory without changing the model download or default resolution. The [beta 17 study](benchmarks/hd/STUDY17.md) compares the new kernels, experimental correction networks and motion quality at 1080p.
+
 Beta 16 extends packed 8-bit calculations on supported WebGPU devices. The model download and renderer preferences stay the same. The [beta 16 study](benchmarks/hd/STUDY16.md) measures worker time, moving edges and 1080p playback. The trained encoders and alternating XL experiment remain in the benchmark suite.
 
 Beta 15 speeds up WebGL blur by skipping redundant work where a pixel is entirely foreground or background. The [beta 15 study](benchmarks/hd/MULTI.md) includes 1080p call measurements, multiresolution masks and joint training on webcam and motion clips. The new models remain experimental.

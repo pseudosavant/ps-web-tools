@@ -1,0 +1,202 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 798" width="1180" height="798" role="img" aria-labelledby="heading summary">
+<title id="heading">Native 1080p movement and VP8 call results</title><desc id="summary">The first three columns measure opacity error. Lower is better. Higher frame rates are better. The accompanying tables give the individual measurements.</desc>
+<rect width="1180" height="798" rx="14" fill="#f6f9fe"/>
+<g fill="#19324c" font-family="Segoe UI, Arial, sans-serif">
+<text x="26" y="39" font-size="26" font-weight="700">Where does the correction help at 1080p?</text>
+<text x="26" y="67" font-size="17" >Eight full-HD clips screened for background people  /  192 frames  /  12.5-second VP8 calls on the Ryzen 5 5500U</text>
+<rect x="12" y="137" width="1156" height="40" fill="#e7effa" rx="4"/>
+<text x="26" y="163" font-size="16" font-weight="600">XL every frame</text>
+<text x="26" y="204" font-size="16" font-weight="600">Small WebGPU</text>
+<rect x="12" y="219" width="1156" height="40" fill="#e7effa" rx="4"/>
+<text x="26" y="245" font-size="16" font-weight="600">HD alone</text>
+<text x="26" y="286" font-size="16" font-weight="600">HD + Balanced</text>
+<rect x="12" y="301" width="1156" height="40" fill="#e7effa" rx="4"/>
+<text x="26" y="327" font-size="16" font-weight="600">HD + Motion</text>
+<text x="26" y="368" font-size="16" font-weight="600">HD + Motion at 1.5×</text>
+<rect x="12" y="383" width="1156" height="40" fill="#e7effa" rx="4"/>
+<text x="26" y="409" font-size="16" font-weight="600">HD + Rapid</text>
+<text x="26" y="450" font-size="16" font-weight="600">Scale HD + pyramid</text>
+<rect x="12" y="465" width="1156" height="40" fill="#e7effa" rx="4"/>
+<text x="26" y="491" font-size="16" font-weight="600">Scale HD + Balanced</text>
+<text x="26" y="532" font-size="16" font-weight="600">Scale HD + Rapid</text>
+<rect x="12" y="547" width="1156" height="40" fill="#e7effa" rx="4"/>
+<text x="26" y="573" font-size="16" font-weight="600">HD + XL, learned¹</text>
+<text x="26" y="614" font-size="16" font-weight="600">Scale + XL, strict²</text>
+<rect x="12" y="629" width="1156" height="40" fill="#e7effa" rx="4"/>
+<text x="26" y="655" font-size="16" font-weight="600">Scale + XL, search³</text>
+<text x="248" y="102" font-size="17" font-weight="700" fill="#1665b6">Whole frame ↓</text>
+<text x="248" y="126" font-size="14" >1</text>
+<text x="393" y="126" font-size="14" text-anchor="end">3</text>
+<path d="M279.8 137v534" stroke="#1665b6" stroke-dasharray="3 4" stroke-width="1.8"/>
+<path d="M248 157h145" stroke="#acbcd3"/>
+<circle cx="279.8" cy="157" r="5" fill="#1665b6"/>
+<text x="409" y="163" font-size="16" >1.439</text>
+<path d="M248 198h145" stroke="#acbcd3"/>
+<circle cx="314.2" cy="198" r="5" fill="#1665b6"/>
+<text x="409" y="204" font-size="16" >1.913</text>
+<path d="M248 239h145" stroke="#acbcd3"/>
+<circle cx="355.5" cy="239" r="5" fill="#1665b6"/>
+<text x="409" y="245" font-size="16" >2.483</text>
+<path d="M248 280h145" stroke="#acbcd3"/>
+<circle cx="350.5" cy="280" r="5" fill="#1665b6"/>
+<text x="409" y="286" font-size="16" >2.414</text>
+<path d="M248 321h145" stroke="#acbcd3"/>
+<circle cx="352.8" cy="321" r="5" fill="#1665b6"/>
+<text x="409" y="327" font-size="16" >2.445</text>
+<path d="M248 362h145" stroke="#acbcd3"/>
+<circle cx="353.1" cy="362" r="5" fill="#1665b6"/>
+<text x="409" y="368" font-size="16" >2.450</text>
+<path d="M248 403h145" stroke="#acbcd3"/>
+<circle cx="354.7" cy="403" r="5" fill="#1665b6"/>
+<text x="409" y="409" font-size="16" >2.472</text>
+<path d="M248 444h145" stroke="#acbcd3"/>
+<circle cx="354.6" cy="444" r="5" fill="#1665b6"/>
+<text x="409" y="450" font-size="16" >2.470</text>
+<path d="M248 485h145" stroke="#acbcd3"/>
+<circle cx="351.4" cy="485" r="5" fill="#1665b6"/>
+<text x="409" y="491" font-size="16" >2.426</text>
+<path d="M248 526h145" stroke="#acbcd3"/>
+<circle cx="355.7" cy="526" r="5" fill="#1665b6"/>
+<text x="409" y="532" font-size="16" >2.485</text>
+<path d="M248 567h145" stroke="#acbcd3"/>
+<circle cx="298.5" cy="567" r="5" fill="#1665b6"/>
+<text x="409" y="573" font-size="16" >1.697</text>
+<path d="M248 608h145" stroke="#acbcd3"/>
+<circle cx="293.1" cy="608" r="5" fill="#1665b6"/>
+<text x="409" y="614" font-size="16" >1.622</text>
+<path d="M248 649h145" stroke="#acbcd3"/>
+<circle cx="287.8" cy="649" r="5" fill="#1665b6"/>
+<text x="409" y="655" font-size="16" >1.549</text>
+<text x="478" y="102" font-size="17" font-weight="700" fill="#6d41aa">Moving pixels ↓</text>
+<text x="478" y="126" font-size="14" >21</text>
+<text x="623" y="126" font-size="14" text-anchor="end">29</text>
+<path d="M556.0 137v534" stroke="#6d41aa" stroke-dasharray="3 4" stroke-width="1.8"/>
+<path d="M478 157h145" stroke="#acbcd3"/>
+<circle cx="556.0" cy="157" r="5" fill="#6d41aa"/>
+<text x="639" y="163" font-size="16" >25.304</text>
+<path d="M478 198h145" stroke="#acbcd3"/>
+<circle cx="615.5" cy="198" r="5" fill="#6d41aa"/>
+<text x="639" y="204" font-size="16" >28.587</text>
+<path d="M478 239h145" stroke="#acbcd3"/>
+<circle cx="541.9" cy="239" r="5" fill="#6d41aa"/>
+<text x="639" y="245" font-size="16" >24.526</text>
+<path d="M478 280h145" stroke="#acbcd3"/>
+<circle cx="521.9" cy="280" r="5" fill="#6d41aa"/>
+<text x="639" y="286" font-size="16" >23.424</text>
+<path d="M478 321h145" stroke="#acbcd3"/>
+<circle cx="503.0" cy="321" r="5" fill="#6d41aa"/>
+<text x="639" y="327" font-size="16" >22.378</text>
+<path d="M478 362h145" stroke="#acbcd3"/>
+<circle cx="508.4" cy="362" r="5" fill="#6d41aa"/>
+<text x="639" y="368" font-size="16" >22.677</text>
+<path d="M478 403h145" stroke="#acbcd3"/>
+<circle cx="492.6" cy="403" r="5" fill="#6d41aa"/>
+<text x="639" y="409" font-size="16" >21.806</text>
+<path d="M478 444h145" stroke="#acbcd3"/>
+<circle cx="538.8" cy="444" r="5" fill="#6d41aa"/>
+<text x="639" y="450" font-size="16" >24.353</text>
+<path d="M478 485h145" stroke="#acbcd3"/>
+<circle cx="520.3" cy="485" r="5" fill="#6d41aa"/>
+<text x="639" y="491" font-size="16" >23.336</text>
+<path d="M478 526h145" stroke="#acbcd3"/>
+<circle cx="491.3" cy="526" r="5" fill="#6d41aa"/>
+<text x="639" y="532" font-size="16" >21.733</text>
+<path d="M478 567h145" stroke="#acbcd3"/>
+<circle cx="516.5" cy="567" r="5" fill="#6d41aa"/>
+<text x="639" y="573" font-size="16" >23.122</text>
+<path d="M478 608h145" stroke="#acbcd3"/>
+<circle cx="515.7" cy="608" r="5" fill="#6d41aa"/>
+<text x="639" y="614" font-size="16" >23.077</text>
+<path d="M478 649h145" stroke="#acbcd3"/>
+<circle cx="537.2" cy="649" r="5" fill="#6d41aa"/>
+<text x="639" y="655" font-size="16" >24.264</text>
+<text x="708" y="102" font-size="17" font-weight="700" fill="#a44c0c">Static flicker ↓</text>
+<text x="708" y="126" font-size="14" >1</text>
+<text x="853" y="126" font-size="14" text-anchor="end">6.5</text>
+<path d="M730.9 137v534" stroke="#a44c0c" stroke-dasharray="3 4" stroke-width="1.8"/>
+<path d="M708 157h145" stroke="#acbcd3"/>
+<circle cx="730.9" cy="157" r="5" fill="#a44c0c"/>
+<text x="869" y="163" font-size="16" >1.869</text>
+<path d="M708 198h145" stroke="#acbcd3"/>
+<circle cx="747.8" cy="198" r="5" fill="#a44c0c"/>
+<text x="869" y="204" font-size="16" >2.508</text>
+<path d="M708 239h145" stroke="#acbcd3"/>
+<circle cx="720.3" cy="239" r="5" fill="#a44c0c"/>
+<text x="869" y="245" font-size="16" >1.465</text>
+<path d="M708 280h145" stroke="#acbcd3"/>
+<circle cx="720.9" cy="280" r="5" fill="#a44c0c"/>
+<text x="869" y="286" font-size="16" >1.489</text>
+<path d="M708 321h145" stroke="#acbcd3"/>
+<circle cx="727.4" cy="321" r="5" fill="#a44c0c"/>
+<text x="869" y="327" font-size="16" >1.737</text>
+<path d="M708 362h145" stroke="#acbcd3"/>
+<circle cx="725.0" cy="362" r="5" fill="#a44c0c"/>
+<text x="869" y="368" font-size="16" >1.643</text>
+<path d="M708 403h145" stroke="#acbcd3"/>
+<circle cx="731.9" cy="403" r="5" fill="#a44c0c"/>
+<text x="869" y="409" font-size="16" >1.907</text>
+<path d="M708 444h145" stroke="#acbcd3"/>
+<circle cx="715.7" cy="444" r="5" fill="#a44c0c"/>
+<text x="869" y="450" font-size="16" >1.292</text>
+<path d="M708 485h145" stroke="#acbcd3"/>
+<circle cx="717.4" cy="485" r="5" fill="#a44c0c"/>
+<text x="869" y="491" font-size="16" >1.355</text>
+<path d="M708 526h145" stroke="#acbcd3"/>
+<circle cx="728.9" cy="526" r="5" fill="#a44c0c"/>
+<text x="869" y="532" font-size="16" >1.792</text>
+<path d="M708 567h145" stroke="#acbcd3"/>
+<circle cx="837.6" cy="567" r="5" fill="#a44c0c"/>
+<text x="869" y="573" font-size="16" >5.916</text>
+<path d="M708 608h145" stroke="#acbcd3"/>
+<circle cx="786.6" cy="608" r="5" fill="#a44c0c"/>
+<text x="869" y="614" font-size="16" >3.982</text>
+<path d="M708 649h145" stroke="#acbcd3"/>
+<circle cx="751.6" cy="649" r="5" fill="#a44c0c"/>
+<text x="869" y="655" font-size="16" >2.655</text>
+<text x="938" y="102" font-size="17" font-weight="700" fill="#087367">Displayed fps ↑</text>
+<text x="938" y="126" font-size="14" >0</text>
+<text x="1083" y="126" font-size="14" text-anchor="end">30</text>
+<path d="M1083.0 137v534" stroke="#087367" stroke-dasharray="3 4" stroke-width="1.8"/>
+<path d="M938 157h145" stroke="#acbcd3"/>
+<circle cx="997.5" cy="157" r="5" fill="#087367"/>
+<text x="1099" y="163" font-size="16" >12.31</text>
+<path d="M938 198h145" stroke="#acbcd3"/>
+<circle cx="1070.8" cy="198" r="5" fill="#087367"/>
+<text x="1099" y="204" font-size="16" >27.48</text>
+<path d="M938 239h145" stroke="#acbcd3"/>
+<circle cx="1072.3" cy="239" r="5" fill="#087367"/>
+<text x="1099" y="245" font-size="16" >27.79</text>
+<path d="M938 280h145" stroke="#acbcd3"/>
+<circle cx="1067.0" cy="280" r="5" fill="#087367"/>
+<text x="1099" y="286" font-size="16" >26.68</text>
+<path d="M938 321h145" stroke="#acbcd3"/>
+<circle cx="1055.5" cy="321" r="5" fill="#087367"/>
+<text x="1099" y="327" font-size="16" >24.30</text>
+<path d="M938 362h145" stroke="#acbcd3"/>
+<circle cx="1081.3" cy="362" r="5" fill="#087367"/>
+<text x="1099" y="368" font-size="16" >29.65</text>
+<path d="M938 403h145" stroke="#acbcd3"/>
+<circle cx="1041.5" cy="403" r="5" fill="#087367"/>
+<text x="1099" y="409" font-size="16" >21.41</text>
+<path d="M938 444h145" stroke="#acbcd3"/>
+<circle cx="1079.4" cy="444" r="5" fill="#087367"/>
+<text x="1099" y="450" font-size="16" >29.25</text>
+<path d="M938 485h145" stroke="#acbcd3"/>
+<circle cx="1078.6" cy="485" r="5" fill="#087367"/>
+<text x="1099" y="491" font-size="16" >29.08</text>
+<path d="M938 526h145" stroke="#acbcd3"/>
+<circle cx="1030.3" cy="526" r="5" fill="#087367"/>
+<text x="1099" y="532" font-size="16" >19.10</text>
+<path d="M938 567h145" stroke="#acbcd3"/>
+<circle cx="1075.5" cy="567" r="5" fill="#087367"/>
+<text x="1099" y="573" font-size="16" >28.44</text>
+<path d="M938 608h145" stroke="#acbcd3"/>
+<circle cx="1070.5" cy="608" r="5" fill="#087367"/>
+<text x="1099" y="614" font-size="16" >27.41</text>
+<path d="M938 649h145" stroke="#acbcd3"/>
+<circle cx="1024.1" cy="649" r="5" fill="#087367"/>
+<text x="1099" y="655" font-size="16" >17.82</text>
+<text x="26" y="706" font-size="16" >The first three columns show opacity error in percentage points. Motion is weighted by the number of moving edge pixels.</text>
+<text x="26" y="733" font-size="16" >Dotted lines mark XL and 30 fps. The calls used the same 1080p webcam loop for every model.</text>
+<text x="26" y="760" font-size="16" >¹ Learned gate with Motion.    ² Strict matching with Rapid.    ³ Search with Motion.    All three use XL every fourth frame.</text>
+</g></svg>

@@ -92,7 +92,7 @@ export function dual16({gpu,pass,target,sampler,lib,resize,weights,width,height,
   const capture=pass(gl,`void main(){
     result=vec4(textureLod(matte,uv,0.).r,textureLod(source,uv,0.).rgb);
   }`)
-  const merge=pass(gl,fusion16(settings))
+  const merge=pass(gl,settings.fusion17 ?? fusion16(settings))
   const risk=settings.risk && pass(gl,settings.risk+`
     void main(){result=vec4(uncertainty16(matte,uv));}`)
   const map=risk && alloc(width/4,height/4,settings.red ? gl.R8 : format)

@@ -1,0 +1,14 @@
+run,name,clips,frames,outline,full,motion,stable,change,excess,missing,pooledMotion,movingScenes,lagIn,lagOut
+directionA,v640_deep_streamHold~stock~single~~control,8,192,10.3725,2.4832,24.7304,1.465,2.8497,2.0213,2.6347,24.5261,7,19.5708,19.5389
+directionA,v1280_xl_streamHold~stock~single~~control,8,192,17.6606,1.4391,30.3363,1.8685,3.296,0.6386,28.6424,25.3043,7,22.2964,17.5787
+directionA,v640_deep_streamHold~stock~single~~motion,8,192,10.111,2.445,21.204,1.7371,2.971,1.9649,2.9049,22.3776,7,16.994,20.0064
+directionA,v640_deep_streamHold~stock~single~~rapid,8,192,10.2622,2.4719,20.1378,1.9066,3.1054,1.9531,3.2422,21.8058,7,17.1831,19.1143
+directionB,v640_deep_streamHold~stock~single~~balanced,8,192,10.0339,2.4136,23.1009,1.4891,2.8018,1.9601,2.6255,23.4237,7,17.4103,20.2598
+directionB,v640_deep_streamHold~stock~single~~eScale+balanced,8,192,9.8288,2.4261,22.868,1.355,2.6787,2.0106,1.3751,23.336,7,16.8719,20.6418
+directionB,v640_deep_streamHold~stock~single~~eScale+k4full+hybrid+fresh+red+rapid,8,192,16.2261,1.6221,23.5024,3.9815,5.1996,0.8188,25.8494,23.0773,7,19.6932,19.2024
+directionB,v640_deep_streamHold~stock~single~~eScale+k4full+hybrid+flow+red+motion,8,192,17.3403,1.549,27.0473,2.6545,3.9214,0.6794,28.2027,24.2637,7,21.6439,18.6213
+directionC,v448_small_streamHold~stock~single~~shipped,8,192,17.0092,1.9134,31.2494,2.5078,4.0103,1.0005,15.5457,28.5872,7,20.3554,25.3996
+directionD,v640_deep_streamHold~stock~single~~k4full+hybrid+red+motionGate+motion,8,192,14.1721,1.6967,23.2809,5.9164,7.0226,0.9971,18.493,23.1219,7,18.9595,19.5149
+directionD,v640_deep_streamHold~stock~single~~eScale+rapid,8,192,10.0909,2.4849,19.9392,1.7918,3.0009,2.0024,2.043,21.7332,7,16.7384,19.4192
+directionD,v640_deep_streamHold~stock~single~~motion+stage,8,192,10.2152,2.4501,21.6447,1.6434,2.874,1.9635,2.9057,22.6765,7,17.5004,20.505
+directionD,v640_deep_streamHold~protect~cascade~~eScale,8,192,10.0386,2.4703,24.223,1.2916,2.6393,2.0635,1.2702,24.3529,7,17.6483,21.9329

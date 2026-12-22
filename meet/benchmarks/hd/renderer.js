@@ -1,3 +1,4 @@
+import { correction17 } from './correction17.js'
 import { dual16 } from './dual16.js'
 import { gaussian } from '../../longpipe-kernel.js'
 import { pyramidGLSL, makeLevel } from './pyramid15.js'
@@ -283,9 +284,11 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         return acc.x / acc.y;
       }
       `
+    const config17=options.study16?.correction
+    const correction=config17 && correction17(gl,pass,target,width,height,config17,guidance)
     const detail = options.pyramid ? pyramidGLSL(options.pyramid) : learnedDetail
     const level = options.cascade && makeLevel(gl,pass,target,width,height,guidance,detail)
-    const upsample = guidance + (options.learned && !level ? detail : '')
+    const upsample = guidance + (correction ? (config17.level?'':config17.local) : options.learned && !level ? detail : '')
     const studentInput = (coarse || student) && pass(gl, `
       ${upsample}
       void main() {
@@ -313,7 +316,8 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         vec2 p = vec2(uv.x, 1. - uv.y);
         vec3 rgb = texture(source, p).rgb;
         float a = ${studentInput ? 'texture(matte, p).r' : 'clamp(guided(p, rgb), 0., 1.)'};
-        ${options.learned && !studentInput && !level ? 'a = refineDetail(p, rgb, a);' : ''}
+        ${correction ? (config17.level?'':'a=local17(p,rgb,a,textureLod(guide,p,0.).r);')
+          : options.learned && !studentInput && !level ? 'a = refineDetail(p, rgb, a);' : ''}
         ${options.edge ? 'a = refineEdge(p, rgb, a);' : ''}
         ${options.mask ? 'result = vec4(vec3(a), 1.);' : `
         vec4 bg = texture(backdrop, (p - .5) * crop + .5);
@@ -447,7 +451,12 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         for (let i = 0; i < 4; i++) gl.bindSampler(i, sampler)
         if(dual) matte = dual.run(source,matte,inputWidth,inputHeight)
         if(level) matte = level(source,matte)
-        const fit = guide?.(matte) ?? null
+        if(correction) {
+          // The temporal merge also uses unit 3 and releases the sampler.
+          gl.bindSampler(3,sampler)
+          matte=correction.refresh(source,matte)
+        }
+        const fit = correction?.map ?? guide?.(matte) ?? null
         const backdrop = blur ? blur(source, matte, w, h, strength, fit) : image
         const aspect = blur || options.mask ? 1 : w * background.height / (h * background.width)
         gl.useProgram(finish.program)

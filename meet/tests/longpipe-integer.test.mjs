@@ -235,7 +235,7 @@ test('the extra packed stages halve expansion storage and retain padding in both
   assert.equal(depth.length,10)
   assert.equal(depth.reduce((n,g) => n + g.buffers[0].size, 0),1731072)
   const head = groups.find(g => g.code.includes('weights:array<vec2u>'))
-  assert.equal(head.buffers[0].size,224 * 128 * 32)
+  assert.equal(head.buffers[0].size, 112 * 64 * 32 * 2)
   assert.equal(head.buffers[1].size,576)
   const blocks = groups.filter(g => g.code.includes('let channel = V('))
   assert.equal(blocks.length,4)
@@ -267,5 +267,21 @@ test('quantized depthwise and feature rows keep the signed offsets for zero padd
       }
       assert.equal(params[c],Math.fround(bias[c]+128*sum*params[c+bias.length]))
     }
+  }
+})
+
+test('deferred interpolation reuses four producer buffers and preserves the final mask layout', half, t => {
+  const { gpu, groups, calls } = prepare(t, 448, 256)
+  build(gpu)
+  assert.equal(calls.length, 55)
+  const packs = groups.filter(g => g.code.includes('var<storage,read> lo:array<V>'))
+  assert.deepEqual(packs.map(g => g.buffers[0].size), [14 * 8 * 128 * 2, 28 * 16 * 64 * 2])
+  const [features, mask] = groups.slice(-2)
+  assert.equal(features.buffers[3].size, 224 * 128 * 2 * 2)
+  assert.equal(features.buffers[3], mask.buffers[0])
+  assert.equal(mask.buffers[4].size, 448 * 256 * 4 * 2)
+  for (const { code } of [features, mask]) {
+    assert.ok(code.includes('workgroupBarrier()'))
+    assert.ok(code.indexOf('workgroupBarrier()') < code.indexOf('return;'))
   }
 })
