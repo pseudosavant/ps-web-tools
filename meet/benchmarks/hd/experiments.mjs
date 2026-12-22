@@ -64,6 +64,22 @@ for (const [name,base] of Object.entries({
   experiments[name] = { ...base, fused:true }
   if (!base.tier) experiments[name+'Half'] = { ...base, fused:true, interleave:true }
 }
+for(const [w,h] of [[768,448],[832,512],[896,544],[960,576]]) {
+  experiments['xlPacked'+w] = {...experiments.pack1024, shape:[w,h],quant:'q8'}
+}
+for (const variant of ['q8','q6','q4','mixed','tight','safe','body','proj','selective','fp16']) {
+  for (const key of ['pack640','packDeep','pack1024','packFast','wideDirect','packXL','pack1152']) {
+    experiments[key+'_'+variant] = { ...experiments[key],quant:variant }
+  }
+}
+for (const temporal of ['gate','motion','recurrent','guarded','spatial','steady','memory','cautious','action','dash','limited']) {
+  for (const key of ['packDeep','pack640','packFast','pack1024','wideDirect','nativeFast','pack1024_q8','pack512','packDeep_safe','packDeep_selective','xlPacked768','xlPacked832','xlPacked896','xlPacked960','packXL','packXL_q8','pack1152_q8']) {
+    experiments[key+'_'+temporal] = { ...experiments[key],temporal }
+  }
+}
+for (const point of ['mlp','mlpLocal','mlpHybrid']) {
+  for(const size of [512,640]) experiments[point+size] = { ...experiments['pack'+size],point }
+}
 for (const fastDetail of ['skip','micro','microXL']) {
   for (const [name,base] of Object.entries({ start:standard, fixed:specialized, ...experiments })) {
     if (base.fastDetail || base.webgpu || base.selfie || name === 'light8') continue
@@ -79,6 +95,7 @@ for (const [name,config] of Object.entries(experiments)) {
 
 export async function loadExperiment(config) {
   const opts = { ...config }
+  if (opts.point) opts.point = JSON.parse(await readFile(resolve(process.env.LAB,opts.point+'.json'),'utf8'))
   if (opts.factor) opts.factor = JSON.parse(await readFile(resolve(process.env.LAB || local, opts.factor+'.json'),'utf8'))
   if (opts.deep) {
     const dir = opts.native ? process.env.DEEP_NATIVE : process.env.DEEP

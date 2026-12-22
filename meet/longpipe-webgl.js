@@ -1,5 +1,6 @@
 import { gaussian } from './longpipe-kernel.js'
 import { detailGLSL } from './longpipe-detail.js'
+import { createNetwork } from './longpipe-network.js'
 
 // Keep the source, the network's opacity and the background on one WebGL device.
 // Tensors are top-down. Only the final display pass flips the Y coordinate.
@@ -143,17 +144,23 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false, failIfMajorPerformanceCaveat: true })
   if (!gl?.getExtension('EXT_color_buffer_float')) throw new Error('WebGL 2 floating-point textures unavailable')
   const gpu = lib.WebGLBackend.create({ canvas, dtype: 'f16' })
-  let closed = false
+  let closed = false, history
   function close() {
     if (closed) return
     closed = true
+    history?.close?.()
     gpu.destroy()
   }
   try {
     const input = gpu.tensor(height, width, 4)
     const scaled = target(gl, input.texture, width, height)
-    const network = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
-    const history = createTemporalMatte(gpu, input, network.output)
+    const sampler = gl.createSampler()
+    gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    const network = createNetwork(gpu, input, weights, config, lib, pass, target, sampler)
+    history = createTemporalMatte(gpu, input, network.output)
     const resize = downsample(gl, false)
     const blur = mode === 'blur' ? backgroundBlur(gl) : null
     const finish = pass(gl, `
@@ -188,13 +195,8 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
           bg.rgb = mix(vec3(49.,67.,94.)/255., bg.rgb, bg.a);
           result = vec4(mix(bg.rgb, rgb, a), 1.);`}
       }`)
-    const sampler = gl.createSampler()
     const crop = finish.uniform('crop')
     const stepUV = resize.uniform('stepUV')
-    gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-    gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     function upload(texture, bitmap) {
       gl.bindTexture(gl.TEXTURE_2D, texture)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap)
@@ -209,23 +211,27 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
     let first = true
     return {
       close,
+      optimize: network.optimize,
+      resetHistory() { history.reset?.() },
       async sync() {
         await gpu.sync()
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
       },
-      render(frame, strength) {
+      render(frame, strength, size) {
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
-        const w = frame.displayWidth ?? frame.width, h = frame.displayHeight ?? frame.height
+        const inputWidth = frame.displayWidth ?? frame.width, inputHeight = frame.displayHeight ?? frame.height
+        const w = size?.width ?? inputWidth, h = size?.height ?? inputHeight
         const resized = canvas.width !== w || canvas.height !== h
         if (canvas.width !== w) canvas.width = w
         if (canvas.height !== h) canvas.height = h
         upload(source, frame)
         gl.bindSampler(0, sampler)
         gl.useProgram(resize.program)
-        gl.uniform2f(stepUV, w > width ? .25 / width : 0, h > height ? .25 / height : 0)
+        gl.uniform2f(stepUV, inputWidth > width ? .25 / width : 0, inputHeight > height ? .25 / height : 0)
         resize.draw(scaled, source)
         gl.bindSampler(0, null)
         network.run()
+        if (resized) history.reset?.()
         const matte = history.run()
         for (let i = 0; i < 3; i++) gl.bindSampler(i, sampler)
         const backdrop = blur ? blur(source, matte, w, h, strength) : image

@@ -1,6 +1,6 @@
 import { backgroundLimits } from './mobile.js'
 import { blurStrength, normalizeBlurLevel } from './background-settings.js'
-import { effectResolution, matteResolution } from './background-models.js'
+import { effectResolution, matteResolution, matteLimit } from './background-models.js'
 import { startCompositeWorker } from './longpipe-effects.js'
 import { detectBackgroundSupport, preferredRenderer } from './longpipe-selection.js'
 
@@ -131,7 +131,7 @@ async function openImage(file, signal) {
  * A requested effect never returns the input track, including while loading or after a failure.
  */
 export async function createBackgroundEffect(sourceTrack, {
-  mode, image, blurLevel, signal, onError, onBackend, outputHeight,
+  mode, image, blurLevel, signal, onError, onBackend, outputHeight, detail = 'auto',
   renderer = preferredRenderer(mode), excludeRenderer, strictRenderer = false, fixedSize,
 } = {}) {
   if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
@@ -196,39 +196,48 @@ export async function createBackgroundEffect(sourceTrack, {
   let activeSize = fixedSize ?? resolution.size
   let standby
   let warming = false
+  let supportedWidth = 1280
   // The preview and controlled benchmarks can pin the network dimensions.
   let fixed = !!fixedSize
 
   function openRenderer(backend, size, portrait, timeout) {
     return startCompositeWorker({
       backend, mode, image: background, signal: lifetime, timeout, measure: !fixed,
+      learned: !limits.mobile && detail !== 'light',
       width: portrait ? size.h : size.w, height: portrait ? size.w : size.h,
     })
+  }
+
+  function limit() {
+    return Math.min(supportedWidth, matteLimit(limits.mobile, engine, output.height, detail))
   }
 
   async function considerResize(ms, frameInterval) {
     if (fixed || warming || standby || document.hidden) return
     const { width, height } = frames.canvas
-    resolution.sample(ms, width, height, frameInterval)
+    resolution.sample(ms, width, height, frameInterval, limit())
     const next = resolution.size
     if (next === activeSize) return
     const portrait = width < height
     warming = true
     let replacement
     try {
-      replacement = await openRenderer(engine, next, portrait, frameDeadline)
+      replacement = await openRenderer(engine, next, portrait, next.w >= 1024 ? modelDeadline : frameDeadline)
       // Compile at both model and output sizes. Never publish the warmup frame.
       const blank = document.createElement('canvas')
       blank.width = width
       blank.height = height
-      const warm = await replacement.render(blank, strength, frameDeadline)
+      const warm = await replacement.render(blank, strength, frameDeadline, true, undefined, { warmup: true })
       warm.close()
       if (lifetime.aborted) replacement.close()
       else standby = { replacement, portrait, next }
     } catch {
       replacement?.close()
-      // A device without room for a second GPU context can keep the first.
-      fixed = true
+      // A missing optional model must leave the current protection in place.
+      // Stop retrying it for this effect, but preserve lower quality changes.
+      resolution = matteResolution(limits.mobile, activeSize)
+      if (next.w > activeSize.w) supportedWidth = next.w >= 1024 ? next.w === 1280 ? 1024 : 640 : next.w === 640 ? 512 : activeSize.w
+      else fixed = true
     } finally {
       warming = false
     }
@@ -238,7 +247,8 @@ export async function createBackgroundEffect(sourceTrack, {
     if (!standby) return
     const { replacement, portrait, next } = standby
     standby = undefined
-    if (portrait !== (width < height)) {
+    const tooSmall = Math.max(width, height) < next.w || Math.min(width, height) < next.h
+    if (portrait !== (width < height) || next.w > limit() || (next.w > activeSize.w && tooSmall)) {
       replacement.close()
       resolution = matteResolution(limits.mobile, activeSize)
       return
@@ -326,7 +336,10 @@ export async function createBackgroundEffect(sourceTrack, {
   function present(result, frameInterval) {
     frames.present(result)
     if (frames.manual) outputTrack.requestFrame()
-    if (!document.hidden) output.frame(frameInterval)
+    if (!document.hidden) {
+      output.frame(frameInterval)
+      if (!fixed && !warming && !standby) resolution.frame(frameInterval)
+    }
     if (Number.isFinite(worker.gpuMs)) void considerResize(worker.gpuMs, frameInterval)
   }
 
@@ -472,7 +485,8 @@ export async function createBackgroundEffect(sourceTrack, {
     lifetime.throwIfAborted()
     startReading()
     return { track: outputTrack, stop, backend, setBlurLevel,
-      setOutputHeight: output.setHeight, samplePressure: output.samplePressure }
+      setOutputHeight: output.setHeight, samplePressure: output.samplePressure,
+      get maskWidth() { return activeSize.w } }
   } catch (error) {
     stop(error)
     throw error?.code ? error : effectError('processing', 'The background effect could not start', error)

@@ -220,7 +220,7 @@ function backgroundBlur(gl, options) {
   }
 }
 
-export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte, options = {}, createStudent }) {
+export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte, options = {}, createStudent, historyFactory }) {
   if (options.lensFine) options = { ...options, lens: true }
   const canvas = options.surface ?? new OffscreenCanvas(width, height)
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false, failIfMajorPerformanceCaveat: true })
@@ -253,7 +253,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
     }
     if (options.student) student = createStudent(gl,options)
     const motionFactory = options.motion === 'fast' ? createFastMotion : createMotion
-    history = options.motion
+    history = options.temporal ? historyFactory(gpu,input,network.output,options.temporal) : options.motion
       ? motionFactory({ gpu, lib, network, input, weights, config, width, height, options })
       : createTemporalMatte(gpu, input, network.output)
     const guide = options.edge ? localGuide(gl, gpu, width, height) : null

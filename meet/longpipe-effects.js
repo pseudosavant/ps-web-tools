@@ -1,7 +1,7 @@
 // The compositor receives only a borrowed source. Camera capture and the
 // outgoing track stay on the page, so a failed worker cannot expose raw video.
 export async function startCompositeWorker({
-  backend, mode, image, width, height, signal, timeout = 30000, measure = false, benchmark = false,
+  backend, mode, image, width, height, signal, timeout = 30000, measure = false, benchmark = false, learned = false,
 }) {
   signal.throwIfAborted()
   if (!['webgl', 'webgpu'].includes(backend) || !['blur', 'replace'].includes(mode)) {
@@ -75,13 +75,13 @@ export async function startCompositeWorker({
 
   // Benchmarks can defer completion until the last frame of a burst of up to
   // eight frames. The final gpuMs covers the entire burst, including transfers.
-  async function render(source, strength, deadline = 5000, finishBatch = true, size) {
+  async function render(source, strength, deadline = 5000, finishBatch = true, size, { warmup = false } = {}) {
     if (failure) throw failure
     if (busy) throw new Error('Previous frame is still processing')
     busy = true
     gpuMs = undefined
     try {
-      const output = await exchange({ strength, finishBatch, size }, source, deadline)
+      const output = await exchange({ strength, finishBatch, size, warmup }, source, deadline)
       if (failure) {
         output.close()
         throw failure
@@ -107,7 +107,7 @@ export async function startCompositeWorker({
       ctx.fillStyle = gradient
       ctx.fillRect(0, 0, width, height)
     }
-    await exchange({ backend, mode, width, height, measure, benchmark }, mode === 'replace' ? image : null, timeout)
+    await exchange({ backend, mode, width, height, measure, benchmark, learned }, mode === 'replace' ? image : null, timeout)
     if (failure) throw failure
     return { backend: 'longpipe-' + backend, render, close, get gpuMs() { return gpuMs } }
   } catch (error) {

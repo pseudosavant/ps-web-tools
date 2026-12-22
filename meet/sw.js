@@ -1,5 +1,5 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const cacheName = `${cachePrefix}35`
+const cacheName = `${cachePrefix}36`
 const shell = './index.html'
 const assets = [
   shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js',
@@ -8,6 +8,7 @@ const assets = [
   './lobby-privacy.js', './active-call.js', './call-discovery.js', './startup-timing.js',
   './background-settings.js', './background-effects.js', './background-models.js', './longpipe-support.js',
   './longpipe-selection.js', './longpipe-effects.js', './longpipe-worker.js',
+  './longpipe-network.js', './longpipe-packed.js', './longpipe-history.js',
   './longpipe-kernel.js', './longpipe-detail.js', './longpipe-webgl.js', './longpipe-webgpu.js',
   './invite-qr.js', './invite-qr.css',
   './invitations.js', './meeting-entry.css', './calendar.js', './calendar.css',

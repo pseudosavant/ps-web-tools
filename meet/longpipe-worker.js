@@ -8,14 +8,18 @@ let frames = 0
 let lastWidth, lastHeight
 let batchSize = 0, batchStart
 let resize
-const config = lib.TIER_CONFIG.small
 
 function cameraSource(frame, size) {
   if (!size) return frame
   const { width, height } = size
-  // Leave native frames on the fast upload path. Scale in this worker only
-  // when the camera exceeds the active output budget or needs orientation.
-  if (frame.displayWidth === width && frame.displayHeight === height && !frame.rotation && !frame.flip) return frame
+  // Preserve the sensor orientation correction. On larger WebGL models the
+  // network and the compositor can sample a single original camera texture.
+  if (!frame.rotation && !frame.flip) {
+    const w = frame.displayWidth, h = frame.displayHeight
+    if (w === width && h === height) return frame
+    if (settings.backend === 'webgl' && Math.max(settings.width, settings.height) >= 640 &&
+        Math.max(w, h) <= 1920 && Math.min(w, h) <= 1080) return frame
+  }
   if (!resize || resize.canvas.width !== width || resize.canvas.height !== height) {
     resize = new OffscreenCanvas(width, height).getContext('2d', { alpha: false })
   }
@@ -23,12 +27,52 @@ function cameraSource(frame, size) {
   return resize.canvas
 }
 
+async function modelBytes(file, expected) {
+  const response = await fetch('./vendor/background-effects/longpipe/' + file)
+  if (!response.ok) throw new Error('The background model could not load')
+  const bytes = await response.arrayBuffer()
+  if (expected) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    const hex = Array.from(digest, n => n.toString(16).padStart(2, '0')).join('')
+    if (hex !== expected) throw new Error('Unexpected background model')
+  }
+  return bytes
+}
+
+async function loadModel(xl, hd) {
+  if (xl) {
+    const bytes = await modelBytes('model_xl.packed.bin', '4c5dd0c85a8f09847621dc9d495747c6d7fe45ddaeaecf185b4ba23b2ee9c9f0')
+    return (await import('./longpipe-packed.js')).unpackWeights(bytes)
+  }
+  const [small, parameters] = await Promise.all([
+    modelBytes('model_small.f16.bin'),
+    hd && modelBytes('model_hd.f16.bin', 'd774e0ff9293793e72eefe94aa0875dab39412efa30d787310ce44a1810895a7')
+  ])
+  const weights = lib.loadWeightsFromBinary(small)
+  if (parameters) {
+    // The 640 model reuses the Small encoder. Only the trained decoder
+    // parameters are different, in the order from package-models.mjs.
+    const { bottleneck, decoder } = weights.base
+    const layers = [bottleneck, ...decoder.blocks.flatMap(b => [b.conv1, b.conv2]),
+      decoder.finalUpsample, weights.wrapper.expandFeat, weights.wrapper.upCombine]
+    let offset = 0
+    for (const layer of layers) {
+      for (const name of ['weights', 'bias']) {
+        layer[name] = new Uint16Array(parameters, offset, layer[name].length)
+        offset += layer[name].byteLength
+      }
+    }
+    if (offset !== parameters.byteLength) throw new Error('Invalid decoder size')
+  }
+  return weights
+}
+
 // Compile one orientation at a time. Reuse downloaded weights after rotation.
 async function prepare(width, height) {
   effect?.close()
   const { createGpuEffect } = settings.backend === 'webgpu'
     ? await import('./longpipe-webgpu.js') : await import('./longpipe-webgl.js')
-  effect = await createGpuEffect({ ...settings, width, height, lib, config, createTemporalMatte })
+  effect = await createGpuEffect({ ...settings, width, height, lib })
   settings.width = width
   settings.height = height
 }
@@ -38,10 +82,20 @@ self.addEventListener('message', async ({ data }) => {
   let output
   try {
     if (!frame) {
-      const response = await fetch('./vendor/background-effects/longpipe/model_small.f16.bin')
-      if (!response.ok) throw new Error('The background model could not load')
-      const weights = lib.loadWeightsFromBinary(await response.arrayBuffer())
-      settings = { ...data, weights }
+      const long = Math.max(data.width, data.height), short = Math.min(data.width, data.height)
+      const xl = (long === 1024 && short === 640) || (long === 1280 && short === 768)
+      if (xl && data.backend !== 'webgl') throw new Error('XL requires WebGL')
+      const hd = data.backend === 'webgl' && long === 640 && short === 384
+      const weights = await loadModel(xl, hd)
+      let history = createTemporalMatte
+      if (hd || xl || (data.learned && data.backend === 'webgl' && long >= 448)) {
+        const { createCameraHistory } = await import('./longpipe-history.js').catch(() => ({}))
+        if (createCameraHistory) history = (gpu, rgb, alpha) => {
+          try { return createCameraHistory(gpu, rgb, alpha) }
+          catch { return createTemporalMatte(gpu, rgb, alpha) }
+        }
+      }
+      settings = { ...data, weights, createTemporalMatte: history, config: xl ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small }
       await prepare(data.width, data.height)
       self.postMessage({ ready: true })
       return
@@ -56,8 +110,8 @@ self.addEventListener('message', async ({ data }) => {
       if (gpuMs === null) throw new Error('GPU work failed')
     }
     const source = cameraSource(frame, data.size)
-    const w = source.displayWidth ?? source.width
-    const h = source.displayHeight ?? source.height
+    const w = data.size?.width ?? source.displayWidth ?? source.width
+    const h = data.size?.height ?? source.displayHeight ?? source.height
     const changed = w !== lastWidth || h !== lastHeight
     if (changed) {
       lastWidth = w
@@ -76,7 +130,8 @@ self.addEventListener('message', async ({ data }) => {
     }
     const finish = settings.benchmark && (data.finishBatch !== false || batchSize >= 8)
     const started = settings.measure && probe ? performance.now() : 0
-    output = await effect.render(source, data.strength)
+    output = await effect.render(source, data.strength, data.size)
+    if (data.warmup) effect.resetHistory()
     if (changed || finish) {
       await effect.sync()
       if (finish) {
@@ -87,6 +142,10 @@ self.addEventListener('message', async ({ data }) => {
       completion = effect.sync().then(() => settings.measure ? performance.now() - started : undefined, () => null)
     }
     self.postMessage({ output, width: settings.width, height: settings.height, gpuMs }, [output])
+    // Specialize during steady playback, never during startup or a probe.
+    if (!settings.benchmark && frames > 4 && !probe && effect.optimize) {
+      try { if (!effect.optimize()) effect.optimize = undefined } catch { effect.optimize = undefined }
+    }
   } catch (error) {
     self.postMessage({ error: error?.message || 'GPU composition failed' })
   } finally {

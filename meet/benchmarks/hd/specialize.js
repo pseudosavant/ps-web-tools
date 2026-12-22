@@ -36,6 +36,17 @@ export function efficientModel(lib, gpu, input, weights, config, options) {
       ops[key] = (...args) => staticShader(fn(...args))
     }
   }
+  if (options.point) {
+    const conv = ops.Conv2d, join = ops.ConcatConv2d
+    ops.Conv2d = (x,w,params)=>conv(x,w,params.kernel===3 && w.weights.length===x.c*params.outChannels
+      ? {...params,kernel:1,padding:0} : params)
+    ops.ConcatConv2d = (a,b,w,params)=>{
+      if (w.weights.length!==(a.c+b.c)*params.outChannels) return join(a,b,w,params)
+      const mix = ops.ChannelConcat(a,b)
+      const proj = conv(mix.output,w,{...params,kernel:1,stride:1,padding:0,activation:'relu6'})
+      return {output:proj.output,run(){mix.run();proj.run()}}
+    }
+  }
   const backend = Object.create(gpu)
   backend.ops = ops
   // The base network has a standalone mask path. TierModel consumes

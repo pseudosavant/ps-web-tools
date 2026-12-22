@@ -15,13 +15,13 @@ import { createCallLifetime } from './call-lifetime.js'
 import { CallView, initials, setControlTitle } from './call-view.js'
 import { initializeLocalization, locale, t } from './i18n.js'
 import { createStartupTiming, renderStartupTiming } from './startup-timing.js'
-import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
+import { normalizeDetail, prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
 import { compareRenderers, detectBackgroundSupport, preferredRenderer } from './longpipe-selection.js'
 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.11'
+const version = '0.1.0-beta.12'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -1022,9 +1022,18 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   id('blur-options').hidden = !supported || mode !== 'blur'
   for (const option of document.querySelectorAll('[name="blur-level"]')) option.checked = option.value === blurLevel
   id('background-resolution').hidden = !supported || mode === 'off'
+  id('background-detail-options').hidden = !supported || mode === 'off'
   id('background-hd').checked = outputHeight === 1080
   if (supported && mode !== 'off') {
-    const { height, frameRate } = backgroundLimits(outputHeight)
+    const { height, frameRate, mobile } = backgroundLimits(outputHeight)
+    const detail = id('background-detail')
+    const xlAvailable = backgroundSupport?.webgl && !mobile
+    detail.querySelector('[value="xl"]').disabled = !xlAvailable
+    detail.value = activeDetail()
+    text(id('background-detail-hint'), xlAvailable ?
+      t('XL uses WebGL 2 and adapts to your GPU. It downloads about 8 MB on first use.') :
+      backgroundPreference.detail === 'xl' && detail.value === 'auto' ?
+        t('XL is unavailable here. Automatic detail is active.') : t('XL requires WebGL 2 on a computer.'))
     text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps. Quality adjusts automatically.', { height: String(height), frameRate }))
   }
   id('background-image-options').hidden = !supported || mode !== 'replace'
@@ -1048,13 +1057,21 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   } else text(message, '')
 }
 
+function activeDetail() {
+  const detail = normalizeDetail(backgroundPreference.detail)
+  // A saved effect can start before settings are opened. The camera pipeline
+  // also checks capabilities. Keep the saved choice if this device changes.
+  return detail === 'xl' && (backgroundLimits().mobile || backgroundSupport?.webgl === false) ? 'auto' : detail
+}
+
 function applyBackground() {
   const { mode, blurLevel, outputHeight } = backgroundPreference
-  media?.setBackground({ mode, blurLevel, outputHeight, image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
+  media?.setBackground({ mode, blurLevel, outputHeight, detail: activeDetail(),
+    image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
 }
 
 function canCompareRenderers() {
-  return backgroundPreference.mode !== 'off' && backgroundSupport?.webgl && backgroundSupport.webgpu
+  return backgroundPreference.mode !== 'off' && activeDetail() !== 'xl' && backgroundSupport?.webgl && backgroundSupport.webgpu
 }
 
 function renderComparison() {
@@ -1295,6 +1312,17 @@ id('blur-options').addEventListener('change', event => {
   backgroundPreference.blurLevel = event.target.value
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
+})
+id('background-detail').addEventListener('change', event => {
+  if (event.target.selectedOptions[0]?.disabled) {
+    event.target.value = activeDetail()
+    return
+  }
+  cancelComparison()
+  backgroundPreference.detail = normalizeDetail(event.target.value)
+  rememberBackgroundPreference(backgroundPreference)
+  applyBackground()
+  renderComparison()
 })
 id('background-hd').addEventListener('change', event => {
   cancelComparison()

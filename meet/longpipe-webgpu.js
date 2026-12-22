@@ -269,6 +269,7 @@ export async function createGpuEffect({ mode, background, width, height, weights
         await gpu.sync()
         check()
       },
+      resetHistory() { last = -Infinity },
       async render(frame, strength = 0.15) {
         check()
         const w = frame.displayWidth ?? frame.width, h = frame.displayHeight ?? frame.height

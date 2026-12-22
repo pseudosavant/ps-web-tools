@@ -17,6 +17,16 @@ export function normalizeOutputHeight(height) {
   return height === 1080 ? 1080 : 720
 }
 
+export function normalizeDetail(value) {
+  return value === 'light' || value === 'xl' ? value : 'auto'
+}
+
+// No override means adaptive detail, including for existing preferences.
+function detailPreference(value) {
+  const detail = normalizeDetail(value)
+  return detail === 'auto' ? {} : { detail }
+}
+
 function savedBlurLevel({ mode, blurLevel, blurScale: scale }) {
   // Keep an enabled blur at its original strength across both older scales.
   // The old default Medium was also saved by unrelated changes while blur was off.
@@ -31,16 +41,18 @@ export function readBackgroundPreference() {
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey))
     if (saved && ['off', 'blur', 'replace'].includes(saved.mode)) {
-      return { mode: saved.mode, blurLevel: savedBlurLevel(saved), outputHeight: normalizeOutputHeight(saved.outputHeight) }
+      return { mode: saved.mode, blurLevel: savedBlurLevel(saved), outputHeight: normalizeOutputHeight(saved.outputHeight),
+        ...detailPreference(saved.detail) }
     }
   } catch { /* The default also works without storage. */ }
   return { mode: 'off', blurLevel: 'low', outputHeight: 720 }
 }
 
-export function rememberBackgroundPreference({ mode, blurLevel, outputHeight }) {
+export function rememberBackgroundPreference({ mode, blurLevel, outputHeight, detail }) {
   try {
     localStorage.setItem(preferenceKey, JSON.stringify({
-      mode, blurScale, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight)
+      mode, blurScale, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
+      ...detailPreference(detail)
     }))
   } catch { /* This call still uses the preference. */ }
 }

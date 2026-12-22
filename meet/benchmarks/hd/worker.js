@@ -20,7 +20,21 @@ async function prepare({ config, portrait }) {
   }
   const [w, h] = config.shape ?? (config.xl ? [1280,768] : config.lite ? [384,224] : [448,256])
   let modelWeights = weights.data
+  if (config.point) {
+    const {base,wrapper} = config.point
+    const {blocks} = base.decoder
+    // A converted 1x1 layer has one ninth as many coefficients as its
+    // 3x3 counterpart. Adapt only those specific parameter slots.
+    const orig = modelWeights.base.decoder
+    const maps = orig.blocks.map((block,i)=>Object.fromEntries(Object.entries(block).map(([key,v])=>{
+      const n = blocks[i][key].weights.length
+      return [key,n*9===v.weights.length ? {...v,weights:new Uint16Array(n)} : v]
+    })))
+    const template = {...modelWeights,base:{...modelWeights.base,decoder:{...orig,blocks:maps}}}
+    modelWeights=overlay(template,{base,wrapper})
+  }
   if (config.deep) modelWeights = overlay(modelWeights, config.deep)
+  if (config.quant) modelWeights = (await import('./quant.js')).quantize(modelWeights, config.quant)
   if (config.decoder) {
     const wrapper = { ...modelWeights.wrapper }
     for (const name of ['expandFeat','upCombine']) {
@@ -41,6 +55,7 @@ async function prepare({ config, portrait }) {
   const create = config.webgpu ? (await import('../../longpipe-webgpu.js')).createGpuEffect : createGpuEffect
   effect = await create({
     createStudent: config.student ? (await import('./student.js')).createStudent : undefined,
+    historyFactory: config.temporal ? (await import('./temporal.js')).createLearnedHistory : undefined,
     mode: 'blur', width: portrait ? h : w, height: portrait ? w : h, lib,
     weights: modelWeights, config: lib.TIER_CONFIG[tier], createTemporalMatte, options
   })

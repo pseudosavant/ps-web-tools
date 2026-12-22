@@ -49,11 +49,14 @@ function metrics(scene) {
   }
 }
 export async function measure({config,photos}) {
+  return (await group({configs:[config],photos}))[0]
+}
+export async function group({configs,photos}) {
   const w=1280,h=720
   const canvas = new OffscreenCanvas(w,h)
   const ctx = canvas.getContext('2d',{willReadFrequently:true,alpha:false})
-  const matte = createLabWorker()
-  const scenes = []
+  const workers = configs.map(()=>createLabWorker())
+  const scenes = workers.map(()=>[])
   let current,previous
   const take = image => {
     if (image.width!==w || image.height!==h) throw Error('Expected 720p input')
@@ -61,26 +64,33 @@ export async function measure({config,photos}) {
     return ctx.getImageData(0,0,w,h).data
   }
   try {
-    await matte.init({...config, mask:true, replay:true})
+    for(const [i,worker] of workers.entries()) await worker.init({...configs[i],mask:true,replay:true})
     for (const photo of photos) {
       const {scene,frame,fps} = photo
       const reset = previous?.scene!==scene
       if (!Number.isInteger(scene) || frame !== (reset ? 0 : previous.frame+1) || !(fps>0)) throw Error('Invalid clip')
       if (reset) {
-        if (current) scenes.push(current.end())
-        current = metrics(scene)
+        if (current) current.forEach((metric,i)=>scenes[i].push(metric.end()))
+        current = workers.map(()=>metrics(scene))
       }
       const [image,label] = await Promise.all([decode(photo,'image'),decode(photo,'alpha')])
       const alpha = take(label)
       ctx.drawImage(image,0,0)
       const input = new VideoFrame(canvas,{timestamp:Math.round(frame*1e6/fps)})
-      const {output} = await matte.render(input,frame*1000/fps,{reset})
-      try { current.add(take(output),alpha,classify(alpha,w,h,12)) }
-      finally { output.close() }
+      const pending = workers.map(worker=>worker.render(input.clone(),frame*1000/fps,{reset}))
+      input.close()
+      const region = classify(alpha,w,h,12)
+      await Promise.all(pending.map(async (task,i)=>{
+        const {output} = await task
+        try { current[i].add(take(output),alpha,region) }
+        finally { output.close() }
+      }))
       previous=photo
     }
-    scenes.push(current.end())
-    const means = Object.fromEntries(fields.map(k=>[k,round(avg(scenes,k))]))
-    return {...means,scenes}
-  } finally { matte.close() }
+    return scenes.map((rows,i)=>{
+      rows.push(current[i].end())
+      const means = Object.fromEntries(fields.map(k=>[k,round(avg(rows,k))]))
+      return {...means,scenes:rows}
+    })
+  } finally { for(const worker of workers) worker.close() }
 }

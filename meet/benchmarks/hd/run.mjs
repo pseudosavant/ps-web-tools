@@ -15,6 +15,17 @@ const options = {
   ...experiments,
   raw: { raw: true, hd: true },
   live720: { original: true, live: true },
+  liveLight: { original:true, live:true, detail:'light' },
+  liveXL: { original:true, live:true, detail:'xl' },
+  live640: { original:true, fixedSize:{w:640,h:384} },
+  live1024: { original:true, fixedSize:{w:1024,h:640} },
+  liveFull: { original:true, fixedSize:{w:1280,h:768} },
+  liveXLHD: { original:true, live:true, detail:'xl', hd:true },
+  liveAuto264: {original:true,live:true,h264:true},
+  live640264: {original:true,fixedSize:{w:640,h:384},h264:true},
+  liveXL264: {original:true,fixedSize:{w:1024,h:640},h264:true},
+  live640HD: { original:true, hd:true, fixedSize:{w:640,h:384} },
+  live1024HD: { original:true, hd:true, fixedSize:{w:1024,h:640} },
   live1080: { original: true, live: true, hd: true },
   beta: { original: true },
   canvas: { original: true, hd: true },
@@ -170,6 +181,13 @@ try {
     if (assets.has(item)) return route.fulfill({ path: assets.get(item) })
     const path = resolve(dir, item)
     if (!path.startsWith(dir) || !/\.(?:js|bin)$/.test(path)) return route.abort()
+    if (suite === 'call' && item === 'background-effects.js' && env.TRACE_SAMPLES === '1') {
+      const source=await readFile(path,'utf8')
+      const key='resolution.sample(ms, width, height, frameInterval, limit())'
+      assert.ok(source.includes(key))
+      const body=source.replace(key,'globalThis.probes ??= []\n    globalThis.probes.push([activeSize.w,ms])\n    '+key)
+      return route.fulfill({contentType:'application/javascript',body})
+    }
     if (suite === 'video' && item === 'background-models.js') {
       // Replay at source cadence independently of fixture decode and readback.
       const source = await readFile(path,'utf8')
@@ -179,7 +197,20 @@ try {
     }
     await route.fulfill({ path })
   })
-  for (let round = 0; round < runs; round++) {
+  if (suite==='video' && env.BATCH_VIDEO==='1') {
+    // Decode each test image once for several models. Never time these runs.
+    assert.equal(runs,1)
+    for(let i=0;i<cases.length;i+=4) {
+      const group=cases.slice(i,i+4)
+      const page=await context.newPage()
+      try {
+        await page.goto(home)
+        const rows=await page.evaluate(async data=>(await import('./benchmarks/hd/video.js')).group(data),
+          {photos,configs:group.map(k=>({...options[k],bitmap:true}))})
+        for(const [j,row] of rows.entries()) console.log(JSON.stringify({name:group[j],round:0,bitmap:true,...row}))
+      } finally {await page.close()}
+    }
+  } else for (let round = 0; round < runs; round++) {
     for (const name of round % 2 ? cases.toReversed() : cases) {
       const config = { ...options[name] }
       if (env.OUTPUT === 'bitmap' && !config.original && !config.raw && !config.linked && suite !== 'optics') config.bitmap = true

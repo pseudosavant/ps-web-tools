@@ -190,6 +190,8 @@ async function check({ mobile = false, unsupported = false } = {}) {
     assert.equal(await mode.inputValue(), 'off')
     assert.ok(await page.isHidden('#background-resolution'))
     await mode.selectOption('blur')
+    assert.equal(await page.inputValue('#background-detail'), 'auto')
+    assert.equal(await page.locator('#background-detail option[value="xl"]').isDisabled(), mobile)
     assert.ok(!await page.isChecked('#background-hd'))
     assert.ok(await page.isChecked('[name="blur-level"][value="low"]'))
     const selected = await compare()
@@ -228,6 +230,15 @@ async function check({ mobile = false, unsupported = false } = {}) {
     await mode.selectOption('replace')
     await active(!mobile)
     assert.deepEqual(await page.evaluate(() => [...window.composedModes]), ['blur', 'replace'])
+    const detail = page.locator('#background-detail')
+    for (const choice of mobile ? ['light', 'auto'] : ['xl', 'light', 'auto']) {
+      await detail.selectOption(choice)
+      await page.waitForFunction(expected => {
+        const pref = JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))
+        return (pref?.detail ?? 'auto') === expected
+      }, choice)
+      await active(!mobile)
+    }
     assert.ok(models.some(path => path.endsWith('.bin')))
     assert.ok(models.every(path => path.startsWith('vendor/background-effects/longpipe/')))
     assert.equal(await page.evaluate(() => window.firstTrack.readyState), 'ended')

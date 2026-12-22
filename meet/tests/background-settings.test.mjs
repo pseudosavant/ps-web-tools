@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from '../background-settings.js'
+import { normalizeDetail, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from '../background-settings.js'
 
 const image = { name: 'mountain.png', blob: new Blob(['processed pixels'], { type: 'image/jpeg' }) }
 
@@ -29,6 +29,24 @@ test('new users start with effects off and low blur, and all five strengths pers
   for (const blurLevel of ['invalid', 'toString', ['high'], null]) {
     saveRaw({ mode: 'blur', blurLevel })
     assert.equal(readBackgroundPreference().blurLevel, 'low')
+  }
+})
+
+test('only explicit detail choices persist through changes in effect and resolution', t => {
+  const saveRaw = preferences(t)
+  for (const detail of ['light', 'xl']) {
+    for (const mode of ['blur', 'replace', 'off']) {
+      const expected = { mode, detail, outputHeight: 1080, blurLevel: 'medium' }
+      rememberBackgroundPreference(expected)
+      assert.deepEqual(readBackgroundPreference(), expected)
+    }
+  }
+  for (const detail of ['auto', undefined, 'XL', ['xl'], 'toString', null, 1]) {
+    assert.equal(normalizeDetail(detail), 'auto')
+    saveRaw({ mode: 'blur', detail })
+    assert.equal(normalizeDetail(readBackgroundPreference().detail), 'auto')
+    rememberBackgroundPreference({ mode: 'replace', detail })
+    assert.equal(normalizeDetail(readBackgroundPreference().detail), 'auto')
   }
 })
 

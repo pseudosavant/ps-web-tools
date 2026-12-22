@@ -1,5 +1,7 @@
 # Better masks at call speed
 
+See [beta 12](MOVEMENT.md) for the later eight-scene trials and the features that shipped.
+
 Room to Meet · December 21, 2026 · Beta 11 reference at `fde8159`
 
 The app does not import this directory. The models here are research checkpoints. The results are local experiments on one Windows laptop with an integrated AMD Radeon 164C, Ryzen 5 5500U and Edge 159.0.4402.55. The main renderer uses WebGL 2 through ANGLE D3D11. All measurements use files in place of a camera. No ordinary calls, meeting data or live user cameras were used.

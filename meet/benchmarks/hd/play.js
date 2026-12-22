@@ -107,7 +107,7 @@ export async function measure({ config, suite, ms }) {
     const started = performance.now()
     effect = config.raw ? { track: camera, stop() {} } : config.original ? await createBackgroundEffect(camera, {
       renderer: 'webgl', strictRenderer: true, mode: 'blur', blurLevel: 'low',
-      fixedSize: config.live ? undefined : { w: 448, h: 256 }, outputHeight: config.hd ? 1080 : 720, onError: failure
+      detail:config.detail, fixedSize: config.live ? undefined : config.fixedSize ?? { w: 448, h: 256 }, outputHeight: config.hd ? 1080 : 720, onError: failure
     }) : await direct(camera, config, failure)
     if (!config.raw && effect.track === camera) throw new Error('Unprocessed stream')
     player.srcObject = new MediaStream([effect.track])
@@ -115,7 +115,12 @@ export async function measure({ config, suite, ms }) {
     const startup = round(performance.now() - started)
     if (suite === 'call') pc = await within(Promise.race([connect(effect.track, config), error]))
     const times = []
-    const onFrame = now => { times.push(now); player.requestVideoFrameCallback(onFrame) }
+    const masks = {}
+    const onFrame = now => {
+      times.push(now)
+      if (effect.maskWidth) masks[effect.maskWidth] = (masks[effect.maskWidth] || 0) + 1
+      player.requestVideoFrameCallback(onFrame)
+    }
     player.requestVideoFrameCallback(onFrame)
     await Promise.race([delay(pc ? 2000 : 1100), error])
     const from = pc && await window.receiverStats()
@@ -123,6 +128,7 @@ export async function measure({ config, suite, ms }) {
     const first = effect.stats?.()
     if (effect.durations) effect.durations.length = 0
     times.length = 0
+    for (const key of Object.keys(masks)) delete masks[key]
     const start = performance.now()
     await Promise.race([delay(ms), error])
     const elapsed = (performance.now() - start) / 1000
@@ -130,8 +136,8 @@ export async function measure({ config, suite, ms }) {
     const count = times.length
     const gaps = times.slice(1).map((t,i) => t - times[i]).sort((a,b) => a - b)
     const stats = { width: player.videoWidth, height: player.videoHeight, fps: round(count / elapsed),
-      startup, gap95: round(gaps[Math.floor(gaps.length * .95)]) }
-    const permitted = config.live && config.hd ? [720,1080] : [config.hd ? 1080 : 720]
+      startup, maskWidth:effect.maskWidth, maskCounts:effect.maskWidth ? masks : undefined, gap95: round(gaps[Math.floor(gaps.length * .95)]) }
+    const permitted = config.original && config.hd ? [720,1080] : [config.hd ? 1080 : 720]
     if (count < 2 || !permitted.includes(stats.height)) throw Error('Unexpected playback ' + JSON.stringify(stats))
     if (first) {
       const durations = effect.durations.sort((a,b) => a - b)
@@ -146,7 +152,7 @@ export async function measure({ config, suite, ms }) {
       const rtp = [...report.values()].find(s => s.type === 'outbound-rtp' && s.kind === 'video')
       const encoded = rtp.framesEncoded-outbound.framesEncoded
       if (encoded>0) Object.assign(stats, {
-        encoded:round(encoded / elapsed), encodeMs:round(1000*(rtp.totalEncodeTime-outbound.totalEncodeTime)/encoded),
+        encoded:round(1000 * encoded / (rtp.timestamp - outbound.timestamp)), encodeMs:round(1000*(rtp.totalEncodeTime-outbound.totalEncodeTime)/encoded),
         receiverGap95:round(to.gap95), receiverStalls:to.stalls
       })
       Object.assign(stats, { decoded: round(1000 * (to.count - from.count) / (to.time - from.time)),
@@ -157,6 +163,13 @@ export async function measure({ config, suite, ms }) {
       if (!stats.decoded) throw Error('No frames decoded')
       if (!permitted.includes(to.minHeight) || !permitted.includes(to.height) || to.width !== to.height * 16 / 9) {
         throw new Error('Unexpected remote resolution ' + JSON.stringify(stats))
+      }
+    }
+    if (globalThis.probes) {
+      stats.probes = {}
+      for (const w of new Set(globalThis.probes.map(row=>row[0]))) {
+        const values = globalThis.probes.filter(row=>row[0]===w).map(row=>row[1]).sort((a,b)=>a-b)
+        stats.probes[w] = [.25,.5,.9].map(p=>round(values[Math.floor(values.length*p)]))
       }
     }
     const check = new OffscreenCanvas(32, 18).getContext('2d')

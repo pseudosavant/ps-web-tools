@@ -8,6 +8,7 @@ VideoMatte240K (Storyblocks) composited over DVM background videos.
 Requires ffmpeg and ffprobe on PATH plus numpy, Pillow and pyarrow.
 
 uv run --no-project --with numpy --with pillow --with pyarrow python prepare-next.py SHARD OUTPUT
+Pass --extra for the separate four-scene motion evaluation.
 """
 
 import argparse
@@ -29,6 +30,12 @@ SCENES = [
     (23, '0242', (496, 274, 1030, 579), 61),
     (53, '0478', (187, 1, 1372, 771), 0),
     (60, '0096', (0, 0, 1920, 1080), 90)
+]
+EXTRA_SCENES = [
+    (2, '0237', (191, 158, 755, 425), 82),
+    (33, '0062', (741, 67, 423, 238), 82),
+    (41, '0069', (207, 342, 1066, 600), 49),
+    (59, '0035', (301, 324, 822, 462), 60),
 ]
 SIZE = (1280, 720)
 FPS = 30
@@ -86,10 +93,10 @@ def assess(gradients, edges):
     return dict(spatial_ratio=float(ratio), lag_means=delay.tolist())
 
 
-def build(source, destination):
+def build(source, destination, scenes=SCENES):
     destination.mkdir(exist_ok=False, parents=True)
     rows, checks = [], []
-    for scene, (index, person, crop, start) in enumerate(SCENES, 1):
+    for scene, (index, person, crop, start) in enumerate(scenes, 1):
         path = source / str(index)
         labels = [path / f'{frame:03}.png' for frame in range(120)]
         assert all(file.is_file() for file in labels)
@@ -116,18 +123,18 @@ def build(source, destination):
         checks.append(dict(scene=scene, video=index,
                            video_sha256=hashlib.sha256(video.read_bytes()).hexdigest(),
                            labels_sha256=digest.hexdigest(), **assess(gradients, edges)))
-    assert len(rows) == FPS * len(SCENES)
+    assert len(rows) == FPS * len(scenes)
     (destination/'alignment.json').write_text(json.dumps(checks, indent=2))
     (destination/'manifest.json').write_text(json.dumps(rows, indent=2))
 
 
-def extract(shard, directory):
+def extract(shard, directory, scenes=SCENES):
     columns = ['video_id', 'video.bytes', 'width', 'height', 'objects.list.element.object_id',
                'objects.list.element.mattes.list.element.bytes']
     # Read one group at a time. Skip the video bytes for unused groups.
     for group in range(shard.num_row_groups):
         indices = shard.read_row_group(group, columns=['video_id']).column(0).to_pylist()
-        selected = [entry for entry in SCENES if entry[0] in indices]
+        selected = [entry for entry in scenes if entry[0] in indices]
         if not selected:
             continue
         table = shard.read_row_group(group, columns=columns, use_threads=False)
@@ -147,7 +154,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('shard', type=Path, help='First VRM-10K test parquet file')
     parser.add_argument('output', type=Path, help='New private directory outside the website')
+    parser.add_argument('--extra', action='store_true', help='Prepare the second evaluation set')
     args = parser.parse_args()
+    scenes = EXTRA_SCENES if args.extra else SCENES
     if not __debug__:
         parser.error('Run with assertions enabled for fixture checks')
     if args.output.exists():
@@ -156,8 +165,8 @@ def main():
     with TemporaryDirectory(dir=args.output.parent) as temporary:
         root = Path(temporary)
         with pq.ParquetFile(args.shard) as shard:
-            extract(shard, root)
-        build(root, root/'output')
+            extract(shard, root, scenes)
+        build(root, root/'output', scenes)
         (root/'output').rename(args.output)
 
 

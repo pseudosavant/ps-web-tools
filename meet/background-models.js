@@ -1,6 +1,16 @@
-// Longpipe Small uses identical weights at each shape. Resize the camera
-// before inference. Keep each dimension divisible by the network stride.
-const matteSizes = [{ w: 384, h: 224 }, { w: 448, h: 256 }, { w: 512, h: 288 }]
+// Only upgrade after measuring available time on this camera. Model widths
+// are independent of output dimensions and include portrait orientations.
+const matteSizes = [
+  { w: 384, h: 224 }, { w: 448, h: 256 }, { w: 512, h: 288 },
+  { w: 640, h: 384 }, { w: 1024, h: 640 }, { w: 1280, h: 768 }
+]
+
+export function matteLimit(mobile, renderer, height, detail) {
+  if (detail === 'light') return 448
+  if (mobile || renderer !== 'webgl') return 512
+  if (detail === 'xl') return height === 1080 ? 1280 : 1024
+  return height === 1080 ? 448 : 640
+}
 
 const detailedMatte = matteSizes[1]
 
@@ -68,28 +78,79 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
   let level = matteSizes.indexOf(initialSize)
   let slow = 0
   let fast = 0
-  let recovery = 0
+  let recovery = 0, requestedXL = false
+  let start, elapsedBudget = 0, delivered
+  function resetWindow() {
+    start = delivered = undefined
+    elapsedBudget = 0
+  }
   return {
     get size() { return matteSizes[level] },
-    sample(ms, width, height, frameInterval = 1000 / 30) {
+    // Fence time includes driver scheduling and queueing. Measure actual
+    // cadence between presentations before spending more on a WebGL mask.
+    frame(interval, now = performance.now()) {
+      if (mobile) return
+      if (start === undefined || now - start > 2500) {
+        resetWindow()
+        start = now
+        return
+      }
+      elapsedBudget += interval
+      if (now - start >= 1000) {
+        delivered = elapsedBudget / (now - start)
+        start = now
+        elapsedBudget = 0
+      }
+    },
+    sample(ms, width, height, frameInterval = 1000 / 30, cap = 512) {
+      // Source size can change without reopening the camera.
+      const long = Math.max(width, height), short = Math.min(width, height)
+      const fits = size => size.w <= cap && size.w <= long && size.h <= short
+      if (!fits(matteSizes[level])) {
+        while (level > 0 && !fits(matteSizes[level])) level--
+        resetWindow()
+        slow = fast = recovery = 0
+        return
+      }
       if (!Number.isFinite(ms) || ms <= 0) return
       // Reserve headroom for the compositor and encoder before stepping
       // up. Drop quality only when inference repeatedly misses a full frame.
       // On a phone, leave more of the frame budget for capture and encoding.
-      const budget = mobile ? frameInterval * .6 : frameInterval
-      slow = ms > budget ? slow + 1 : Math.max(0, slow - 1)
-      fast = ms < 13 ? fast + 1 : 0
+      const budget = frameInterval * (mobile ? .6 : level >= 3 ? .82 : 1)
+      const timely = cap >= 640 && delivered >= .94 && ms < frameInterval * 1.5
+      const late = cap >= 640 && level >= 3 && delivered < .86
+      slow = late || (ms > budget && !timely) ? slow + 1 : Math.max(0, slow - 1)
+      // First try the explicitly requested XL model with a protected worker
+      // still running. If it is too slow, normal recovery thresholds apply.
+      if (!requestedXL && cap >= 1024 && level < 4 && fits(matteSizes[4]) &&
+          ms < frameInterval && !recovery) {
+        requestedXL = true
+        level = 4
+        resetWindow()
+        slow = fast = 0
+        return
+      }
+      // GPU fences include scheduler delays. Occasional slow probes should
+      // erode confidence, without resetting several seconds of evidence.
+      if (cap >= 640) {
+        const headroom = level < 3 ? .7 : level === 3 ? .5 : .35
+        if (level < 3 && timely && !recovery) fast++
+        else if (ms < Math.min(24, frameInterval * headroom) && !late) fast++
+        else fast = Math.max(0, fast - 2)
+      } else fast = ms < 13 ? fast + 1 : 0
       if (recovery) recovery--
       if (slow >= 6 && level > 0) {
         level--
         // A camera or GPU under pressure needs a longer steady period
         // before we spend time compiling another set of shaders.
         recovery = 60
-      } else if (fast >= (mobile ? 24 : 12) && !recovery && level < matteSizes.length - 1) {
-        const next = matteSizes[level + 1]
-        if (Math.max(width, height) < next.w || Math.min(width, height) < next.h) return
-        level++
+      } else if (fast >= (mobile || level >= 4 ? 24 : 12) && !recovery && level < matteSizes.length - 1) {
+        // Avoid two consecutive shader builds on the way to HD.
+        const target = level === 1 && fits(matteSizes[3]) ? 3 : level + 1
+        if (!fits(matteSizes[target])) return
+        level = target
       } else return
+      resetWindow()
       slow = fast = 0
     }
   }
@@ -158,6 +219,7 @@ export function createTemporalMatte(gpu, rgb, alpha) {
   let current = 0
   let last = -Infinity
   return {
+    reset() { last = -Infinity },
     run() {
       const time = performance.now()
       const dst = slots[current]

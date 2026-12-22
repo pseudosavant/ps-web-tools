@@ -1,6 +1,6 @@
 import { t } from './i18n.js'
 import { isMobileDevice } from './mobile.js'
-import { normalizeBlurLevel, normalizeOutputHeight } from './background-settings.js'
+import { normalizeBlurLevel, normalizeOutputHeight, normalizeDetail } from './background-settings.js'
 import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
 import { AdaptiveVideoQuality, profiles } from './video-quality.js'
 
@@ -281,7 +281,7 @@ export class MeetingMedia extends EventTarget {
   #cameraInput = null
   #cameraError = null
   #inputDevices = { audio: '', camera: '' }
-  #background = { mode: 'off', image: null, blurLevel: 'low', outputHeight: 720, renderer: 'webgl' }
+  #background = { mode: 'off', image: null, blurLevel: 'low', outputHeight: 720, detail: 'auto', renderer: 'webgl' }
   #backgroundStatus = { status: 'idle', backend: null }
   #backgroundWork = null
   #pending = new Map()
@@ -365,7 +365,7 @@ export class MeetingMedia extends EventTarget {
       cameraError: this.#cameraError,
       background: {
         mode: this.#background.mode, blurLevel: this.#background.blurLevel,
-        outputHeight: this.#background.outputHeight, ...this.#backgroundStatus
+        outputHeight: this.#background.outputHeight, detail: this.#background.detail, ...this.#backgroundStatus
       },
       receiving: { ...this.#receiving },
       quality: { camera: { ...this.#quality.camera }, screen: { ...this.#quality.screen } },
@@ -1136,7 +1136,7 @@ export class MeetingMedia extends EventTarget {
       }
       if (settings.outputHeight !== this.#background.outputHeight) effect.setOutputHeight?.(this.#background.outputHeight)
       if (work.renderer !== this.#background.renderer) {
-        rememberRenderer(settings.mode, work.renderer)
+        if (settings.detail !== 'xl') rememberRenderer(settings.mode, work.renderer)
         this.#background.renderer = work.renderer
       }
       effect.track.addEventListener('ended', settings.onError, { once: true })
@@ -1151,11 +1151,12 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  setBackground({ mode = 'off', image = null, blurLevel, outputHeight } = {}) {
+  setBackground({ mode = 'off', image = null, blurLevel, outputHeight, detail } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
     const next = {
       mode, image, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
-      renderer: preferredRenderer(mode)
+      detail: normalizeDetail(detail),
+      renderer: detail === 'xl' ? 'webgl' : preferredRenderer(mode)
     }
     const previous = this.#background
     this.#background = next
@@ -1163,7 +1164,7 @@ export class MeetingMedia extends EventTarget {
     if (resized && this.#mobile && this.#cameraInput && mode !== 'off' && !this.#quality.camera.height) {
       void this.#updateCameraHeight(this.#cameraInput.getVideoTracks()[0])
     }
-    if (next.mode === previous.mode && next.image === previous.image && next.renderer === previous.renderer) {
+    if (next.mode === previous.mode && next.image === previous.image && next.detail === previous.detail && next.renderer === previous.renderer) {
       const effect = this.#backgroundWork?.effect
       if (resized && this.#backgroundWork) {
         this.#backgroundWork.pressure = null

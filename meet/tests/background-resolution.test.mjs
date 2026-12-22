@@ -83,7 +83,22 @@ test('a lower camera frame rate allows longer inference before stepping down', (
   assert.equal(resolution.size.w, 448)
 })
 
+test('steady playback can reach HD despite slow fences and steps back on real frame loss', () => {
+  const resolution = matteResolution(false)
+  let now = 0
+  function present(frames, elapsed, ms) {
+    for (let i = 0; i < frames; i++) {
+      resolution.frame(1000 / 30, now += elapsed)
+      if (i % 4 === 3) resolution.sample(ms, 1280, 720, 1000 / 30, 640)
+    }
+  }
+  present(90, 34, 28)
+  assert.equal(resolution.size.w, 640)
+  present(55, 48, 24)
+  assert.equal(resolution.size.w, 512)
+})
+
 test('a small camera frame cannot trigger a larger network', () => {
   const resolution = matteResolution(false)
-  assert.equal(sample(resolution, 80, 10, 180, 320), 448)
+  assert.equal(sample(resolution, 80, 10, 180, 320), 384)
 })

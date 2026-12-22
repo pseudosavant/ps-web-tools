@@ -5,7 +5,7 @@ import { createBackgroundEffect } from '../background-effects.js'
 
 // Drive the real frame scheduler and compositor with a deterministic camera and worker.
 async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = replyFrame, renderer = 'webgl',
-  excludeRenderer, strictRenderer, outputHeight, processor } = {}) {
+  excludeRenderer, strictRenderer, outputHeight, processor, detail } = {}) {
   const frames = []
   const workers = []
   const drawn = []
@@ -84,7 +84,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
       else delete globalThis[name]
     })
   }
-  effect = await createBackgroundEffect(source, { mode, blurLevel, renderer, excludeRenderer, strictRenderer, outputHeight,
+  effect = await createBackgroundEffect(source, { mode, blurLevel, renderer, excludeRenderer, strictRenderer, outputHeight, detail,
     onError: error => errors.push(error.code) })
   return {
     source, video, frames, drawn, effect, errors, workers,
@@ -150,11 +150,14 @@ for (const backend of ['webgl', 'webgpu']) {
     assert.equal(effect.backend, 'longpipe-' + backend)
     assert.equal(workers[0].measure, true)
     for (let i = 0; i < 13; i++) await tick(i * 34)
-    assert.deepEqual(workers.map(w => w.shape), [[448, 256], [512, 288]])
+    const upgraded = backend === 'webgl' ? [640, 384] : [512, 288]
+    assert.deepEqual(workers.map(w => w.shape), [[448, 256], upgraded])
     assert.equal(workers[0].terminations, 1)
     ms = 45
     for (let i = 13; i < 27; i++) await tick(i * 34)
-    assert.deepEqual(workers.map(w => w.shape), [[448, 256], [512, 288], [448, 256], [384, 224]])
+    const sizes = [[448, 256], upgraded, [512, 288], [448, 256]]
+    if (backend === 'webgpu') sizes.splice(2, 2, [448, 256], [384, 224])
+    assert.deepEqual(workers.map(w => w.shape), sizes)
     assert.deepEqual(workers.map(w => w.terminations), [1, 1, 1, 0])
     assert.ok(workers.every(w => w.backend === backend))
     assert.ok(frames.every(([w, h]) => w === 1280 && h === 720))
@@ -165,6 +168,75 @@ for (const backend of ['webgl', 'webgpu']) {
     assert.deepEqual(errors, [])
   })
 }
+
+for (const [detail, maxWidth] of [['auto',640],['light',448],['xl',1024]]) {
+  test('desktop WebGL respects the ' + detail + ' detail ceiling and can lower it', async t => {
+    const { effect, tick, workers, errors } = await camera(t, {
+      detail, mobile:false, full(worker, frame) { replyFrame(worker,frame,8) }
+    })
+    const track = effect.track
+    for (let i=1; i<60; i++) await tick(i*34)
+    assert.equal(effect.maskWidth, maxWidth)
+    assert.equal(Math.max(...workers.map(w => w.shape[0])), maxWidth)
+    if (detail === 'auto') {
+      effect.setOutputHeight(1080)
+      await tick(60*34)
+      await tick(61*34)
+      assert.equal(effect.maskWidth, 448)
+    }
+    assert.equal(track, effect.track)
+    assert.deepEqual(errors, [])
+  })
+}
+
+test('XL needs a large source and full HD output for the largest mask', async t => {
+  const { effect, tick, video, workers, errors } = await camera(t, {
+    detail: 'xl', mobile: false, outputHeight: 1080,
+    full(worker, frame) { replyFrame(worker, frame, 8) }
+  })
+  const track = effect.track
+  for (let i = 1; i < 40; i++) await tick(i * 34)
+  assert.equal(effect.maskWidth, 1280)
+  assert.deepEqual(workers.at(-1).shape, [1280, 768])
+  effect.setOutputHeight(720)
+  for (let i = 40; i < 44; i++) await tick(i * 34)
+  assert.equal(effect.maskWidth, 1024)
+  video.videoWidth = 640
+  video.videoHeight = 360
+  for (let i = 44; i < 48; i++) await tick(i * 34)
+  assert.equal(effect.maskWidth, 512)
+  assert.equal(track, effect.track)
+  assert.deepEqual(errors, [])
+})
+
+for (const [mobile, renderer] of [[true, 'webgl'], [false, 'webgpu']]) {
+  test('saved XL preference cannot exceed the ' + (mobile ? 'mobile' : 'WebGPU') + ' ceiling', async t => {
+    const { effect, tick, workers } = await camera(t, {
+      detail: 'xl', mobile, renderer, full(worker, frame) { replyFrame(worker, frame, 8) }
+    })
+    for (let i = 1; i < 90; i++) await tick(i * 70)
+    assert.equal(effect.maskWidth, 512)
+    assert.ok(workers.every(worker => Math.max(...worker.shape) <= 512))
+  })
+}
+
+test('failure to load the optional XL model preserves the running effect and downshifts', async t => {
+  let ms=8
+  const { effect, tick, workers, errors } = await camera(t, {
+    detail:'xl', mobile:false, full(worker, frame) {
+      if (worker.shape[0] === 1024) worker.reply({error:'model unavailable'})
+      else replyFrame(worker,frame,ms)
+    }
+  })
+  for (let i=1;i<70;i++) await tick(i*34)
+  assert.equal(effect.maskWidth,640)
+  assert.equal(workers.filter(w=>w.shape[0]===1024).length,1)
+  ms=55
+  for (let i=70;i<82;i++) await tick(i*34)
+  assert.equal(effect.maskWidth,512)
+  assert.equal(effect.track.readyState,'live')
+  assert.deepEqual(errors,[])
+})
 
 test('a malformed first WebGPU output falls back to a working WebGL composite', async t => {
   const { workers, effect, video, tick, frames, outputSize } = await camera(t, {
@@ -189,12 +261,12 @@ test('a failed warmup frame leaves the proven full-frame worker running', async 
   const { workers, effect, errors, tick } = await camera(t, {
     mobile: false,
     full(worker, frame) {
-      if (frame && worker.shape[0] === 512) worker.reply({ error: 'insufficient memory' })
+      if (frame && worker.shape[0] >= 512) worker.reply({ error: 'insufficient memory' })
       else replyFrame(worker, frame, 8)
     }
   })
   for (let i = 0; i < 30; i++) await tick(i * 34)
-  assert.deepEqual(workers.map(w => w.terminations), [0, 1])
+  assert.deepEqual(workers.map(w => w.terminations), [0, 1, 1])
   assert.equal(effect.track.readyState, 'live')
   assert.deepEqual(errors, [])
 })

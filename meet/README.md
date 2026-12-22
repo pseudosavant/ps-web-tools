@@ -207,13 +207,21 @@ Hold **Space** during a call to temporarily turn on an off microphone. Release i
 
 In **Settings → Camera**, choose **Blur** or **Replace with image**. Use the built-in background or choose a JPG, PNG or WebP file. Your image and preferences stay in this browser. Room to Meet waits for a processed frame before sharing video. If no renderer works, the camera turns off. Check Settings for the reason and use **Retry camera** when available.
 
-Longpipe Small uses WebGL 2 by default or WebGPU when it is the only supported renderer. When both are available, **Compare renderers** runs a short local speed test for the selected effect. You can run it before turning on the camera. It uses a moving test pattern and the built-in background. It never reads the camera, your chosen image or other participants’ video. Closing Settings cancels the test.
+Longpipe uses WebGL 2 by default or WebGPU when it is the only supported renderer. With both available and XL off, **Compare renderers** runs a short local speed test for the selected effect. You can run it before turning on the camera. It uses a moving test pattern and the built-in background. It never reads the camera, your chosen image or other participants’ video. Closing Settings cancels the test.
 
 After warmup, the test alternates the order of 12 pairs of four-frame bursts. WebGPU must win at least nine pairs, reduce typical frame time by at least 15% and 1 ms, and keep its 90th percentile within 10% of WebGL 2 or better. The browser remembers the winner separately for blur and replacement. It stores no timings or graphics hardware identifiers. Run the comparison again after changing graphics hardware or drivers. Clearing meeting data resets both choices.
 
 Desktop effects default to 720p at up to 30 fps. Phones and touch-first tablets default to 480p at up to 15 fps. **Allow 1080p with effects** raises the output ceiling when the camera has enough detail. It keeps the same frame rate limits. The setting stays in this browser. If frame delivery or encoding struggles, the effect steps back down and waits for sustained recovery before trying HD again. The existing per-viewer video limits still apply.
 
-Beta 11 moves camera frames directly into the worker on supported browsers. The video element path remains available elsewhere. Both GPU renderers refine uncertain edges with a small trained network and vary the blur radius near the subject. They accumulate blurred colors in linear light. The mask starts at 448 × 256 on desktop and 384 × 224 on mobile. It can grow to 512 × 288 or shrink under load. Portrait video swaps the mask dimensions. Like any background effect, the mask can miss objects or leave part of a room visible.
+Supported browsers move camera frames directly into the worker. The video element path remains available elsewhere. Both GPU renderers refine uncertain edges with a small trained network and vary the blur radius near the subject. They accumulate blurred colors in linear light. Portrait video swaps the mask dimensions. Like any background effect, the mask can miss objects or leave part of a room visible.
+
+**Edge detail** controls the mask separately from outgoing video size. This browser remembers your choice.
+
+- **Automatic** starts at 448 × 256 on desktop and 384 × 224 on mobile. At 720p on desktop WebGL 2 it can load a 369 KB trained decoder and reach 640 × 384. At 1080p it reserves more time for video and caps the automatic desktop WebGL mask at 448 × 256. Mobile and WebGPU top out at 512 × 288.
+- **Lower GPU use** caps the mask at 448 × 256 and keeps the simpler smoothing filter.
+- **XL (experimental)** tries a larger mask on desktop WebGL 2. It downloads about 8 MB on first use. With enough headroom it can reach 1024 × 640 at 720p or 1280 × 768 with 1080p enabled. The camera can step down under load. Start with Automatic if the video stutters.
+
+In beta 12, desktop WebGL 2 uses a [learned motion correction](benchmarks/hd/MOVEMENT.md) on Automatic and XL from 448 pixels up. It uses recent colors and opacity in GPU memory. Only current camera colors appear in the output. A camera change, resize, long pause or scene cut can discard that history. No call footage goes into training.
 
 Run `npm run test:shaders` for the GPU parity checks. The [HD experiments](benchmarks/hd/README.md) describe the training procedure, reference images, quality metrics and local WebRTC checks. The experiments used data from Jizhizi Li, Sihan Ma, Jing Zhang and Dacheng Tao, [Privacy-Preserving Portrait Matting](https://arxiv.org/abs/2104.14222), ACM Multimedia 2021.
 

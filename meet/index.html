@@ -469,6 +469,16 @@ line two
             <p id="background-image-hint" class="hint">Choose a JPG, PNG, or WebP image up to 20 MB.</p>
             <p id="background-image-notice" class="background-status" role="status"></p>
           </div>
+          <div id="background-detail-options" class="input-field" hidden>
+            <label class="field">Edge detail
+              <select id="background-detail" aria-describedby="background-detail-hint">
+                <option value="auto">Automatic</option>
+                <option value="light">Lower GPU use</option>
+                <option value="xl" disabled>XL (experimental)</option>
+              </select>
+            </label>
+            <p id="background-detail-hint" class="hint"></p>
+          </div>
           <div id="background-resolution" class="input-field" hidden>
             <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p with effects</label>
             <p id="background-output-limit" class="hint" role="status"></p>

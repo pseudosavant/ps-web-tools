@@ -1,5 +1,7 @@
 # Room to Meet background experiments
 
+Start with [beta 12 video segmentation](MOVEMENT.md) for the live features, eight-scene comparisons, [recurrent models](temporal.md) and [quantization results](quant.md). Earlier studies below refer to their original builds.
+
 The [follow-up study](NEXT.md) evaluates deeper distillation, smaller networks, shader changes and actual human motion against 40 fresh portraits and four labeled video sequences.
 
 See the [beta 11 distillation results](DISTILLATION.md) for the nine offline student models, independent test photos and receiver timing comparisons.
