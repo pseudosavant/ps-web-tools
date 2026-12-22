@@ -1,4 +1,5 @@
 import { gaussian } from '../../longpipe-kernel.js'
+import { pyramidGLSL, makeLevel } from './pyramid15.js'
 import { createMotion } from './flow.js'
 import { createFastMotion } from './fast-flow.js'
 import { learnedDetail } from './detail.js'
@@ -262,7 +263,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
     let resetMatte, resetting = false, inferences = 0, phase = 0, prior = -Infinity, keyTime = -Infinity
     const resize = downsample(gl, false)
     const blur = mode === 'blur' && !options.mask ? backgroundBlur(gl, options) : null
-    const upsample = `
+    const guidance = `
       // Follow full-resolution color edges when upsampling the matte.
       // Favor nearby pixels with similar colors, especially around hair.
       float guided(vec2 p, vec3 rgb) {
@@ -280,7 +281,10 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         }
         return acc.x / acc.y;
       }
-      ${options.learned ? learnedDetail : ''}`
+      `
+    const detail = options.pyramid ? pyramidGLSL(options.pyramid) : learnedDetail
+    const level = options.cascade && makeLevel(gl,pass,target,width,height,guidance,detail)
+    const upsample = guidance + (options.learned && !level ? detail : '')
     const studentInput = (coarse || student) && pass(gl, `
       ${upsample}
       void main() {
@@ -308,7 +312,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         vec2 p = vec2(uv.x, 1. - uv.y);
         vec3 rgb = texture(source, p).rgb;
         float a = ${studentInput ? 'texture(matte, p).r' : 'clamp(guided(p, rgb), 0., 1.)'};
-        ${options.learned && !studentInput ? 'a = refineDetail(p, rgb, a);' : ''}
+        ${options.learned && !studentInput && !level ? 'a = refineDetail(p, rgb, a);' : ''}
         ${options.edge ? 'a = refineEdge(p, rgb, a);' : ''}
         ${options.mask ? 'result = vec4(vec3(a), 1.);' : `
         vec4 bg = texture(backdrop, (p - .5) * crop + .5);
@@ -437,6 +441,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         phase = (phase + 1) % cadence
         prior = timeMs
         for (let i = 0; i < 4; i++) gl.bindSampler(i, sampler)
+        if(level) matte = level(source,matte)
         const fit = guide?.(matte) ?? null
         const backdrop = blur ? blur(source, matte, w, h, strength, fit) : image
         const aspect = blur || options.mask ? 1 : w * background.height / (h * background.width)

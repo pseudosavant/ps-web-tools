@@ -21,7 +21,7 @@ import { compareRenderers, detectBackgroundSupport, preferredRenderer } from './
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.14'
+const version = '0.1.0-beta.15'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']

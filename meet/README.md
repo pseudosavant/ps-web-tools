@@ -221,6 +221,8 @@ Supported browsers move camera frames directly into the worker. The video elemen
 - **Lower GPU use** caps the mask at 448 × 256 and keeps the simpler smoothing filter.
 - **XL (experimental)** tries a larger mask on desktop WebGL 2. It downloads about 8 MB on first use. With enough headroom it can reach 1024 × 640 at 720p or 1280 × 768 with 1080p enabled. The camera can step down under load. Start with Automatic if the video stutters.
 
+Beta 15 speeds up WebGL blur by skipping redundant work where a pixel is entirely foreground or background. The [beta 15 study](benchmarks/hd/MULTI.md) includes 1080p call measurements, multiresolution masks and joint training on webcam and motion clips. The new models remain experimental.
+
 Beta 14 loads model data and rendering code in parallel. It also reuses identical WebGPU pipelines and batches shader compilation. The [beta 14 study](benchmarks/hd/VIDEO.md) covers startup times and experiments with smaller decoders and real motion. The experimental models are separate from the app.
 
 Since beta 13, desktop WebGL 2 uses a [learned motion correction](benchmarks/hd/ACCELERATION.md) on Automatic and XL from 448 pixels up. It uses recent colors and opacity in GPU memory. Only current camera colors appear in the output. A camera change, resize, long pause or scene cut can discard that history. No call footage goes into training.

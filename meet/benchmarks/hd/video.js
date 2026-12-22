@@ -52,14 +52,16 @@ export async function measure({config,photos}) {
   return (await group({configs:[config],photos}))[0]
 }
 export async function group({configs,photos}) {
-  const w=1280,h=720
+  const w=photos[0].width ?? 1280,h=photos[0].height ?? 720
+  const probes = configs.some(c=>c.probes15) && (await import('./webcam-probes.js')).landmarks
+  const sums = configs.map(()=>[0,0])
   const canvas = new OffscreenCanvas(w,h)
   const ctx = canvas.getContext('2d',{willReadFrequently:true,alpha:false})
   const workers = configs.map(()=>createLabWorker())
   const scenes = workers.map(()=>[])
   let current,previous
   const take = image => {
-    if (image.width!==w || image.height!==h) throw Error('Expected 720p input')
+    if (image.width!==w || image.height!==h) throw Error('Inconsistent video input dimensions')
     ctx.drawImage(image,0,0)
     return ctx.getImageData(0,0,w,h).data
   }
@@ -85,10 +87,18 @@ export async function group({configs,photos}) {
       const input = new VideoFrame(canvas,{timestamp:Math.round(frame*1e6/fps)})
       const pending = workers.map(worker=>worker.render(input.clone(),frame*1000/fps,{reset}))
       input.close()
-      const region = classify(alpha,w,h,12)
+      const region = classify(alpha,w,h,Math.round(h/60))
       await Promise.all(pending.map(async (task,i)=>{
         const {output} = await task
-        try { current[i].add(take(output),alpha,region) }
+        try {
+          const mask = take(output)
+          current[i].add(mask,alpha,region)
+          if(probes) {
+            const [error,count] = probes(scene,frame,mask)
+            sums[i][0]+=error
+            sums[i][1]+=count
+          }
+        }
         finally { output.close() }
       }))
       previous=photo
@@ -96,7 +106,8 @@ export async function group({configs,photos}) {
     return scenes.map((rows,i)=>{
       rows.push(current[i].end())
       const means = Object.fromEntries(fields.map(k=>[k,round(avg(rows,k))]))
-      return {...means,scenes:rows}
+      const [error,count] = sums[i]
+      return {...means, ...(count ? {probeError:round(error*100/(255*count)),count} : {}),scenes:rows}
     })
   } finally { for(const worker of workers) worker.close() }
 }

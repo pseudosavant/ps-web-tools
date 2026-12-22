@@ -96,9 +96,17 @@ const cases = (env.CASES || 'beta,canvas,direct,hd').split(',')
 const ms = Number(env.DURATION_MS || 5000)
 const runs = Number(env.RUNS || 1)
 const live = ['play','call'].includes(suite)
-assert.ok(live || ['quality','motion','optics','mask','cost','video'].includes(suite))
+assert.ok(live || ['quality','motion','optics','mask','cost','video','burst'].includes(suite))
 for (const key of cases) {
-  const fit = videoExperiment(key)
+  const [base,refine,level] = key.split('~')
+  const fit = videoExperiment(base)
+  if(fit && refine) {
+    assert.ok(['near','pyramid','protect','wide','stock'].includes(refine))
+    if(refine!=='stock') fit.pyramid = JSON.parse(await readFile(resolve(env.LAB,refine+'.json'),'utf8'))
+    if(level==='cascade') fit.cascade = true
+  }
+  if(fit && ['mask','quality','cost'].includes(suite)) fit.hd = env.HD_OUTPUT==='1'
+  if(fit && env.PROBES15==='1') fit.probes15 = true
   if (fit) options[key] = fit
 }
 assert.ok(cases.length && cases.every(name => Object.hasOwn(options, name)))
@@ -116,7 +124,9 @@ assert.ok(Number.isInteger(ms) && ms >= 1000 && Number.isInteger(runs) && runs >
 const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
 const assets = new Map()
 const photos = []
-if (suite === 'cost') {
+if (suite === 'burst') {
+  assets.set('fixture/burst',resolve(env.LAB,'data/hd/camera-6-00.png'))
+} else if (suite === 'cost') {
   const root = resolve(env.FIXTURES_ROOT)
   const rows = JSON.parse(await readFile(resolve(root,'manifest.json'),'utf8'))
   const file = resolve(root, rows.find(p => p.sourceRow === 6).image)
@@ -128,10 +138,10 @@ if (live) {
   const clip = resolve(env.TEST_CAMERA)
   assert.ok((await stat(clip)).isFile() && clip.endsWith('.y4m'))
   args.push('--use-file-for-fake-video-capture=' + clip)
-} else if (suite !== 'optics' && suite !== 'cost') {
+} else if (suite !== 'optics' && suite !== 'cost' && suite !== 'burst') {
   assert.ok(env.FIXTURES_ROOT, 'Set FIXTURES_ROOT to a P3M benchmark directory')
   const fixtures = resolve(env.FIXTURES_ROOT)
-  const pairs = JSON.parse(await readFile(resolve(fixtures, 'manifest.json'), 'utf8'))
+  const pairs = JSON.parse(await readFile(resolve(fixtures, env.CLIPS15==='1' ? 'clips15.json' : 'manifest.json'), 'utf8'))
   assert.ok(Array.isArray(pairs))
   const selected = env.PHOTO_ROWS?.split(',').map(Number)
   for (const pair of pairs) {
@@ -139,7 +149,7 @@ if (live) {
     if (selected && !selected.includes(index)) continue
     if (index < 6) continue
     assert.ok(Number.isInteger(index) && !photos.some(p => p.id === index))
-    photos.push({ id: index, portrait: pair.width < pair.height, scene:pair.scene, frame:pair.frame, fps:pair.fps })
+    photos.push({ id: index, portrait: pair.width < pair.height, scene:pair.scene, frame:pair.frame, fps:pair.fps, width:pair.width, height:pair.height })
     for (const type of ['image','alpha']) {
       const path = resolve(fixtures, pair[type])
       assert.ok(path.startsWith(fixtures + sep))
@@ -227,6 +237,14 @@ try {
       const body = instrumentGPU(await readFile(path,'utf8'), suite)
       return route.fulfill({contentType:'application/javascript',body})
     }
+    if (suite === 'call' && item === 'background-models.js' && env.PIN_OUTPUT15 === '1') {
+      // Hold a requested HD output even under pressure, only in the lab.
+      // Leave model selection and track delivery completely unchanged.
+      const original = await readFile(path,'utf8')
+      const body = original.replace('return hd && !limited ? 1080 : defaultHeight','return hd ? 1080 : defaultHeight')
+      assert.notEqual(body,original)
+      return route.fulfill({contentType:'application/javascript',body})
+    }
     if (suite === 'call' && item === 'background-effects.js' && env.TRACE_SAMPLES === '1') {
       const source=await readFile(path,'utf8')
       const key='resolution.sample(ms, width, height, frameInterval, limit())'
@@ -260,11 +278,17 @@ try {
     for (const name of round % 2 ? cases.toReversed() : cases) {
       let config = { ...options[name] }
       trial = undefined
-      if (live && /^v\d+_/.test(name)) {
+      if ((live || suite==='burst') && /^v\d+_/.test(name)) {
         const {trialModules} = await import('./trial14.mjs')
         trial = await trialModules(config,dir)
+        const blur15 = name.split('~')[3] ?? env.BLUR15
+        if(config.pyramid || config.cascade || blur15) {
+          const { trialRenderer } = await import('./trial15.mjs')
+          trial.set('longpipe-webgl.js',await trialRenderer(dir,config,blur15))
+        }
         const [w,h] = config.shape
-        config = { original:true, fixedSize:{w,h}, hd:env.HD_OUTPUT==='1', h264:env.PREFER_H264==='1' }
+        config = { original:true, fixedSize:{w,h}, hd:env.HD_OUTPUT==='1', h264:env.PREFER_H264==='1',
+          strength15:env.STRENGTH15, pinned:env.PIN_OUTPUT15==='1' }
       }
       if (env.OUTPUT === 'bitmap' && !config.original && !config.raw && !config.linked && suite !== 'optics') config.bitmap = true
       if (config.linked) assert.ok(live, 'Transferred canvas is only used for live tests')
@@ -320,6 +344,7 @@ try {
         } else {
           const row = await page.evaluate(async p => {
             if (p.suite === 'optics') return (await import('./benchmarks/hd/optics.js')).measure(p)
+            if (p.suite === 'burst') return (await import('./benchmarks/hd/burst15.js')).measure(p)
             if (p.suite === 'cost') return (await import('./benchmarks/hd/cost.js')).measure(p)
             if (p.suite === 'video') return (await import('./benchmarks/hd/video.js')).measure(p)
             const module = p.suite === 'play' ? await import('./benchmarks/hd/play.js') : await import('./benchmarks/hd/score.js')

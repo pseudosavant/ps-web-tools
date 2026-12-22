@@ -10,6 +10,12 @@ import { runtime } from './motion-next-export.mjs'
 export async function trialModules(config,dir) {
   const files = new Map()
   if (config.realFit) files.set('longpipe-history.js',runtime(config.temporal, config.realFit))
+  if (config.xl && config.shape[0] < 1024) {
+    const worker = await readFile(resolve(dir,'longpipe-worker.js'),'utf8')
+    const variant = worker.replace(/const xl = .*/, 'const xl = true')
+    assert.notEqual(worker,variant)
+    files.set('longpipe-worker.js',variant)
+  }
   if (config.xl || Math.max(...config.shape) < 576) return files
   let worker = await readFile(resolve(dir,'longpipe-worker.js'),'utf8')
   const sub = (from,to)=>{

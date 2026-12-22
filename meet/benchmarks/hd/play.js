@@ -106,7 +106,7 @@ export async function measure({ config, suite, ms }) {
   try {
     const started = performance.now()
     effect = config.raw ? { track: camera, stop() {} } : config.original ? await createBackgroundEffect(camera, {
-      renderer: config.backend ?? 'webgl', strictRenderer: true, mode: 'blur', blurLevel: 'low',
+      renderer: config.backend ?? 'webgl', strictRenderer: true, mode: 'blur', blurLevel: config.strength15 || 'low',
       detail:config.detail, fixedSize: config.live ? undefined : config.fixedSize ?? { w: 448, h: 256 }, outputHeight: config.hd ? 1080 : 720, onError: failure
     }) : await direct(camera, config, failure)
     if (!config.raw && effect.track === camera) throw new Error('Unprocessed stream')
@@ -137,7 +137,7 @@ export async function measure({ config, suite, ms }) {
     const gaps = times.slice(1).map((t,i) => t - times[i]).sort((a,b) => a - b)
     const stats = { width: player.videoWidth, height: player.videoHeight, fps: round(count / elapsed),
       startup, maskWidth:effect.maskWidth, maskCounts:effect.maskWidth ? masks : undefined, gap95: round(gaps[Math.floor(gaps.length * .95)]) }
-    const permitted = config.original && config.hd ? [720,1080] : [config.hd ? 1080 : 720]
+    const permitted = config.original && config.hd && !config.pinned ? [720,1080] : [config.hd ? 1080 : 720]
     if (count < 2 || !permitted.includes(stats.height)) throw Error('Unexpected playback ' + JSON.stringify(stats))
     if (first) {
       const durations = effect.durations.sort((a,b) => a - b)
@@ -171,6 +171,9 @@ export async function measure({ config, suite, ms }) {
         const values = globalThis.probes.filter(row=>row[0]===w).map(row=>row[1]).sort((a,b)=>a-b)
         stats.probes[w] = [.25,.5,.9].map(p=>round(values[Math.floor(values.length*p)]))
       }
+    }
+    if (config.pinned && (stats.height !== 1080 || stats.minHeight !== 1080 || stats.remote?.[1] !== 1080)) {
+      throw Error('Trial lost 1080p output '+JSON.stringify(stats))
     }
     const check = new OffscreenCanvas(32, 18).getContext('2d')
     check.drawImage(player, 0, 0, 32, 18)

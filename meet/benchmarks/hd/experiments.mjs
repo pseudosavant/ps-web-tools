@@ -133,11 +133,15 @@ for (const [name,config] of Object.entries(experiments)) {
 
 // Named fitted decoders and recurrent cells live outside the website.
 export function videoExperiment(name) {
-  const match = /^v(448|576|640|672|704|768|832|1024|1280)_([a-zA-Z0-9]+)_([a-zA-Z0-9]+)$/.exec(name)
+  const match = /^v(448|576|640|672|704|768|832|896|960|1024|1280)_([a-zA-Z0-9]+)_([a-zA-Z0-9]+)$/.exec(name)
   if (!match) return
-  const [,size,student,temporal] = match
-  const shape = [+size,({448:256,576:320,640:384,672:384,704:416,768:448,832:480,1024:640,1280:768})[size]]
-  if ((student === 'xl') !== (+size >= 1024) || (student === 'small') !== (+size === 448)) return
+  const [,size,model,temporal] = match
+  const aligned = model === 'xlAligned'
+  if (aligned && !['768','896'].includes(size)) return
+  const student = aligned ? 'xl' : model
+  const shape = [+size,({448:256,576:320,640:384,672:384,704:416,768:448,832:480,896:544,960:576,1024:640,1280:768})[size]]
+  if (aligned) shape[1] = 512
+  if ((student === 'xl') !== (aligned || +size >= 896) || (student === 'small') !== (+size === 448)) return
   const base = student === 'xl' ? experiments.packXL_q8 : student === 'small' ? experiments.packFast : experiments.packDeep
   const opts = {...base,shape,temporal,motionNext:true}
   if (!['xl','small','deep'].includes(student)) {

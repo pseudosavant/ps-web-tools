@@ -187,10 +187,17 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
       void main() {
         vec2 p = vec2(uv.x, 1. - uv.y);
         vec3 rgb = texture(source, p).rgb;
-        float a = refineDetail(p, rgb, clamp(guided(p, rgb), 0., 1.));
+        // A saturated mask needs no color guidance. Keep all fractional
+        // coverage on the original path, especially around hair and fingers.
+        float a = textureLod(matte, p, 0.).r;
+        if (a > 0. && a < 1.) {
+          a = refineDetail(p, rgb, clamp(guided(p, rgb), 0., 1.));
+        }
         vec4 bg = texture(backdrop, (p - .5) * crop + .5);
         ${blur ? `
+          if (a >= 1.) { result = vec4(rgb, 1.); return; }
           bg.rgb /= max(bg.a, .0001);
+          if (a <= 0.) { result = vec4(encodeSRGB(bg.rgb), 1.); return; }
           result = vec4(encodeSRGB(mix(bg.rgb, decodeSRGB(rgb), a)), 1.);` : `
           bg.rgb = mix(vec3(49.,67.,94.)/255., bg.rgb, bg.a);
           result = vec4(mix(bg.rgb, rgb, a), 1.);`}
