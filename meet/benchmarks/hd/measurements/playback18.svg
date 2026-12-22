@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="629" viewBox="0 0 1180 629" role="img" aria-labelledby="title desc">
+<title id="title">Room to Meet at 1080p with Low blur</title>
+<desc id="desc">Two calls with reversed order. Accuracy is scored separately. Smaller errors are better.</desc>
+<rect width="100%" height="100%" fill="#f7fafd"/>
+<g font-family="Segoe UI, Arial, sans-serif" font-variant="tabular-nums">
+<text x="26" y="40" font-size="27" fill="#142d4e" font-weight="700" text-anchor="start">Room to Meet at 1080p with Low blur</text>
+<text x="26" y="70" font-size="17" fill="#456077" font-weight="400" text-anchor="start">Ryzen 5 5500U   /   Two 123-second VP8 calls per path   /   Dashed line marks 29.5 fps</text>
+<text x="26" y="116" font-size="16" fill="#456077" font-weight="600" text-anchor="start">Processing path</text>
+<text x="312" y="104" font-size="16" fill="#456077" font-weight="600" text-anchor="start">Receiver playback in fps</text>
+<text x="734" y="116" font-size="16" fill="#0758bc" font-weight="600" text-anchor="end">First</text>
+<text x="819" y="116" font-size="16" fill="#a53641" font-weight="600" text-anchor="end">Reverse</text>
+<text x="1003" y="97" font-size="16" fill="#456077" font-weight="600" text-anchor="middle">Opacity error   ·   lower is better</text>
+<text x="930" y="122" font-size="16" fill="#456077" font-weight="600" text-anchor="end">Whole</text>
+<text x="1040" y="122" font-size="16" fill="#456077" font-weight="600" text-anchor="end">Motion</text>
+<text x="1150" y="122" font-size="16" fill="#456077" font-weight="600" text-anchor="end">Stress</text>
+<text x="312" y="128" font-size="14" fill="#456077" font-weight="400" text-anchor="middle">15</text>
+<path d="M312 140L312 545" stroke="#d6e3f1" stroke-width="1"/>
+<text x="381" y="128" font-size="14" fill="#456077" font-weight="400" text-anchor="middle">18</text>
+<path d="M381 140L381 545" stroke="#d6e3f1" stroke-width="1"/>
+<text x="450" y="128" font-size="14" fill="#456077" font-weight="400" text-anchor="middle">21</text>
+<path d="M450 140L450 545" stroke="#d6e3f1" stroke-width="1"/>
+<text x="519" y="128" font-size="14" fill="#456077" font-weight="400" text-anchor="middle">24</text>
+<path d="M519 140L519 545" stroke="#d6e3f1" stroke-width="1"/>
+<text x="588" y="128" font-size="14" fill="#456077" font-weight="400" text-anchor="middle">27</text>
+<path d="M588 140L588 545" stroke="#d6e3f1" stroke-width="1"/>
+<text x="657" y="128" font-size="14" fill="#456077" font-weight="400" text-anchor="middle">30</text>
+<path d="M657 140L657 545" stroke="#d6e3f1" stroke-width="1"/>
+<path d="M645.5 139V545" stroke="#63469b" stroke-width="2" stroke-dasharray="4 4"/>
+<path d="M26 140L1154 140" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="169" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">WebGL XL, beta 17</text>
+<path d="M396.6 159L372.9 167" stroke="#7592b6" stroke-width="3"/>
+<circle cx="396.6" cy="159" r="5.5" fill="#0758bc"/>
+<rect x="367.9" y="162" width="10" height="10" fill="#a53641"/>
+<text x="734" y="169" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">18.68</text>
+<text x="819" y="169" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">17.65</text>
+<text x="930" y="169" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">2.48</text>
+<text x="1040" y="169" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">23.21</text>
+<text x="1150" y="169" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">14.22</text>
+<path d="M26 185L1154 185" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="214" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">WebGL XL, beta 18</text>
+<path d="M414.8 204L442.9 212" stroke="#7592b6" stroke-width="3"/>
+<circle cx="414.8" cy="204" r="5.5" fill="#0758bc"/>
+<rect x="437.9" y="207" width="10" height="10" fill="#a53641"/>
+<text x="734" y="214" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">19.47</text>
+<text x="819" y="214" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">20.69</text>
+<text x="930" y="214" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">2.48</text>
+<text x="1040" y="214" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">23.21</text>
+<text x="1150" y="214" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">14.22</text>
+<path d="M26 230L1154 230" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="259" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">Packed XL, every frame</text>
+<path d="M636.5 249L644.1 257" stroke="#7592b6" stroke-width="3"/>
+<circle cx="636.5" cy="249" r="5.5" fill="#0758bc"/>
+<rect x="639.1" y="252" width="10" height="10" fill="#a53641"/>
+<text x="734" y="259" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">29.11</text>
+<text x="819" y="259" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">29.44</text>
+<text x="930" y="259" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">2.45</text>
+<text x="1040" y="259" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">22.97</text>
+<text x="1150" y="259" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">14.14</text>
+<path d="M26 275L1154 275" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="304" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">Packed XL, delayed refresh</text>
+<path d="M595.8 294L591.7 302" stroke="#7592b6" stroke-width="3"/>
+<circle cx="595.8" cy="294" r="5.5" fill="#0758bc"/>
+<rect x="586.7" y="297" width="10" height="10" fill="#a53641"/>
+<text x="734" y="304" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">27.34</text>
+<text x="819" y="304" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">27.16</text>
+<text x="930" y="304" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">2.45</text>
+<text x="1040" y="304" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">23.34</text>
+<text x="1150" y="304" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">15.46</text>
+<path d="M26 320L1154 320" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="349" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">XL with motion correction</text>
+<path d="M609.8 339L589.4 347" stroke="#7592b6" stroke-width="3"/>
+<circle cx="609.8" cy="339" r="5.5" fill="#0758bc"/>
+<rect x="584.4" y="342" width="10" height="10" fill="#a53641"/>
+<text x="734" y="349" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">27.95</text>
+<text x="819" y="349" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">27.06</text>
+<text x="930" y="349" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">2.46</text>
+<text x="1040" y="349" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">21.74</text>
+<text x="1150" y="349" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">15.49</text>
+<path d="M26 365L1154 365" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="394" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">Packed XL, 1152 × 768</text>
+<path d="M622.7 384L613.8 392" stroke="#7592b6" stroke-width="3"/>
+<circle cx="622.7" cy="384" r="5.5" fill="#0758bc"/>
+<rect x="608.8" y="387" width="10" height="10" fill="#a53641"/>
+<text x="734" y="394" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">28.51</text>
+<text x="819" y="394" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">28.12</text>
+<text x="930" y="394" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">2.27</text>
+<text x="1040" y="394" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">23.22</text>
+<text x="1150" y="394" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">15.12</text>
+<path d="M26 410L1154 410" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="439" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">Packed XL, 1024 × 640</text>
+<path d="M648.5 429L640.7 437" stroke="#7592b6" stroke-width="3"/>
+<circle cx="648.5" cy="429" r="5.5" fill="#0758bc"/>
+<rect x="635.7" y="432" width="10" height="10" fill="#a53641"/>
+<text x="734" y="439" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">29.63</text>
+<text x="819" y="439" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">29.29</text>
+<text x="930" y="439" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">2.43</text>
+<text x="1040" y="439" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">24.01</text>
+<text x="1150" y="439" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">15.86</text>
+<path d="M26 455L1154 455" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="484" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">HD, 640 × 352</text>
+<path d="M632.8 474L648.5 482" stroke="#7592b6" stroke-width="3"/>
+<circle cx="632.8" cy="474" r="5.5" fill="#0758bc"/>
+<rect x="643.5" y="477" width="10" height="10" fill="#a53641"/>
+<text x="734" y="484" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">28.95</text>
+<text x="819" y="484" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">29.63</text>
+<text x="930" y="484" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">1.80</text>
+<text x="1040" y="484" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">20.83</text>
+<text x="1150" y="484" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">25.49</text>
+<path d="M26 500L1154 500" stroke="#d6e3f1" stroke-width="1"/>
+<text x="26" y="529" font-size="17" fill="#142d4e" font-weight="600" text-anchor="start">HD with temporal edges</text>
+<path d="M633.1 519L608.2 527" stroke="#7592b6" stroke-width="3"/>
+<circle cx="633.1" cy="519" r="5.5" fill="#0758bc"/>
+<rect x="603.2" y="522" width="10" height="10" fill="#a53641"/>
+<text x="734" y="529" font-size="17" fill="#0758bc" font-weight="600" text-anchor="end">28.96</text>
+<text x="819" y="529" font-size="17" fill="#a53641" font-weight="600" text-anchor="end">27.88</text>
+<text x="930" y="529" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">2.40</text>
+<text x="1040" y="529" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">18.85</text>
+<text x="1150" y="529" font-size="17" fill="#142d4e" font-weight="400" text-anchor="end">25.41</text>
+<path d="M26 545L1154 545" stroke="#c6d6e6" stroke-width="1"/>
+<text x="26" y="578" font-size="16" fill="#456077" font-weight="400" text-anchor="start">Whole and Motion use 11 held-out clips. Stress measures moving edges in a separate clip with two overlapping people.</text>
+<text x="26" y="605" font-size="16" fill="#456077" font-weight="400" text-anchor="start">The playback loop and labeled clips are different recordings. Each pair of markers represents two runs.</text>
+</g></svg>

@@ -42,6 +42,9 @@ export function instrumentGPU(source, suite) {
     sub('async render(frame, strength = 0.15)', 'async render(frame, strength = 0.15, timestamp)')
     sub('const now = performance.now()', 'const now = timestamp ?? performance.now()')
     const key = 'let a = refineDetail(uv, color, guided(uv, color));'
+    // The live endpoint shortcut returns camera or background color before
+    // the matte readout. Every pixel in these two suites must carry alpha.
+    if (source.includes('${endpoints}')) sub('${endpoints}', '')
     // Preserve the original bind group layout even in mask mode.
     sub(key, key+'\\n      if (p.x >= 0.) { return vec4f(vec3f(a),1.); }')
   }

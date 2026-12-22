@@ -73,10 +73,16 @@ async function direct(camera, config, fail) {
 
 async function connect(track, config) {
   const pc = new RTCPeerConnection({ iceServers: [] })
+  if (config.motionHint) {
+    if (!('contentHint' in track)) throw Error('Motion hint unavailable')
+    track.contentHint = 'motion'
+    if (track.contentHint !== 'motion') throw Error('Motion hint not set')
+  }
   const sender = pc.addTrack(track, new MediaStream([track]))
-  if (config.h264) {
-    const codecs = RTCRtpReceiver.getCapabilities('video').codecs.filter(c => c.mimeType === 'video/H264')
-    if (!codecs.length) throw new Error('No H.264 codec available')
+  if (config.h264 || config.vp918) {
+    const mimeType = config.vp918 ? 'video/VP9' : 'video/H264'
+    const codecs = RTCRtpReceiver.getCapabilities('video').codecs.filter(c => c.mimeType === mimeType)
+    if (!codecs.length) throw new Error('Unavailable codec ' + mimeType)
     pc.getTransceivers()[0].setCodecPreferences(codecs)
   }
   const p = sender.getParameters()
@@ -162,7 +168,10 @@ export async function measure({ config, suite, ms }) {
       const encoded = rtp.framesEncoded-outbound.framesEncoded
       if (encoded>0) Object.assign(stats, {
         encoded:round(1000 * encoded / (rtp.timestamp - outbound.timestamp)), encodeMs:round(1000*(rtp.totalEncodeTime-outbound.totalEncodeTime)/encoded),
-        receiverGap95:round(to.gap95), receiverStalls:to.stalls
+        receiverGap95:round(to.gap95), receiverStalls:to.stalls,
+        payloadKbps:round(8*(rtp.bytesSent-outbound.bytesSent)/(rtp.timestamp-outbound.timestamp)),
+        encoderPower:rtp.powerEfficientEncoder,decoder:to.decoder,decoderPower:to.powerDecode,
+        inboundDrops:to.receivedDrop-from.receivedDrop,freezes:to.freezes-from.freezes
       })
       Object.assign(stats, { decoded: round(1000 * (to.count - from.count) / (to.time - from.time)),
         callbacks: round(1000 * to.shown / (to.time - from.time)),

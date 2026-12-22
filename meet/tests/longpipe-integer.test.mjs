@@ -14,7 +14,7 @@ const weights = lib.loadWeightsFromBinary(bytes.buffer.slice(bytes.byteOffset, b
 // Build the real graph. Check uploads and dispatch geometry without opening
 // a camera or creating a graphics device. Browser tests cover execution.
 function prepare(t, width = 640, height = 384) {
-  const calls = []
+  const calls = [], dispatched = []
   const features = new Set(['packed_4x8_integer_dot_product'])
   for (const [name, value] of Object.entries({
     navigator: { gpu: { wgslLanguageFeatures: features, getPreferredCanvasFormat: () => 'bgra8unorm' } },
@@ -34,7 +34,7 @@ function prepare(t, width = 640, height = 384) {
   }
   const pass = {
     setPipeline() {},
-    setBindGroup() {},
+    setBindGroup(_, group) { dispatched.push(group) },
     dispatchWorkgroups(...dimensions) {
       assert.ok(dimensions.every(d => Number.isInteger(d) && d > 0 && d <= 65535))
       calls.push(dimensions)
@@ -56,15 +56,16 @@ function prepare(t, width = 640, height = 384) {
     createBindGroup: ({layout,entries}) => {
       const buffers = entries.map(e => e.resource.buffer)
       assert.equal((layout.match(/@binding\(/g) ?? []).length, buffers.length)
-      groups.push({ code:layout, buffers })
-      return {}
+      const group = { code:layout, buffers }
+      groups.push(group)
+      return group
     },
     createCommandEncoder: () => ({ beginComputePass: () => pass, finish: () => ({}) }),
     queue: { submit() {} }
   }
   const canvas = { width, height, getContext: () => ({ configure() {} }) }
   const gpu = new lib.WebGPUBackend(device, canvas, 'f16')
-  return { gpu, groups, calls, features }
+  return { gpu, groups, calls, features, dispatched }
 }
 
 function setupModel(gpu, pending) {
@@ -92,10 +93,33 @@ test('the integer graph runs all 37 packed layers at each supported size and ori
   }
 })
 
+test('scratch allocations are independent and always overwritten before another use', half, t => {
+  for (const [w,h] of [[384,224],[448,256],[512,288],[640,384]]) {
+    const {gpu,dispatched} = prepare(t,w,h)
+    build(gpu)
+    const access = new Map()
+    for (const {code,buffers} of dispatched) {
+      // A scratch buffer cannot alias another binding within one dispatch.
+      assert.equal(buffers.length,new Set(buffers).size)
+      const declarations = [...code.matchAll(/@binding\((\d+)\)\s*var<storage,\s*(read_write|read)>/g)]
+      for (const [,index,mode] of declarations) {
+        const buffer = buffers[index]
+        access.set(buffer,(access.get(buffer) || '') + (mode === 'read' ? 'R' : 'W'))
+      }
+    }
+    const scratch = [...access.entries()].filter(([,uses])=>uses.indexOf('W') !== uses.lastIndexOf('W'))
+    assert.deepEqual(scratch.map(([buffer])=>buffer.size).sort((a,b)=>a-b),
+      [.25,1,2.25,6].map(bytes=>bytes*w*h))
+    for (const [buffer,uses] of scratch) {
+      assert.equal(uses,'WR'.repeat(buffer.size === 6*w*h ? 10 : 11))
+    }
+  }
+})
+
 test('one async compilation per unique kernel retains per-layer bindings and dispatch order', half, async t => {
   const sync = prepare(t,448,256)
   build(sync.gpu)
-  const { gpu, groups, calls } = prepare(t,448,256)
+  const { gpu, groups, calls, dispatched } = prepare(t,448,256)
   const device = gpu.device
   const shaders = new Set(), completions = [], pending = []
   device.createComputePipelineAsync = descriptor => {
@@ -113,12 +137,18 @@ test('one async compilation per unique kernel retains per-layer bindings and dis
   model.run()
   assert.equal(groups.length,sync.groups.length)
   assert.deepEqual(calls,sync.calls)
-  const seen = new Map()
-  for (const { code, buffers } of groups) {
-    if (seen.has(code)) assert.notEqual(buffers.at(-1), seen.get(code))
-    seen.set(code,buffers.at(-1))
+  // Repeated layers now share temporary buffers. Compare the exact pattern
+  // of reuse in dispatch order, including branches with residuals.
+  const bindings = pipeline => {
+    const ids = new Map()
+    return pipeline.map(({code,buffers}) => [code, buffers.map(buffer => {
+      if (!ids.has(buffer)) ids.set(buffer, ids.size)
+      return [ids.get(buffer),buffer.size]
+    })])
   }
-  assert.ok(seen.size < groups.length)
+  assert.equal(new Set(dispatched).size,groups.length)
+  assert.deepEqual(bindings(dispatched), bindings(sync.dispatched))
+  assert.ok(shaders.size < groups.length)
 })
 
 test('failure to compile a queued kernel rejects readiness before any dispatch', half, async t => {
@@ -228,12 +258,13 @@ test('encoder and spatial coefficients match the measured graph byte for byte', 
   assert.equal(rows.length,0)
 })
 
-test('the extra packed stages halve expansion storage and retain padding in both decoder blocks', half, t => {
+test('the packed stages reuse expansion storage and retain padding in both decoder blocks', half, t => {
   const {gpu, groups} = prepare(t,448,256)
   build(gpu)
   const depth = groups.filter(g => g.code.includes('fn loadPixel'))
   assert.equal(depth.length,10)
-  assert.equal(depth.reduce((n,g) => n + g.buffers[0].size, 0),1731072)
+  assert.equal(new Set(depth.map(g => g.buffers[0])).size,1)
+  assert.equal(depth[0].buffers[0].size,448 * 256 * 6)
   const head = groups.find(g => g.code.includes('weights:array<vec2u>'))
   assert.equal(head.buffers[0].size, 112 * 64 * 32 * 2)
   assert.equal(head.buffers[1].size,576)

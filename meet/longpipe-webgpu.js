@@ -87,8 +87,9 @@ const isolate = `${plane}${transfer}
   @group(0) @binding(1) var linear: sampler;
   @group(0) @binding(2) var mask: texture_2d<f32>;
   fn sampleAt(uv: vec2f) -> vec4f {
-    let color = decodeSRGB(textureSampleLevel(camera, linear, uv, 0.).rgb);
     let coverage = 1. - textureSampleLevel(mask, linear, uv, 0.).r;
+    if (coverage == 0.) { return vec4f(0.); }
+    let color = decodeSRGB(textureSampleLevel(camera, linear, uv, 0.).rgb);
     return vec4f(color, 1.) * (coverage * coverage);
   }
   @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
@@ -121,6 +122,20 @@ const blur = `${plane}
   }`
 
 function composite(useBlur) {
+  // When all four values are the same endpoint, neither the camera guide
+  // nor detail refinement can change the opacity. Center the gather on
+  // exactly the same four texels as guided, even at fractional zoom levels.
+  const endpoints = useBlur ? `
+      let dim = vec2f(textureDimensions(mask));
+      let center = (floor(uv * dim - .5) + 1.) / dim;
+      let corners = textureGather(0, mask, linear, center);
+      if (all(corners == vec4f(0.))) {
+        let field = textureSampleLevel(back, linear, uv, 0.);
+        return vec4f(encodeSRGB(field.rgb / max(field.a, 0.0001)), 1.);
+      }
+      if (all(corners == vec4f(1.))) {
+        return vec4f(textureLoad(camera, vec2u(p.xy), 0).rgb, 1.);
+      }` : ''
   const background = useBlur ? `
     let field = textureSampleLevel(back, linear, uv, 0.);
     let bg = field.rgb / max(field.a, 0.0001);
@@ -156,7 +171,7 @@ function composite(useBlur) {
     }
     @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
       let size = vec2f(textureDimensions(camera));
-      let uv = p.xy / size;
+      let uv = p.xy / size;${endpoints}
       let color = textureLoad(camera, vec2u(p.xy), 0).rgb;
       let a = refineDetail(uv, color, guided(uv, color));
       ${background}

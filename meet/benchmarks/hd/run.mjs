@@ -7,6 +7,15 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { experiments, loadExperiment, videoExperiment } from './experiments.mjs'
+import {beta17,files18,pairedRelease18,pin18} from './source18.mjs'
+import {send18,sendModes18} from './send18.mjs'
+import {rescue18,rescueModes18,rescueVideo18} from './rescue18.mjs'
+import {flow18,flowModes18,flowVideo18} from './flow18.mjs'
+import {xlOptions18,xlTrial18,xlKernel18,xlRenderer18} from './xl18.mjs'
+import {coarseShape18,coarseKernel18,coarseTrial18} from './coarse18.mjs'
+import {settings18,override18,trialSettings18} from './trial18.mjs'
+import {codecOptions18,setupCodec18} from './codec18.mjs'
+import {freshOptions,installFresh18} from './fresh18.mjs'
 
 const env = process.env
 const { chromium } = createRequire(import.meta.url)(env.PLAYWRIGHT_PATH || 'playwright')
@@ -92,22 +101,84 @@ for (const key of ['teacher','mixed','labels','cnn','cnn2','tuned','tuned2','sup
   }
 }
 const suite = env.SUITE || 'play'
+const fresh = await freshOptions(env)
+const codec = codecOptions18(env,fresh)
 const cases = (env.CASES || 'beta,canvas,direct,hd').split(',')
 const ms = Number(env.DURATION_MS || 5000)
 const runs = Number(env.RUNS || 1)
 const live = ['play','call'].includes(suite)
 assert.ok(live || ['quality','motion','optics','mask','cost','video','burst'].includes(suite))
 const assets = new Map()
+const measure18 = trialSettings18(env,assets)
 for (const key of cases) {
   const [base,refine,level] = key.split('~')
   const fit = videoExperiment(base)
-  const flags16 = key.split('~')[4]
+  let flags16 = key.split('~')[4] || (measure18?'control':undefined)
+  if(fit) flags16=xlOptions18(fit,coarseShape18(fit,flags16))
   if (flags16 && fit) {
-    const {settings17} = await import('./trial17.mjs')
-    fit.study16 = await settings17(flags16,env.LAB)
+    const keys=flags16.split('+')
+    if(keys.includes('matrix18')) {
+      fit.matrix18=true
+      keys.splice(keys.indexOf('matrix18'),1)
+      flags16=keys.join('+')
+      assert.ok(!keys.includes('release18') && (live || keys.includes('activated18') || keys.includes('glParity18')))
+    }
+    const wire=keys.filter(k=>['avc18','vp918','hint18'].includes(k))
+    if(wire.length) {
+      assert.ok(suite==='call' && new Set(wire).size===wire.length)
+      assert.ok(!wire.includes('vp918') || (!wire.includes('avc18') && env.PREFER_H264!=='1'))
+      fit.wire18=wire
+      for(const k of wire)keys.splice(keys.indexOf(k),1)
+      flags16=keys.join('+')
+    }
+    if(keys.includes('bankTrial18')) {
+      assert.ok(fit.shape[0]===448 && (live || measure18) && keys.every(k=>['bankTrial18','glParity18'].includes(k)))
+      keys[keys.indexOf('bankTrial18')]='release18'
+      fit.bankTrial18=true
+    }
+    if(keys.includes('release18')) {
+      if(keys.includes('glParity18')) {
+        assert.ok(measure18 && env.STUDY18==='rgb' && !keys.includes('shipped') && env.OPTICS18!=='1')
+        keys.splice(keys.indexOf('glParity18'),1)
+        fit.warmParity18=true
+      }
+      assert.ok(!fit.xl18 && !fit.coarse18 && keys.every(k=>['release18','shipped','activated18','qTrace18'].includes(k)))
+      fit.release18=true
+      keys.splice(keys.indexOf('release18'),1)
+      flags16=keys.join('+')
+    }
+    const delivery=keys.filter(k=>sendModes18.includes(k))
+    if(delivery.length) {
+      assert.equal(suite,'call')
+      assert.equal(delivery.length,1)
+      assert.ok(!keys.includes('qTrace18') && !keys.includes('qPresent18'))
+      fit.send18=delivery[0]
+    }
+    const cadence=keys.filter(k=>flowModes18.includes(k))
+    if(cadence.length) {
+      assert.equal(cadence.length,1)
+      assert.ok(fit.xl18 && fit.xl18!=='xlFloat18' && !keys.includes('wgStage18') &&
+        (suite==='video' || live || measure18 && env.STUDY18==='speed'))
+      fit.flow18=cadence[0]
+      if(fit.flow18==='flowProbe18')assert.equal(suite,'video')
+    }
+    const rescue=keys.filter(k=>rescueModes18.includes(k))
+    if(rescue.length) {
+      assert.ok(rescue.length===1 && !cadence.length && !delivery.length && fit.xl18 && fit.xl18!=='xlFloat18' &&
+        !keys.includes('wgStage18') && (suite==='video' || live || measure18 && env.STUDY18==='speed'))
+      fit.rescue18=rescue[0]
+    }
+    if(delivery.length || cadence.length || rescue.length) {
+      flags16=keys.filter(k=>!cadence.includes(k) && !delivery.includes(k) && !rescue.includes(k)).join('+')
+    }
+    fit.study16 = await settings18(flags16 || 'control',env.LAB)
+    if(fit.send18)assert.ok(!fit.study16.delivery)
+    if(fit.study16.queue18) assert.equal(suite,'call')
+    if(fit.study16.gl18 || fit.study16.blur18 || fit.study16.ingest18 || measure18)assert.ok(live || suite==='burst','Renderer variants require the protected camera worker')
     if (fit.study16.gpu) {
+      if(measure18 || fit.study16.wg18)assert.ok(base.endsWith('_streamHold'),'Optimized WebGPU uses the streamHold history')
       fit.webgpu=true
-      fit.verifyInteger=true
+      fit.verifyInteger=fit.xl18!=='xlFloat18'
     }
     if (fit.study16.encoder) {
       const id = fit.study16.encoder
@@ -228,6 +299,10 @@ try {
   console.log(JSON.stringify({ browser: browser.version(), renderer: gpu.auxAttributes.glRenderer, suite, ms, runs }))
   const context = await browser.newContext({ serviceWorkers: 'block' })
   let trial
+  const xl=!live && suite!=='burst' && options[cases[0]].xl18
+  if(!live && suite!=='burst')assert.ok(cases.every(k=>options[k].xl18===xl),'Separate XL backends in a video replay')
+  const pinned18=env.SOURCE18==='17' && !options[cases[0]].release18
+  if(!live && suite!=='burst')assert.ok(cases.every(k=>options[k].release18===options[cases[0]].release18),'Separate release and control video replays')
   const alpha=!live && suite!=='burst' && options[cases[0]].study16?.alpha
   const layout=!live && suite!=='burst' && options[cases[0]].study16?.layout
   if(!live && suite!=='burst') assert.ok(cases.every(k=>options[k].study16?.alpha===alpha),
@@ -235,7 +310,7 @@ try {
   if(!live && suite!=='burst') assert.ok(cases.every(k=>options[k].study16?.layout===layout),
     'Separate quality replay by texture layout')
   async function renderSource(path,item) {
-    const code=await readFile(path,'utf8')
+    const code=pinned18 && files18.includes(item)?beta17(item):await readFile(path,'utf8')
     if(!layout) return code
     const {history17}=await import('./history17.mjs')
     return history17(code,layout,item)
@@ -252,6 +327,12 @@ try {
     if (assets.has(item)) return route.fulfill({ path: assets.get(item) })
     const path = resolve(dir, item)
     if (!path.startsWith(dir) || !/\.(?:js|bin)$/.test(path)) return route.abort()
+    if(suite==='video' && item==='benchmarks/hd/video.js' && options[cases[0]].rescue18) {
+      return route.fulfill({contentType:'application/javascript',body:rescueVideo18(await readFile(path,'utf8'))})
+    }
+    if(suite==='video' && item==='benchmarks/hd/video.js' && ['flowProbe18','flowDelay18','flowDelaySafe18'].includes(options[cases[0]].flow18)) {
+      return route.fulfill({contentType:'application/javascript',body:flowVideo18(await readFile(path,'utf8'))})
+    }
     if (env.REFERENCE12 === '1' && /^(?:longpipe-[a-z-]+|background-(?:effects|models))\.js$/.test(item)) {
       // Fetch only known renderer modules from the pinned local beta 12 commit.
       const { execFileSync } = await import('node:child_process')
@@ -263,16 +344,40 @@ try {
       return route.fulfill({contentType:'application/javascript',body:alpha17(item,await readFile(path,'utf8'),alpha)})
     }
     if (item==='longpipe-integer.js' && !live && suite!=='burst' && cases.some(k=>options[k].study16?.gpu)) {
+      if(xl)return route.fulfill({contentType:'application/javascript',body:await xlKernel18(xl)})
       const mode=options[cases[0]].study16.gpu
       assert.ok(cases.every(k=>options[k].study16?.gpu===mode))
+      const kernels=options[cases[0]].study16.kernels18
+      assert.ok(cases.every(k=>options[k].study16.kernels18===kernels),'Separate kernel configurations for quality tests')
       const {packed16}=await import('./trial16.mjs')
-      return route.fulfill({contentType:'application/javascript',body:await packed16(mode)})
+      const {kernel18,baseline18}=await import('./kernel18.mjs')
+      let body=kernels?kernel18(await baseline18(),kernels):pinned18 && mode==='shipped'?beta17(item):await packed16(mode)
+      if(cases.some(k=>options[k].coarse18)) body=coarseKernel18(body)
+      return route.fulfill({contentType:'application/javascript',body})
     }
     if (item === 'longpipe-webgpu.js' && !live && suite!=='burst' && cases.some(k => options[k].webgpu)) {
       // Instrument the actual WebGPU compositor only inside this private lab.
       const { instrumentGPU } = await import('./wg-lab.mjs')
-      const body = instrumentGPU(await renderSource(path,item), suite)
+      let body = instrumentGPU(await renderSource(path,item), suite)
+      if(xl) {
+        const flow=options[cases[0]].flow18
+        assert.ok(cases.every(k=>options[k].flow18===flow),'Separate motion policies for quality tests')
+        const rescue=options[cases[0]].rescue18
+        assert.ok(cases.every(k=>options[k].rescue18===rescue),'Separate secondary model policies')
+        body=rescue18(flow18(xlRenderer18(body,xl),flow),rescue)
+      }
+      if(cases.some(k=>options[k].study16?.wg18)) {
+        assert.ok(cases.every(k=>options[k].study16?.wg18),'Keep all staged WebGPU replays together')
+        const {wgStage18}=await import('./wgstage18.mjs')
+        body=wgStage18(body)
+      }
       return route.fulfill({contentType:'application/javascript',body})
+    }
+    if(!live && suite!=='burst' && ['benchmarks/hd/correction17.js','benchmarks/hd/renderer.js'].includes(item)
+        && cases.some(k=>options[k].study16?.correction?.temporal18)) {
+      assert.ok(!layout,'Temporal replay uses the original history layout')
+      const {temporalReplay18}=await import('./temporal18.mjs')
+      return route.fulfill({contentType:'application/javascript',body:temporalReplay18(item,await readFile(path,'utf8'))})
     }
     if (layout && ['benchmarks/hd/renderer.js','benchmarks/hd/motion-next.js','benchmarks/hd/temporal.js'].includes(item)) {
       return route.fulfill({contentType:'application/javascript',body:await renderSource(path,item)})
@@ -298,6 +403,9 @@ try {
       const body = source.replace(/run\(\) \{\s+const time = performance.now\(\)/,'run(time) {')
       assert.notEqual(body,source)
       return route.fulfill({contentType:'application/javascript',body})
+    }
+    if(pinned18 && files18.includes(item) && !live && suite!=='burst') {
+      return route.fulfill({contentType:'application/javascript',body:beta17(item)})
     }
     await route.fulfill({ path })
   })
@@ -329,11 +437,39 @@ try {
         if (config.study16) {
           const {overrides16}=await import('./trial16.mjs')
           await overrides16(trial,config.study16,dir)
+          if(config.study16.gpu==='shipped' || !config.study16.gpu)pin18(trial,config)
+          if(config.bankTrial18) {
+            const {smallNetwork18,smallRenderer18}=await import('./gl18-small.mjs')
+            const gl='longpipe-webgl.js',network='longpipe-network.js'
+            trial.set(gl,smallRenderer18(await readFile(resolve(dir,gl),'utf8')))
+            trial.set(network,smallNetwork18(await readFile(resolve(dir,network),'utf8')))
+          }
           const {override17}=await import('./trial17.mjs')
           await override17(trial,config.study16,dir)
+          await override18(trial,config.study16,dir,measure18)
+          if(config.coarse18)await coarseTrial18(trial,dir,config)
+          if(config.xl18)await xlTrial18(trial,dir,config)
+          if(config.matrix18) {
+            const {variant,verifiedVariant}=await import('./gl18-final.mjs')
+            assert.ok(!config.webgpu && !config.coarse18 && [640,1024,1280].includes(config.shape[0]))
+            const file='longpipe-network.js'
+            const render=live?variant:verifiedVariant
+            trial.set(file,render(trial.get(file)??beta17(file)))
+          }
+          pairedRelease18(trial,config)
+          if(config.warmParity18) {
+            const {installParity18}=await import('./gl18.mjs')
+            await installParity18(trial,dir)
+          }
+          if(config.send18)await send18(trial,dir,config.send18,config.webgpu)
+          if(config.flow18 || config.rescue18) {
+            const shader='longpipe-webgpu.js'
+            trial.set(shader,rescue18(flow18(trial.get(shader),config.flow18),config.rescue18))
+          }
         }
         const [w,h] = config.shape
-        config = { original:true, fixedSize:{w,h}, hd:env.HD_OUTPUT==='1', h264:env.PREFER_H264==='1',
+        config = { original:true, measure18, fixedSize:{w,h}, hd:env.HD_OUTPUT==='1', h264:env.PREFER_H264==='1'||config.wire18?.includes('avc18'),
+          vp918:config.wire18?.includes('vp918'),motionHint:config.wire18?.includes('hint18'),
           backend:config.study16?.gpu?'webgpu':'webgl',strength15:env.STRENGTH15, pinned:env.PIN_OUTPUT15==='1',delivery:config.study16?.delivery }
       }
       if (env.OUTPUT === 'bitmap' && !config.original && !config.raw && !config.linked && suite !== 'optics') config.bitmap = true
@@ -346,12 +482,15 @@ try {
         await page.goto(home)
         const params = { config, suite, ms, photos, save: !!env.SAMPLES_DIR }
         if (suite === 'call') {
-          const receiver = await browser.newContext({ serviceWorkers: 'block' })
+          const receiver = codec ? context : await browser.newContext({ serviceWorkers: 'block' })
+          let peer
           try {
-            await receiver.route('**/*', async route => route.request().url() === home
+            if(!codec)await receiver.route('**/*', async route => route.request().url() === home
               ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }) : route.abort())
-            const peer = await receiver.newPage()
+            peer = await receiver.newPage()
             await peer.goto(home)
+            if(fresh)await peer.evaluate(installFresh18,fresh)
+            const quality=codec && await setupCodec18({page,peer,trial,dir,config,options:codec})
             await page.exposeFunction('answer', offer => peer.evaluate(async ({offer,delivery}) => {
               const pc = window.pc = new RTCPeerConnection({ iceServers: [] })
               const video = window.player = document.createElement('video')
@@ -364,6 +503,7 @@ try {
                 window.renderedTimes.push(data.expectedDisplayTime)
                 if(Number.isFinite(data.receiveTime)) window.playoutDelays.push(data.expectedDisplayTime-data.receiveTime)
                 video.requestVideoFrameCallback(sample)
+                window.fresh18?.sample(video,data)
               }
               video.requestVideoFrameCallback(sample)
               document.body.append(video)
@@ -387,8 +527,11 @@ try {
               const times = window.renderedTimes.splice(0)
               const intervals = times.slice(1).map((v,i)=>v-times[i]).sort((a,b)=>a-b)
               const q = window.player.getVideoPlaybackQuality()
+              window.fresh18?.cut(performance.now(),q)
               const delays=window.playoutDelays.splice(0).sort((a,b)=>a-b)
               return { decode:stats?.totalDecodeTime,jitter:stats?.jitterBufferDelay,emitted:stats?.jitterBufferEmittedCount,
+                decoder:stats?.decoderImplementation,receivedDrop:stats?.framesDropped,freezes:stats?.freezeCount,
+                powerDecode:stats?.powerEfficientDecoder,
                 dropped:q.droppedVideoFrames,latency:delays.length?[.5,.95].map(q=>delays[Math.floor(q*delays.length)]):undefined,
                 count: stats?.framesDecoded || 0, width: stats?.frameWidth, height: stats?.frameHeight,
                 played: q.totalVideoFrames - q.droppedVideoFrames,
@@ -396,11 +539,19 @@ try {
                 shown: sizes.length, minHeight: sizes.length ? Math.min(...sizes) : null, time: performance.now() }
             }))
             const row = await page.evaluate(async p => (await import('./benchmarks/hd/play.js')).measure(p), params)
+            if(quality)row.codec18=await quality()
+            if(fresh)row.fresh18=await peer.evaluate(()=>window.fresh18.report())
+            if(env.MONITOR18==='1')console.log(JSON.stringify({ended18:Date.now(),name,round}))
             console.log(JSON.stringify({ name, round, bitmap: !!config.bitmap, ...row }))
-          } finally { await receiver.close() }
+          } finally {
+            if(codec)await peer?.close()
+            else await receiver.close()
+          }
         } else {
           const row = await page.evaluate(async p => {
             if (p.suite === 'optics') return (await import('./benchmarks/hd/optics.js')).measure(p)
+            if (p.suite === 'burst' && p.config.measure18?.rgb) return (await import('./benchmarks/hd/rgb18.js')).measure(p)
+            if (p.suite === 'burst' && p.config.measure18) return (await import('./benchmarks/hd/timed18.js')).measure(p)
             if (p.suite === 'burst') return (await import('./benchmarks/hd/burst15.js')).measure(p)
             if (p.suite === 'cost') return (await import('./benchmarks/hd/cost.js')).measure(p)
             if (p.suite === 'video') return (await import('./benchmarks/hd/video.js')).measure(p)

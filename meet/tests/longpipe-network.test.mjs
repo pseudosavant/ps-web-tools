@@ -4,6 +4,10 @@ import { test } from 'node:test'
 import * as lib from '../vendor/background-effects/longpipe/model.js'
 import { createNetwork } from '../longpipe-network.js'
 import { unpackWeights } from '../longpipe-packed.js'
+import { smallNetwork18 } from '../benchmarks/hd/gl18-small.mjs'
+
+const file=await readFile(new URL('../longpipe-network.js',import.meta.url),'utf8')
+const lab=await import('data:text/javascript;base64,'+Buffer.from(smallNetwork18(file)).toString('base64'))
 
 async function read(file) {
   const data = await readFile(new URL('../vendor/background-effects/longpipe/' + file, import.meta.url))
@@ -15,7 +19,7 @@ const xl = unpackWeights(await read('model_xl.packed.bin'))
 // Run the actual graph builders without a display. Record allocations,
 // dispatches and deferred program swaps. Browser checks cover the pixels.
 function build({ optimized = true, width = 640, height = 384, parallel = false,
-  reject = false, rejectFirstLink = false, extra = false } = {}) {
+  reject = false, rejectFirstLink = false, extra = false, learned = false, rejectFeatures = false } = {}) {
   const stats = { programs: 0, dispatches: 0, swaps: 0, kernels: [], shaders: [], links: 0, checks: [], removed: 0 }
   const gl = new Proxy({
     getExtension: () => parallel ? { COMPLETION_STATUS_KHR: 9 } : null,
@@ -28,7 +32,8 @@ function build({ optimized = true, width = 640, height = 384, parallel = false,
     getAttachedShaders: p => p.attached,
     linkProgram: () => stats.links++,
     deleteProgram: () => stats.removed++,
-    getProgramParameter(_, key) {
+    getProgramParameter(program, key) {
+      if (program.feature) return !rejectFeatures
       if (key === 9) return !!stats.ready
       stats.checks.push(stats.links)
       return !stats.fail && !(rejectFirstLink && stats.checks.length === 1)
@@ -41,14 +46,19 @@ function build({ optimized = true, width = 640, height = 384, parallel = false,
   })
   const gpu = new lib.WebGLBackend(gl, {}, 'f16')
   const input = gpu.tensor(height, width, 4)
-  const pass = () => {
+  const pass = (context, code) => {
     if (reject) throw Error('Unsupported shader')
+    if (code.includes('filters[144]')) {
+      stats.immediate = context === gl
+      if (!context.getProgramParameter({feature:true}, gl.LINK_STATUS)) throw Error('Unsupported shader')
+    }
     stats.programs++
     return { uniform() {}, draw: () => stats.dispatches++ }
   }
   const config = extra ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small
   const weights = extra ? xl : small
-  const graph = optimized ? createNetwork(gpu, input, weights, config, lib, pass, () => ({}), {}) :
+  const create = learned ? lab.createNetwork : createNetwork
+  const graph = optimized ? create(gpu, input, weights, config, lib, pass, () => ({}), {}, learned) :
     new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
   assert.equal(gpu.gl,gl)
   assert.deepEqual([graph.output.w, graph.output.h], [width, height])
@@ -65,6 +75,27 @@ test('fusion preserves mask dimensions and removes unused shader programs and dr
     assert.deepEqual(fused.kernels.map(v => v.length), extra ? [72,108] : [72])
     assert.ok(fused.kernels[0].every(Number.isFinite))
     assert.ok(fused.kernels[0].some(x => x < 0))
+  }
+})
+
+test('the lab-only desktop 448 feature kernel preserves dispatches and retains the generic fallback', () => {
+  for (const [width,height] of [[448,256],[256,448]]) {
+    for (const parallel of [false,true]) {
+      const options = { width, height, parallel }
+      const base = build(options).stats
+      const bank = build({ ...options, learned:true }).stats
+      const fallback = build({ ...options, learned:true, rejectFeatures:true }).stats
+      assert.equal(bank.immediate,true)
+      assert.equal(fallback.immediate,true)
+      assert.deepEqual(bank.kernels.map(k => k.length),[72,576])
+      assert.ok(bank.kernels[1].every(Number.isFinite))
+      assert.deepEqual(fallback.kernels,base.kernels)
+      assert.equal(bank.dispatches,base.dispatches)
+      assert.equal(fallback.dispatches,base.dispatches)
+    }
+  }
+  for (const [width,height] of [[384,224],[512,288],[640,384]]) {
+    assert.deepEqual(build({ width,height,learned:true }).stats.kernels.map(k=>k.length),[72])
   }
 })
 

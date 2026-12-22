@@ -1,5 +1,5 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const cacheName = `${cachePrefix}41`
+const cacheName = `${cachePrefix}42`
 const shell = './index.html'
 const assets = [
   shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js',
