@@ -106,7 +106,7 @@ export async function measure({ config, suite, ms }) {
   try {
     const started = performance.now()
     effect = config.raw ? { track: camera, stop() {} } : config.original ? await createBackgroundEffect(camera, {
-      renderer: 'webgl', strictRenderer: true, mode: 'blur', blurLevel: 'low',
+      renderer: config.backend ?? 'webgl', strictRenderer: true, mode: 'blur', blurLevel: 'low',
       detail:config.detail, fixedSize: config.live ? undefined : config.fixedSize ?? { w: 448, h: 256 }, outputHeight: config.hd ? 1080 : 720, onError: failure
     }) : await direct(camera, config, failure)
     if (!config.raw && effect.track === camera) throw new Error('Unprocessed stream')

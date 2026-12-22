@@ -153,7 +153,7 @@ for (const backend of ['webgl', 'webgpu']) {
     const upgraded = backend === 'webgl' ? [640, 384] : [512, 288]
     assert.deepEqual(workers.map(w => w.shape), [[448, 256], upgraded])
     assert.equal(workers[0].terminations, 1)
-    ms = 45
+    ms = 65
     for (let i = 13; i < 27; i++) await tick(i * 34)
     const sizes = [[448, 256], upgraded, [512, 288], [448, 256]]
     if (backend === 'webgpu') sizes.splice(2, 2, [448, 256], [384, 224])

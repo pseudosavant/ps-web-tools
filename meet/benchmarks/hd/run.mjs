@@ -14,6 +14,9 @@ const home = 'http://127.0.0.1:4173/meet/'
 const options = {
   ...experiments,
   raw: { raw: true, hd: true },
+  fixedGL: { original:true },
+  fixedWG: { original:true, backend:'webgpu' },
+  autoWG: { original:true, backend:'webgpu', live:true },
   live720: { original: true, live: true },
   liveLight: { original:true, live:true, detail:'light' },
   liveXL: { original:true, live:true, detail:'xl' },
@@ -181,6 +184,18 @@ try {
     if (assets.has(item)) return route.fulfill({ path: assets.get(item) })
     const path = resolve(dir, item)
     if (!path.startsWith(dir) || !/\.(?:js|bin)$/.test(path)) return route.abort()
+    if (env.REFERENCE12 === '1' && /^(?:longpipe-[a-z-]+|background-(?:effects|models))\.js$/.test(item)) {
+      // Fetch only known renderer modules from the pinned local beta 12 commit.
+      const { execFileSync } = await import('node:child_process')
+      const body=execFileSync('git',['show','3e7cb9d28ee9ab2252d83acd458494ded14f7b4c:meet/'+item])
+      return route.fulfill({contentType:'application/javascript',body})
+    }
+    if (item === 'longpipe-webgpu.js' && cases.some(k => options[k].webgpu)) {
+      // Instrument the actual WebGPU compositor only inside this private lab.
+      const { instrumentGPU } = await import('./wg-lab.mjs')
+      const body = instrumentGPU(await readFile(path,'utf8'), suite)
+      return route.fulfill({contentType:'application/javascript',body})
+    }
     if (suite === 'call' && item === 'background-effects.js' && env.TRACE_SAMPLES === '1') {
       const source=await readFile(path,'utf8')
       const key='resolution.sample(ms, width, height, frameInterval, limit())'

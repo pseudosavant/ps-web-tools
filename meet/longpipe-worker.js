@@ -130,10 +130,22 @@ self.addEventListener('message', async ({ data }) => {
     }
     const finish = settings.benchmark && (data.finishBatch !== false || batchSize >= 8)
     const started = settings.measure && probe ? performance.now() : 0
-    output = await effect.render(source, data.strength, data.size)
+    try {
+      output = await effect.render(source, data.strength, data.size)
+      if (changed || finish) await effect.sync()
+    } catch (error) {
+      // Some drivers validate on first dispatch. Keep the frame private
+      // until a fresh floating-point renderer has finished processing it.
+      if (!changed || !effect.integer) throw error
+      output?.close()
+      output = undefined
+      settings.learned = false
+      await prepare(settings.width, settings.height)
+      output = await effect.render(source, data.strength, data.size)
+      await effect.sync()
+    }
     if (data.warmup) effect.resetHistory()
     if (changed || finish) {
-      await effect.sync()
       if (finish) {
         gpuMs = performance.now() - batchStart
         batchSize = 0

@@ -51,14 +51,17 @@ async function prepare({ config, portrait }) {
     }
     modelWeights = { ...modelWeights, wrapper }
   }
-  if (config.webgpu && (config.mask || config.surface || config.videoOutput)) throw Error('Select WebGPU for bitmap speed comparisons only')
+  if (config.webgpu && (config.surface || config.videoOutput)) throw Error('Select WebGPU for bitmap speed comparisons only')
   const create = config.webgpu ? (await import('../../longpipe-webgpu.js')).createGpuEffect : createGpuEffect
   effect = await create({
     createStudent: config.student ? (await import('./student.js')).createStudent : undefined,
-    historyFactory: config.temporal ? (await import('./temporal.js')).createLearnedHistory : undefined,
+    historyFactory: config.motionNext ? (await import('./motion-next.js')).createMotionHistory :
+      config.temporal ? (await import('./temporal.js')).createLearnedHistory : undefined,
+    learned: !!config.verifyInteger,
     mode: 'blur', width: portrait ? h : w, height: portrait ? w : h, lib,
     weights: modelWeights, config: lib.TIER_CONFIG[tier], createTemporalMatte, options
   })
+  if (config.verifyInteger && !effect.integer) throw Error('Production integer network did not activate')
 }
 
 function overlay(base, params) {
@@ -87,7 +90,7 @@ self.onmessage = async ({ data }) => {
       return
     }
     if (pending) { await pending; pending = undefined }
-    if (data.reset) effect.reset()
+    if (data.reset) options.webgpu ? effect.resetHistory() : effect.reset()
     let source = frame
     if (data.size && !options.directInput && (frame.displayWidth !== data.size.width || frame.displayHeight !== data.size.height)) {
       const { width, height } = data.size
@@ -104,7 +107,7 @@ self.onmessage = async ({ data }) => {
       pending = effect.sync()
       pending.catch(() => {})
     }
-    self.postMessage({ output, inferences: effect.inferences ?? frameCount }, output ? [output] : [])
+    self.postMessage({ output, profile: effect.profile, inferences: effect.inferences ?? frameCount }, output ? [output] : [])
   } catch (error) {
     self.postMessage({ error: String(error.stack || error) })
   } finally {

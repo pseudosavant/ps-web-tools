@@ -98,6 +98,30 @@ test('steady playback can reach HD despite slow fences and steps back on real fr
   assert.equal(resolution.size.w, 512)
 })
 
+test('one slow warmup window cannot demote 640 but sustained frame loss still can', () => {
+  const resolution = matteResolution(false)
+  for (let i=0; i<12; i++) resolution.sample(10,1280,720,1000/30,640)
+  assert.equal(resolution.size.w,640)
+  let now = 0
+  function present(frames, elapsed, gpuMs) {
+    for(let i=0; i<frames; i++) {
+      resolution.frame(1000/30, now += elapsed)
+      if (i%4===3) resolution.sample(gpuMs,1280,720,1000/30,640)
+    }
+  }
+  present(28,42,40)
+  assert.equal(resolution.size.w,640)
+  present(60,33,20)
+  assert.equal(resolution.size.w,640)
+  present(64,48,24)
+  assert.equal(resolution.size.w,512)
+  // An expensive but timely 512 must not immediately rebuild the HD model.
+  present(400,33,29)
+  assert.equal(resolution.size.w,512)
+  present(48,33,18)
+  assert.equal(resolution.size.w,640)
+})
+
 test('a small camera frame cannot trigger a larger network', () => {
   const resolution = matteResolution(false)
   assert.equal(sample(resolution, 80, 10, 180, 320), 384)

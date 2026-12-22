@@ -15,12 +15,13 @@ export async function measure({config,ms}) {
   await image.decode()
   const factor = Math.max(w/image.width, h/image.height)
   ctx.drawImage(image,0,0,image.width*factor,image.height*factor)
-  let i = 0
+  let i = 0, profile
   const batch = async () => {
     const from = performance.now()
     for (let j=0; j<8; j++) {
       const frame = new VideoFrame(source, { timestamp:Math.round(i*1e6/30) })
       const result = await worker.render(frame, i++*1000/30, { strength:blurStrength.low })
+      profile = result.profile
       result.output.close()
     }
     return (performance.now()-from)/8
@@ -33,9 +34,10 @@ export async function measure({config,ms}) {
     await batch()
     const times = []
     const from = performance.now()
-    do { times.push(await batch()) } while (times.length < 4 || performance.now()-from < ms)
+    do { times.push(await batch()) } while (times.length < (config.profile ? 8 : 4) || performance.now()-from < ms)
     times.sort((a,b)=>a-b)
-    return { initMs, batches:times.length, meanMs:round(times.reduce((a,b)=>a+b)/times.length),
+    if (config.profile && !profile) throw Error('Missing GPU timing data')
+    return { initMs, profile, batches:times.length, meanMs:round(times.reduce((a,b)=>a+b)/times.length),
       medianMs:round((times[Math.floor(times.length/2)] + times[Math.floor((times.length-1)/2)])/2),
       p90Ms:round(times[Math.floor(.9*times.length)]) }
   } finally { worker.close() }

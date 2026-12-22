@@ -71,7 +71,7 @@ export function chooseRenderer(gl, gpu) {
 
 // Run only on explicit request. The test never opens a camera, reads the
 // preview or uses the chosen background. Alternate order to share GPU load.
-export async function compareRenderers({ mode, signal, outputHeight }) {
+export async function compareRenderers({ mode, signal, outputHeight, detail }) {
   signal.throwIfAborted()
   const { startCompositeWorker } = await import('./longpipe-effects.js')
   signal.throwIfAborted()
@@ -92,7 +92,7 @@ export async function compareRenderers({ mode, signal, outputHeight }) {
   try {
     for (const backend of ['webgl', 'webgpu']) {
       workers.push(await startCompositeWorker({
-        mode, backend, signal: controller.signal, benchmark: true,
+        mode, backend, signal: controller.signal, benchmark: true, learned: !mobile && detail !== 'light',
         width: mobile ? 384 : 448, height: mobile ? 224 : 256
       }))
     }

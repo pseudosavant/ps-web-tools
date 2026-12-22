@@ -36,6 +36,21 @@ export function efficientModel(lib, gpu, input, weights, config, options) {
       ops[key] = (...args) => staticShader(fn(...args))
     }
   }
+  if (options.early) {
+    // A linear channel projection commutes with bilinear sampling. Evaluate
+    // it at the smaller size and defer the nonlinearity until after sampling.
+    const fallback = ops.UpsampleConv1x1
+    ops.UpsampleConv1x1=(x,params,cfg)=>{
+      if (cfg.activation!=='relu6') return fallback(x,params,cfg)
+      const point=ops.Conv2d(x,params,{kernel:1,stride:1,padding:0,activation:'none',outChannels:cfg.outChannels})
+      const up=gpu.ops.BilinearUpsample(point.output,cfg)
+      const source=up.shader
+      up.shader=source.replace(/fragColor = (mix\([^;]+\));/,'fragColor = clamp($1, 0., 6.);')
+      if(source===up.shader) throw Error('Unknown bilinear kernel')
+      staticShader(up)
+      return {output:up.output,run(){point.run();up.run()}}
+    }
+  }
   if (options.point) {
     const conv = ops.Conv2d, join = ops.ConcatConv2d
     ops.Conv2d = (x,w,params)=>conv(x,w,params.kernel===3 && w.weights.length===x.c*params.outChannels

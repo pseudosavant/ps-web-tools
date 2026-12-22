@@ -163,7 +163,23 @@ function composite(useBlur) {
     }`
 }
 
-export async function createGpuEffect({ mode, background, width, height, weights, config, lib }) {
+export async function createGpuEffect(settings) {
+  // The optimized graph is specific to Small. Start with a fresh GPU device
+  // if this driver's shader compiler or pipeline validation rejects it.
+  if (settings.learned && settings.config === settings.lib.TIER_CONFIG?.small &&
+      Math.max(settings.width, settings.height) >= 448 && globalThis.Float16Array &&
+      navigator.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product')) {
+    try {
+      const [{ installIntegerKernels }, { historyWGSL }] = await Promise.all([
+        import('./longpipe-integer.js'), import('./longpipe-history-wg.js')
+      ])
+      return await createRenderer({ ...settings, optimized: { installIntegerKernels, historyWGSL } })
+    } catch { /* Retry the floating-point graph before the first protected frame. */ }
+  }
+  return createRenderer(settings)
+}
+
+async function createRenderer({ mode, background, width, height, optimized, weights, config, lib }) {
   const canvas = new OffscreenCanvas(width, height)
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) throw new Error('WebGPU unavailable')
@@ -188,9 +204,11 @@ export async function createGpuEffect({ mode, background, width, height, weights
     device.pushErrorScope('validation')
     const dtype = half ? 'f16' : 'f32'
     const gpu = await lib.WebGPUBackend.create({ device, canvas, dtype })
+    const integer = !!optimized?.installIntegerKernels(gpu)
     const input = gpu.tensor(height, width, 4)
     const model = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
     const shaders = inferenceShaders(width, height, dtype)
+    if (integer) shaders.matte = 'enable f16; alias T = vec4h;' + optimized.historyWGSL
     const ingest = device.createComputePipeline({
       layout: 'auto', compute: { module: device.createShaderModule({ code: shaders.input }), entryPoint: 'ingest' }
     })
@@ -265,6 +283,7 @@ export async function createGpuEffect({ mode, background, width, height, weights
 
     return {
       close,
+      integer,
       async sync() {
         await gpu.sync()
         check()
@@ -279,7 +298,7 @@ export async function createGpuEffect({ mode, background, width, height, weights
           resize(w, h)
         }
         const now = performance.now()
-        device.queue.writeBuffer(history, 0, new Float32Array([now - last < 125 ? 0.58 : 0]))
+        device.queue.writeBuffer(history, 0, new Float32Array([now > last && now - last < 125 ? 0.58 : 0]))
         last = now
         if (useBlur) {
           const next = Math.max(2, Math.round(Math.min(reduced.width, reduced.height) / 24)) * strength

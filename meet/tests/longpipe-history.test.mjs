@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCameraHistory } from '../longpipe-history.js'
-import { createLearnedHistory } from '../benchmarks/hd/temporal.js'
+import { createMotionHistory } from '../benchmarks/hd/motion-next.js'
+import { historyWGSL } from '../longpipe-history-wg.js'
+import { wgMatte } from '../benchmarks/hd/motion-next-wgsl.mjs'
 
 function setup({ fail = false } = {}) {
   const textures = []
@@ -49,7 +51,7 @@ function setup({ fail = false } = {}) {
   return {
     textures, shaders, draws, removed, bindings,
     create: () => createCameraHistory(gpu, input, mask),
-    reference: () => createLearnedHistory(gpu, input, mask, 'steady')
+    reference: () => createMotionHistory(gpu, input, mask, 'streamHold')
   }
 }
 
@@ -92,21 +94,23 @@ test('camera history cannot use another stream’s state or retain failed progra
   assert.equal(failed.textures.length, 0)
 })
 
-test('camera history matches the steady fit and bounds both correction directions', () => {
+test('camera history matches the streamHold fit and bounds both correction directions', () => {
   const { create, shaders, bindings } = setup()
   const history = create()
   const lab = setup()
   const reference = lab.reference()
   // The 8-decimal parameters are embedded in order of evaluation.
   const constants = source => source.match(/-?\d+\.\d{8}/g)
-  assert.equal(constants(shaders.fragment).length, 243)
-  assert.deepEqual(constants(shaders.fragment), constants(lab.shaders.fragment))
+  assert.deepEqual(shaders, lab.shaders)
+  assert.equal(historyWGSL, wgMatte('streamHold'))
+  assert.equal(constants(shaders.fragment).length, 451)
+  assert.deepEqual(constants(shaders.fragment), constants(historyWGSL))
   assert.deepEqual(bindings, { video: 0, matte: 1, prior: 2 })
   assert.deepEqual(bindings, lab.bindings)
   assert.doesNotMatch(shaders.fragment, /NaN|Infinity|undefined/)
   assert.match(shaders.vertex, /step\(motion, 1\.4\)/)
-  assert.match(shaders.fragment, /if \(valid < \.5 \|\| confidenceGap <= \.015\) return/)
-  assert.match(shaders.fragment, /clamp\(correction, -\.24, \.24\)/)
+  assert.match(shaders.fragment, /if \(valid < \.5 \|\| tau <= \.005\) return/)
+  assert.match(shaders.fragment, /clamp\(correction, -\.40, \.36\)/)
   reference.close()
   history.close()
 })

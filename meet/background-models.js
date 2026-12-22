@@ -78,10 +78,11 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
   let level = matteSizes.indexOf(initialSize)
   let slow = 0
   let fast = 0
-  let recovery = 0, requestedXL = false
-  let start, elapsedBudget = 0, delivered
+  let recovery = 0, requestedXL = false, retryHD = false
+  let start, elapsedBudget = 0, delivered, windows = 0
   function resetWindow() {
     start = delivered = undefined
+    windows = 0
     elapsedBudget = 0
   }
   return {
@@ -98,6 +99,7 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
       elapsedBudget += interval
       if (now - start >= 1000) {
         delivered = elapsedBudget / (now - start)
+        windows++
         start = now
         elapsedBudget = 0
       }
@@ -117,8 +119,12 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
       // up. Drop quality only when inference repeatedly misses a full frame.
       // On a phone, leave more of the frame budget for capture and encoding.
       const budget = frameInterval * (mobile ? .6 : level >= 3 ? .82 : 1)
-      const timely = cap >= 640 && delivered >= .94 && ms < frameInterval * 1.5
-      const late = cap >= 640 && level >= 3 && delivered < .86
+      // A newly switched 640 worker specializes shaders during its first
+      // second of playback. A single middling window can otherwise trigger
+      // two more worker builds before we measure sustained throughput.
+      const settling = (level === 3 || (retryHD && recovery > 0)) && windows < 2 && (delivered === undefined || delivered >= .70)
+      const timely = cap >= 640 && (delivered >= .94 || settling) && ms < frameInterval * 1.5
+      const late = cap >= 640 && level >= 3 && delivered < .86 && !settling
       slow = late || (ms > budget && !timely) ? slow + 1 : Math.max(0, slow - 1)
       // First try the explicitly requested XL model with a protected worker
       // still running. If it is too slow, normal recovery thresholds apply.
@@ -134,19 +140,26 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
       // erode confidence, without resetting several seconds of evidence.
       if (cap >= 640) {
         const headroom = level < 3 ? .7 : level === 3 ? .5 : .35
-        if (level < 3 && timely && !recovery) fast++
+        // After an HD overload, maintaining 512 at full speed proves little
+        // about the cost of the larger model. Require actual spare GPU time.
+        if (retryHD && level === 2) {
+          if (delivered >= .94 && ms < Math.min(24, frameInterval * headroom)) fast++
+          else fast = Math.max(0, fast - 2)
+        } else if (level < 3 && timely && !recovery) fast++
         else if (ms < Math.min(24, frameInterval * headroom) && !late) fast++
         else fast = Math.max(0, fast - 2)
       } else fast = ms < 13 ? fast + 1 : 0
       if (recovery) recovery--
-      if (slow >= 6 && level > 0) {
+      const threshold = level === 3 && delivered < .70 ? 4 : 6
+      if (slow >= threshold && level > 0) {
+        if (level === 3) retryHD = true
         level--
         // A camera or GPU under pressure needs a longer steady period
         // before we spend time compiling another set of shaders.
         recovery = 60
       } else if (fast >= (mobile || level >= 4 ? 24 : 12) && !recovery && level < matteSizes.length - 1) {
         // Avoid two consecutive shader builds on the way to HD.
-        const target = level === 1 && fits(matteSizes[3]) ? 3 : level + 1
+        const target = level === 1 && !retryHD && fits(matteSizes[3]) ? 3 : level + 1
         if (!fits(matteSizes[target])) return
         level = target
       } else return

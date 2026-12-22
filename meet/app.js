@@ -21,7 +21,7 @@ import { compareRenderers, detectBackgroundSupport, preferredRenderer } from './
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.1.0-beta.12'
+const version = '0.1.0-beta.13'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -1101,7 +1101,7 @@ async function compareBackgroundRenderers() {
   renderComparison()
   status.scrollIntoView({ block: 'nearest' })
   try {
-    const choice = await compareRenderers({ mode, outputHeight: backgroundPreference.outputHeight, signal: controller.signal })
+    const choice = await compareRenderers({ mode, detail: activeDetail(), outputHeight: backgroundPreference.outputHeight, signal: controller.signal })
     if (controller.signal.aborted) return
     const renderer = backgroundRenderers['longpipe-' + choice]
     status.dataset.state = 'active'

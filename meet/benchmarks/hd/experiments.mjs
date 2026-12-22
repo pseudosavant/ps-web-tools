@@ -77,6 +77,44 @@ for (const temporal of ['gate','motion','recurrent','guarded','spatial','steady'
     experiments[key+'_'+temporal] = { ...experiments[key],temporal }
   }
 }
+for (const temporal of ['stride','surge','sprint','hold','still','quiet','shield','rush','skim','shieldHold','rushHold','skimHold','anchor','glide','stream','anchorHold','glideHold','streamHold']) {
+  for (const key of ['packFast','packDeep','pack1024_q8','packXL_q8']) {
+    experiments[key+'_'+temporal] = { ...experiments[key],temporal,motionNext:true }
+  }
+}
+for (const mode of ['stock','float','int','late','project','expand','select','fused','fusedFloat','fusedSelect']) {
+  for (const [size,base] of [[448,'packFast'],[640,'packDeep'],[1024,'pack1024_q8']]) {
+    const key = 'wg'+size+'_'+mode
+    experiments[key] = { ...experiments[base], webgpu:true, precision:mode }
+    if (size !== 1024) experiments[key+'_bias'] = { ...experiments[key], calibration:true }
+    experiments[key+'_profile'] = { ...experiments[key], profile:true }
+  }
+}
+for (const size of [448,640]) {
+  const basis=experiments['wg'+size+'_stock']
+  experiments['production'+size]={...basis, verifyInteger:true}
+  for (const spatial of ['tile','dot','single','both']) {
+    experiments['sp'+size+'_'+spatial] = {...basis,spatial}
+    experiments['sp'+size+'_'+spatial+'Fast'] = {...basis,spatial,precision:'fused',head:true}
+  }
+  for(const precision of ['stock','fusedFloat','fusedSelect','fused']) {
+    for(const head of ['fast','precise','linear']) {
+      experiments['up'+size+'_'+precision+'_'+head]={...basis,precision,head}
+    }
+  }
+}
+for (const size of [448,640]) {
+  for (const history of ['quiet','shieldHold','streamHold']) {
+    const n='speed'+size+'_'+history
+    const wk=experiments['sp'+size+'_bothFast']
+    experiments[n]={...wk,history}
+    experiments[n+'Bias']={...wk,history,calibration:true}
+    experiments[n+'FP']={...wk,history,spatial:'tile',precision:'fusedFloat',head:'precise'}
+    experiments[n+'Select']={...wk,history,spatial:'dot',precision:'fusedSelect',calibration:true}
+    const gl=experiments[(size===640?'packDeep_':'packFast_')+history]
+    experiments['early'+size+'_'+history]={...gl,early:true}
+  }
+}
 for (const point of ['mlp','mlpLocal','mlpHybrid']) {
   for(const size of [512,640]) experiments[point+size] = { ...experiments['pack'+size],point }
 }
@@ -95,6 +133,8 @@ for (const [name,config] of Object.entries(experiments)) {
 
 export async function loadExperiment(config) {
   const opts = { ...config }
+  if (opts.history) opts.historyShader=(await import('./motion-next-wgsl.mjs')).wgMatte(opts.history)
+  if (opts.calibration) opts.calibration = JSON.parse(await readFile(process.env.CALIBRATION,'utf8'))
   if (opts.point) opts.point = JSON.parse(await readFile(resolve(process.env.LAB,opts.point+'.json'),'utf8'))
   if (opts.factor) opts.factor = JSON.parse(await readFile(resolve(process.env.LAB || local, opts.factor+'.json'),'utf8'))
   if (opts.deep) {
