@@ -16,7 +16,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
     getSettings() { this.settingsReads++; return { frameRate: this.frameRate } }
   })
   let nextFrame
-  let output
+  let output, snapshot
   const video = {
     videoWidth: 1920, videoHeight: 1080, readyState: 4, style: {},
     setAttribute() {}, play() {}, pause() {}, remove() {},
@@ -29,7 +29,10 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
   class Canvas {
     getContext() {
       return {
-        drawImage: image => { if (this === output) drawn.push(image) },
+        drawImage: image => {
+          if (this === output) drawn.push(image)
+          if (image === video) snapshot = this
+        },
         fillRect() {}, createLinearGradient: () => ({ addColorStop() {} })
       }
     }
@@ -89,6 +92,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
     onMaskChange, onError: error => errors.push(error.code) })
   return {
     source, video, frames, drawn, effect, errors, workers,
+    snapshotSize: () => [snapshot.width, snapshot.height],
     outputSize: () => [output.width, output.height],
     async tick(now) {
       nextFrame(now)
@@ -167,7 +171,7 @@ test('direct reader takes one frame at a time and recovers a rejected transfer w
       }) }
     }
   }
-  const { effect, source, drawn, workers, errors, tick, outputSize } = await camera(t, {
+  const { effect, source, drawn, workers, errors, tick, outputSize, snapshotSize } = await camera(t, {
     processor, mobile: false, outputHeight: 1080,
     full(worker, frame) {
       if (frame?.displayWidth) throw new Error('Frame transfer rejected')
@@ -176,6 +180,7 @@ test('direct reader takes one frame at a time and recovers a rejected transfer w
   })
   const track = effect.track
   assert.deepEqual(outputSize(), [1920, 1080])
+  assert.deepEqual(snapshotSize(), [0, 0])
   const frame = { displayWidth: 1920, displayHeight: 1080, timestamp: 0, close() { this.closed = true } }
   pending({ value: frame })
   await flush()
@@ -187,6 +192,7 @@ test('direct reader takes one frame at a time and recovers a rejected transfer w
   effect.setOutputHeight(720)
   await tick(0)
   assert.deepEqual(outputSize(), [1280, 720])
+  assert.deepEqual(snapshotSize(), [1280, 720])
   assert.ok(drawn.length === 2 && !drawn.includes(frame))
   assert.equal(track, effect.track)
   assert.notEqual(track, source)

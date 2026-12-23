@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { noiseGLSL, noiseWGSL } from '../../longpipe-noise.js'
+import { noiseGLSL, noiseWGSL } from './noise21-reference.js'
 
 // Compare against the shipped 0.5.0 filter using the same foreground mask,
 // input grain and edge charts in every run.

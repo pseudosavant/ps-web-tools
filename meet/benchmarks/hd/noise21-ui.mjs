@@ -13,7 +13,7 @@ try {
   page.on('console',event=>{if(event.type()==='error')errors.push(event.text())})
   await page.route('**/*',route=>{
     const url=route.request().url()
-    if(url===new URL('../../longpipe-noise.js',origin).href)return route.fulfill({path:'longpipe-noise.js'})
+    if(url===origin+'noise21-reference.js')return route.fulfill({path:'benchmarks/hd/noise21-reference.js'})
     if(url.startsWith(origin)){
       const key=url.slice(origin.length)
       if(/^noise21(?:\.html|-(?:demo|filter)\.js)$/.test(key)){

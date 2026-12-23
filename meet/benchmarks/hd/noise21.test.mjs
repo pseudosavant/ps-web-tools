@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { noiseGLSL, noiseWGSL } from '../../longpipe-noise.js'
+import { noiseGLSL, noiseWGSL } from './noise21-reference.js'
 import { profile21 } from './noise21-filter.js'
 
-test('the default comparison exercises the exact reusable directional shaders',()=>{
+test('the older comparison retains the 0.8.0 directional shaders',()=>{
   for(const [api,expected] of [['webgl',noiseGLSL],['webgpu',noiseWGSL]]){
     const result=profile21(api,'axisGuard',96)
     assert.equal(result.vertex,expected.vertex)

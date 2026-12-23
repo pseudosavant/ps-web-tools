@@ -5,13 +5,19 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+import { frameTrial } from './frame27.mjs'
+const variant=process.env.FRAME27
 const home = 'http://127.0.0.1:4173/meet/'
 const browser = await chromium.launch({executablePath: process.env.CHROME_PATH})
 try {
   const page = await browser.newPage({ serviceWorkers: 'block' })
+  const networks = new Map()
   const code = new Map(['prior','next'].map(name => {
     const file = 'framing-worker.js'
-    const source = name === 'prior' ? execFileSync('git',['show','a26d427:meet/'+file],{encoding:'utf8'}) : readFileSync(file,'utf8')
+    const read = f=>name === 'prior' ? execFileSync('git',['show',(variant?'d8b8004':'a26d427')+':meet/'+f],{encoding:'utf8'}) : readFileSync(f,'utf8')
+    const {worker,network}=frameTrial(read(file),read('framing-network.js'),name==='prior'?'release':variant||'release')
+    networks.set(name+'-network',network)
+    const source=worker.replace('./framing-network.js','./'+name+'-network')
     return [name,source.replace("import { schedule } from './framing-motion.js'", `
       function schedule() {
         return (at, probe, verify) => {
@@ -25,10 +31,16 @@ try {
         cpu.detect = (pixels, w, h) => {
           if (self.check) {
             let hash = 0
-            for (const p of pixels) hash = Math.imul(31,hash) + p | 0
+            const padded=pixels.length!==4*w*h
+            for (let y=0;y<h;y++) {
+              const offset=padded?4*((y+1)*(w+2)+1):4*y*w
+              for(const p of pixels.subarray(offset,offset+w*4)) hash=Math.imul(31,hash)+p | 0
+            }
             self.check.push(hash)
           }
-          return run(pixels, w, h)
+          const result = run(pixels,w,h)
+          if(self.check) self.check.push(JSON.stringify(result))
+          return result
         }`).replace("postMessage({ type: 'view', view: sample(data.frame, data.at, data.reset) })", `
           self.check = data.check && []
           const t = performance.now()
@@ -40,6 +52,7 @@ try {
     if (!url.startsWith(home)) return route.abort()
     const path = url.slice(home.length)
     if (!path) return route.fulfill({contentType:'text/html',body:'<!doctype html>'})
+    if(networks.has(path))return route.fulfill({contentType:'text/javascript',body:networks.get(path)})
     if (code.has(path)) return route.fulfill({contentType:'text/javascript',body:code.get(path)})
     if (['framing-network.js','vendor/framing/yunet.wasm','vendor/framing/yunet.bin'].includes(path)) return route.fulfill({path})
     return route.abort()

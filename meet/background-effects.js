@@ -93,6 +93,11 @@ function cameraFrames() {
       snapshot.context.drawImage(video, 0, 0, width, height)
       return snapshot.canvas
     },
+    releaseSnapshot() {
+      // The processor transfers VideoFrames directly. Discard the private
+      // startup copy. capture() resizes it again if the reader fails.
+      resize(snapshot.canvas, 0, 0)
+    },
     present(bitmap) {
       resize(output.canvas, bitmap.width, bitmap.height)
       if (swap) return swap.transferFromImageBitmap(bitmap)
@@ -235,6 +240,7 @@ export async function createBackgroundEffect(sourceTrack, {
     return startCompositeWorker({
       backend, mode, image: background, signal: lifetime, timeout, measure: !fixed, denoise, autoContrast, whiteBalance,
       learned: !limits.mobile && detail !== 'light',
+      temporalDenoise: imageOnly && denoise && backend === 'webgpu' && !limits.mobile && !!support.packedXL,
       width: portrait ? size.h : size.w, height: portrait ? size.w : size.h,
     })
   }
@@ -488,6 +494,7 @@ export async function createBackgroundEffect(sourceTrack, {
       } catch { /* Some browsers expose the API only for certain sources. */ }
     }
     if (!reader) return schedule()
+    frames.releaseSnapshot()
     video.pause()
     video.srcObject = null
     void pump().catch(error => fail(effectError('processing', 'The background effect stopped', error)))

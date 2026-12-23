@@ -2,7 +2,7 @@
 // outgoing track stay on the page, so a failed worker cannot expose raw video.
 export async function startCompositeWorker({
   backend, mode, image, width, height, signal, timeout = 30000, measure = false, benchmark = false, learned = false, denoise = false,
-  autoContrast = false, whiteBalance = false,
+  autoContrast = false, whiteBalance = false, temporalDenoise = false,
 }) {
   signal.throwIfAborted()
   const imageOnly = mode === 'off' && (denoise || autoContrast || whiteBalance)
@@ -109,7 +109,8 @@ export async function startCompositeWorker({
       ctx.fillStyle = gradient
       ctx.fillRect(0, 0, width, height)
     }
-    await exchange({ backend, mode, width, height, measure, benchmark, learned, denoise, autoContrast, whiteBalance },
+    await exchange({ backend, mode, width, height, measure, benchmark, learned, denoise, autoContrast, whiteBalance,
+      temporalDenoise: imageOnly && backend === 'webgpu' && denoise && temporalDenoise === true },
       mode === 'replace' ? image : null, timeout)
     if (failure) throw failure
     return { backend: 'longpipe-' + backend, render, close, get gpuMs() { return gpuMs } }

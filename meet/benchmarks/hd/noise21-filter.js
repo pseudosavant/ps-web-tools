@@ -1,6 +1,6 @@
 // Bench-only shader variations. They share the sender's current image.
 // No prior camera colors and no extra passes, textures or CPU reads.
-import { noiseGLSL, noiseWGSL } from '../../longpipe-noise.js'
+import { noiseGLSL, noiseWGSL } from './noise21-reference.js'
 
 const modes=['subtle','simple','local','diagonal','texture','derivative','wide','axis','axisNear','axisStrong','axisGuard','axisCrisp']
 export const noiseProfiles21=['stock',...modes]

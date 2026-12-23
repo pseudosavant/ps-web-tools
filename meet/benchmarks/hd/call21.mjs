@@ -107,6 +107,13 @@ const control26=flags.delete('before26')
 const native720=flags.delete('native720')
 const files=current ? new Map() : trial21([...flags].join('+')||'stock')
 if(current){
+  if (flags.delete('before27')) {
+    const { execFileSync } = await import('node:child_process')
+    for (const f of ['longpipe-webgpu.js','longpipe-webgl.js','longpipe-worker.js','longpipe-effects.js','background-effects.js',
+      'longpipe-noise.js','background-models.js','longpipe-selection.js','camera-color.js']) {
+      files.set(f,execFileSync('git',['show','d8b8004:meet/'+f],{encoding:'utf8'}))
+    }
+  }
   if (control26) {
     const { execFileSync } = await import('node:child_process')
     for (const f of ['longpipe-webgpu.js','background-effects.js','longpipe-noise.js','camera-color.js']) {
@@ -132,6 +139,35 @@ if(current){
     code=change(code,'      presentedSize = activeSize','      if (packedXL && activeSize.w >= 1024) settleUntil = performance.now() + 2000\n      presentedSize = activeSize')
     code=change(code,'(compiling || portrait !== wasPortrait)','(compiling || portrait !== wasPortrait || performance.now() < settleUntil)')
     files.set(file,code)
+  }
+  const kernel = [...flags].find(s=>s.startsWith('kernel-'))
+  if (kernel) {
+    flags.delete(kernel)
+    const {kernel27} = await import('./kernel27.mjs')
+    const assets = new Map()
+    for(const name of ['longpipe-webgpu.js','longpipe-noise.js'])
+      assets.set(name,files.get(name) ?? await readFile(name,'utf8'))
+    for(const [name, result] of Object.entries(kernel27(kernel, key=>assets.get(key)))) files.set(name,result)
+  }
+  if (flags.delete('spatial27')) {
+    const name='background-effects.js'
+    files.set(name, change(files.get(name) ?? await readFile(name,'utf8'),
+      'temporalDenoise: imageOnly && denoise', 'temporalDenoise: false && imageOnly && denoise'))
+  }
+  if (flags.delete('adaptive27')) {
+    const name='background-effects.js'
+    let source=files.get(name) ?? await readFile(name,'utf8')
+    source=change(source,"if (packedXL && engine === 'webgpu' && (compiling || portrait !== wasPortrait))",
+      "if (engine === 'webgpu' && (compiling || portrait !== wasPortrait))")
+    source=change(source, 'if (packedXL && output.height !== measuredHeight)',
+      "if (engine === 'webgpu' && output.height !== measuredHeight)")
+    files.set(name,source)
+  }
+  if (flags.delete('scale27')) {
+    const {scale27,scaleWorker27} = await import('./scale27.mjs')
+    for(const [name,patch] of [['longpipe-webgpu.js',scale27],['longpipe-worker.js',scaleWorker27]]) {
+      files.set(name,patch(files.get(name) ?? await readFile(name,'utf8')))
+    }
   }
   if(flags.delete('tiny')){
     const r='longpipe-webgpu.js'

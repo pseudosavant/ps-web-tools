@@ -76,10 +76,11 @@ async function prepare(width, height) {
   try {
     effect = await settings.createGpuEffect({ ...settings, width, height })
   } catch (error) {
-    if (!settings.noise || settings.mode === 'off') throw error
-    // A driver may reject vertex texture access. Retry the same protected
-    // effect with its original compositor. Never send unprocessed video.
-    settings.noise = undefined
+    // Retry the spatial filter if the additional history target fails.
+    // Backgrounds always keep their protected compositor.
+    if (settings.temporalDenoise) settings.temporalDenoise = false
+    else if (settings.noise && settings.mode !== 'off') settings.noise = undefined
+    else throw error
     effect = await settings.createGpuEffect({ ...settings, width, height })
   }
   settings.width = width
@@ -159,8 +160,10 @@ self.addEventListener('message', async ({ data }) => {
         if (changed || finish) await effect.sync()
         break
       } catch (error) {
-        if (!changed || settings.mode === 'off') throw error
-        if (settings.noise) settings.noise = undefined
+        if (!changed) throw error
+        if (settings.temporalDenoise) settings.temporalDenoise = false
+        else if (settings.mode === 'off') throw error
+        else if (settings.noise) settings.noise = undefined
         else if (settings.learned && effect.integer && settings.config !== settings.lib.TIER_CONFIG.xl) settings.learned = false
         else throw error
         output?.close()

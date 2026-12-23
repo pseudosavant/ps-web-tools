@@ -5,14 +5,20 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
-const trial = process.env.GRAIN26
+const direct = process.env.DIRECT27
+const trial = direct ? 'color' : process.env.GRAIN26
 const grain = process.argv.includes('--grain') || !!(trial && trial !== 'color')
 const probe = process.env.METER26 === '1'
 const origin = 'http://127.0.0.1:4173/meet/'
 const assets = new Map()
 for (const file of ['camera-color.js', 'longpipe-webgpu.js', 'longpipe-kernel.js', 'longpipe-detail.js', 'background-settings.js']) {
-  assets.set('prior/' + file, execFileSync('git', ['show', (trial ? 'a26d427' : 'e71daaf') + ':meet/' + file]))
+  assets.set('prior/' + file, execFileSync('git', ['show', (direct ? 'd8b8004' : trial ? 'a26d427' : 'e71daaf') + ':meet/' + file]))
   assets.set('next/' + file, readFileSync(file))
+}
+if (direct === 'release') assets.set('lifecycle.js', readFileSync('benchmarks/hd/meter27-check.js'))
+if (direct && direct !== 'release') {
+  const { directMeter } = await import('./meter27.mjs')
+  assets.set('next/longpipe-webgpu.js', directMeter(assets.get('prior/longpipe-webgpu.js').toString(),direct))
 }
 if (trial && grain) {
   const { candidate } = await import('./grain26.mjs')
@@ -45,7 +51,7 @@ try {
     return route.fulfill({ contentType: 'application/javascript', body })
   })
   await page.goto(origin)
-  const result = await page.evaluate(async ({grain, trial, probe}) => {
+  const result = await page.evaluate(async ({grain, trial, probe, direct, height}) => {
     const median = a => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]
     let seed = 12345678
     const random = () => (seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 24
@@ -76,7 +82,7 @@ try {
       if (i >= 0) meter[j].push((performance.now() - t) * 1000 / cases.length)
     }
     if (!sum) throw Error('Bad gains')
-    const w = 1920, h = 1080
+    const w = height === 720 ? 1280 : 1920, h = height
     const programs = [], samples = [[],[]]
     for (const prefix of ['prior', 'next']) {
       const slot = programs.length
@@ -114,11 +120,17 @@ try {
       const a = await read(programs[0], input)
       const before = draws, first = submits
       const b = await read(programs[1], input)
+      let different=0, maxProbe=0
       if (probe) {
         await Promise.all(programs.map(p => p.sync()))
         for (let n=0;n<100 && samples.some(list=>list.length<=checks.length);n++) await new Promise(r=>setTimeout(r,2))
         if (samples.some(list=>list.length!==checks.length+1) ||
-          !samples[0].at(-1).every((v,i)=>v===samples[1].at(-1)[i])) throw Error('Meter mismatch')
+          (!direct && !samples[0].at(-1).every((v,i)=>v===samples[1].at(-1)[i]))) throw Error('Meter mismatch')
+        if (direct) samples[0].at(-1).forEach((v,i)=>{
+          const delta=Math.abs(v-samples[1].at(-1)[i])
+          if(delta)different++
+          maxProbe=Math.max(maxProbe,delta)
+        })
       }
       let peak = 0, total = 0
       for (let i = 0; i < a.length; i++) {
@@ -126,7 +138,7 @@ try {
         peak = Math.max(peak, change)
         total += change
       }
-      checks.push({ peak, total, before, after: draws - before, submits: [first, submits - first] })
+      checks.push({ peak, total, different, maxProbe, before, after: draws - before, submits: [first, submits - first] })
     }
     GPUQueue.prototype.submit = submit
     GPUCommandEncoder.prototype.beginRenderPass = begin
@@ -140,9 +152,14 @@ try {
     for (const item of [...programs, ...frames]) item.close()
     return { drift, meterUs: meter.map(median), checks, frameMs: times.map(median),
       wins: times[1].filter((x,i) => x < times[0][i]).length, times }
-  }, {grain, trial, probe})
+  }, {grain, trial, probe, direct, height:Number(process.env.HEIGHT27||1080)})
+  if (direct === 'release') {
+    result.allocations = await page.evaluate(async h => (await import('./lifecycle.js')).lifecycle(h),
+      Number(process.env.HEIGHT27||1080))
+    assert.ok(result.checks.every(row=>!row.different))
+  }
   console.log(JSON.stringify(result))
   assert.ok(result.drift < 1e-6)
   assert.ok(result.checks.every(r => (trial ? trial === 'constant' || r.peak === 0 : grain || r.peak <= 1) &&
-    r.after === (probe ? 3 : trial && grain ? 2 : 1)))
+    r.after === (probe ? direct ? 2 : 3 : trial && grain ? 2 : 1)))
 } finally { await browser.close() }
