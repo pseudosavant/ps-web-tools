@@ -322,15 +322,47 @@ test('small calls send normal camera tiles at full HD and follow live settings o
 
   await media.setQuality('camera', { height: 1440, frameRate: 60, bitrate: 5000 })
   await untilIdle()
-  assert.deepEqual(encoding(), { maxBitrate: 5_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 })
+  assert.deepEqual(encoding(), { maxBitrate: 5_000_000, maxFramerate: 30, scaleResolutionDownBy: 1 })
   assert.equal(sender.getParameters().degradationPreference, 'maintain-resolution')
-  assert.ok(tracks.every(track => track.getSettings().height === 1440 && track.getSettings().frameRate === 60))
+  assert.ok(tracks.every(track => track.getSettings().height === 1440 && track.getSettings().frameRate === 30))
   assert.equal(other.getParameters().encodings[0].scaleResolutionDownBy, 8)
   await media.setQuality('camera')
   await untilIdle()
   assert.deepEqual(encoding(), full)
   assert.ok(tracks.every(track => track.getSettings().height === 1080 && track.getSettings().frameRate === 30))
   assert.equal(peers.alice.sent.get('camera').senders[0], sender)
+})
+
+test('capture and sender limits cap cameras and screen shares even if scaling is rejected', async t => {
+  const { media, peers, profile } = environment(t, {
+    beforePublish(peerId, { kind }) {
+      const sender = peers[peerId].sent.get(kind).senders[0]
+      sender.setParameters = async parameters => {
+        if (parameters.encodings[0].scaleResolutionDownBy !== undefined) throw new Error('No scaling')
+        sender.parameters = parameters
+      }
+    }
+  })
+  const devices = navigator.mediaDevices
+  const camera = t.mock.method(devices, 'getUserMedia')
+  const screen = t.mock.method(devices, 'getDisplayMedia')
+  profile('alice', 1, { camera: 'pinned', screen: 'pinned' })
+  await media.setQuality('screen', { frameRate: 60 })
+  await media.toggleCamera()
+  await media.toggleScreen()
+  await untilIdle()
+  for (const capture of [camera, screen]) {
+    assert.deepEqual(capture.mock.calls[0].arguments[0].video.frameRate, { ideal: 30, max: 30 })
+  }
+  assert.equal(media.getState().quality.screen.frameRate, 30)
+  for (const kind of ['camera', 'screen']) {
+    const sender = peers.alice.sent.get(kind).senders[0]
+    const limit = () => sender.parameters.encodings[0].maxFramerate
+    assert.equal(limit(), 30)
+    await media.setQuality(kind, { frameRate: 15 })
+    await untilIdle()
+    assert.equal(limit(), 15)
+  }
 })
 
 const cameraCodecs = [

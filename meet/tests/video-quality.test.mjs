@@ -9,6 +9,20 @@ const audience = count => Array.from({ length: count }, () => ({ requests: { cam
 const outbound = reason => ({ type: 'outbound-rtp', kind: 'video', qualityLimitationReason: reason })
 const healthy = [outbound('none')]
 
+test('no profile permits more than 30 fps, including explicit settings in a small call', () => {
+  const quality = new AdaptiveVideoQuality()
+  const [viewer] = audience(1)
+  quality.updateAudience([viewer], both)
+  for (const kind of ['camera', 'screen']) {
+    for (const request of Object.keys(profiles[kind])) {
+      viewer.requests[kind] = request
+      assert.ok(quality.limits(viewer, kind).frameRate <= 30)
+      assert.ok(quality.limits(viewer, kind, { frameRate: 60 }).frameRate <= 30)
+      assert.equal(quality.limits(viewer, kind, { frameRate: 5 }).frameRate, 5)
+    }
+  }
+})
+
 test('mobile cameras keep conservative defaults and a pinned view can still use full HD', () => {
   const quality = new AdaptiveVideoQuality({ mobile: true })
   const [viewer] = audience(1)

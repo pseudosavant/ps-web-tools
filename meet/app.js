@@ -21,7 +21,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.4.0'
+const version = '0.4.1'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -59,7 +59,7 @@ const toolbarShortcuts = new Map([
 ])
 const hostSettings = {
   height: ['Maximum resolution', '{value}p', [360, 540, 720, 1080, 1440]],
-  frameRate: ['Maximum frame rate', '{value} fps', [10, 15, 24, 30, 60]],
+  frameRate: ['Maximum frame rate', '{value} fps', [10, 15, 24, 30]],
   bitrate: ['Maximum bit rate', '{value} kbps', [250, 500, 1000, 1800, 3000, 5000]],
 }
 

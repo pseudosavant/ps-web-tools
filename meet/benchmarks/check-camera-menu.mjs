@@ -132,6 +132,9 @@ async function check(locale, width, supported = true) {
       if (mobile) await page.click('#outgoing-quality summary')
       const fields = page.locator('#camera-settings [data-quality-key]')
       assert.equal(await fields.count(), 6)
+      const rates = await page.locator('[data-quality-key="frameRate"]').evaluateAll(selects =>
+        selects.map(select => Array.from(select.options, option => option.value)))
+      assert.deepEqual(rates, Array(2).fill(['', '10', '15', '24', '30']))
       assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollWidth <= body.clientWidth))
       if (locale === 'en') {
         assert.deepEqual(await fields.evaluateAll(nodes => nodes.map(field => field.parentElement.firstChild.textContent)),

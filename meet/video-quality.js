@@ -1,3 +1,5 @@
+export const maxVideoFrameRate = 30
+
 export const profiles = {
   camera: {
     thumbnail: { height: 180, frameRate: 12, bitrate: 230 },
@@ -140,7 +142,7 @@ export class AdaptiveVideoQuality {
       // defaults. Thumbnails and larger groups still need per-viewer caps.
       if (!this.#tier && !reduction && !record.requests.compactCamera) return {
         height: chosen.height ?? profile.height,
-        frameRate: chosen.frameRate ?? profile.frameRate,
+        frameRate: Math.min(maxVideoFrameRate, chosen.frameRate ?? profile.frameRate),
         bitrate: chosen.bitrate ?? profile.bitrate
       }
     }
@@ -148,7 +150,7 @@ export class AdaptiveVideoQuality {
     const [height, frameRate] = tier[kind]
     return {
       height: Math.min(chosen.height ?? Infinity, Math.max(120, 2 * Math.round(profile.height * height / 2))),
-      frameRate: Math.min(chosen.frameRate ?? Infinity, Math.max(3, Math.round(profile.frameRate * frameRate))),
+      frameRate: Math.min(maxVideoFrameRate, chosen.frameRate ?? Infinity, Math.max(3, Math.round(profile.frameRate * frameRate))),
       bitrate: Math.min(chosen.bitrate ?? Infinity, Math.max(72, Math.round(profile.bitrate * tier.bitrate)))
     }
   }

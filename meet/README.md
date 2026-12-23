@@ -195,7 +195,7 @@ Use the arrows beside **Mic** and **Camera** in the preview or call to choose an
 
 The camera arrow lets you switch directly between **Off**, **Blur** and **Replace**. Choosing an effect leaves a disabled camera off. Open **Background settings** to choose an image or change the blur strength. Effects start off. When you enable **Blur**, the default strength is **Low**. Choose **Very low**, **Low**, **Medium**, **High** or **Very high** without restarting the camera. Room to Meet remembers the strength in this browser. Previously active Medium and High settings keep the same amount of blur under the new names High and Very high.
 
-On narrow screens, expand **Outgoing quality** to see the controls. Use **Settings → Camera → Outgoing quality** to set separate maximums for your camera and screen share. Resolution, frame rate and bit rate can fall below these limits when your device, connection or the size of a viewer's tile calls for less video.
+Use **Settings → Camera → Framing and video quality** to set separate maximums for your camera and screen share. Both are capped at 30 fps, including in Auto. Resolution, frame rate and bit rate can fall below these limits when your device, connection or the size of a viewer's tile calls for less video.
 
 Switching tabs keeps your call active. Leaving the meeting or navigating away stops your camera, microphone, and screen capture. If the browser temporarily pauses the camera, the preview or your tile shows its status. If the camera stops completely, use the camera control to start it again.
 

@@ -1,4 +1,5 @@
 import { t } from './i18n.js'
+import { maxVideoFrameRate } from './video-quality.js'
 
 const id = name => document.getElementById(name)
 const kinds = ['audio', 'camera']
@@ -38,7 +39,7 @@ export function inputChoices(devices, kind, selected = '', active = '') {
 // Always release it, including when the user closes the picker mid-prompt.
 export async function revealInputs(devices, kind, signal) {
   if (signal.aborted) return []
-  const stream = await devices.getUserMedia({ audio: kind === 'audio', video: kind === 'camera' })
+  const stream = await devices.getUserMedia({ audio: kind === 'audio', video: kind === 'camera' && { frameRate: { max: maxVideoFrameRate } } })
   const stop = () => { for (const track of stream.getTracks()) track.stop() }
   signal.addEventListener('abort', stop, { once: true })
   const timer = setTimeout(stop, 2500)

@@ -2,7 +2,7 @@ import { t } from './i18n.js'
 import { isMobileDevice } from './mobile.js'
 import { normalizeBlurLevel, normalizeOutputHeight, isXL, availableDetail } from './background-settings.js'
 import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
-import { AdaptiveVideoQuality, profiles } from './video-quality.js'
+import { AdaptiveVideoQuality, maxVideoFrameRate, profiles } from './video-quality.js'
 import { CameraEncoders, sameCodec } from './camera-encoding.js'
 
 const kinds = ['audio', 'camera', 'screen']
@@ -75,6 +75,11 @@ async function setEncodingLimits(sender, limits, preference, codec) {
     if (current || codec === null) return setEncodingLimits(sender, limits, preference)
     // An unsupported hint should never cost us the resolution or fps caps.
     if (preference) return setEncodingLimits(sender, limits)
+    // Preserve the frame-rate ceiling on browsers that reject scaling.
+    if (limits.scaleResolutionDownBy !== undefined) {
+      const { maxBitrate, maxFramerate } = limits
+      return setEncodingLimits(sender, { maxBitrate, maxFramerate })
+    }
     throw error
   }
   return true
@@ -899,8 +904,8 @@ export class MeetingMedia extends EventTarget {
     const mobileEffect = this.#background.mode !== 'off' && this.#mobile
     const { height, frameRate } = this.#quality.camera
     const rows = fallback ? Math.min(height ?? 480, 480) : height ?? (mobileEffect ? this.#background.outputHeight : 1080)
-    const fps = fallback ? Math.min(frameRate ?? 24, 24) : frameRate ?? 30
-    return { width: { ideal: Math.round(rows * (fallback ? 4 / 3 : 16 / 9)) }, height: { ideal: rows }, frameRate: { ideal: fps } }
+    const fps = fallback ? Math.min(frameRate ?? 24, 24) : frameRate ?? maxVideoFrameRate
+    return { width: { ideal: Math.round(rows * (fallback ? 4 / 3 : 16 / 9)) }, height: { ideal: rows }, frameRate: { ideal: fps, max: maxVideoFrameRate } }
   }
 
   async #openCamera(token, deviceId) {
@@ -1288,7 +1293,7 @@ export class MeetingMedia extends EventTarget {
       if (!this.#ownCaptureKnown) this.#markMeetingTab()
       const ownAudioRestriction = devices.getSupportedConstraints?.()?.restrictOwnAudio === true
       return devices.getDisplayMedia({
-        video: { frameRate: { ideal: this.#quality.screen.frameRate ?? 30 } },
+        video: { frameRate: { ideal: this.#quality.screen.frameRate ?? maxVideoFrameRate, max: maxVideoFrameRate } },
         audio: audio ? (ownAudioRestriction ? { restrictOwnAudio: true } : true) : false,
         selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
         systemAudio: audio && ownAudioRestriction ? 'include' : 'exclude',
@@ -1365,7 +1370,7 @@ export class MeetingMedia extends EventTarget {
     const value = settings ?? {}
     this.#quality[kind] = {
       height: qualityValue(value.height, 120, 2160),
-      frameRate: qualityValue(value.frameRate, 1, 60),
+      frameRate: qualityValue(value.frameRate, 1, maxVideoFrameRate),
       bitrate: qualityValue(value.bitrate, 64, 12000)
     }
     if (kind === 'camera' && this.#cameraInput &&

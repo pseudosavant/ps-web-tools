@@ -50,7 +50,7 @@ test('show devices only opens the chosen kind and releases it even if listing fa
   const { api, stop } = permissionRequest(t)
   const { signal } = new AbortController()
   assert.equal(await revealInputs(api, 'camera', signal), devices)
-  assert.deepEqual(api.getUserMedia.mock.calls[0].arguments, [{ audio: false, video: true }])
+  assert.deepEqual(api.getUserMedia.mock.calls[0].arguments, [{ audio: false, video: { frameRate: { max: 30 } } }])
   assert.equal(stop.mock.callCount(), 1)
   api.enumerateDevices = async () => { throw new Error('Access denied') }
   await assert.rejects(revealInputs(api, 'audio', signal), /Access denied/)
