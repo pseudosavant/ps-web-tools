@@ -8,6 +8,8 @@ const preferences = [
   'ps-web-tools-meeting-camera-background',
   'ps-web-tools-meeting-auto-pin-screen-shares',
   'ps-web-tools-meeting-keep-awake',
+  'ps-web-tools-meeting-keep-people-in-frame',
+  'ps-web-tools-meeting-hardware-encoding',
   'ps-web-tools-meeting-hide-self',
   'ps-web-tools-meeting-video-metrics',
   'ps-web-tools-meeting-keyboard-shortcuts',

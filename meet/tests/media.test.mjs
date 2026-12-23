@@ -333,6 +333,140 @@ test('small calls send normal camera tiles at full HD and follow live settings o
   assert.equal(peers.alice.sent.get('camera').senders[0], sender)
 })
 
+const cameraCodecs = [
+  { mimeType: 'video/VP8', clockRate: 90000, payloadType: 96 },
+  { mimeType: 'video/rtx', clockRate: 90000, payloadType: 97, sdpFmtpLine: 'apt=96' },
+  { mimeType: 'video/H264', clockRate: 90000, payloadType: 98, sdpFmtpLine: 'packetization-mode=0' },
+  { mimeType: 'video/H264', clockRate: 90000, payloadType: 99, sdpFmtpLine: 'packetization-mode=1' }
+]
+
+test('camera prefers an efficient negotiated profile and can switch without new capture or screen changes', async t => {
+  const { media, peers, profile } = environment(t)
+  const probes = []
+  navigator.mediaCapabilities = { async encodingInfo({ type, video }) {
+    assert.equal(type, 'webrtc')
+    probes.push(video.contentType)
+    return { supported: true, smooth: true, powerEfficient: video.contentType.endsWith('mode=1') }
+  } }
+  profile('alice', 1, { camera: 'normal', screen: 'normal' })
+  await media.toggleCamera()
+  await media.toggleScreen()
+  await untilIdle()
+  assert.equal(probes.length, 0)
+  const { sent, connection } = peers.alice
+  const camera = sent.get('camera').senders[0]
+  const screen = sent.get('screen').senders[0]
+  const track = camera.track
+  for (const sender of [camera, screen]) sender.parameters.codecs = cameraCodecs
+  connection.signalingState = 'stable'
+  connection.dispatchEvent(new Event('signalingstatechange'))
+  await untilIdle()
+  assert.equal(camera.parameters.encodings[0].codec.payloadType, 99)
+  assert.equal(screen.parameters.encodings[0].codec, undefined)
+  media.setHardwareEncoding(false)
+  await untilIdle()
+  assert.equal(camera.parameters.encodings[0].codec.payloadType, 96)
+  assert.equal(camera.track, track)
+  assert.equal(track.readyState, 'live')
+  assert.equal(probes.length, 3)
+  assert.ok(!probes.some(name => name.includes('rtx')))
+  assert.equal(screen.parameters.encodings[0].codec, undefined)
+})
+
+test('a late thumbnail probe cannot override a newly enlarged camera', async t => {
+  const { media, peers, profile } = environment(t)
+  const probes = []
+  let finish
+  const thumbnail = new Promise(resolve => { finish = resolve })
+  navigator.mediaCapabilities = { async encodingInfo({ video }) {
+    probes.push(video.height)
+    if (video.height === 180) await thumbnail
+    return { supported: true, smooth: true, powerEfficient: video.contentType === 'video/VP8' ? video.height === 180 : video.height === 1080 }
+  } }
+  profile('alice', 1, { camera: 'thumbnail', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const camera = peers.alice.sent.get('camera').senders[0]
+  camera.parameters.codecs = [cameraCodecs[0], cameraCodecs[3]]
+  peers.alice.connection.signalingState = 'stable'
+  peers.alice.connection.dispatchEvent(new Event('signalingstatechange'))
+  await untilIdle()
+  profile('alice', 2, { camera: 'normal', screen: 'off' })
+  await untilIdle()
+  finish()
+  await untilIdle()
+  assert.deepEqual(probes, [180, 180, 1080, 1080])
+  assert.equal(camera.parameters.encodings[0].codec.payloadType, 99)
+})
+
+test('a preference with no matching encoder releases the previous choice', async t => {
+  const { media, peers, profile } = environment(t)
+  navigator.mediaCapabilities = { async encodingInfo({ video }) {
+    return { supported: video.contentType === 'video/VP8', smooth: true, powerEfficient: false }
+  } }
+  media.setHardwareEncoding(false)
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const camera = peers.alice.sent.get('camera').senders[0]
+  camera.parameters.codecs = [cameraCodecs[3], cameraCodecs[0]]
+  peers.alice.connection.signalingState = 'stable'
+  peers.alice.connection.dispatchEvent(new Event('signalingstatechange'))
+  await untilIdle()
+  assert.equal(camera.parameters.encodings[0].codec.payloadType, 96)
+  media.setHardwareEncoding(true)
+  await untilIdle()
+  assert.equal(camera.parameters.encodings[0].codec, undefined)
+  assert.equal(camera.parameters.encodings[0].maxBitrate, 3_500_000)
+})
+
+test('a driver rejecting codec choice still accepts the camera rate, scale and bitrate', async t => {
+  let rejected = 0
+  const { media, peers, profile } = environment(t, {
+    beforePublish(peerId, {kind}) {
+      const sender = peers[peerId].sent.get(kind).senders[0]
+      sender.parameters.codecs = cameraCodecs
+      sender.setParameters = async parameters => {
+        if (parameters.encodings[0].codec) { rejected++; throw new Error('Codec switch unsupported') }
+        sender.parameters = parameters
+      }
+    }
+  })
+  navigator.mediaCapabilities = { encodingInfo: () => ({ supported: true, smooth: true, powerEfficient: true }) }
+  profile('alice', 1, { camera: 'thumbnail', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const sender = peers.alice.sent.get('camera').senders[0]
+  assert.equal(rejected, 1)
+  assert.deepEqual(sender.parameters.encodings[0], { maxBitrate: 230_000, maxFramerate: 12, scaleResolutionDownBy: 6 })
+  assert.ok(sender.track.enabled)
+})
+
+test('an old profile probe cannot apply to a renegotiated sender or revive removed video', async t => {
+  let finish
+  const { media, peers, profile } = environment(t)
+  const pending = new Promise(resolve => { finish = resolve })
+  navigator.mediaCapabilities = { encodingInfo: () => pending }
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const { sent, connection } = peers.alice
+  const camera = sent.get('camera').senders[0]
+  camera.parameters.codecs = [cameraCodecs[0]]
+  connection.signalingState = 'stable'
+  connection.dispatchEvent(new Event('signalingstatechange'))
+  await untilIdle()
+  assert.equal(camera.track.enabled, true)
+  camera.parameters.codecs = []
+  connection.dispatchEvent(new Event('signalingstatechange'))
+  finish({ supported: true, powerEfficient: true, smooth: true })
+  await untilIdle()
+  assert.equal(camera.parameters.encodings[0].codec, undefined)
+  await media.toggleCamera()
+  await untilIdle()
+  assert.equal(sent.has('camera'), false)
+})
+
 test('an unsupported resolution preference still allows camera limits', async t => {
   const { media, peers, profile } = environment(t, {
     beforePublish(peerId, { kind }) {

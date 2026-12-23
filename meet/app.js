@@ -21,7 +21,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.3.0'
+const version = '0.4.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -196,6 +196,7 @@ function freshMedia() {
     if (person) notify(t('{name} raised a hand.', { name: person.name }), 4000).dataset.raised = person.peerId
   })
   media.setVideoMetrics(metrics.checked)
+  media.setHardwareEncoding(id('hardware-encoding').checked)
   media.addEventListener('speakingchange', event => {
     if (event.target === media && active && !active.exiting) view.renderSpeaking(event.detail)
   })
@@ -215,6 +216,7 @@ function showCall(visible) {
   if (!visible && id('participant-menu').open) id('participant-menu').close()
   setCallSession(visible ? active.sessionId : null)
   id('entry').hidden = visible
+  id('entry-footer').hidden = visible
   id('call').hidden = !visible
   id('entry-settings').hidden = visible
   id('brand-name').hidden = visible
@@ -1350,18 +1352,21 @@ shortcutsEnabled.addEventListener('change', () => {
 id('people-connections').addEventListener('toggle', event => { if (event.currentTarget.open) renderConnections() })
 id('receive-camera').addEventListener('change', event => media.setReceiving('camera', event.target.checked))
 id('receive-screen').addEventListener('change', event => media.setReceiving('screen', event.target.checked))
-for (const setting of ['keep-awake', 'hide-self']) {
+for (const setting of ['keep-awake', 'hide-self', 'hardware-encoding', 'keep-people-in-frame']) {
   const field = id(setting)
   const key = 'ps-web-tools-meeting-' + setting
   try {
     const value = localStorage.getItem(key)
-    if (value !== null) field.checked = value === 'on'
+    if (value === 'on' || value === 'off') field.checked = value === 'on'
   } catch { /* Use the default for this tab. */ }
   field.addEventListener('change', () => {
     if (setting === 'hide-self') renderMedia()
+    if (setting === 'hardware-encoding') media.setHardwareEncoding(field.checked)
+    if (setting === 'keep-people-in-frame') view.setAutoFraming(field.checked)
     try { localStorage.setItem(key, field.checked ? 'on' : 'off') } catch { /* Keep the choice for this tab. */ }
   })
 }
+view.setAutoFraming(id('keep-people-in-frame').checked)
 const autoPin = id('auto-pin-screen-shares')
 const compactKey = 'ps-web-tools-meeting-compact-toolbar'
 const compact = id('compact-toolbar')

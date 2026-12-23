@@ -17,13 +17,14 @@ for(let round=0;round<setup.runs;round++){
   const group=rows.filter(r=>r.round===round)
   assert.deepEqual(group.map(r=>r.codec),round%2?codecs.toReversed():codecs)
   const common=group[0].codec18.byId.map(r=>r.id).filter(id=>group.every(r=>r.codec18.byId.some(x=>x.id===id)))
-  for(const {codec,width,height,maskWidth,remote,minHeight,payloadKbps,codec18} of group){
+  for(const {codec,width,height,maskWidth,remote,minHeight,payloadKbps,codec18,encoded,encoderPower} of group){
     assert.deepEqual([width,height,maskWidth,...remote,minHeight],[1920,1080,1024,1920,1080,1080])
     const {matched,all,byId,rowsPerFrame}=codec18
     assert.ok(matched>0&&all.pairs===matched&&all.pixels===matched*width*rowsPerFrame)
     assert.ok(all.flatPreview===0 && all.flatReceiver===0)
     const shared=byId.filter(r=>common.includes(r.id))
-    const record={round,codec:codec.slice(6),payloadKbps,matched,distinct:byId.length,
+    const encoding=process.env.STUDY22==='1'?{encoded,efficient:encoderPower??'unknown'}:{}
+    const record={round,codec:codec.slice(6),payloadKbps,...encoding,matched,distinct:byId.length,
       mae:all.rgbMae,psnrDb:all.rgbPsnrDb,gradientPct:all.gradientRetentionPct,correlation:all.gradientCorrelation,
       sharedIds:shared.length,sharedMae:shared.length?mean(shared,'rgbMae'):'',
       sharedGradientPct:shared.length?mean(shared,'gradientRetentionPct'):''}

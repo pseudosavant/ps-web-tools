@@ -61,6 +61,9 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body {
+  display: flex;
+  flex-direction: column;
+  --entry-footer-space: max(12px, env(safe-area-inset-bottom));
   margin: 0;
   min-height: 100vh;
   min-height: 100dvh;
@@ -72,8 +75,6 @@ body {
   background-attachment: fixed;
 }
 body.is-in-call {
-  display: flex;
-  flex-direction: column;
   background:
     radial-gradient(ellipse at 0 0, #376c9c42, transparent 54%),
     radial-gradient(ellipse at 100% 0, #ac56751a, transparent 43%),
@@ -119,9 +120,12 @@ a { color: inherit; }
 .call-info { min-width: 0; }
 #call-time { flex: none; font-variant-numeric: tabular-nums; border-inline-start: 1px solid var(--call-line); padding-inline-start: 9px; }
 
+#entry-footer { margin-top: auto; padding-bottom: var(--entry-footer-space); text-align: center; }
+#entry-footer .version { display: block; line-height: 20px; }
+body:has(:is(#settings-dialog, #help-dialog)[open]) #entry-footer { visibility: hidden; }
 .entry {
   max-width: 1120px;
-  min-height: min(850px, calc(100svh - 45px));
+  min-height: min(850px, calc(100svh - 45px - 20px - var(--entry-footer-space)));
   margin: 0 auto;
   padding: clamp(24px, 4vw, 60px) clamp(18px, 5.3vw, 70px) clamp(40px, 9vh, 100px);
   display: grid;
@@ -557,7 +561,7 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 @media (pointer: fine) {
   .settings-dialog select, .settings-panel .button { min-height: 38px; padding-block: 5px; }
 }
-@media (pointer: fine) and (max-height: 750px) {
+@media (pointer: fine) and (max-height: 820px) {
   .settings-dialog { padding-block: 12px; }
   .settings-tabs button { min-height: 36px; }
   .settings-dialog .dialog-actions { margin-top: 0; padding-top: 6px; }
@@ -581,12 +585,16 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 .shortcut-list { display: grid; grid-template-columns: max-content 1fr; align-items: baseline; gap: 7px 16px; margin: 0 0 18px; font-size: .88rem; }
 .shortcut-list dd { margin: 0; }
 .shortcut-list kbd { display: inline-block; padding: 2px 6px; border: 1px solid var(--field-line); border-radius: 5px; background: var(--surface-raised); white-space: nowrap; }
-.quality-limits { display: grid; gap: 6px 10px; align-items: center; margin-top: 7px; }
+.camera-options { display: grid; gap: 7px 12px; padding-bottom: 8px; border-block-end: 1px solid var(--line); overflow-wrap: anywhere; hyphens: auto; }
+.camera-options .check { font-weight: 550; cursor: pointer; }
+.camera-options .hint { padding-inline-start: 25px; }
+.quality-limits { display: grid; gap: 6px 10px; align-items: center; margin-block: 7px; }
 .quality-limits h3 { overflow-wrap: anywhere; }
 .quality-fields { display: grid; gap: 6px 10px; }
 .quality-fields .field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(105px, 46%); align-items: center; gap: 10px; font-size: .84rem; }
 .quality-fields select { margin: 0; padding-inline: 6px; }
 @container (min-width: 26rem) {
+  .camera-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .quality-limits { grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)); }
   #camera-quality-heading { grid-column: 2; }
   #screen-quality-heading { grid-column: 3; }
@@ -610,7 +618,7 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
   .focus-tile .tile, .stage:not(.has-focus) .tile:only-child { min-height: min(38vh, 290px); }
 }
 @media (max-width: 780px), (max-width: 920px) and (orientation: portrait) {
-  .entry { min-height: 0; grid-template-columns: minmax(0, 1fr); gap: 14px; max-width: 570px; padding-top: clamp(22px, 5vw, 44px); padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  .entry { min-height: 0; grid-template-columns: minmax(0, 1fr); gap: 14px; max-width: 570px; padding-top: clamp(22px, 5vw, 44px); padding-bottom: 18px; }
   .entry-intro { gap: 10px; padding-block: 0; }
   .entry-intro p { margin-top: 10px; }
   .line-art { display: none; }

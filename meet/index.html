@@ -264,6 +264,7 @@ line two
       <p id="screen-note" class="screen-note" hidden>Screen capture is unavailable in this browser.</p>
     </section>
   </main>
+  <footer id="entry-footer"><span class="version" data-version dir="ltr" translate="no"></span></footer>
 
   <div id="notices" class="notices" role="status" aria-live="polite" aria-atomic="false"></div>
 
@@ -475,14 +476,25 @@ line two
           <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>
         </fieldset>
         <details id="outgoing-quality" class="settings-details">
-          <summary>Outgoing quality</summary>
-          <p class="hint">Your device, connection and tile size may lower the actual quality.</p>
+          <summary>Framing and video quality</summary>
+          <div class="camera-options">
+            <div>
+              <label class="check"><input id="keep-people-in-frame" type="checkbox" aria-describedby="framing-hint"> Keep people in frame</label>
+              <p id="framing-hint" class="hint">On-device face detection gently reframes one cropped video at a time.</p>
+            </div>
+            <div>
+              <label class="check"><input id="hardware-encoding" type="checkbox" aria-describedby="encoding-hint" checked> Prefer hardware encoding</label>
+              <p id="encoding-hint" class="hint">Use hardware when available. Turn off to prefer software.</p>
+            </div>
+          </div>
           <div class="quality-limits">
+            <h3>Outgoing quality</h3>
             <h3 id="camera-quality-heading">Camera</h3>
             <div data-quality="camera" class="quality-fields" role="group" aria-labelledby="camera-quality-heading"></div>
             <h3 id="screen-quality-heading">Screen share</h3>
             <div data-quality="screen" class="quality-fields" role="group" aria-labelledby="screen-quality-heading"></div>
           </div>
+          <p class="hint">Your device, connection and tile size may lower the actual quality.</p>
         </details>
       </section>
       <section id="audio-settings" class="settings-panel" role="tabpanel" aria-labelledby="audio-settings-tab" hidden>

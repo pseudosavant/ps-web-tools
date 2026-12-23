@@ -9,6 +9,11 @@ import {change} from './profile18.mjs'
 
 const round=x=>Math.round(x*1000)/1000
 async function measure(browser,receiver) {
+  // Let this disposable loopback receiver report decoder stats. No capture.
+  if (process.env.DECODER22==='1') {
+    assert.equal(new URL(receiver.url()).hostname,'127.0.0.1')
+    await receiver.context().grantPermissions(['camera'],{origin:new URL(receiver.url()).origin})
+  }
   const session=await browser.newBrowserCDPSession()
   async function sample(){
     const [{processInfo},energy]=await Promise.all([session.send('SystemInfo.getProcessInfo'),meter?.sample()])
@@ -47,7 +52,9 @@ async function measure(browser,receiver) {
 
 function capture21(pc) {
   return pc.getStats().then(stats=>{
-    for(const item of stats.values())if(item.type==='outbound-rtp'&&item.kind==='video')return item
+    for(const item of stats.values())if(item.type==='outbound-rtp'&&item.kind==='video')return {
+      ...item,codec:stats.get(item.codecId)?.mimeType,fmtp:stats.get(item.codecId)?.sdpFmtpLine
+    }
   })
 }
 function metrics21(a,b) {
@@ -61,7 +68,7 @@ function metrics21(a,b) {
   return {
     frames,sendFps:round(frames*1000/delta('timestamp')),seconds:round(delta('timestamp')/1000),
     encodeMs:round(delta('totalEncodeTime')*1000/frames),kbps:round(8*delta('bytesSent')/delta('timestamp')),
-    qp:round(delta('qpSum')/frames),encoder:b.encoderImplementation??null,
+    qp:round(delta('qpSum')/frames),encoder:b.encoderImplementation??null,codec:b.codec,fmtp:b.fmtp,
     efficient:b.powerEfficientEncoder??null,
     inputFrames:window.input21,renderFrames:latency.length,worker50:round(latency[Math.floor(.5*latency.length)]),
     worker95:round(latency[Math.floor(.95*latency.length)]),gap95:round(cadence[Math.floor(.95*cadence.length)]),
@@ -76,6 +83,9 @@ const current=flags.delete('release')
 const automatic=flags.delete('auto')
 const gl=flags.delete('gl')
 const codec=flags.delete('h264')?'H264':flags.delete('vp9')?'VP9':null
+const preference=flags.delete('hardware')?'hardware':flags.delete('software')?'software':null
+const profile22=flags.delete('high')?'64':flags.delete('main')?'4d':null
+if(profile22)assert.equal(preference,'hardware')
 const nativeRate=flags.delete('nativeRate')
 const ceiling=flags.delete('ceiling')
 const single=flags.delete('senderCap')
@@ -128,6 +138,28 @@ if(cap!==30&&!single){
 }
 if(cap!==30){
   s=change(s,'parameters.encodings[0].maxFramerate = 30','parameters.encodings[0].maxFramerate = '+cap)
+}
+if (preference) {
+  assert.ok(!codec && current)
+  // Leave the negotiated list intact. Pick the sender only, just as in a call.
+  s=change(s,s.slice(s.indexOf('  const vp8 ='),s.indexOf('  const parameters = sender.')),'')
+  s=change(s,'await pc.setRemoteDescription(answer)',`await pc.setRemoteDescription(answer)
+    const {CameraEncoders} = await import('../../camera-encoding.js')
+    const {width,height} = track.getSettings()
+    const candidates = sender.getParameters().codecs
+    const profile = ${JSON.stringify(profile22)}
+    const choices = profile ? candidates.filter(c => c.mimeType==='video/H264' &&
+      c.sdpFmtpLine?.includes('profile-level-id='+profile)) : candidates
+    const chosen = await new CameraEncoders().choose(choices,
+      {width,height,framerate:30,bitrate:parameters.encodings[0].maxBitrate},${preference==='hardware'})
+    if(!chosen) throw Error('No matching power preference')
+    const next = sender.getParameters()
+    next.encodings[0].codec = chosen
+    await sender.setParameters(next)`)
+  s=change(s,"stats.get(rtp.codecId)?.mimeType !== 'video/VP8'","!stats.get(rtp.codecId)?.mimeType")
+  s=change(s,'Expected VP8 video','Expected negotiated video')
+  s=change(s,'return {visible,valid:',`if(summary.work.codec!==chosen.mimeType) throw Error('Encoder preference ignored by browser')
+    return {visible,valid:`)
 }
 if (codec) {
   // Keep both signaling and the media stream inside the loopback harness.

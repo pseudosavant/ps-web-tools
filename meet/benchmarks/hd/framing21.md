@@ -2,7 +2,7 @@
 
 [Try the illustrated comparison](https://pseudosavant.github.io/ps-web-tools/meet/benchmarks/hd/framing21.html). Select a movement, scrub through the seven-second replay and compare the fixed crop, instant follow or the earlier tracker. Try **Two people** and **Full frame**. The demo runs without a camera, a model download or a meeting.
 
-**Use an optional adjustment on one cropped remote camera.** The [viewer prototype](framing21-viewer.js) moves the visible part of a landscape video horizontally. It never changes zoom, the transmitted image or the sender's settings. It stays out of screen shares, self view, full-frame playback, very narrow crops and tiles under 220 CSS pixels on either side. This is a benchmark. The meeting app does not load a face detector.
+**Use an optional adjustment on one cropped remote camera.** The [viewer prototype](framing21-viewer.js) moves the visible part of a landscape video horizontally. It never changes zoom, the transmitted image or the sender's settings. It stays out of screen shares, self view, full-frame playback, very narrow crops and tiles under 220 CSS pixels on either side. The [meeting viewer](../../framing.js) now uses this approach when explicitly enabled in Camera settings.
 
 ## Motion
 

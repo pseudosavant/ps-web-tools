@@ -430,6 +430,11 @@ try {
   } else for (let round = 0; round < runs; round++) {
     for (const name of round % 2 ? cases.toReversed() : cases) {
       let config = { ...options[name] }
+      if (env.BITRATE22 && name.startsWith('picture21') && !config.h264) {
+        // Match the measured H.264 payload by lowering the VP8 and VP9 caps.
+        config.bitrate22 = Number(env.BITRATE22)
+        if (!(config.bitrate22 >= 100 && config.bitrate22 <= 3500)) throw Error('Invalid comparison bitrate')
+      }
       trial = codec ? new Map() : undefined
       if ((live || suite==='burst') && /^v\d+_/.test(name)) {
         const {trialModules} = await import('./trial14.mjs')

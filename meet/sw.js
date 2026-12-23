@@ -1,8 +1,9 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const cacheName = `${cachePrefix}45`
+const cacheName = `${cachePrefix}46`
 const shell = './index.html'
 const assets = [
-  shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js',
+  shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js', './camera-encoding.js',
+  './framing.js', './framing-motion.js',
   './transfers.js', './input-picker.js', './manifest.webmanifest', './controls.png', './icon-192.png', './icon-512.png',
   './stage.css', './chat-markdown.js', './i18n.js', './mobile.js', './video-quality.js', './privacy-tools.js', './conversation.svg',
   './lobby-privacy.js', './active-call.js', './call-discovery.js', './startup-timing.js',
@@ -22,10 +23,14 @@ const assetPaths = new Set(assets.map(asset => new URL(asset, self.registration.
 const entryPaths = new Set(['./', shell].map(path => new URL(path, self.registration.scope).pathname))
 const modelPath = new URL('./vendor/background-effects/longpipe/', self.registration.scope).pathname
 
+const framingAssets = new Set(['framing-worker.js', 'framing-network.js', 'vendor/framing/yunet.bin', 'vendor/framing/yunet.wasm']
+  .map(path => new URL(path, self.registration.scope).pathname))
+
 function cacheableModel(response, pathname) {
   if (response.status !== 200 || response.redirected) return false
   const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase()
   if (/\.[cm]?js$/.test(pathname)) return /^(?:application|text)\/(?:x-)?(?:java|ecma)script$/.test(type)
+  if (pathname.endsWith('.wasm') && type === 'application/wasm') return true
   return type === 'application/octet-stream' || type === 'binary/octet-stream'
 }
 
@@ -70,8 +75,9 @@ self.addEventListener('fetch', event => {
   const navigation = request.mode === 'navigate'
   if (navigation && !entryPaths.has(url.pathname)) return
   if (!navigation && (url.search || url.hash)) return
-  const modelAsset = url.pathname.startsWith(modelPath)
-  if (modelAsset && (request.headers.has('Range') || !/\.(?:js|bin)$/.test(url.pathname))) return
+  const modelAsset = framingAssets.has(url.pathname) ||
+    (url.pathname.startsWith(modelPath) && /\.(?:js|bin)$/.test(url.pathname))
+  if (modelAsset && request.headers.has('Range')) return
   if (!navigation && !assetPaths.has(url.pathname) && !modelAsset) return
 
   event.respondWith((async () => {

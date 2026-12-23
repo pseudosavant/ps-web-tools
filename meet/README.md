@@ -20,6 +20,8 @@ Open **People → Connections → Startup timing** to see how long it took to fi
 
 Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
 
+Run `npm run test:framing` to check local face detection, manual full frame and cleanup in wide and narrow layouts using simulated video. The test can also use the off-center sample described in the [framing study](benchmarks/hd/framing21.md) if `FRAMING_CLIP` is set.
+
 Run `npm run test:background` with the same browser setup and a working GPU. It opens a guest preview with a generated video feed. It checks automatic renderer selection, live blur changes, rotation, image replacement, unavailable GPU support and camera release. A simulated model outage checks that the camera stays private. The mobile run emulates a Pixel 7 on the host GPU.
 
 ### Before releasing an update
@@ -215,7 +217,16 @@ Very low and Low blur reuse a reduced, already blurred background on the GPU to 
 
 **Reduce camera grain** is an optional setting for HD video with blur or a replacement background. It is off by default. Your browser remembers the setting. The filter checks each frame for noise and smooths the foreground where the mask is opaque. It skips video below 720p. Fine textures can look softer in low light. Try the [noise comparison](benchmarks/hd/noise21.html).
 
-Version 0.3.0 reuses GPU buffers and packs the camera and opacity data more tightly. Compatible WebGPU devices can import the camera frame directly. The [performance study](benchmarks/hd/STUDY21.md) includes playback and power measurements. The [framing demo](benchmarks/hd/framing21.html) uses simulated movement. Live meetings do not track faces or send crop hints.
+Version 0.3.0 reuses GPU buffers and packs the camera and opacity data more tightly. Compatible WebGPU devices can import the camera frame directly. The [performance study](benchmarks/hd/STUDY21.md) includes playback and power measurements.
+
+### Framing and video quality
+
+Open **Settings → Camera → Framing and video quality**. Both preferences stay in this browser. **Clear saved data** resets them. The footer shows the installed version outside a call. In a call, look in Settings.
+
+- **Prefer hardware encoding** starts on. Room to Meet asks the browser which negotiated camera format it expects to encode smoothly and efficiently at the current size and frame rate. Turn it off to prefer software. Your browser and driver make the final choice. This leaves screen sharing and the other participant's encoder alone. If the browser cannot make this choice, video can still use its usual format.
+- **Keep people in frame** starts off. Turn it on to gently shift the visible part of one cropped remote camera at a time. On-device face detection checks where the eyes are after a sustained movement. It pauses for ambiguous faces. It respects reduced motion and leaves self view, full-frame video and screen shares alone. No face locations or crop hints leave your device. It never changes the outgoing picture. Try the [illustrated comparison](benchmarks/hd/framing21.html).
+
+The [0.4.0 study](benchmarks/hd/STUDY22.md) covers encoder choice, received picture quality and the latest XL moving-edge adjustments.
 
 Desktop effects default to 720p at up to 30 fps. Phones and touch-first tablets default to 480p at up to 15 fps. **Allow 1080p with effects** raises the output ceiling when the camera has enough detail. It keeps the same frame rate limits. The setting stays in this browser. If frame delivery or encoding struggles, the effect steps back down and waits for sustained recovery before trying HD again. The existing per-viewer video limits still apply.
 

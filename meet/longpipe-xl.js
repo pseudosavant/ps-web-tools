@@ -28,12 +28,15 @@ function stem(gpu, x, layer, cfg) {
     layer.weights instanceof Uint16Array && layer.bias instanceof Uint16Array &&
     cfg.activation === 'relu' && layer.weights.length === 144 && layer.bias.length === 4)
   const output = gpu.tensor(h, w, 4)
+  // Adjacent threads read adjacent RGB pairs. The smaller grid benefits
+  // from keeping a full 64-wide row together on the tested integrated GPU.
+  const [sx, sy] = gpu.xl.flat ? [16, 8] : [64, 2]
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> camera:${rgb}
     @group(0) @binding(1) var<storage,read> weights:array<mat4x4h>;
     @group(0) @binding(2) var<storage,read> bias:array<V>;
     @group(0) @binding(3) var<storage,read_write> dst:array<V>;
-    @compute @workgroup_size(16,8)
+    @compute @workgroup_size(${sx},${sy})
     fn main(@builtin(global_invocation_id) id:vec3u) {
       if (id.x >= ${w}u || id.y >= ${h}u) { return; }
       let at = (id.y*${x.w}u + id.x)*2u;
@@ -48,7 +51,7 @@ function stem(gpu, x, layer, cfg) {
       })}
       dst[id.y*${w}u + id.x] = max(sum,V(0));
     }`, [x.buffer, gpu.upload(layer.weights).buffer, gpu.upload(layer.bias).buffer, output.buffer],
-    Math.ceil(w / 16), Math.ceil(h / 8))
+    Math.ceil(w / sx), Math.ceil(h / sy))
   return operation(gpu, output, run)
 }
 

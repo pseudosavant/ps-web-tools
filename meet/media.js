@@ -3,6 +3,7 @@ import { isMobileDevice } from './mobile.js'
 import { normalizeBlurLevel, normalizeOutputHeight, isXL, availableDetail } from './background-settings.js'
 import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
 import { AdaptiveVideoQuality, profiles } from './video-quality.js'
+import { CameraEncoders, sameCodec } from './camera-encoding.js'
 
 const kinds = ['audio', 'camera', 'screen']
 const videoKinds = ['camera', 'screen']
@@ -56,14 +57,22 @@ function qualityValue(value, min, max) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.max(min, Math.min(max, parsed)) : null
 }
 
-async function setEncodingLimits(sender, limits, preference) {
+async function setEncodingLimits(sender, limits, preference, codec) {
   const parameters = sender.getParameters()
   if (!parameters.encodings?.length) return false
-  for (const encoding of parameters.encodings) Object.assign(encoding, limits)
+  // A new offer may have changed payload types while probing capabilities.
+  const current = codec && parameters.codecs?.find(candidate => sameCodec(codec, candidate))
+  for (const encoding of parameters.encodings) {
+    Object.assign(encoding, limits)
+    if (current) encoding.codec = current
+    else if (codec === null) delete encoding.codec
+  }
   if (preference) parameters.degradationPreference = preference
   try {
     await sender.setParameters(parameters)
   } catch (error) {
+    // Retry without an optional codec if the browser cannot switch it.
+    if (current || codec === null) return setEncodingLimits(sender, limits, preference)
     // An unsupported hint should never cost us the resolution or fps caps.
     if (preference) return setEncodingLimits(sender, limits)
     throw error
@@ -289,6 +298,8 @@ export class MeetingMedia extends EventTarget {
   #pushToTalk = null
   #receiving = { camera: true, screen: true }
   #quality = { camera: automaticQuality(), screen: automaticQuality() }
+  #hardwareEncoding = true
+  #encoders = new CameraEncoders()
   #mobile = isMobileDevice()
   #adaptive = new AdaptiveVideoQuality({ mobile: this.#mobile })
   #modeProcessing = { meeting: preferences(true), music: preferences(false) }
@@ -455,6 +466,13 @@ export class MeetingMedia extends EventTarget {
         this.#refreshSpeakers()
         this.#change()
       }
+      // getParameters().codecs can be empty until the answer is applied.
+      record.negotiated = () => {
+        if (pc.signalingState !== 'stable' || !this.#canShare(record) || !record.sent.camera) return
+        record.sent.camera.encoder = null
+        this.#schedule(record)
+      }
+      pc.addEventListener?.('signalingstatechange', record.negotiated)
       pc.addEventListener?.('connectionstatechange', record.connectionChanged)
       pc.addEventListener?.('iceconnectionstatechange', record.connectionChanged)
       // An older camera-only peer may assign video to the first audio slot.
@@ -507,6 +525,7 @@ export class MeetingMedia extends EventTarget {
 
   #forget(record) {
     this.#records.delete(record.peerId)
+    record.connection.removeEventListener?.('signalingstatechange', record.negotiated)
     record.connection.removeEventListener?.('connectionstatechange', record.connectionChanged)
     record.connection.removeEventListener?.('iceconnectionstatechange', record.connectionChanged)
     this.#clearAudioWait(record)
@@ -778,6 +797,37 @@ export class MeetingMedia extends EventTarget {
     } catch { /* The transport can close before media is removed. */ }
   }
 
+  setHardwareEncoding(enabled) {
+    if (this.#disposed || Boolean(enabled) === this.#hardwareEncoding) return
+    this.#hardwareEncoding = Boolean(enabled)
+    for (const record of this.#records.values()) {
+      if (!record.sent.camera) continue
+      record.sent.camera.encoder = null
+      this.#schedule(record)
+    }
+  }
+
+  #cameraCodec(record, published, sender, size) {
+    if (!globalThis.navigator?.mediaCapabilities?.encodingInfo) return
+    const key = JSON.stringify(size)
+    const previous = published.encoder
+    if (previous?.key === key || published.limitRetry?.until > Date.now()) return previous?.codec
+    if (record.connection.signalingState && record.connection.signalingState !== 'stable') return
+    let codecs
+    try { codecs = sender.getParameters().codecs } catch { return }
+    // While a new size is being checked, keep the current selection live.
+    const decision = published.encoder = { key, codec: previous?.codec }
+    if (!codecs?.length) return
+    void this.#encoders.choose(codecs, size, this.#hardwareEncoding).then(codec => {
+      // A publish, renegotiation, preference change or leave can overtake
+      // the result. Only the current camera may update its own sender.
+      if (!this.#canShare(record) || record.sent.camera !== published || published.encoder !== decision) return
+      decision.codec = codec ?? (published.selectedCodec || previous?.codec ? null : undefined)
+      if (decision.codec !== undefined) this.#schedule(record)
+    }).catch(() => {})
+    return decision.codec
+  }
+
   async #applySenderLimit(record, kind) {
     const published = record.sent[kind]
     if (!published || !this.#canShare(record)) return
@@ -808,13 +858,19 @@ export class MeetingMedia extends EventTarget {
     // half resolution, even on a fast local connection. Restore balanced
     // adaptation when a smaller or congested stream replaces the HD one.
     const detail = kind === 'camera' && this.#adaptive.preferDetail(record, Math.min(height, cap.height), cap.bitrate)
-    const key = JSON.stringify([limit, detail])
+    const codec = kind === 'camera' && this.#cameraCodec(record, published, sender, {
+      width: Math.ceil((settings.width || height * 16 / 9) / limit.scaleResolutionDownBy),
+      height: Math.ceil((settings.height || height) / limit.scaleResolutionDownBy),
+      framerate: Math.min(fps || cap.frameRate, cap.frameRate), bitrate: limit.maxBitrate
+    })
+    const key = JSON.stringify([limit, detail, codec === null ? 'auto' : codec])
     const retry = published.limitRetry
     if (published.limit === key || (retry?.key === key && retry.until > Date.now())) return
     try {
       const preference = detail ? 'maintain-resolution' : published.detail ? 'balanced' : null
-      if (await setEncodingLimits(sender, limit, preference)) {
+      if (await setEncodingLimits(sender, limit, preference, codec)) {
         published.limit = key
+        if (kind === 'camera' && codec !== undefined) published.selectedCodec = !!codec
         published.detail = detail
       }
     } catch {

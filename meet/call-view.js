@@ -192,6 +192,9 @@ export class CallView {
   #fullscreenRequest = null
   #fullscreenInert = new Set()
   #videoMetrics = false
+  #autoFraming = false
+  #framing
+  #framingLoad
   #redrawStage
   #layoutFrame = 0
   #panel = null
@@ -378,6 +381,32 @@ export class CallView {
     if (this.#videoMetrics === Boolean(enabled)) return
     this.#videoMetrics = Boolean(enabled)
     this.#redrawStage()
+  }
+
+  setAutoFraming(enabled) {
+    this.#autoFraming = Boolean(enabled)
+    if (this.#autoFraming) this.#updateFraming()
+    else this.#stopFraming()
+  }
+
+  #updateFraming() {
+    if (!this.#autoFraming) return
+    if (this.#framing) return this.#framing.update(this.#tiles, this.fullscreenTile ?? this.focused)
+    if (this.#framingLoad || ![...this.#tiles.values()].some(tile =>
+      !tile.self && tile.kind === 'camera' && tile.pendingStream)) return
+    // A late module load must never start a viewer after opt-out or leave.
+    const load = this.#framingLoad = import('./framing.js')
+    load.then(({ createFraming }) => {
+      if (load !== this.#framingLoad) return
+      this.#framing = createFraming()
+      this.#framing?.update(this.#tiles, this.fullscreenTile ?? this.focused)
+    }).catch(() => { /* Optional framing can fail without affecting playback. */ })
+  }
+
+  #stopFraming() {
+    this.#framingLoad = undefined
+    this.#framing?.close()
+    this.#framing = undefined
   }
 
   #fullscreenLabel(button, label, expanded) {
@@ -743,14 +772,17 @@ export class CallView {
 
   // Gallery mode updates highlights without moving tiles or reattaching streams.
   renderSpeaking(speaking) {
+    let changed = false
     for (const tile of this.#tiles.values()) {
       const active = tile.kind === 'camera' && !tile.self && !tile.microphoneMuted && Boolean(speaking?.has(tile.peerId))
       if (active === tile.speakingActive) continue
+      changed = true
       tile.speakingActive = active
       tile.element.classList.toggle('tile-speaking', active)
       tile.speaking.toggleAttribute('hidden', !active)
     }
     if (this.#speakerView) this.#followSpeaker()
+    if (changed) this.#framing?.refresh()
   }
 
   #renderDetail(tile, media) {
@@ -954,6 +986,7 @@ export class CallView {
     }
     for (const tile of this.#tiles.values()) this.#stream(tile.video, tile.pendingStream, tile.pendingMute)
     if (layoutChanged || normalChanged || focusChanged) this.#scheduleLayout()
+    this.#updateFraming()
     this.#reflectPlayback()
   }
 
@@ -1232,6 +1265,7 @@ export class CallView {
   }
 
   reset() {
+    this.#stopFraming()
     this.#leaveFullscreen({ all: true, redraw: false, restoreFocus: false })
     this.#cancelSwitch()
     this.#speaker = null

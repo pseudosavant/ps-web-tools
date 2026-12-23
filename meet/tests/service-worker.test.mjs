@@ -150,3 +150,21 @@ test('only complete binary model downloads enter the offline cache', async () =>
   assert.equal(await (await app.request(url)).text(), 'complete')
   assert.equal(app.request(url, { headers: { Range: 'bytes=0-10' } }), undefined)
 })
+
+test('framing downloads stay optional and reuse only complete local assets', async () => {
+  const app = worker()
+  await app.install()
+  for (const [path, type] of [
+    ['framing-worker.js', 'text/javascript'], ['framing-network.js', 'text/javascript'],
+    ['vendor/framing/yunet.wasm', 'application/wasm'], ['vendor/framing/yunet.bin', 'application/octet-stream']
+  ]) {
+    const url = scope + path
+    assert.equal(app.entries.has(url), false)
+    app.network.set(url, new Response('test', { headers: { 'Content-Type': type } }))
+    assert.equal(await (await app.request(url)).text(), 'test')
+    app.network.clear()
+    assert.equal(await (await app.request(url)).text(), 'test')
+    assert.equal(app.request(url + '?test'), undefined)
+  }
+  assert.equal(app.request(scope + 'vendor/framing/unexpected.wasm'), undefined)
+})

@@ -86,7 +86,7 @@ async function connect(track, config) {
     pc.getTransceivers()[0].setCodecPreferences(codecs)
   }
   const p = sender.getParameters()
-  p.encodings[0].maxBitrate = profiles.camera.normal.bitrate * 1000
+  p.encodings[0].maxBitrate = (config.bitrate22 || profiles.camera.normal.bitrate) * 1000
   p.encodings[0].maxFramerate = profiles.camera.normal.frameRate
   if (config.delivery?.includes('free')) p.encodings[0].maxFramerate=60
   p.degradationPreference = 'maintain-resolution'
@@ -177,7 +177,7 @@ export async function measure({ config, suite, ms }) {
         callbacks: round(1000 * to.shown / (to.time - from.time)),
         displayed: round(1000 * (to.played - from.played) / (to.time - from.time)), minHeight: to.minHeight,
         remote: [to.width, to.height], limitation: rtp.qualityLimitationReason, encoder: rtp.encoderImplementation,
-        codec: report.get(rtp.codecId)?.mimeType })
+        fmtp: report.get(rtp.codecId)?.sdpFmtpLine, codec: report.get(rtp.codecId)?.mimeType })
       if (to.count>from.count && to.emitted>from.emitted) Object.assign(stats,{
         jitterMs:round(1000*(to.jitter-from.jitter)/(to.emitted-from.emitted)),
         decodeMs:round(1000*(to.decode-from.decode)/(to.count-from.count)),

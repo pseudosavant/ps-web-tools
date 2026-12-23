@@ -159,6 +159,12 @@ test('XL dispatches, dependencies and upload bytes match beta 18 in both orienta
     assert.deepEqual(calls[2].size, [Math.ceil(w / 128), Math.ceil(h / 64), 2])
     assert.deepEqual(calls[3].size, [Math.ceil(w / 128), Math.ceil(h / 64), 8])
     const trace = [...calls.slice(0, -1), { ...last, size }]
+    // The 1024 grid groups the same half-resolution outputs into wider
+    // rows. Verify coverage before comparing with the original dispatch.
+    const [sx, sy] = Math.max(w, h) === 1024 ? [64, 2] : [16, 8]
+    assert.ok(calls[0].code.includes('@workgroup_size(' + sx + ',' + sy + ')'))
+    assert.deepEqual(calls[0].size, [w / (2 * sx), h / (2 * sy), 1])
+    trace[0] = { ...calls[0], size: [w / 32, h / 16, 1] }
     trace[2] = { ...original, buffers: [input, matrix, bias, original.buffers[3], output] }
     trace[3] = { ...calls[3], size: [w * h / 512, 1, 1] }
     assert.equal(fingerprint(trace), expected)

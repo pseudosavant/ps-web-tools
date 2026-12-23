@@ -167,10 +167,17 @@ const motion = `
     let delta = textureSampleLevel(mask, linear, uv, 0.) - textureSampleLevel(earlier, linear, uv, 0.);
     let d = abs(delta.gba);
     let w = smoothstep(.0125, .075, max(d.x, max(d.y, d.z)));
-    let advance = w * clamp(delta.r, -.5, .5);
+    // Lead a moving edge furthest at the start of its transition.
+    // A smaller lead near the destination limits overshoot.
+    let left = select(a, 1. - a, delta.r > 0.);
+    let gain = .25 + .60 * smoothstep(.08, .70, left);
+    let advance = w * clamp(delta.r, -.21, .21) * gain;
     let stable = (1. - w) * (1. - smoothstep(.1, .4, abs(delta.r)));
     let hold = stable * clamp(delta.r, -.20, .20);
-    return clamp(a + .30 * advance - .25 * hold, 0., 1.);
+    let moved = clamp(a + advance - .40 * hold, 0., 1.);
+    // Fade out the small translucent tail without hardening the center.
+    let fade = 1. - smoothstep(0., .22, min(moved, 1. - moved));
+    return clamp(moved + .83 * fade * (round(moved) - moved), 0., 1.);
   }`
 
 function composite(useBlur, adjustMotion, noise) {

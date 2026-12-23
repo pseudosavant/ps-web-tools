@@ -47,7 +47,47 @@ export async function preview(guest) {
   await guest.waitForFunction(() => document.querySelector('#preview-audio-check [role=meter]').ariaValueNow > 0)
 }
 
+// Optional hardware lab check. Both endpoints use simulated devices. Record
+// actual active RTP counters separately from the browser's capability hints.
+async function checkEncoder(host, guest) {
+  const read = () => host.evaluate(async () => {
+    for (const pc of window.pcs) {
+      const sender = pc.getSenders().find(s => s.track?.kind === 'video')
+      if (!sender) continue
+      const stats = await sender.getStats()
+      const out = [...stats.values()].find(r => r.type === 'outbound-rtp' && r.kind === 'video')
+      if (!out) continue
+      const { encodings } = sender.getParameters()
+      const codec = stats.get(out.codecId)
+      return {
+        reported: out.powerEfficientEncoder, implementation: out.encoderImplementation,
+        requested: encodings[0].codec?.mimeType, negotiated: codec?.mimeType, fmtp: codec?.sdpFmtpLine,
+        frames: out.framesEncoded, width: out.frameWidth, height: out.frameHeight
+      }
+    }
+  })
+  const time = () => guest.evaluate(() => document.querySelector('.tile:not(.tile-self) video').currentTime)
+  await host.click('#settings-button')
+  if (!await host.isVisible('#hardware-encoding')) await host.click('#outgoing-quality summary')
+  for (const hardware of [true, false, true]) {
+    const started = await time()
+    await host.setChecked('#hardware-encoding', hardware)
+    let observed
+    for (let n = 0; n < 24; n++) {
+      await host.waitForTimeout(250)
+      observed = await read()
+      if (observed?.reported === hardware && observed?.negotiated === observed?.requested && await time() > started + .5) break
+    }
+    console.log(JSON.stringify({ hardware, ...observed }))
+    assert.equal(observed?.reported, hardware)
+    assert.equal(observed?.negotiated, observed?.requested)
+    assert.ok(await time() > started + .5)
+  }
+  await host.keyboard.press('Escape')
+}
+
 export async function inCall(host, guest) {
+  for (const page of [host, guest]) assert.equal(await page.locator('#entry-footer').isVisible(), false)
   assert.equal(await host.evaluate(() => window.held), 1)
   // Opposite first tracks used to cause a loop of failed call negotiations.
   await host.waitForFunction(() => [...document.querySelectorAll('audio')].some(el => el.srcObject && el.currentTime > 0))
@@ -70,6 +110,7 @@ export async function inCall(host, guest) {
   await host.waitForSelector('.tile:not(.tile-self) .tile-mic-status[hidden]', { state: 'attached' })
   assert.equal(await guest.innerText('#people-list [data-action=mute]'), 'Mute')
 
+  if (process.env.ENCODER22 === '1') await checkEncoder(host, guest)
   await host.click('#settings-button')
   await host.click('#display-settings-tab')
   await host.check('#hide-self')
@@ -159,6 +200,7 @@ export async function inCall(host, guest) {
   await host.click('#end-meeting')
   await guest.waitForSelector('#call', { state: 'hidden' })
   assert.equal(await guest.textContent('#call-time'), '')
+  await guest.waitForSelector('#entry-footer')
   await guest.waitForSelector('#post-call')
   await guest.click('#post-home')
   await guest.waitForSelector('#open-create')

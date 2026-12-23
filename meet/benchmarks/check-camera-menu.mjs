@@ -7,6 +7,7 @@ import { createInvite } from '../invite.js'
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
+const version = 'v' + createRequire(import.meta.url)(resolve(root, 'package.json')).version
 const home = 'http://127.0.0.1:4173/meet/'
 const { guestUrl } = await createInvite({}, home)
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
@@ -159,8 +160,40 @@ async function check(locale, width, supported = true) {
     assert.ok(await page.isVisible('#audio-settings'))
     await page.keyboard.press('Escape')
     assert.equal(await page.evaluate(() => window.captures), 0)
+    const footer = page.locator('#entry-footer [data-version]')
+    assert.ok(await footer.isVisible())
+    assert.equal(await footer.textContent(), version)
+    const hardware = page.locator('#camera-settings #hardware-encoding')
+    const framing = page.locator('#camera-settings #keep-people-in-frame')
+    async function checkPreferences(preferHardware, keepInFrame) {
+      await page.click('#entry-settings')
+      if (!await hardware.isVisible()) await page.click('#outgoing-quality summary')
+      assert.ok(await hardware.isEnabled() && await framing.isEnabled())
+      assert.equal(await hardware.isChecked(), preferHardware)
+      assert.equal(await framing.isChecked(), keepInFrame)
+      assert.equal(await page.textContent('#settings-dialog [data-version]'), version)
+      assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollWidth <= body.clientWidth))
+    }
+    // These choices should work independently of support for background effects.
+    await checkPreferences(true, false)
+    await hardware.uncheck()
+    await framing.check()
+    await page.reload()
+    await page.waitForSelector('#preview')
+    await checkPreferences(false, true)
+    assert.equal(await page.evaluate(() => window.captures), 0)
+    await page.click('#additional-settings-tab')
+    await page.click('#settings-help')
+    await page.click('#help-dialog details:has(#clear-data) summary')
+    await page.click('#clear-data')
+    await Promise.all([page.waitForEvent('load'), page.click('#confirm-clear')])
+    await page.waitForSelector('#entry-actions')
+    assert.ok(await footer.isVisible())
+    assert.equal(await footer.textContent(), version)
+    await checkPreferences(true, false)
+    assert.equal(await page.evaluate(() => window.captures), 0)
     assert.deepEqual(errors, [])
-    console.log('Camera menu and outgoing limits passed', { locale, width, supported })
+    console.log('Camera menu, preferences, outgoing limits and version passed', { locale, width, supported })
   } finally {
     await context.close()
   }

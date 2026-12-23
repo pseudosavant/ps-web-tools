@@ -38,10 +38,16 @@ export function summarize(run,id) {
   const xl=sum(rows,r=>duration(sender.masks,r.at,r.at+r.ms,m=>m.width>=1024))
   const largest=sum(rows,r=>duration(sender.masks,r.at,r.at+r.ms,m=>m.width===1280))
   const {sendFps,encodeMs,kbps,qp,worker50,worker95,gap95}=sender.work
-  const codec=variant.includes('+h264')?'H264':variant.includes('+vp9')?'VP9':'VP8'
+  const codec=sender.work.codec?.split('/')[1]??(variant.includes('+h264')?'H264':variant.includes('+vp9')?'VP9':'VP8')
+  assert.match(codec,/^[A-Za-z0-9]+$/)
+  const encoding = sender.work.codec ? {
+    efficient:String(sender.work.efficient??'unknown'),
+    decoder:[...new Set(rows.map(r=>r.decoder??'unknown'))].join('/').replaceAll(',','/'),
+    decoderEfficient:[...new Set(rows.map(r=>r.efficient??'unknown'))].join('/')
+  } : {}
   const encoder=sender.work.encoder??''
   assert.match(encoder,/^[\w,. +()/-]*$/)
-  return {id,browser,variant,codec,encoder:encoder.replaceAll(',','/'),source,height,blurLevel,reverse:Number(reverse),seconds:round(seconds),
+  return {id,browser,variant,codec,...encoding,encoder:encoder.replaceAll(',','/'),source,height,blurLevel,reverse:Number(reverse),seconds:round(seconds),
     windows:rows.length,hd:rows.filter(r=>r.hd).length,xlPct:round(xl/(10*seconds)),largestPct:round(largest/(10*seconds)),
     changes:sender.maskChanges,masks:sender.masks.map(m=>m.width).join('/'),
     inputFps:sender.work.inputFrames?round(sender.work.inputFrames/sender.work.seconds):'',
