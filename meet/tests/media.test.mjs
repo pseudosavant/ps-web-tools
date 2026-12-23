@@ -2024,6 +2024,24 @@ test('a lost WebGL effect retries once on WebGPU without publishing raw video', 
   assert.equal(effects.length, 2)
 })
 
+test('a failed standalone color filter keeps the ordinary camera available', async t => {
+  const { media, peers, profile } = environment(t, {
+    backgroundEffect: async () => { throw Error('Driver rejected shader') }
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.setBackground({ mode: 'off', autoContrast: true, whiteBalance: true })
+  assert.ok(await media.toggleCamera())
+  await untilIdle()
+  assert.equal(media.getState().background.status, 'bypassed')
+  assert.equal(media.getState().local.camera.getVideoTracks()[0].readyState, 'live')
+  assert.ok(peers.alice.sent.has('camera'))
+  await media.setBackground({ mode: 'replace', autoContrast: true })
+  await untilIdle()
+  assert.equal(media.getState().background.status, 'error')
+  assert.equal(media.getState().local.camera, null)
+  assert.equal(peers.alice.sent.has('camera'), false)
+})
+
 test('a saved effect with no GPU prevents the camera request until Off is selected', async t => {
   let requests = 0
   const { media } = environment(t, {
@@ -2037,8 +2055,9 @@ test('a saved effect with no GPU prevents the camera request until Off is select
   assert.equal(await media.toggleCamera(), false)
   assert.equal(requests, 0)
   assert.equal(media.getState().background.error, 'unavailable')
-  await media.setBackground({ mode: 'off' })
+  await media.setBackground({ mode: 'off', autoContrast: true, whiteBalance: true })
   assert.equal(await media.toggleCamera(), true)
+  assert.equal(media.getState().background.status, 'bypassed')
   assert.equal(requests, 1)
 })
 

@@ -3,19 +3,23 @@
 const clamp = (x, low, high) => Math.max(low, Math.min(high, x))
 const identity = () => new Float32Array([1, 1, 1, 0])
 
-export function estimateColor(pixels, { autoContrast, whiteBalance }) {
-  const histogram = new Uint32Array(256)
+export function estimateColor(pixels, { autoContrast, whiteBalance }, scratch) {
+  const histogram = autoContrast && (scratch ? scratch.fill(0) : new Uint32Array(256))
   let red = 0, green = 0, blue = 0, weight = 0
   for (let i = 0; i < pixels.length; i += 4) {
     const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
     const luma = (54 * r + 183 * g + 19 * b + 128) >> 8
-    histogram[luma]++
+    if (histogram) histogram[luma]++
     // Favor bright, approximately neutral surfaces. Skin, saturated
     // objects, clipped highlights and colored light are unreliable.
-    if (!whiteBalance || luma < 64 || Math.max(r, g, b) >= 246) continue
-    const spread = (Math.max(r, g, b) - Math.min(r, g, b)) / luma
-    if (spread >= .30) continue
-    const w = (1 - spread / .30) * (luma / 192) ** 2
+    if (!whiteBalance || luma < 64) continue
+    const high = Math.max(r, g, b)
+    if (high >= 246) continue
+    // Same 30% spread cutoff and quadratic brightness weight. A common
+    // scale cancels in the channel ratios, so normalize only once.
+    const neutral = 3 * luma - 10 * (high - Math.min(r, g, b))
+    if (neutral <= 0) continue
+    const w = neutral * luma
     red += w * r
     green += w * g
     blue += w * b
@@ -25,7 +29,7 @@ export function estimateColor(pixels, { autoContrast, whiteBalance }) {
   const levels = identity()
   if (whiteBalance && weight > 0) {
     const mean = (54 * red + 183 * green + 19 * blue) / 256
-    const trust = .78 * clamp((weight / n - .015) / .06, 0, 1)
+    const trust = .78 * clamp((weight / (3 * 192 * 192 * n) - .015) / .06, 0, 1)
     for (const [i, sum] of [red, green, blue].entries()) {
       levels[i] += trust * clamp(mean / sum - 1, -.14, .14)
     }
@@ -54,12 +58,13 @@ export function createColorMeter(options) {
   if (!options.autoContrast && !options.whiteBalance) return
   const canvas = new OffscreenCanvas(64, 36)
   const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true })
+  const histogram = options.autoContrast && new Uint32Array(256)
   let target, current, last, next = 0
   function read(frame, asynchronous = false, now = performance.now()) {
     if (!target || (!asynchronous && now >= next)) {
       ctx.drawImage(frame, 0, 0, 64, 36)
       const sample = ctx.getImageData(0, 0, 64, 36).data
-      target = estimateColor(sample, options)
+      target = estimateColor(sample, options, histogram)
       sample.fill(0)
       ctx.clearRect(0, 0, 64, 36)
       next = now + 500
@@ -83,6 +88,6 @@ export function createColorMeter(options) {
       next = now + 500
       return true
     },
-    accept(pixels) { target = estimateColor(pixels, options) }
+    accept(pixels) { target = estimateColor(pixels, options, histogram) }
   }
 }

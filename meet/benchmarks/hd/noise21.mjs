@@ -26,7 +26,10 @@ const scene=xl?Number(process.env.SCENE21 || 111):0
 assert.ok(!xl || [111,112,114,115,127,137,139,141,144,154,156].includes(scene))
 assert.ok(heights.every(v=>[540,720,1080].includes(v)))
 assert.ok(apis.every(v=>['webgl','webgpu'].includes(v)))
-const candidates = ['prior24','soft24','light24','range24','slope24','joint24']
+const candidates = ['prior24','soft24','light24','range24','slope24','joint24',
+  'baseline25','near25','far25','square25','edge25','compact25','mix25','chroma25','cross25','focus25',
+  'guard25','weighted25','narrow25','luma25','guide25','lean25','ridge25','plane25','strong25',
+  'green25','greenFar25','lowCost25','curve25','curveFar25','hue25','guardFar25','lightGreen25']
 assert.ok(variants[0]==='stock' && variants.every(v=>noiseProfiles21.includes(v) || candidates.includes(v)))
 assert.ok(!xl || process.env.HD)
 assert.ok(!cpu || !qualityOnly)

@@ -358,7 +358,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     }
     // Keep camera conversion and inference in one encoder. Compiling the
     // optional import path must never prevent the regular copy from working.
-    let convert, checkedImport = false
+    let convert, directColor, checkedImport = false, checkedColor = false
     if (typeof device.importExternalTexture === 'function' && typeof VideoFrame === 'function') {
       device.pushErrorScope('validation')
       let candidate
@@ -372,6 +372,25 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       jobs.push(Promise.all([candidate, device.popErrorScope()]).then(([program, error]) => {
         if (!error) convert = program
       }, () => {}))
+      // Color alone needs no neighborhood reads. On non-meter frames
+      // combine YUV conversion and correction in one pass. Round to the
+      // same normalized 8-bit camera values as the two-pass renderer.
+      if (imageOnly && meter && !noise) {
+        device.pushErrorScope('validation')
+        let fast
+        try {
+          fast = compile(`${plane}
+            @group(0) @binding(0) var video: texture_external;
+            @group(0) @binding(1) var<uniform> levels: vec4f;
+            @fragment fn fs(@builtin(position) p:vec4f) -> @location(0) vec4f {
+              let rgb = round(saturate(textureLoad(video, vec2u(p.xy)).rgb) * 255.) / 255.;
+              return vec4f(rgb * levels.rgb + levels.a, 1.);
+            }`, format)
+        } catch { /* Keep the ordinary conversion. */ }
+        jobs.push(Promise.all([fast, device.popErrorScope()]).then(([program, error]) => {
+          if (!error) directColor = program
+        }, () => {}))
+      }
     }
     const resources = (program, ...items) => device.createBindGroup({
       layout: program.getBindGroupLayout(0),
@@ -395,6 +414,8 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
     const history = gpu && uniform(16)
     const color = meter && uniform(16)
+    const neutral = meter && new Float32Array([1, 1, 1, 0])
+    const applied = meter && new Float32Array(4)
     const taps = useBlur && uniform(13 * 16)
     const texture = (w, h, format = 'rgba16float', viewFormats = []) => device.createTexture({
       size: [w, h], format, viewFormats,
@@ -492,16 +513,24 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         const direct = convert && frame instanceof VideoFrame && !frame.rotation && !frame.flip &&
           frame.codedWidth === w && frame.codedHeight === h &&
           frame.visibleRect?.width === w && frame.visibleRect.height === h
-        const validate = reconfigure || (direct && !checkedImport)
+        const now = performance.now()
+        const measure = levels && asyncLevels && !reading && meter.due(now)
+        const fused = direct && directColor && !measure
+        const validate = reconfigure || (direct && (fused ? !checkedColor : !checkedImport))
         if (validate) device.pushErrorScope('validation')
         if (reconfigure) {
           reducer = nextReducer
           resize(w, h)
         }
-        const now = performance.now()
         const recent = now > last && now - last < 125
         if (history) device.queue.writeBuffer(history, 0, new Float32Array([recent ? 0.58 : 0, recent && !reconfigure ? 1 : 0]))
-        if (color) device.queue.writeBuffer(color, 0, levels ?? new Float32Array([1, 1, 1, 0]))
+        if (color) {
+          const value = levels ?? neutral
+          if (applied[0] !== value[0] || applied[1] !== value[1] || applied[2] !== value[2] || applied[3] !== value[3]) {
+            device.queue.writeBuffer(color, 0, value)
+            applied.set(value)
+          }
+        }
         last = now
         if (useBlur) {
           const next = blurRadius(w, h, strength)
@@ -511,7 +540,8 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         let imported
         if (direct) {
           try {
-            imported = resources(convert, device.importExternalTexture({ source: frame }))
+            const video = device.importExternalTexture({ source: frame })
+            imported = fused ? resources(directColor, video, { buffer: color }) : resources(convert, video)
           } catch { convert = undefined }
         }
         if (!imported) {
@@ -519,8 +549,12 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         }
         if (imageOnly) {
           const encoder = device.createCommandEncoder()
-          if (imported) draw(encoder, convert, imported, camera)
-          draw(encoder, finish, finishGroups[0], display.getCurrentTexture().createView())
+          const target = display.getCurrentTexture().createView()
+          if (imported && fused) draw(encoder, directColor, imported, target)
+          else {
+            if (imported) draw(encoder, convert, imported, camera)
+            draw(encoder, finish, finishGroups[0], target)
+          }
           device.queue.submit([encoder.finish()])
         } else gpu.batch(() => {
           if (imported) draw(gpu.batchEncoder(), convert, imported, camera)
@@ -540,7 +574,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           draw(encoder, finish, finishGroups[index], gpu.getCurrentDisplayTexture().createView())
         })
         index = 1 - index
-        if (levels && asyncLevels && !reading && meter.due(now)) {
+        if (measure) {
           reading = true
           const encoder = device.createCommandEncoder()
           draw(encoder, probe, sampleGroup, sample.createView())
@@ -561,14 +595,16 @@ async function createRenderer({ mode, background, width, height, optimized, weig
             const error = await device.popErrorScope()
             if (error && imported) {
               output.close()
-              convert = undefined
+              if (fused) directColor = undefined
+              else convert = undefined
               last = -Infinity
               // Revalidate the entire frame with the original upload path.
               reducer = null
               return this.render(frame, strength, size, levels)
             }
             if (error) throw error
-            if (imported) checkedImport = true
+            if (imported && fused) checkedColor = true
+            else if (imported) checkedImport = true
             check()
           } catch (error) {
             output.close()

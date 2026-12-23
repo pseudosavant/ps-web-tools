@@ -1,0 +1,13 @@
+kind,run,variant,codec,efficient,sendFps,displayed,delay,cores,worker50,worker95,encodeMs,kbps,sizes,drops
+color,1,release+hardware+seed2200+image25+color24+before25,video/H264,true,30.008,29.77,81.5,1.327,1.2,1.6,18.878,2210.146,1920x1080,2
+color,2,release+hardware+seed2200+image25+color24+gl+before25,video/H264,true,30.023,29.1825,76.325,1.296,1,19.1,19.718,2204.565,1920x1080,8
+color,3,release+hardware+seed2200+image25+color24,video/H264,true,29.949,29.875,82.05,1.367,1.2,1.6,19.355,2216.265,1920x1080,0
+color,4,release+hardware+seed2200+image25+color24,video/H264,true,29.959,29.8775,84.15,1.454,1.2,1.7,21.303,2195.282,1920x1080,1
+color,5,release+hardware+seed2200+image25+color24+gl+before25,video/H264,true,30.024,26.6825,87.9,1.389,1,21,20.125,2207.472,1920x1080,33
+color,6,release+hardware+seed2200+image25+color24+before25,video/H264,true,30.014,28.2825,60.975,1.302,1.2,1.6,18.97,2211.937,1920x1080,18
+grain,1,release+hardware+seed2200+image25+color24+noise+before25,video/H264,true,30.017,29.485,71.1,1.398,1.2,1.6,20.703,2202.094,1920x1080,6
+grain,2,release+hardware+seed2200+image25+color24+noise,video/H264,true,29.96,25.2825,66.4,1.305,1.2,1.6,19.2,2195.959,1920x1080,47
+grain,3,release+hardware+seed2200+image25+color24+noise,video/H264,true,29.678,29.8775,102.5,1.416,1.2,1.6,20.205,2424.927,1920x1080,1
+grain,4,release+hardware+seed2200+image25+color24+noise+before25,video/H264,true,29.852,29.98,89.15,1.358,1.2,1.5,19.967,2226.315,1920x1080,2
+grain,5,release+hardware+seed2200+image25+color24+noise,video/H264,true,30.011,29.4725,87.725,1.31,1.2,1.6,18.028,2201.996,1920x1080,5
+grain,6,release+hardware+seed2200+image25+color24+noise+before25,video/H264,true,30.012,30.0775,73.325,1.293,1.2,1.6,18.788,2206.303,1920x1080,0

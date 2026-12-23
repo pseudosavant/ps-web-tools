@@ -46,6 +46,7 @@ export function schedule(width, initial = .5) {
   // A small drift close to the physical edge can clip a cheek even when
   // the usual eye-position dead band would keep the crop stationary.
   const clipped = face => face.l < center - width / 2 + .012 || face.r > center + width / 2 - .012
+  const outside = face => face.r < center - edge || face.l > center + edge
   const slack = .012
   const maxTravel = Math.max(.18, 1 - width)
   const samples = []
@@ -90,7 +91,7 @@ export function schedule(width, initial = .5) {
       return
     }
     const needsRoom = clipped(face)
-    if (now < holdUntil || Math.abs(dx) < (needsRoom ? .004 : deadBand)) return stop(now)
+    if ((now < holdUntil && !outside(face)) || Math.abs(dx) < (needsRoom ? .004 : deadBand)) return stop(now)
     const sign = Math.sign(dx)
     if (sign !== direction) {
       samples.length = 0
@@ -99,7 +100,10 @@ export function schedule(width, initial = .5) {
     }
     samples.push(face.x)
     if (samples.length > 15) samples.shift()
-    if (now - began < 1.2 - epsilon || samples.length < 3) return
+    // Still ignore brief leans. When the whole face is out of view, start
+    // after three stable observations instead of waiting out a second hold.
+    const delay = outside(face) ? .8 : 1.2
+    if (now - began < delay - epsilon || samples.length < 3) return
     const sorted = [...samples].sort((a, b) => a - b)
     const eye = (sorted[sorted.length >> 1] + sorted[(sorted.length - 1) >> 1]) * .5
     const requested = sign * (bound(eye - sign * (needsRoom ? 0 : slack)) - center)
@@ -110,10 +114,11 @@ export function schedule(width, initial = .5) {
       return stop(now)
     }
     const target = bound(center + sign * amount)
-    // Normal adjustments stay slow. For a clipped face allow a longer
-    // continuous glide instead of repeatedly stopping short of the edge.
-    const speed = .055 + .052 * clamp((amount - .10) / .12, 0, 1)
-    pan = { sign, start: center, target, elapsed: 0, duration: Math.max(1, 1.875 * amount / speed), braking: false }
+    // Let distance set the velocity. A small nudge takes just over a second
+    // and even a full crossing takes at most 1.65 s, with zero speed and
+    // acceleration at each end of the quintic curve.
+    const duration = 1.15 + .5 * Math.min(1, amount / .4375)
+    pan = { sign, start: center, target, elapsed: 0, duration, braking: false }
     direction = 0
     samples.length = 0
   }
@@ -147,7 +152,8 @@ export function schedule(width, initial = .5) {
     const checking = !!pan
     const faces = checking ? verify() : probe()
     let face = singleFace(faces, width)
-    const far = face && Math.abs(bound(face.x) - center) >= (clipped(face) ? .004 : deadBand) && now >= holdUntil
+    const far = face && Math.abs(bound(face.x) - center) >= (clipped(face) ? .004 : deadBand) &&
+      (now >= holdUntil || outside(face))
     if (faces.length > 1) wasGroup = now
     if (checking) {
       latest = now
@@ -167,7 +173,10 @@ export function schedule(width, initial = .5) {
     const busy = direction !== 0 || !!pan
     if (busy || far || now < holdUntil) idleSince = undefined
     else idleSince ??= now
-    const next = busy ? .4 : now - idleSince >= 2.4 - epsilon ? 1.6 : .8
+    // Check a fast crossing more often so a reversal or a second face can
+    // stop it promptly. The resting detector cadence stays unchanged.
+    const fast = pan && Math.abs(pan.target - pan.start) > .18
+    const next = fast ? .2 : busy ? .4 : now - idleSince >= 2.4 - epsilon ? 1.6 : .8
     const motion = pan && { from: css(pan.start), to: css(pan.target), elapsed: pan.elapsed,
       duration: pan.duration, braking: pan.braking }
     return { at: now, position: css(center), motion, next }

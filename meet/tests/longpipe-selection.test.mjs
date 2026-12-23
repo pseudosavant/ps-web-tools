@@ -36,6 +36,10 @@ test('a packed desktop chooses WebGPU without racing two renderers or storing ti
   })
   const both = { webgl: true, webgpu: true }
   const packed = { ...both, packedXL: true }
+  assert.equal(preferredRenderer('off', packed, false), 'webgpu')
+  assert.equal(preferredRenderer('off', packed, true), 'webgl')
+  assert.equal(preferredRenderer('off', { webgpu: true }, true), 'webgpu')
+  assert.equal(preferredRenderer('off', { webgl: true }, false), 'webgl')
   assert.equal(preferredRenderer('blur', both, false), 'webgl')
   assert.equal(preferredRenderer('blur', packed, false), 'webgpu')
   assert.equal(preferredRenderer('blur', packed, true), 'webgl')

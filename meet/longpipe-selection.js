@@ -34,6 +34,9 @@ const key = mode => 'ps-web-tools-meeting-renderer-' + mode
 const temporary = new Map()
 
 export function preferredRenderer(mode, available = capabilities, mobile = isMobileDevice()) {
+  // Standalone adjustments have no mask. Use the direct video path on
+  // capable desktops, independent of any saved blur renderer.
+  if (mode === 'off') return available?.webgpu && (!available.webgl || (!mobile && available.packedXL)) ? 'webgpu' : 'webgl'
   if (mode !== 'blur' && mode !== 'replace') return 'webgl'
   if (temporary.has(mode)) return temporary.get(mode)
   try {

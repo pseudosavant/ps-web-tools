@@ -97,9 +97,17 @@ const cap=flags.delete('fps15')?15:flags.delete('fps24')?24:30
 const extra=flags.delete('dynamic')
 const denoise=flags.delete('noise')
 const color=flags.delete('color24')
+const imageOnly=flags.delete('image25')
+const control25=flags.delete('before25')
 const native720=flags.delete('native720')
 const files=current ? new Map() : trial21([...flags].join('+')||'stock')
 if(current){
+  if (control25) {
+    const { execFileSync } = await import('node:child_process')
+    for (const f of ['longpipe-webgpu.js','longpipe-webgl.js','longpipe-worker.js','longpipe-noise.js','camera-color.js']) {
+      files.set(f,execFileSync('git',['show','e71daaf:meet/'+f],{encoding:'utf8'}))
+    }
+  }
   // Local alternatives to separate upgrading the XL grid from a drop in output size.
   if(flags.delete('headroom')){
     const file='background-models.js'
@@ -215,6 +223,10 @@ if(denoise){
 if(color){
   assert.ok(current)
   s=change(s,"mode:'blur',","mode:'blur',autoContrast:true,whiteBalance:true,")
+}
+if (imageOnly) {
+  assert.ok(current && (denoise || color))
+  s=change(s,"mode:'blur',","mode:'off',")
 }
 if(native720){
   assert.ok(current && process.env.HEIGHT19==='720')

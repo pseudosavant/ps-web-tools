@@ -179,10 +179,10 @@ async function checkAdjustments(host, guest) {
   await host.click('#settings-button')
   if (!await host.isVisible('#background-denoise')) await host.click('#camera-adjustments summary')
   const actions = [
-    ['background-denoise', true], ['camera-contrast', true], ['camera-white-balance', true],
+    ['background-denoise', true], ['camera-contrast', false], ['camera-white-balance', false],
     ['background-mode', 'blur'], ['background-denoise', false], ['blur-level', 'medium'],
-    ['background-mode', 'replace'], ['camera-white-balance', false], ['background-mode', 'off'],
-    ['camera-contrast', false]
+    ['background-mode', 'replace'], ['camera-white-balance', true], ['background-mode', 'off'],
+    ['camera-contrast', true]
   ]
   for (const [id, value] of actions) {
     const start = Date.now()

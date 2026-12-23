@@ -21,7 +21,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.6.0'
+const version = '0.7.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -1026,13 +1026,13 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   id('blur-level').value = blurLevel
   id('background-detail-options').hidden = !supported || mode === 'off'
   id('background-hd').checked = outputHeight === 1080
-  const { height: limit, frameRate, mobile } = backgroundLimits(outputHeight)
+  const { height: limit, frameRate, mobile } = backgroundLimits(outputHeight, mode === 'off')
   const processingLimit = mode === 'off' ? Math.max(720, limit) : limit
   const height = Math.min(processingLimit, cameraCap || processingLimit)
   for (const [key, control] of Object.entries(imageControls)) {
     const checkbox = id(control)
-    checkbox.checked = backgroundPreference[key] === true
-    checkbox.disabled = !checkbox.checked && (!supported || (key === 'denoise' && height < 720))
+    checkbox.checked = !unavailable && backgroundPreference[key] === true
+    checkbox.disabled = !supported || (!checkbox.checked && key === 'denoise' && height < 720)
   }
   id('background-resolution').hidden = !supported || (mode === 'off' &&
     !Object.keys(imageControls).some(key => backgroundPreference[key]))
@@ -1068,6 +1068,7 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   id('background-retry').hidden = !cameraError && (status !== 'error' || error === 'unavailable')
   if (cameraError) text(message, t(cameraError))
   else if (status === 'loading') text(message, t('Starting camera effects…'))
+  else if (status === 'bypassed') text(message, t('Camera on without image adjustments.'))
   else if (mode === 'off' && status === 'error') text(message, t('Camera processing failed. Camera off.'))
   else if (mode === 'off') text(message, '')
   else if (status === 'error') text(message, t(backgroundErrors[error] ?? backgroundErrors.processing))
@@ -1083,7 +1084,11 @@ function activeDetail() {
 }
 
 function applyBackground() {
-  const { mode, blurLevel, outputHeight, denoise, autoContrast, whiteBalance } = backgroundPreference
+  const { mode, blurLevel, denoise, autoContrast, whiteBalance, adjustmentHeight } = backgroundPreference
+  // Color and grain alone need no segmentation. Keep a separate ceiling
+  // so enabling default color correction doesn't lower desktop HD calls.
+  const outputHeight = mode === 'off' ? adjustmentHeight ?? (backgroundLimits().mobile ? 720 : 1080) :
+    backgroundPreference.outputHeight
   media?.setBackground({ mode, blurLevel, outputHeight, denoise, autoContrast, whiteBalance, detail: activeDetail(),
     image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
 }
@@ -1298,7 +1303,8 @@ for (const [key, control] of Object.entries(imageControls)) {
   })
 }
 id('background-hd').addEventListener('change', event => {
-  backgroundPreference.outputHeight = event.target.checked ? 1080 : 720
+  const key = backgroundPreference.mode === 'off' ? 'adjustmentHeight' : 'outputHeight'
+  backgroundPreference[key] = event.target.checked ? 1080 : 720
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })

@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto'
 import { createFraming } from '../framing.js'
 import { detector } from '../framing-network.js'
 import { fieldOfView, positionAt, schedule } from '../framing-motion.js'
-import * as lab from '../benchmarks/hd/framing21.js'
 
 const face = x => ({ x, l: x - .08, r: x + .08, score: .93 })
 const solo = x => () => [face(x)]
@@ -20,26 +19,40 @@ test('framing requires a substantial horizontal crop of a large enough landscape
   }
 })
 
-test('small movements preserve the measured timing, speed and braking across layouts', () => {
-  for (const width of [.45, .5625, .84375, .88]) {
-    const follow = schedule(width)
-    const reference = lab.schedule({ ...lab.viewerPolicy, width })
-    let now = 0
-    for (let i = 0; i < 220; i++) {
-      const x = [.5, .58, .55, .575, .5, .52, .5, .58][Math.floor(i / 6) % 8]
-      const low = i % 43 === 29 ? empty : solo(x)
-      const high = i % 39 === 30 ? () => [face(.61), face(.4)] : low
-      const plan = follow(now, low, high)
-      const expected = reference(now, low, high)
-      assert.equal(plan.next, expected.next)
+test('longer pans accelerate more, ease at both ends and finish within two seconds', () => {
+  let speed = 0
+  for (const [initial, x] of [[.5, .57], [.5, .75], [0, .91]]) {
+    const follow = schedule(.5625, initial)
+    const target = solo(x)
+    let now = 0, plan, began
+    while (now <= 1.3) {
+      plan = follow(now, target, target)
       assert.deepEqual(Object.keys(plan).sort(), ['at', 'motion', 'next', 'position'])
-      for (const offset of [0, .025, .3, .6]) {
-        const value = positionAt(plan, now + offset)
-        assert.ok(Math.abs(value - lab.positionAt(expected, now + offset)) < 1e-6)
-        assert.ok(Math.abs((value - .5) * (1 - width)) <= .090001)
-      }
-      now += plan.next + Math.abs(Math.sin(i)) * .015
+      if (plan.motion) break
+      now += plan.next
     }
+    began = now
+    const { from, to, duration } = plan.motion
+    assert.ok(duration >= 1 && duration <= 1.66)
+    assert.ok(Math.abs(began - (initial === 0 ? .8 : 1.2)) < 1e-6)
+    const positions = [from]
+    for (let i = 1; i <= 10; i++) {
+      const at = began + i * duration / 10
+      if (at - now >= plan.next) {
+        now += plan.next
+        const before = positionAt(plan, now)
+        plan = follow(now, target, target)
+        assert.ok(Math.abs(plan.position - before) < 1e-6)
+      }
+      positions.push(positionAt(plan, at))
+    }
+    const deltas = positions.slice(1).map((p, i) => p - positions[i])
+    assert.ok(deltas.every(n => n > 0))
+    assert.ok(deltas[0] < .1 * deltas[4] && deltas[9] < .1 * deltas[5])
+    assert.ok(Math.abs(positions[10] - to) < 1e-6)
+    const peak = Math.max(...deltas) * 10 / duration
+    assert.ok(peak > speed)
+    speed = peak
   }
 })
 
@@ -53,9 +66,9 @@ test('a sustained face at either edge becomes fully visible without overshoot or
       for (let step = 0; step < plan.next - 1e-5; step += .025) {
         const x = positionAt(plan, now + step)
         assert.ok(x >= 0 && x <= 1)
-        if (now + step < 1.2) assert.equal(x, .5)
+        if (now + step < .8) assert.equal(x, .5)
         assert.ok((x - previous) * (side ? 1 : -1) >= -1e-6)
-        assert.ok(Math.abs(x - previous) * (1 - width) < .0027)
+        assert.ok(Math.abs(x - previous) * (1 - width) < .009)
         previous = x
       }
       now += plan.next
@@ -67,11 +80,11 @@ test('a sustained face at either edge becomes fully visible without overshoot or
 test('framing reaches both sides after a crossing and clears a clipped cheek within the dead band', () => {
   const follow = schedule(.5625, .06)
   let t = 0, left = 0, right = 0, returned = 0
-  while (t < 34) {
-    const x = t < 4 || t >= 18 ? .081 : .919
+  while (t < 12) {
+    const x = t < 4 || t >= 8 ? .081 : .919
     const plan = follow(t, solo(x), solo(x))
     if (t < 4) left = plan.position
-    else if (t < 18) right = plan.position
+    else if (t < 8) right = plan.position
     else returned = plan.position
     t += plan.next
   }

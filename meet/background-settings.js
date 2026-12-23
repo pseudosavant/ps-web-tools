@@ -51,8 +51,14 @@ function savedBlurLevel({ mode, blurLevel, blurScale: scale }) {
 }
 
 function imagePreferences(settings) {
-  return Object.fromEntries(['denoise', 'autoContrast', 'whiteBalance']
-    .filter(name => settings[name] === true).map(name => [name, true]))
+  // Earlier releases omitted unchecked options. Preserve explicit opt-outs
+  // from now on. Keep the more expensive grain filter strictly opt-in.
+  return {
+    autoContrast: settings.autoContrast !== false,
+    whiteBalance: settings.whiteBalance !== false,
+    ...(settings.denoise === true ? { denoise: true } : {}),
+    ...([720, 1080].includes(settings.adjustmentHeight) ? { adjustmentHeight: settings.adjustmentHeight } : {})
+  }
 }
 
 export function readBackgroundPreference() {
@@ -63,7 +69,7 @@ export function readBackgroundPreference() {
         ...detailPreference(saved.detail), ...imagePreferences(saved) }
     }
   } catch { /* The default also works without storage. */ }
-  return { mode: 'off', blurLevel: 'low', outputHeight: 720 }
+  return { mode: 'off', blurLevel: 'low', outputHeight: 720, ...imagePreferences({}) }
 }
 
 export function rememberBackgroundPreference({ mode, blurLevel, outputHeight, detail, ...options }) {

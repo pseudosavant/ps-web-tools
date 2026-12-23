@@ -80,7 +80,8 @@ async function check(locale, width, supported = true) {
       assert.equal(await page.inputValue('#background-mode'), value)
       assert.deepEqual(await page.evaluate(() =>
         JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))),
-        { mode: value, blurLevel: 'very-low', blurScale: 2, detail: 'light', outputHeight: 1080 })
+        { mode: value, blurLevel: 'very-low', blurScale: 2, detail: 'light', outputHeight: 1080,
+          autoContrast: true, whiteBalance: true })
       if (!mobile) assert.ok(await camera.evaluate(button => document.activeElement === button))
     }
     await page.click('#entry-settings')
@@ -164,10 +165,13 @@ async function check(locale, width, supported = true) {
       await cameraLimit.selectOption('')
       await page.uncheck('#background-hd')
       await page.selectOption('#background-mode', 'off')
+      assert.equal(await page.isChecked('#background-hd'), !mobile)
+      await page.uncheck('#background-hd')
       assert.ok(await page.isEnabled('#background-denoise'))
       await page.check('#background-denoise')
-      await page.check('#camera-contrast')
-      await page.check('#camera-white-balance')
+      assert.ok(await page.isChecked('#camera-contrast'))
+      assert.ok(await page.isChecked('#camera-white-balance'))
+      await page.uncheck('#camera-contrast')
       assert.ok((await page.textContent('#background-output-limit')).includes('720'))
       assert.ok(await page.isHidden('#background-detail-options'))
       await page.click('#settings-dialog .button-primary[data-close]')
@@ -201,7 +205,9 @@ async function check(locale, width, supported = true) {
     await checkPreferences(false, true)
     if (supported) {
       assert.equal(await page.inputValue('#background-mode'), 'off')
-      for (const control of ['#background-denoise', '#camera-contrast', '#camera-white-balance']) {
+      assert.ok(!await page.isChecked('#camera-contrast'))
+      assert.ok(!await page.isChecked('#background-hd'))
+      for (const control of ['#background-denoise', '#camera-white-balance']) {
         assert.ok(await page.isChecked(control))
       }
     }

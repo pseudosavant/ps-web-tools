@@ -152,8 +152,8 @@ export async function createBackgroundEffect(sourceTrack, {
   if (!available.length) throw effectError('unavailable', 'No supported GPU renderer is available')
 
   // Pace segmentation itself. Limiting canvas capture alone still processes every source frame.
-  const limits = backgroundLimits()
-  const output = effectResolution(imageOnly ? 720 : limits.height, outputHeight)
+  const limits = backgroundLimits(720, imageOnly)
+  const output = effectResolution(limits.height, outputHeight)
   // Only the final composite changes. Keep the model, worker and track alive.
   let strength = blurStrength[normalizeBlurLevel(blurLevel)]
   function setBlurLevel(level) {

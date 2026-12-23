@@ -1067,11 +1067,11 @@ export class MeetingMedia extends EventTarget {
         if (this.#pending.get(kind) !== token || this.#disposed) return false
         this.#effectCapabilities = support
         // A saved preference can start the camera before Settings opens.
-        const detail = availableDetail(this.#background.detail, support, this.#mobile)
+        const detail = this.#background.mode === 'off' ? 'auto' : availableDetail(this.#background.detail, support, this.#mobile)
         if (!isXL(detail)) {
           this.#background = { ...this.#background, detail, renderer: preferredRenderer(this.#background.mode, support, this.#mobile) }
         }
-        if (!webgl && !webgpu && processingCamera(this.#background, this.#quality.camera.height)) {
+        if (!webgl && !webgpu && this.#background.mode !== 'off') {
           this.#backgroundStatus = { status: 'error', backend: null, error: 'unavailable' }
           this.#notice('Camera processing failed. Camera off.')
           return false
@@ -1213,6 +1213,12 @@ export class MeetingMedia extends EventTarget {
       return
     }
 
+    // Color and grain are cosmetic. Their failure must never prevent an
+    // ordinary camera call. A selected background must still fail closed.
+    if (this.#background.mode === 'off' && this.#cameraInput?.getVideoTracks()[0]?.readyState === 'live') {
+      void this.#refreshCamera({ bypass: true })
+      return
+    }
     this.#hideCamera()
     this.#stopBackground()
     const source = this.#cameraInput
@@ -1223,12 +1229,15 @@ export class MeetingMedia extends EventTarget {
     this.#notice('Camera processing failed. Camera off.')
   }
 
-  async #refreshCamera({ renderer = this.#background.renderer, excludeRenderer } = {}) {
+  async #refreshCamera({ renderer = this.#background.renderer, excludeRenderer, bypass = false } = {}) {
     const source = this.#cameraInput
     if (this.#backgroundWork) this.#hideCamera(!!source)
     this.#stopBackground()
-    if (!source || !processingCamera(this.#background, this.#quality.camera.height)) {
-      this.#backgroundStatus = { status: 'idle', backend: null }
+    const needed = processingCamera(this.#background, this.#quality.camera.height)
+    const support = this.#effectCapabilities
+    const skip = this.#background.mode === 'off' && (bypass || (support && !support.webgl && !support.webgpu))
+    if (!source || !needed || skip) {
+      this.#backgroundStatus = { status: source && needed && skip ? 'bypassed' : 'idle', backend: null }
       if (this.#local.camera !== source) {
         this.#local.camera = source
         this.#updateAudience({ sourceChanged: true })
@@ -1301,7 +1310,7 @@ export class MeetingMedia extends EventTarget {
 
   setBackground({ mode = 'off', image = null, blurLevel, outputHeight, detail, denoise, autoContrast, whiteBalance } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
-    detail = availableDetail(detail, this.#effectCapabilities, this.#mobile)
+    detail = mode === 'off' ? 'auto' : availableDetail(detail, this.#effectCapabilities, this.#mobile)
     const next = {
       mode, image, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
       detail, denoise: denoise === true,

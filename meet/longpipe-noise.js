@@ -4,7 +4,8 @@
 // The vertex and fragment stages share the existing camera texture.
 //
 // In a noisy image, four bilinear lookups estimate the horizontal and vertical
-// corrections. Weight the quieter axis more. Broad changes suppress brightness
+// corrections. A brightness guide favors the quieter axis, while a separate
+// full-color check protects saturated edges. Broad changes suppress brightness
 // smoothing while still allowing small color repairs. No prior frame is read.
 // Thresholds are in 8-bit code values, with squared terms divided by 255².
 // See benchmarks/hd/noise21.md for the paired sweep and integration checks.
@@ -42,7 +43,7 @@ export const noiseWGSL = {
   fragment: `
     fn cleanCamera(rgb: vec3f, uv: vec2f, grain: f32) -> vec3f {
       if (grain <= 0.) { return rgb; }
-      let d = 1.5/vec2f(textureDimensions(camera));
+      let d = 1.625/vec2f(textureDimensions(camera));
       let u = vec2f(d.x, 0.);
       let v = vec2f(0., d.y);
       let a = textureSampleLevel(camera, linear, uv-u, 0.).rgb;
@@ -51,13 +52,16 @@ export const noiseWGSL = {
       let e = textureSampleLevel(camera, linear, uv+v, 0.).rgb;
       let x = .5*(a+b)-rgb;
       let y = .5*(c+e)-rgb;
-      let turn = 160./65025.+vec2f(dot(c-e, c-e), dot(a-b, a-b))+1.2*vec2f(dot(y, y), dot(x, x));
+      let guide = vec3f(.45, .95, .3);
+      let delta = vec2f(dot(c-e, guide), dot(a-b, guide));
+      let bend = vec2f(dot(y, guide), dot(x, guide));
+      let turn = 170./65025. + delta*delta + 1.2*bend*bend;
       let w = turn*turn;
-      let diff = (w.x*x+w.y*y)/(w.x+w.y);
+      let diff = mix(y, x, w.x/(w.x+w.y));
       let amount = grain*(1.-smoothstep(180./65025., 1400./65025., dot(diff, diff)));
       let tone = dot(diff, vec3f(.2126, .7152, .0722));
-      let smoothTone = .76 * (1. - smoothstep(510./65025., 1460./65025., min(turn.x, turn.y)));
-      return rgb + amount * (.94 * diff + (smoothTone - .94) * tone);
+      let smoothTone = .79 * (1. - smoothstep(550./65025., 1500./65025., min(turn.x, turn.y)));
+      return rgb + amount * (diff + (smoothTone - 1.) * tone);
     }`
 }
 
@@ -95,7 +99,7 @@ export const noiseGLSL = {
     flat in float grain;
     vec3 cleanCamera(vec3 rgb, vec2 p) {
       if (grain <= 0.) return rgb;
-      vec2 d = 1.5/vec2(textureSize(source, 0));
+      vec2 d = 1.625/vec2(textureSize(source, 0));
       vec2 u = vec2(d.x, 0.);
       vec2 v = vec2(0., d.y);
       vec3 a = textureLod(source, p-u, 0.).rgb;
@@ -104,12 +108,15 @@ export const noiseGLSL = {
       vec3 e = textureLod(source, p+v, 0.).rgb;
       vec3 x = .5*(a+b)-rgb;
       vec3 y = .5*(c+e)-rgb;
-      vec2 turn = 160./65025.+vec2(dot(c-e, c-e), dot(a-b, a-b))+1.2*vec2(dot(y, y), dot(x, x));
+      vec3 guide = vec3(.45, .95, .3);
+      vec2 delta = vec2(dot(c-e, guide), dot(a-b, guide));
+      vec2 bend = vec2(dot(y, guide), dot(x, guide));
+      vec2 turn = 170./65025. + delta*delta + 1.2*bend*bend;
       vec2 w = turn*turn;
-      vec3 diff = (w.x*x+w.y*y)/(w.x+w.y);
+      vec3 diff = mix(y, x, w.x/(w.x+w.y));
       float amount = grain*(1.-smoothstep(180./65025., 1400./65025., dot(diff, diff)));
       float tone = dot(diff, vec3(.2126, .7152, .0722));
-      float smoothTone = .76 * (1. - smoothstep(510./65025., 1460./65025., min(turn.x, turn.y)));
-      return rgb + amount * (.94 * diff + (smoothTone - .94) * tone);
+      float smoothTone = .79 * (1. - smoothstep(550./65025., 1500./65025., min(turn.x, turn.y)));
+      return rgb + amount * (diff + (smoothTone - 1.) * tone);
     }`
 }
