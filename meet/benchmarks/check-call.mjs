@@ -5,6 +5,11 @@ export { checkMeetings } from './check-meetings.mjs'
 
 export async function prepare(host, guest) {
   await guest.setViewportSize({ width: 320, height: 700 })
+  if (process.env.BLUR23 === '1') await host.addInitScript(() => {
+    localStorage.setItem('ps-web-tools-meeting-camera-background', JSON.stringify({
+      mode: 'blur', blurLevel: 'low', blurScale: 2, detail: 'xl-webgpu', outputHeight: 1080
+    }))
+  })
   await host.addInitScript(() => {
     Object.defineProperties(navigator, {
       canShare: { value: () => true },
@@ -86,6 +91,55 @@ async function checkEncoder(host, guest) {
   await host.keyboard.press('Escape')
 }
 
+// Opt in only with a prerecorded HD source on the affected laptop.
+async function checkRecovery(host, guest) {
+  let previous, attempts = 0, healthy = 0
+  const count = process.env.LONG23 === '1' ? 22 : 10
+  for (let n = 0; n < count; n++) {
+    await host.waitForTimeout(1500)
+    const current = await host.evaluate(async () => {
+      for (const pc of window.pcs) {
+        const sender = pc.getSenders().find(s => s.track?.kind === 'video')
+        if (!sender) continue
+        const stats = await pc.getStats()
+        const r = [...stats.values()].find(r => r.type === 'outbound-rtp' && r.kind === 'video')
+        if (!r) continue
+        const codec = stats.get(r.codecId)
+        const pair = stats.get(stats.get(r.transportId)?.selectedCandidatePairId)
+        const enc = sender.getParameters().encodings[0]
+        return { actual: codec?.payloadType, requested: enc.codec?.sdpFmtpLine?.match(/profile-level-id=(\w+)/)?.[1], efficient: r.powerEfficientEncoder,
+          fmtp: codec?.sdpFmtpLine, height: r.frameHeight, frames: r.framesEncoded, bytes: r.bytesSent,
+          qp: r.qpSum, time: r.timestamp, target: r.targetBitrate, cap: enc.maxBitrate, reason: r.qualityLimitationReason,
+          loss: stats.get(r.remoteId)?.fractionLost, available: pair?.availableOutgoingBitrate }
+      }
+    })
+    if (!current) continue
+    if (process.env.LONG23 === '1') Object.assign(current, await guest.evaluate(() => {
+      const video = document.querySelector('.tile:not(.tile-self) video')
+      const q = video.getVideoPlaybackQuality()
+      return { shown:q.totalVideoFrames-q.droppedVideoFrames, at:performance.now(), received:video.videoHeight }
+    }))
+    const delta = k => current[k] - previous?.[k]
+    const rate = 8 * delta('bytes') / delta('time')
+    if (previous && current.actual !== previous.actual) attempts++
+    if (rate > 1100 && current.efficient && current.height >= 720 && current.cap >= 3000000) healthy++
+    const displayFps = current.at ? Math.round(10000 * delta('shown') / delta('at')) / 10 : undefined
+    console.log(JSON.stringify({ ...current, displayFps, kbps: Math.round(rate),
+      meanQp: Math.round(delta('qp')/delta('frames')), fps: Math.round(1000*delta('frames')/delta('time')) }))
+    previous = current
+  }
+  if (process.env.BLUR23 === '1') {
+    const settings = await host.evaluate(() => ({
+      detail: document.querySelector('#background-detail').value,
+      hd: document.querySelector('#background-hd').checked, changes: window.outputChanges
+    }))
+    console.log(JSON.stringify(settings))
+    assert.ok(settings.hd && settings.detail === 'xl-webgpu' && settings.changes.length > 0)
+  }
+  assert.ok(previous?.efficient && previous.height >= 720 && previous.cap >= 3000000)
+  assert.ok(attempts <= 1 && healthy >= 2, 'Expected sustained HD recovery without cycling profiles')
+}
+
 export async function inCall(host, guest) {
   for (const page of [host, guest]) assert.equal(await page.locator('#entry-footer').isVisible(), false)
   assert.equal(await host.evaluate(() => window.held), 1)
@@ -110,6 +164,11 @@ export async function inCall(host, guest) {
   await host.waitForSelector('.tile:not(.tile-self) .tile-mic-status[hidden]', { state: 'attached' })
   assert.equal(await guest.innerText('#people-list [data-action=mute]'), 'Mute')
 
+  if (process.env.RECOVERY23 === '1') await checkRecovery(host, guest)
+  await guest.waitForSelector('#connections-list .camera-health svg')
+  const info = guest.locator('#connections-list .camera-health').first()
+  assert.match(await info.innerText(), /Camera received/)
+  assert.ok(await info.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   if (process.env.ENCODER22 === '1') await checkEncoder(host, guest)
   await host.click('#settings-button')
   await host.click('#display-settings-tab')

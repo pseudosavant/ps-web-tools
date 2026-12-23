@@ -84,6 +84,25 @@ function setup(t, resume) {
   }
 }
 
+test('missing input and repeated peaks get distinct hints without reacting to a transient', t => {
+  const { update, contexts, preview } = setup(t)
+  update({})
+  t.mock.timers.tick(5300)
+  assert.equal(preview.label.textContent, 'No sound yet. Check your mic.')
+  contexts[0].amplitude = 1
+  t.mock.timers.tick(65)
+  assert.equal(preview.label.textContent, 'Sound detected')
+  t.mock.timers.tick(500)
+  assert.equal(preview.label.textContent, 'Lower your mic level')
+  contexts[0].amplitude = .05
+  t.mock.timers.tick(500)
+  assert.equal(preview.label.textContent, 'Lower your mic level')
+  t.mock.timers.tick(2500)
+  assert.equal(preview.label.textContent, 'Sound detected')
+  update({})
+  assert.equal(preview.label.textContent, 'Speak to test')
+})
+
 test('meters only an enabled mic without routing it to output or changing media ownership', t => {
   const { update, contexts, connections, preview, hide, window } = setup(t)
   const first = Object.freeze({})

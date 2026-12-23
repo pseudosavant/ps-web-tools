@@ -14,14 +14,19 @@ function percent(value) {
 
 // A local estimate of this particular path. Never turn missing counters into
 // zero loss or continue showing a good rating after several missed polls.
+function recent(stats, now) {
+  const connected = stats?.state === 'connected' ||
+    (!stats?.state && ['connected', 'completed'].includes(stats?.iceState))
+  return connected && !interrupted.has(stats.iceState) && Number.isFinite(stats.sampledAt) &&
+    now >= stats.sampledAt && now - stats.sampledAt <= 6000
+}
+
 export function connectionSummary(person, stats, now = Date.now()) {
   if (interrupted.has(stats?.state) || interrupted.has(stats?.iceState)) {
     return { detail: t('Connection issue') }
   }
   if (person.connected === false) return { detail: t('Reconnecting') }
-  const connected = stats?.state === 'connected' ||
-    (!stats?.state && ['connected', 'completed'].includes(stats?.iceState))
-  if (!connected || !Number.isFinite(stats.sampledAt) || now < stats.sampledAt || now - stats.sampledAt > 6000) {
+  if (!recent(stats, now)) {
     return { detail: t('Checking connection') }
   }
   const parts = []
@@ -38,6 +43,44 @@ export function connectionSummary(person, stats, now = Date.now()) {
   return { detail, grade, label: t(grades[grade]) }
 }
 
+function appendCamera(item, stats, sending) {
+  const row = document.createElement('div')
+  row.className = 'camera-health'
+  const heading = document.createElement('strong')
+  heading.textContent = sending ? t('Camera sent') : t('Camera received')
+  const modes = [stats.codec]
+  if (stats.efficient != null) modes.push(stats.efficient ? t('Power efficient') : t('Standard power'))
+  const label = document.createElement('span')
+  label.textContent = modes.filter(Boolean).join(' · ')
+  row.append(heading, label)
+  const values = []
+  if (stats.width && stats.height) values.push(`${stats.width}×${stats.height}`)
+  if (stats.fps !== null) values.push(t('{value} fps', { value: stats.fps }))
+  if (stats.kbps !== null) values.push(t('{value} kbps', { value: stats.kbps }))
+  if (stats.target !== null) values.push(t('Target {value} kbps', { value: stats.target }))
+  if (stats.ms !== null) values.push(t('{value} ms/frame', { value: stats.ms }))
+  const detail = document.createElement('div')
+  detail.textContent = values.join(' · ')
+  row.append(detail)
+  if (stats.rates.length > 1) {
+    const chart = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    chart.setAttribute('viewBox', '0 0 240 24')
+    chart.setAttribute('preserveAspectRatio', 'none')
+    const peak = Math.max(1, ...stats.rates)
+    const label = t('Recent bitrate, peak {value} kbps', { value: peak })
+    chart.setAttribute('role', 'img')
+    chart.setAttribute('aria-label', label)
+    const title = document.createElementNS(chart.namespaceURI, 'title')
+    title.textContent = label
+    const path = document.createElementNS(chart.namespaceURI, 'path')
+    path.setAttribute('d', stats.rates.map((v, i) =>
+      `M${243 - 6 * (stats.rates.length - i)} 24v-${Math.round(v * 23 / peak)}`).join(' '))
+    chart.append(title, path)
+    row.append(chart)
+  }
+  item.append(row)
+}
+
 export function renderPeerConnections(list, state, connections, failures) {
   const rows = []
   const remaining = new Map(failures)
@@ -48,7 +91,11 @@ export function renderPeerConnections(list, state, connections, failures) {
       rows.push({ detail: t(failure.message, failure.values) })
       remaining.delete(person.peerId)
     } else {
-      rows.push({ name: person.name, ...connectionSummary(person, connections.get(person.peerId)) })
+      const stats = connections.get(person.peerId)
+      const now = Date.now()
+      const summary = connectionSummary(person, stats, now)
+      const camera = person.connected !== false && recent(stats, now)
+      rows.push({ name: person.name, ...summary, sending: camera && stats.sending, receiving: camera && stats.receiving })
     }
   }
   for (const failure of remaining.values()) rows.push({ detail: t(failure.message, failure.values) })
@@ -56,7 +103,7 @@ export function renderPeerConnections(list, state, connections, failures) {
   const snapshot = JSON.stringify(rows)
   if (list.dataset.snapshot === snapshot) return
   list.dataset.snapshot = snapshot
-  list.replaceChildren(...rows.map(({ name, detail, grade, label }) => {
+  list.replaceChildren(...rows.map(({ name, detail, grade, label, sending, receiving }) => {
     const item = document.createElement('li')
     if (name) {
       const header = document.createElement('div')
@@ -73,6 +120,8 @@ export function renderPeerConnections(list, state, connections, failures) {
       item.append(header)
     }
     item.append(detail)
+    if (sending) appendCamera(item, sending, true)
+    if (receiving) appendCamera(item, receiving, false)
     return item
   }))
 }

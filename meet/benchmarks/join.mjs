@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { resolve, sep } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
@@ -19,6 +20,7 @@ const coldGuest = process.env.COLD_GUEST === '1'
 const launch = executablePath => chromium.launch({
   executablePath: executablePath || undefined,
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+    ...(process.env.RECOVERY23 === '1' ? ['--use-file-for-fake-video-capture=' + resolve(process.env.TEST_CAMERA)] : []),
     '--disable-features=WebRtcHideLocalIpsWithMdns'],
 })
 const browser = await launch(process.env.CHROME_PATH)
@@ -76,6 +78,23 @@ async function makePage(root, client = browser) {
     if (!url.startsWith(home)) return route.abort()
     const path = resolve(root, url.slice(home.length).split(/[?#]/)[0] || 'index.html')
     if (!path.startsWith(root + sep)) return route.abort()
+    if (process.env.BLUR23 === '1' && path === resolve(root, 'background-effects.js')) {
+      let source = await readFile(path, 'utf8')
+      if (process.env.SETTLE23 === '1') {
+        source = source.replace('  let presentedSize = activeSize', '  let settleUntil = 0\n  let presentedSize = activeSize')
+          .replace('      presentedSize = activeSize', '      if (packedXL && activeSize.w >= 1024) settleUntil = performance.now() + 2000\n      presentedSize = activeSize')
+          .replace('(compiling || portrait !== wasPortrait)', '(compiling || portrait !== wasPortrait || performance.now() < settleUntil)')
+      }
+      const key = '    frames.present(result)'
+      assert.ok(source.includes(key))
+      const probe = `
+    const log = window.outputChanges ??= []
+    const last = log.at(-1)
+    if (last?.height !== frames.canvas.height || last?.grid !== activeSize.w) {
+      log.push({ ms: Math.round(performance.now()), height: frames.canvas.height, grid: activeSize.w })
+    }`
+      return route.fulfill({ contentType: 'text/javascript', body: source.replace(key, key + probe) })
+    }
     await route.fulfill({ path })
   })
   await page.routeWebSocket(/.*/, route => {
@@ -153,7 +172,7 @@ async function run(mode, guestClient) {
     await host.waitForFunction(() => window.entered)
     const created = await host.evaluate(() => Math.round(window.entered))
     // Limit software video encoding and compositing on headless test machines.
-    await host.evaluate(() => {
+    if (process.env.RECOVERY23 !== '1') await host.evaluate(() => {
       for (const [key, value] of [['height', '360'], ['frameRate', '15']]) {
         const select = document.querySelector('[data-quality="camera"] [data-quality-key="' + key + '"]')
         select.value = value

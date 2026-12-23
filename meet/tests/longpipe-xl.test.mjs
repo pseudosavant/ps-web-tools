@@ -165,6 +165,17 @@ test('XL dispatches, dependencies and upload bytes match beta 18 in both orienta
     assert.ok(calls[0].code.includes('@workgroup_size(' + sx + ',' + sy + ')'))
     assert.deepEqual(calls[0].size, [w / (2 * sx), h / (2 * sy), 1])
     trace[0] = { ...calls[0], size: [w / 32, h / 16, 1] }
+    // The intermediate grid is half the input width and height. The
+    // new 64 by 4 tile replaces the old 16 by 16 tile in both orientations.
+    // Validate the actual dispatch and outputs per thread, then restore just
+    // the launch geometry for the independent dependency fingerprint.
+    const mid = calls.filter(c => c.code.includes('tile:array<vec2h,') && c.code.includes('dst:array<vec2h>'))
+    assert.equal(mid.length, 1)
+    const columns = Math.max(w, h) === 1024 ? 16 : 64
+    assert.ok(mid[0].code.includes('@workgroup_size(' + columns + ',4)'))
+    assert.ok(mid[0].code.includes('lane.x*' + (64 / columns) + 'u,lane.y'))
+    assert.deepEqual(mid[0].size, [w / 128, h / 8, 1])
+    trace[calls.indexOf(mid[0])] = { ...mid[0], size: [w / 32, h / 32, 1] }
     trace[2] = { ...original, buffers: [input, matrix, bias, original.buffers[3], output] }
     trace[3] = { ...calls[3], size: [w * h / 512, 1, 1] }
     assert.equal(fingerprint(trace), expected)

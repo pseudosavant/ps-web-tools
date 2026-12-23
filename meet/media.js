@@ -4,6 +4,7 @@ import { normalizeBlurLevel, normalizeOutputHeight, isXL, availableDetail } from
 import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
 import { AdaptiveVideoQuality, maxVideoFrameRate, profiles } from './video-quality.js'
 import { CameraEncoders, sameCodec } from './camera-encoding.js'
+import { cameraHealth, hasHeadroom, recoveryRate } from './camera-health.js'
 
 const kinds = ['audio', 'camera', 'screen']
 const videoKinds = ['camera', 'screen']
@@ -726,7 +727,11 @@ export class MeetingMedia extends EventTarget {
       }
       published.refresh = false
       published.signature = source.id
-      if (kind === 'camera') await this.#applySenderLimit(record, kind)
+      if (kind === 'camera') {
+        published.encoder = null
+        published.recovery = null
+        await this.#applySenderLimit(record, kind)
+      }
       if (this.#canShare(record) && record.sent[kind] === published && this.#desired(record, kind)[0] === source) {
         published.replacing = false
         clone.enabled = true
@@ -808,6 +813,7 @@ export class MeetingMedia extends EventTarget {
     for (const record of this.#records.values()) {
       if (!record.sent.camera) continue
       record.sent.camera.encoder = null
+      record.sent.camera.recovery = null
       this.#schedule(record)
     }
   }
@@ -821,8 +827,10 @@ export class MeetingMedia extends EventTarget {
     let codecs
     try { codecs = sender.getParameters().codecs } catch { return }
     // While a new size is being checked, keep the current selection live.
-    const decision = published.encoder = { key, codec: previous?.codec }
+    const decision = published.encoder = { key, size, codec: previous?.codec }
     if (!codecs?.length) return
+    const preferred = published.recovery?.selected
+    if (preferred) codecs = [...codecs].sort((a, b) => Number(sameCodec(b, preferred)) - Number(sameCodec(a, preferred)))
     void this.#encoders.choose(codecs, size, this.#hardwareEncoding).then(codec => {
       // A publish, renegotiation, preference change or leave can overtake
       // the result. Only the current camera may update its own sender.
@@ -831,6 +839,45 @@ export class MeetingMedia extends EventTarget {
       if (decision.codec !== undefined) this.#schedule(record)
     }).catch(() => {})
     return decision.codec
+  }
+
+  #checkEncoder(record, camera, reports, report, stressed) {
+    const decision = camera.encoder
+    const recovery = camera.recovery
+    const allowed = !stressed && this.#hardwareEncoding && !camera.replacing &&
+      record.connection.signalingState === 'stable' && record.connection.connectionState === 'connected'
+    // Hold the conservative cap for one poll before and one poll after the
+    // switch. Restore the current adaptive limit even if the report vanished.
+    if (recovery?.cap) {
+      if (allowed && decision === recovery.decision && !recovery.selected && report?.codecId === recovery.id &&
+          report.timestamp > recovery.at && hasHeadroom(reports, report, recovery.cap)) {
+        decision.codec = recovery.selected = recovery.alternate
+      } else {
+        recovery.cap = null
+      }
+      this.#schedule(record)
+      return
+    }
+    if (recovery || !allowed || !report || !decision?.codec ||
+        reports.get(report.codecId)?.payloadType !== decision.codec.payloadType) return
+    const cap = recoveryRate(camera, reports, report)
+    if (!cap) return
+    const sender = record.connection.getSenders().find(s => s.track === camera.stream.getVideoTracks()[0])
+    let parameters
+    try { parameters = sender?.getParameters() } catch { return }
+    if (!parameters?.codecs || parameters.encodings?.length !== 1) return
+    // Attempt once per publication. No renegotiation, replacement capture,
+    // new connection, software fallback or change to screen sharing.
+    const observed = record.stats
+    const attempt = camera.recovery = { decision, id: report.codecId, at: report.timestamp }
+    void this.#encoders.alternate(parameters.codecs, decision.size, decision.codec).then(alternate => {
+      if (!alternate || !this.#canShare(record) || record.sent.camera !== camera || camera.recovery !== attempt ||
+          record.stats !== observed || Date.now() - observed.sampledAt > 1500 ||
+          camera.encoder !== decision || camera.replacing || record.connection.signalingState !== 'stable') return
+      attempt.alternate = alternate
+      attempt.cap = cap
+      this.#schedule(record)
+    }).catch(() => {})
   }
 
   async #applySenderLimit(record, kind) {
@@ -868,6 +915,9 @@ export class MeetingMedia extends EventTarget {
       height: Math.ceil((settings.height || height) / limit.scaleResolutionDownBy),
       framerate: Math.min(fps || cap.frameRate, cap.frameRate), bitrate: limit.maxBitrate
     })
+    if (kind === 'camera' && published.recovery?.cap && published.encoder === published.recovery.decision) {
+      limit.maxBitrate = Math.min(limit.maxBitrate, published.recovery.cap)
+    }
     const key = JSON.stringify([limit, detail, codec === null ? 'auto' : codec])
     const retry = published.limitRetry
     if (published.limit === key || (retry?.key === key && retry.until > Date.now())) return
@@ -1576,13 +1626,21 @@ export class MeetingMedia extends EventTarget {
       record.stats = connectionStats(record, reports)
       // Decode progress is useful even when tile metrics are hidden. Never
       // use a screen's counters or issue another getStats() to find it.
-      const incoming = record.incoming.camera?.get(record.active?.camera)?.stream.getVideoTracks()[0]
+      const received = record.incoming.camera?.get(record.active?.camera)
+      const incoming = received?.stream.getVideoTracks()[0]
       if (incoming?.readyState === 'live' && this.#wantsVideo(record, 'camera')) {
         const { report } = matchVideoReport(reports, incoming, record.connection, false)
         if (Number.isFinite(report?.framesDecoded)) record.stats.cameraDecoded = report.framesDecoded
+        if (report) record.stats.receiving = cameraHealth(received, reports, report, false)
       }
       const audioStressed = this.shouldPauseTransfer(record.peerId)
       const camera = record.sent.camera
+      const outgoing = camera?.ready && camera.stream.getVideoTracks()[0]
+      if (outgoing?.readyState === 'live') {
+        const { report } = matchVideoReport(reports, outgoing, record.connection, true)
+        if (report) record.stats.sending = cameraHealth(camera, reports, report, true)
+        this.#checkEncoder(record, camera, reports, report, audioStressed || !outgoing.enabled || outgoing.muted)
+      }
       if (this.#mobile) this.#checkMobileCamera(record, reports, audioStressed)
       if (this.#adaptive.sample(record, reports, audioStressed, camera?.motionCameraId, camera?.detail)) this.#schedule(record)
       if (pressure && pressure === this.#backgroundWork?.pressure) sampleCameraPressure(pressure, record, reports)

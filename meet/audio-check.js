@@ -47,12 +47,15 @@ function monitorMic(context, stream, onLevel, finish) {
   const timer = setInterval(() => {
     if (context.state !== 'running') return finish(true)
     try { analyser.getFloatTimeDomainData(samples) } catch { return finish(true) }
-    let energy = 0
-    for (let i = 0; i < samples.length; i++) energy += samples[i] ** 2
+    let energy = 0, peaks = 0
+    for (let i = 0; i < samples.length; i++) {
+      energy += samples[i] ** 2
+      if (Math.abs(samples[i]) >= .99) peaks++
+    }
     // Map -54 to -6 dBFS onto the bar. A short decay keeps speech legible.
     const db = 10 * Math.log10(energy / samples.length)
     level = Math.round(Math.min(100, Math.max(level - 12, (db + 54) * 100 / 48, 0)))
-    onLevel(level)
+    onLevel(level, peaks >= 4, db < -70)
   }, 65)
   return () => {
     clearInterval(timer)
@@ -124,6 +127,7 @@ export function createAudioCheck({ isJoiningOrInCall }) {
   let stream = null
   let current, stopMeter, stopSound
   let detected, unavailable, playing, failed, ignoreUntil
+  let hot = 0, quiet = 0, advice = ''
 
   function update() {
     if (!current) return
@@ -132,7 +136,7 @@ export function createAudioCheck({ isJoiningOrInCall }) {
     current.meter.setAttribute('aria-label', t('Mic level'))
     current.meter.hidden = unavailable
     text(current.label, !stream ? 'Microphone muted' : unavailable ? 'Mic level unavailable' :
-      inCall ? 'Mic level' : detected ? 'Sound detected' : 'Speak to test')
+      advice || (inCall ? 'Mic level' : detected ? 'Sound detected' : 'Speak to test'))
     current.speaker.hidden = inCall
     current.speaker.setAttribute('aria-disabled', String(playing))
     text(current.speaker, 'Test speakers')
@@ -140,12 +144,19 @@ export function createAudioCheck({ isJoiningOrInCall }) {
     text(current.status, failed ? 'Could not play the test sound.' : playing ? 'Playing test sound…' : '')
   }
 
-  function measure(level) {
+  function measure(level, clipped, silent) {
     // Don't treat the local speaker test picked up by a mic as a successful check.
     if (playing || performance.now() < ignoreUntil) return
     current.setLevel(level)
-    if (!detected && level >= 25) {
-      detected = true
+    // Avoid reacting to a single peak. Hold the hint for about two seconds
+    // so a loud word does not cause repeated screen reader announcements.
+    hot = clipped ? Math.min(36, hot + 4) : Math.max(0, hot - 1)
+    quiet = silent ? quiet + 1 : 0
+    const next = hot >= 12 || (hot && advice === 'Lower your mic level') ? 'Lower your mic level' :
+      !detected && quiet >= 80 ? 'No sound yet. Check your mic.' : ''
+    if (next !== advice || (!detected && level >= 25)) {
+      advice = next
+      detected ||= level >= 25
       update()
     }
   }
@@ -155,6 +166,8 @@ export function createAudioCheck({ isJoiningOrInCall }) {
     stopMeter?.()
     current = stopMeter = stopSound = null
     playing = detected = unavailable = failed = false
+    hot = quiet = 0
+    advice = ''
     ignoreUntil = 0
   }
 

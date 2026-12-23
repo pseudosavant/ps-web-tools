@@ -97,6 +97,25 @@ async function connect(track, config) {
   })
   await pc.setRemoteDescription(await window.answer(pc.localDescription.toJSON()))
   while ((await window.receiverStats()).count < 6) await delay(100)
+  if(config.profile23) {
+    await delay(1500)
+    if(config.seed23) {
+      const start=sender.getParameters()
+      start.encodings[0].maxBitrate=config.seed23 * 1000
+      await sender.setParameters(start)
+      await delay(1500)
+    }
+    const next=sender.getParameters()
+    next.encodings[0].codec=next.codecs.find(c=>c.mimeType==='video/H264'&&c.sdpFmtpLine?.includes('4d001f')&&c.sdpFmtpLine.includes('mode=1'))
+    if(!next.encodings[0].codec)throw Error('Missing alternate H.264 profile')
+    await sender.setParameters(next)
+    if(config.seed23) {
+      await delay(1500)
+      const restore=sender.getParameters()
+      restore.encodings[0].maxBitrate=p.encodings[0].maxBitrate
+      await sender.setParameters(restore)
+    }
+  }
   return pc
 }
 
@@ -114,7 +133,7 @@ export async function measure({ config, suite, ms }) {
     const started = performance.now()
     effect = config.raw ? { track: camera, stop() {} } : config.original ? await createBackgroundEffect(camera, {
       renderer: config.backend ?? 'webgl', strictRenderer: true, mode: 'blur', blurLevel: config.strength15 || 'low',
-      detail:config.detail, fixedSize: config.live ? undefined : config.fixedSize ?? { w: 448, h: 256 }, outputHeight: config.hd ? 1080 : 720, onError: failure
+      denoise:config.denoise, detail:config.detail, fixedSize: config.live ? undefined : config.fixedSize ?? { w: 448, h: 256 }, outputHeight: config.hd ? 1080 : 720, onError: failure
     }) : await direct(camera, config, failure)
     if (!config.raw && effect.track === camera) throw new Error('Unprocessed stream')
     player.srcObject = new MediaStream([effect.track])

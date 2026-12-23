@@ -46,7 +46,13 @@ for(const split of ['hard','holdout']){
     frames.push({frame,fps,videoId,dir,image,alpha})
   }
 }
+const study23=process.env.STUDY23==='1' && !sampling
 const alt=alternatives(mode)
+if(study23){
+  const {gate}=await import('./mask22-shaders.mjs')
+  alt.splice(1,1,gate('fast',.8,.25,.21,.83,.22,'ends'),gate('wide',1,.25,.17,.83,.29,'ends'))
+  for(const trial of alt.slice(1))trial.source=trial.source.replace('smoothstep(.0125, .075,','smoothstep(.0125, .100,')
+}
 let body=source('longpipe-webgpu.js')
 const swap=(a,b)=>{body=change(body,a,b)}
 swap('async render(frame, strength = 0.15)','async render(frame, strength = 0.15, timestamp)')
@@ -62,7 +68,7 @@ swap('      ${background}',sampling?`
       if (recent <= 0.) {return vec4f(refined,128./255.,0.,1.);}
       let change = max(d.x,max(d.y,d.z));
       return vec4f(refined, (clamp(diff.r,-.5,.5)*254.+128.)/255., change*4., 1.);`:
-  '      return vec4f(a, '+alt.map(k=>k.name+'(uv,refined)').join(', ')+', 1.);')
+  '      return vec4f('+(study23?'':'a, ')+alt.map(k=>k.name+'(uv,refined)').join(', ')+', 1.);')
 if(!sampling)swap('    ${adjustMotion ? motion : \'\'}','    ${adjustMotion ? motion : \'\'}\n'+alt.map(k=>k.source).join('\n'))
 files.set('longpipe-webgpu.js',body)
 const {chromium}=createRequire(import.meta.url)(PLAYWRIGHT_PATH||'playwright')
@@ -104,7 +110,7 @@ try {
   await page.goto(home)
   const rows=await page.evaluate(replay,{sampling,size,frames:frames.map(({frame,fps,videoId})=>({frame,fps,videoId}))})
   assert.equal(rows.length*48,frames.length)
-  if(!sampling)await writeFile(resolve(LAB,tag+size+'.json'),JSON.stringify({size,mode,labels:['Hold30',...alt.map(k=>k.name)],rows}),{flag:'wx'})
+  if(!sampling)await writeFile(resolve(LAB,tag+size+'.json'),JSON.stringify({size,mode,labels:[...(study23?[]:['Hold30']),...alt.map(k=>k.name)],rows}),{flag:'wx'})
 }finally{server.close();await browser.close()}
 
 async function replay({frames,size,sampling}){

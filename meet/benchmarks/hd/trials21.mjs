@@ -14,6 +14,7 @@ import {arena21} from './arena21.mjs'
 import {fronts21} from './front21.mjs'
 import {matrix21,matrixChoices} from './matrix21.mjs'
 import {depth21} from './depth21.mjs'
+import {trials23} from './trials23.mjs'
 import {trials22} from './trials22.mjs'
 
 const base = 'b671fbf8d15fb011d8e19e71c3b28ec542d59d89'
@@ -35,6 +36,7 @@ export function trial21(variant,profile='') {
   const variants=new Set(variant.split('+'))
   const use=name=>variants.delete(name)
   use('stock')
+  if(process.env.STUDY23==='1')trials23(trial,variants)
   if(process.env.STUDY22==='1')trials22(trial,variants)
   for(const option of ['direct','direct3','direct5','paired3','paired','early']) if(use(option))
     trial.set('longpipe-integer.js',depth21(trial.get('longpipe-integer.js'),option))

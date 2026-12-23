@@ -44,6 +44,16 @@ const options = {
     original:true, hd:true, backend:'webgpu', detail:'xl-webgpu', fixedSize:{w:1024,h:640},
     h264:codec==='H264', vp918:codec==='VP9'
   }])),
+  ...Object.fromEntries(['Profile','Lower','Noise','High','Adaptive'].map(name => ['picture23'+name, {
+    original:true, hd:true, backend:'webgpu', detail:'xl-webgpu', fixedSize:{w:1024,h:640},
+    h264:true, profile23:true, denoise:name==='Noise', live:name==='Adaptive',
+    bitrate22:name==='Lower'?2000:name==='High'?5000:3500
+  }])),
+  ...Object.fromEntries(['Fix','FixNoise','XL','Light'].map(name => ['picture23'+name, {
+    original:true, hd:true, backend:'webgpu', detail:'xl-webgpu',
+    fixedSize:name==='XL'?{w:1280,h:768}:{w:1024,h:640},
+    h264:true, profile23:true, denoise:name==='FixNoise', seed23:name==='Light'?1800:2200
+  }])),
   live1080: { original: true, live: true, hd: true },
   beta: { original: true },
   canvas: { original: true, hd: true },

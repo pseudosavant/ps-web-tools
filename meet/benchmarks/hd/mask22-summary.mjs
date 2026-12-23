@@ -26,7 +26,7 @@ for(const file of args.slice(Number(times||sensitivity))){
   }
   const {size,mode,labels,rows}=JSON.parse(await readFile(resolve(process.env.LAB,file+'.json'),'utf8'))
   assert.ok([1280,1024].includes(size))
-  assert.equal(labels[0],'Hold30')
+  assert.equal(labels[0],process.env.STUDY23==='1'?'trim60':'Hold30')
   const expected=mode==='dev'?dev:mode==='test'?[13,...tests]:[13,...dev,...tests]
   assert.deepEqual(rows.map(r=>r[0].scene).sort((a,b)=>a-b),expected.toSorted((a,b)=>a-b))
   for(const row of rows){

@@ -105,7 +105,12 @@ function head(gpu, low, detail, layer, intermediate) {
     : gpu.tensor(h, w, 1)
   const bias = new Uint16Array(4)
   bias.set(layer.bias)
-  const lanes = intermediate ? 1 : 4, dx = 16 * lanes, dy = intermediate ? 16 : 8
+  // Both intermediate passes produce a 64 x 4 tile. On the smaller
+  // grid each thread reuses its taps across four adjacent outputs. On
+  // the larger grid keep one output per thread and a longer shared row.
+  const lanes = intermediate && gpu.xl.flat ? 1 : 4
+  const sx = intermediate && gpu.xl.flat ? 64 : 16
+  const dx = sx * lanes, dy = intermediate ? 4 : 8
   const pitch = dx + 2, n = pitch * (dy + 2)
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<vec2h>;
@@ -115,10 +120,10 @@ function head(gpu, low, detail, layer, intermediate) {
     @group(0) @binding(4) var<storage,read_write> dst:array<${intermediate ? 'vec2h' : 'f16'}>;
     var<workgroup> tile:array<vec2h,${n}>;
     var<workgroup> colors:array<V,${n}>;
-    @compute @workgroup_size(16,${dy})
+    @compute @workgroup_size(${sx},${dy})
     fn main(@builtin(workgroup_id) team:vec3u,@builtin(local_invocation_id) lane:vec3u) {
       let anchor = team.xy*vec2u(${dx}u,${dy}u);
-      for (var i=lane.y*16u+lane.x; i<${n}u; i+=${16*dy}u) {
+      for (var i=lane.y*${sx}u+lane.x; i<${n}u; i+=${sx*dy}u) {
         let pos = anchor+vec2u(i%${pitch}u,i/${pitch}u)-vec2u(1u);
         if (pos.x<${w}u && pos.y<${h}u) {
           let p = pos/2u;

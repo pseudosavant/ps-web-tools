@@ -19,7 +19,8 @@ test('diagnostics summarize only known counters, browser family and relative mil
     timing: { lobbyStart: 0, lobbyConstructed: 142, callConstructed: 991, callIce: 1137, mediaPlaying: 2314, unlisted: 490, admitted: Date.now() },
     relays: { ready: 3, total: 7, urls: ['wss://private.invalid'] },
     connections: new Map([
-      ['secret-peer', { name: 'Marie', state: 'connected', route: 'direct', rttMs: 18, audioLossPct: 0, address: '192.0.2.1' }],
+      ['secret-peer', { name: 'Marie', state: 'connected', route: 'direct', rttMs: 18, audioLossPct: 0, address: '192.0.2.1',
+        sending: { codec: 'H264', rates: [184, 2250], efficient: true }, receiving: { ms: 32, fps: 28 } }],
       ['secret-peer-2', { state: 'connected', route: 'relay', rttMs: 47.7, audioJitterMs: 10.1, audioLossPct: 5.2 }],
       ['secret-peer-3', { state: 'failed', error: 'Private error', audioJitterMs: 34 }],
     ]),

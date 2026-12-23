@@ -369,7 +369,13 @@ export async function createBackgroundEffect(sourceTrack, {
         output.restartDelivery()
         resolution.restartDelivery()
       } else {
-        output.frame(frameInterval)
+        // A fast small mask does not show that XL has recovered. After
+        // overload let the requested model recover at 720p before spending
+        // the same headroom on 1080p. Keep other renderers independent.
+        const waitingForXL = packedXL && engine === 'webgpu' && !fixed && supportedWidth >= 1024 &&
+          activeSize.w < 1024 && Math.max(frames.canvas.width, frames.canvas.height) >= 1024 &&
+          Math.min(frames.canvas.width, frames.canvas.height) >= 640
+        output.frame(frameInterval, performance.now(), !waitingForXL)
         // Give the current mask a chance at the new output resolution
         // before changing both the output and the model for one slowdown.
         if (packedXL && output.height !== measuredHeight) resolution.restartDelivery()

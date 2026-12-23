@@ -42,3 +42,14 @@
   background: var(--notice-accent);
   color: var(--notice-text);
 }
+
+.camera-health {
+  font-variant-numeric: tabular-nums;
+  margin-top: 8px;
+  font-size: .8rem;
+  line-height: 1.5;
+}
+.camera-health strong { margin-inline-end: .55em; }
+.camera-health span { color: var(--muted); }
+.camera-health svg { width: 100%; height: 20px; display: block; margin-top: 3px; }
+.camera-health path { stroke: var(--accent-strong); stroke-width: 4; }

@@ -69,7 +69,7 @@ function metrics21(a,b) {
     frames,sendFps:round(frames*1000/delta('timestamp')),seconds:round(delta('timestamp')/1000),
     encodeMs:round(delta('totalEncodeTime')*1000/frames),kbps:round(8*delta('bytesSent')/delta('timestamp')),
     qp:round(delta('qpSum')/frames),encoder:b.encoderImplementation??null,codec:b.codec,fmtp:b.fmtp,
-    efficient:b.powerEfficientEncoder??null,
+    efficient:b.powerEfficientEncoder??null, targetKbps:round(b.targetBitrate/1000),
     inputFrames:window.input21,renderFrames:latency.length,worker50:round(latency[Math.floor(.5*latency.length)]),
     worker95:round(latency[Math.floor(.95*latency.length)]),gap95:round(cadence[Math.floor(.95*cadence.length)]),
     late:cadence.filter(t=>t>50).length
@@ -80,6 +80,10 @@ const variant=process.argv[2]||'stock'
 const flags=new Set(variant.split('+'))
 const use384=flags.delete('force384')
 const current=flags.delete('release')
+const warmup=[...flags].find(s=>/^wait[0-9]+$/.test(s))
+if(warmup)flags.delete(warmup)
+const recovery=[...flags].find(s=>/^seed[0-9]+$/.test(s))
+if(recovery)flags.delete(recovery)
 const automatic=flags.delete('auto')
 const gl=flags.delete('gl')
 const codec=flags.delete('h264')?'H264':flags.delete('vp9')?'VP9':null
@@ -94,6 +98,20 @@ const extra=flags.delete('dynamic')
 const denoise=flags.delete('noise')
 const files=current ? new Map() : trial21([...flags].join('+')||'stock')
 if(current){
+  // Local alternatives to separate upgrading the XL grid from a drop in output size.
+  if(flags.delete('headroom')){
+    const file='background-models.js'
+    const code=await readFile(file,'utf8')
+    files.set(file,change(code,'delivered >= .94 && ms < frameInterval * .65','delivered >= .97 && ms < frameInterval * .50'))
+  }
+  if(flags.delete('settle')){
+    const file='background-effects.js'
+    let code=await readFile(file,'utf8')
+    code=change(code,'  let presentedSize = activeSize','  let settleUntil = 0\n  let presentedSize = activeSize')
+    code=change(code,'      presentedSize = activeSize','      if (packedXL && activeSize.w >= 1024) settleUntil = performance.now() + 2000\n      presentedSize = activeSize')
+    code=change(code,'(compiling || portrait !== wasPortrait)','(compiling || portrait !== wasPortrait || performance.now() < settleUntil)')
+    files.set(file,code)
+  }
   if(flags.delete('tiny')){
     const r='longpipe-webgpu.js'
     files.set(r,(await readFile(r,'utf8')).replace('Math.max(settings.width, settings.height) >= 448','Math.max(settings.width, settings.height) >= 384'))
@@ -153,9 +171,27 @@ if (preference) {
     const chosen = await new CameraEncoders().choose(choices,
       {width,height,framerate:30,bitrate:parameters.encodings[0].maxBitrate},${preference==='hardware'})
     if(!chosen) throw Error('No matching power preference')
+    ${warmup?`await until(()=>pc.connectionState==='connected',10000); await sleep(${Number(warmup.slice(4))})`:''}
     const next = sender.getParameters()
     next.encodings[0].codec = chosen
-    await sender.setParameters(next)`)
+    await sender.setParameters(next)
+    ${recovery?`
+    await until(()=>pc.connectionState==='connected',10000)
+    await sleep(3200)
+    const size = {width,height,framerate:30,bitrate:parameters.encodings[0].maxBitrate}
+    const alternate = await new CameraEncoders().alternate(sender.getParameters().codecs,size,chosen)
+    if (!alternate) throw Error('No efficient alternative')
+    async function stage(rate, codec) {
+      const params=sender.getParameters()
+      params.encodings[0].maxBitrate=rate
+      params.encodings[0].codec=codec
+      await sender.setParameters(params)
+    }
+    await stage(${Number(recovery.slice(4))*1000}, chosen)
+    await sleep(1500)
+    await stage(${Number(recovery.slice(4))*1000}, alternate)
+    await sleep(1500)
+    await stage(size.bitrate, alternate)`:''}`)
   s=change(s,"stats.get(rtp.codecId)?.mimeType !== 'video/VP8'","!stats.get(rtp.codecId)?.mimeType")
   s=change(s,'Expected VP8 video','Expected negotiated video')
   s=change(s,'return {visible,valid:',`if(summary.work.codec!==chosen.mimeType) throw Error('Encoder preference ignored by browser')
@@ -175,6 +211,7 @@ if(denoise){
   s=change(s,"mode:'blur',blurLevel","mode:'blur',denoise:true,blurLevel")
 }
 if(extra)s=change(s,"sender.setParameters(parameters)","sender.setParameters({...parameters,degradationPreference:'balanced'})")
+if(recovery || warmup)s=change(s,'callback = video.requestVideoFrameCallback(sample)\n    try {','await sleep(8300)\n    callback = video.requestVideoFrameCallback(sample)\n    try {')
 s=change(s,'let a = await snapshot(width)','await window.counter21(true)\n        let a = await snapshot(width)')
 s=change(s,'const b = await snapshot(width)','const b = await snapshot(width)\n          await window.counter21(n+1<count)')
 files.set(sender,s)

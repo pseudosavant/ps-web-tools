@@ -58,7 +58,7 @@ export function effectResolution(defaultHeight, requested) {
       pressure = value > 0 ? pressure + 1 : 0
       if (pressure >= 2) reduce(now)
     },
-    frame(interval, now = performance.now()) {
+    frame(interval, now = performance.now(), readyForHD = true) {
       if (!hd) return
       if (windowStart === undefined || now - windowStart > 2500) {
         resetWindow()
@@ -73,7 +73,7 @@ export function effectResolution(defaultHeight, requested) {
       const delivered = budget / elapsed
       if (delivered < .88 && frames >= 2) misses++
       else misses = 0
-      healthy = delivered >= .94 ? healthy + 1 : 0
+      healthy = readyForHD && delivered >= .94 ? healthy + 1 : 0
       resetWindow()
       windowStart = now
       if (misses >= 2) reduce(now)

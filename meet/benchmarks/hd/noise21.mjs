@@ -19,6 +19,9 @@ const apis=process.env.API21?[process.env.API21]:xl?['webgpu']:['webgpu','webgl'
 const variants=process.env.PROFILES21?.split(',')||(
   xl || cpu ? ['stock','derivative'] : noiseProfiles21)
 const count=Number(process.env.N21 || 96)
+const sigma=Number(process.env.GRAIN23||5.5)
+const wide=process.env.RAMP23==='1'
+assert.ok([3.5,5.5].includes(sigma))
 const scene=xl?Number(process.env.SCENE21 || 111):0
 assert.ok(!xl || [111,112,114,115,127,137,139,141,144,154,156].includes(scene))
 assert.ok(heights.every(v=>[540,720,1080].includes(v)))
@@ -27,7 +30,7 @@ assert.ok(variants[0]==='stock' && variants.every(v=>noiseProfiles21.includes(v)
 assert.ok(!xl || process.env.HD)
 assert.ok(!cpu || !qualityOnly)
 
-async function prepare({height,api,variants,xl,mode,portrait,grid,scene}) {
+async function prepare({height,api,variants,xl,mode,portrait,grid,scene,sigma}) {
   const lib=await import('./vendor/background-effects/longpipe/model.js')
   const {createTemporalMatte}=await import('./background-models.js')
   const {blurStrength}=await import('./background-settings.js')
@@ -78,13 +81,13 @@ async function prepare({height,api,variants,xl,mode,portrait,grid,scene}) {
     let seed=2150+n
     const uniform=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)-.5
     const variate=()=>2*(uniform()+uniform()+uniform())
-    for(let i=0;i<noise.length;i++) noise[i]=5.5*variate()
+    for(let i=0;i<noise.length;i++) noise[i]=sigma*variate()
     for(let y=0;y<th;y++) for(let x=0;x<tw;x++) {
       const i=y*tw+x
       const flat=128
       const value=xl?128:y<64?flat:y<128?128+10*Math.cos(x*2)+32*Math.sin(x*.12):
         80+(x<55+5*n?(y<160?18:110):0)
-      const common=5.5*variate()
+      const common=sigma*variate()
       const k=((y>>1)*(tw/2)+(x>>1))*3
       for(let c=0;c<3;c++){
         const shift=kind==='clean'?0:common+noise[k+c]
@@ -170,7 +173,7 @@ async function prepare({height,api,variants,xl,mode,portrait,grid,scene}) {
         if(s.background>0)throw Error(s.name+' changed the background')
         if((kind==='clean'||height<720) && s.modified) throw Error(s.name+' changed clean or low-res foreground')
         if(kind==='noise'&&height>=720&&s.name!=='stock'&&s.modified===0) throw Error(s.name+' never activated')
-        if(kind==='noise'&&height>=720&&s.name==='axisGuard') {
+        if(kind==='noise'&&sigma===5.5&&height>=720&&s.name==='axisGuard') {
           const samples=(count-2)*(th-10)/2*(tw-12)/2*3
           if(s.modified<samples*.8) throw Error('Missed saturated foreground pixels')
         }
@@ -234,7 +237,15 @@ async function capture() {
 }
 try {
   const assets=new Map()
-  for(const name of variants)for(const api of apis)assets.set(name+'/longpipe-'+api+'.js',inject21(api,name,count))
+  for(const name of variants)for(const api of apis){
+    let shader=inject21(api,name,count)
+    if(wide && name==='axisGuard'){
+      const next=shader.replace(/smoothstep\(\.18,\s*\.52,\s*total\//,'smoothstep(.14,.60,total/')
+      assert.notEqual(next,shader)
+      shader=next
+    }
+    assets.set(name+'/longpipe-'+api+'.js',shader)
+  }
   for(const height of heights)for(const api of apis)for(const mode of modes) {
     const page=await browser.newPage({serviceWorkers:'block'})
     page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
@@ -254,8 +265,8 @@ try {
     await page.goto(home)
     const grid=Number(process.env.GRID21 || (xl || height===1080?1024:448))
     assert.ok([448,512,640,1024].includes(grid))
-    const meta={api,height,xl,grid,mode,portrait,count,scene,browser:browser.version()}
-    await page.evaluate(prepare,{api,height,xl,grid,mode,portrait,variants,scene})
+    const meta={api,height,xl,grid,mode,portrait,count,scene,sigma,wide,browser:browser.version()}
+    await page.evaluate(prepare,{api,height,xl,grid,mode,portrait,variants,scene,sigma})
     for(const kind of ['clean','noise']){
       let rows=xl || cpu ? variants.map(name=>({name,kind})):
         await page.evaluate(([kind,n])=>window.quality(kind,n),[kind,smoke?5:24])

@@ -27,6 +27,22 @@ def candidates(a,d,c,t):
     rapid=smooth(abs(d),.1,.4)
     quiet=(1-rgb)*(1-rapid)*np.clip(d,-.2,.2)
     change=rgb*d
+    if 'STUDY23' in os.environ:
+        left=np.where(d>0,1-a,a)
+        first=rgb*np.clip(d,-.21,.21)*(.25+.6*smooth(left,.08,.70))-.4*quiet
+        base=np.clip(a+first,0,1)
+        yield emit('trim60',base-a+.83*(1-smooth(np.minimum(base,1-base),0,.22))*(np.round(base)-base))
+        for radius in (.22,.29,.36):
+            for limit in (.17,.21,.26):
+                for strength in (.55,.8,1.):
+                    for threshold in (.045,.075,.10):
+                        for hold in (.40,.65):
+                            w=smooth(c,.0125,threshold)
+                            dx=w*np.clip(d,-limit,limit)*(.25+strength*smooth(left,.08,.70))
+                            end=np.clip(a+dx-hold*(1-w)*(1-rapid)*np.clip(d,-.2,.2),0,1)
+                            fade=1-smooth(np.minimum(end,1-end),0,radius)
+                            yield emit(f'lead{radius}-{limit}-{strength}-{threshold}-{hold}',end-a+.83*fade*(np.round(end)-end))
+        return
     yield emit('Hold30',.30*change-.25*quiet)
     if 'TRIM22' in os.environ:
         left=np.where(d>0,1-a,a)

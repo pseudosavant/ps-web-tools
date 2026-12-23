@@ -7,7 +7,7 @@ function follow(entry, available, failed) {
   const worker = new Worker(new URL('./framing-worker.js', import.meta.url), { type: 'module' })
   let useBitmap = !globalThis.VideoFrame
   let frameRequest, timer, watch, animation, plan, started, stopped = false
-  let lastPaint = -Infinity
+  let lastPaint = -Infinity, late = 0
 
   function stop() {
     stopped = true
@@ -29,7 +29,7 @@ function follow(entry, available, failed) {
     const now = ms / 1000
     const moving = plan.motion && now - plan.at < .65 &&
       plan.motion.elapsed + now - plan.at < plan.motion.duration
-    if (!moving || ms - lastPaint >= 15) {
+    if (!moving || ms - lastPaint >= 32) {
       const position = positionAt(plan, now)
       if (position !== entry.position) {
         video.style.objectPosition = (100 * position).toFixed(3) + '% 50%'
@@ -63,7 +63,8 @@ function follow(entry, available, failed) {
         resizeHeight: Math.round(320 * view.ratio), resizeQuality: 'low' }) :
         new VideoFrame(video, { timestamp: Math.round(started * 1000) })
       if (stopped || !available()) return
-      worker.postMessage({ type: 'sample', frame, at: started / 1000 }, [frame])
+      const reset = late ? entry.position : undefined
+      worker.postMessage({ type: 'sample', frame, at: started / 1000, reset }, [frame])
       frame = undefined
     } catch (error) {
       if (stopped) return
@@ -83,7 +84,15 @@ function follow(entry, available, failed) {
     if (stopped || !available()) return
     if (data.type === 'ready') return queue(0)
     const now = performance.now()
-    if (data.type !== 'view' || now - started > 250) return failed()
+    if (data.type !== 'view') return failed()
+    // A single scheduling hitch should not disable framing for the rest of
+    // the call. Drop stale observations and start from the last visible crop.
+    if (now - started > 250) {
+      cancelAnimationFrame(animation)
+      if (++late >= 3) return failed()
+      return queue(400 * late)
+    }
+    late = 0
     plan = data.view
     cancelAnimationFrame(animation)
     paint(now)

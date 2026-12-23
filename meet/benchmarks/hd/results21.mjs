@@ -57,6 +57,12 @@ export function summarize(run,id) {
     worker50,worker95,gap95,encodeMs,kbps,qp,
     decodeMs:round(sum(rows,r=>r.decodeMs*r.decoded)/sum(rows,r=>r.decoded)),
     display95:round(sum(rows,r=>r.receiveToDisplay95)/rows.length),
+    ...(rows[0].captureSamples!==undefined?{
+      captureSamples:sum(rows,r=>r.captureSamples),
+      capture50:rows.every(r=>r.captureSamples)?round(sum(rows,r=>r.captureToDisplay50)/rows.length):'',
+      capture95:rows.every(r=>r.captureSamples)?round(sum(rows,r=>r.captureToDisplay95)/rows.length):'',
+      targetKbps:sender.work.targetKbps??''
+    }:{}),
     cores:round(cpu/sum(timed,t=>t.seconds)),cpuMsPerFrame:round(cpu*1000/displayed),
     processExits:sum(timed,t=>t.lost),meteredMs:metered||'',joules:round(joules)||'',
     watts:metered?round(joules*1000/metered):'',mJPerFrame:metered?round(joules*1000/displayed):''}

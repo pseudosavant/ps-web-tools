@@ -21,6 +21,19 @@ const fixture=(id,time,level=0,width=options.width)=>{
 const words={0:'000000000000001',1:'011100000000001',2:'001111000000001',
   5:'000101100000001',299:'001011110110111',300:'000001010110111'}
 
+test('strip scores distinguish local contrast and retain matched callback times',()=>{
+  const a=fixture(0,100),b=fixture(0,152)
+  assert.equal(describe18(score18(a.data,b.data,16)).stripSsim,1)
+  b.data[16]=250
+  assert.ok(describe18(score18(a.data,b.data,16)).stripSsim<1)
+  const trial=matcher18(options)
+  trial.add('receiver',b)
+  trial.add('preview',a)
+  const result=trial.report()
+  assert.equal(result.lag50,52)
+  assert.equal(result.lag95,52)
+})
+
 test('the opt-in adapter requires processed calls on the designated marked file',async()=>{
   assert.equal(codecOptions18({}),null)
   assert.deepEqual(codecOptions18(env,fresh),{frames:300,stride:5})

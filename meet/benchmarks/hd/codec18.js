@@ -5,7 +5,7 @@ const round=x=>Math.round(x*1e5)/1e5
 const gray=(data,p)=>.2126*data[p]+.7152*data[p+1]+.0722*data[p+2]
 
 function totals() {
-  return {pairs:0,pixels:0,abs:0,sq:0,source:0,decoded:0,cross:0,flatPreview:0,flatReceiver:0}
+  return {pairs:0,pixels:0,windows:0,ssim:0,abs:0,sq:0,source:0,decoded:0,cross:0,flatPreview:0,flatReceiver:0}
 }
 function merge(sum,item) {
   for(const key in sum)sum[key]+=item[key]
@@ -43,6 +43,21 @@ export function score18(a,b,width) {
       leftB=yB
     }
   }
+  // Uniform, non-overlapping luma windows within each sampled strip.
+  // Report separately from full-image metrics since these are just 8 x 3.
+  for(let i=0;i<strips;i++)for(let x=0;x+8<=width;x+=8) {
+    let m=0,n=0,aa=0,bb=0,ab=0
+    for(let row=0;row<rows;row++)for(let j=0;j<8;j++) {
+      const p=4*((i*rows+row)*width+x+j)
+      const u=gray(a,p),v=gray(b,p)
+      m+=u;n+=v;aa+=u*u;bb+=v*v;ab+=u*v
+    }
+    const k=8*rows
+    m/=k;n/=k
+    const c1=2.55**2,c2=7.65**2
+    result.ssim+=((2*m*n+c1)*(2*(ab/k-m*n)+c2))/((m*m+n*n+c1)*((aa+bb)/k-m*m-n*n+c2))
+    result.windows++
+  }
   result.flatPreview=Number(maxA-minA<8)
   result.flatReceiver=Number(maxB-minB<8)
   return result
@@ -52,7 +67,7 @@ export function describe18(t) {
   if(!t.pairs)return null
   const mse=t.sq/(3*t.pixels)
   return {pairs:t.pairs,pixels:t.pixels,flatPreview:t.flatPreview,flatReceiver:t.flatReceiver,
-    rgbMae:round(t.abs/(3*t.pixels)),rgbMse:round(mse),
+    stripSsim:t.windows?round(t.ssim/t.windows):null, rgbMae:round(t.abs/(3*t.pixels)),rgbMse:round(mse),
     rgbPsnrDb:mse?round(10*Math.log10(255**2/mse)):null,identical:t.sq===0,
     gradientRetentionPct:t.source?round(100*t.cross/t.source):null,
     gradientRmsPct:t.source?round(100*Math.sqrt(t.decoded/t.source)):null,
@@ -90,7 +105,7 @@ export function matcher18({frames,stride,width,height}) {
   const maxLag=Math.min(750,frames*1000/90),maxLead=150
   const queues={preview:new Map(),receiver:new Map()}
   const missed={preview:0,receiver:0}
-  const all=totals(),stable=totals(),cuts=totals(),ids=new Map(),cutIds=new Set()
+  const lags=[],all=totals(),stable=totals(),cuts=totals(),ids=new Map(),cutIds=new Set()
   let prior,transitions=0,largeDisagreements=0,stale=0,queueDrops=0
   function reject(role,id) {
     release(queues[role].get(id))
@@ -124,6 +139,7 @@ export function matcher18({frames,stride,width,height}) {
         queues[other].delete(id)
         const score=score18(local.data,remote.data,width)
         if(difference(local.grid,signature(remote.data,width))>30)largeDisagreements++
+        lags.push(lag)
         merge(all,score)
         if(local.cut!==undefined)merge(local.cut?cuts:stable,score)
         if(!ids.has(id))ids.set(id,totals())
@@ -151,7 +167,9 @@ export function matcher18({frames,stride,width,height}) {
   function report() {
     close()
     const byId=[...ids].sort((a,b)=>a[0]-b[0]).map(([id,t])=>({id,...describe18(t)}))
-    return {width,height,frames,stride,rowsPerFrame:strips*rows,matched:all.pairs,unmatched:missed,
+    lags.sort((a,b)=>a-b)
+    const at=q=>lags.length?round(lags[Math.floor((lags.length-1)*q)]):null
+    return {width,height,frames,stride,lag50:at(.5),lag95:at(.95),rowsPerFrame:strips*rows,matched:all.pairs,unmatched:missed,
       maxLagMs:round(maxLag),maxLeadMs:maxLead,stale,queueDrops,transitions,largeDisagreements,
       all:describe18(all),stable:describe18(stable),cuts:describe18(cuts),cutIds:[...cutIds].sort((a,b)=>a-b),byId}
   }

@@ -133,7 +133,7 @@ export function interval(a,b,frames,opts={},previous) {
   const total = b.video.totalVideoFrames-a.video.totalVideoFrames
   const drops = b.video.droppedVideoFrames-a.video.droppedVideoFrames
   if (!(decoded>=0 && total>=drops && drops>=0)) throw Error('Receiver counters reset')
-  const gaps = [], delays = [], frameSizes = {}
+  const gaps = [], delays = [], ages = [], frameSizes = {}
   let missed = 0, wrongSize = 0
   for (const f of frames) {
     if (previous) {
@@ -145,6 +145,7 @@ export function interval(a,b,frames,opts={},previous) {
     frameSizes[key] = (frameSizes[key] ?? 0)+1
     if (!accepted(key,opts)) wrongSize++
     if (Number.isFinite(f.receiveTime)) delays.push(f.expectedDisplayTime-f.receiveTime)
+    if (Number.isFinite(f.captureTime) && f.captureTime > 0 && f.captureTime <= f.expectedDisplayTime) ages.push(f.expectedDisplayTime - f.captureTime)
   }
   const visible = a.visible && b.visible && a.changes===b.changes
   const rtpSizes = [a,b].map(x=>size(x.rtp.frameWidth,x.rtp.frameHeight))
@@ -159,6 +160,8 @@ export function interval(a,b,frames,opts={},previous) {
     decodeMs:round(1000*delta('totalDecodeTime')/decoded),
     jitterMs:round(1000*delta('jitterBufferDelay')/delta('jitterBufferEmittedCount')),
     callbacks:frames.length,missed,gap95:p95(gaps),stalls:gaps.filter(x=>x>=100).length,
+    captureSamples:ages.length, captureToDisplay95:ages.length?p95(ages):null,
+    captureToDisplay50:ages.length?round(ages.sort((a,b)=>a-b)[Math.floor(ages.length/2)]):null,
     receiveToDisplay95:p95(delays),decoder:b.rtp.decoderImplementation ?? null,
     efficient:b.rtp.powerEfficientDecoder ?? null
   }

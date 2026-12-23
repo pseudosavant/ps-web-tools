@@ -30,7 +30,7 @@ function reader(cpu, width, ratio) {
 
 async function setup({ width, ratio, initial }) {
   if (!(ratio >= .4 && ratio <= 1)) throw Error()
-  const advance = schedule(width, initial)
+  let advance = schedule(width, initial)
   const [binary, weights] = await Promise.all([
     asset('wasm', 'sha256-TBMK/4VgDYOAPgvRMUGnOKx7hLKKSUAocIqYsco/Lzs='),
     asset('bin', 'sha256-J+OvopKoZ8N56clbS+frVtfUjuP1V4RA2dyUp+hmiK0='),
@@ -41,8 +41,9 @@ async function setup({ width, ratio, initial }) {
   // Scale once before reading pixels, including when a sample needs two checks.
   const height = Math.round(320 * ratio)
   const stage = new OffscreenCanvas(320, height).getContext('2d', { alpha: false })
-  return (frame, at) => {
+  return (frame, at, reset) => {
     try {
+      if (reset !== undefined) advance = schedule(width, reset)
       stage.drawImage(frame, 0, 0, 320, height)
       return advance(at, () => probe(stage.canvas), () => verify(stage.canvas))
     } finally {
@@ -59,7 +60,7 @@ self.onmessage = async ({ data }) => {
       sample = await setup(data)
       postMessage({ type: 'ready' })
     } else if (data.type === 'sample' && sample) {
-      postMessage({ type: 'view', view: sample(data.frame, data.at) })
+      postMessage({ type: 'view', view: sample(data.frame, data.at, data.reset) })
     } else throw Error()
   } catch {
     postMessage({ type: 'stop' })

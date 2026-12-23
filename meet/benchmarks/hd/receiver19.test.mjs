@@ -24,9 +24,14 @@ test('receiver separates decoding, media element drops and skipped callbacks',()
     rtpSizes:['1920x1080','1920x1080'],frameSizes:{'1920x1080':3},
     rtpMs:10000,receivedFps:30,decodedFps:29.8,displayedFps:26,presentedFps:0.5,decoded:298,total:298,drops:38,
     rtpDrops:2,lostPackets:0,decodeMs:10,jitterMs:20,callbacks:3,missed:2,
-    gap95:120,stalls:1,receiveToDisplay95:67,decoder:null,efficient:null
+    gap95:120,stalls:1,captureSamples:0,captureToDisplay50:null,captureToDisplay95:null,
+    receiveToDisplay95:67,decoder:null,efficient:null
   })
   assert.ok(!JSON.stringify(interval(a,b,events)).includes('internal'))
+  const measured = interval(a,b,events.map((f,i)=>({...f,captureTime:f.expectedDisplayTime-[125,140,-3][i]})))
+  assert.equal(measured.captureSamples,2)
+  assert.equal(measured.captureToDisplay50,140)
+  assert.equal(measured.captureToDisplay95,140)
   const later = sample(8)
   later.rtp.timestamp+=10000
   assert.equal(interval(a,later,events).decodedFps,14.9)

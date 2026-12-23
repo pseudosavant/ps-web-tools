@@ -152,6 +152,21 @@ test('mask compilation restarts delivery windows without disabling pressure or s
   assert.equal(transport.height, 720)
 })
 
+test('a reduced mask cannot qualify a packed XL pipeline for a simultaneous HD retry', () => {
+  const output = effectResolution(720, 1080)
+  output.preferDetail(0)
+  let now = 0
+  for (; now < 30000; now += 34) output.frame(1000 / 30, now, false)
+  assert.equal(output.height, 720)
+  for (; now < 33000; now += 34) output.frame(1000 / 30, now, true)
+  assert.equal(output.height, 720)
+  for (; now < 36500; now += 34) output.frame(1000 / 30, now, true)
+  assert.equal(output.height, 1080)
+  output.samplePressure(1, now)
+  output.samplePressure(1, now + 1500)
+  assert.equal(output.height, 720)
+})
+
 test('packed XL follows sustained cadence, skips the WebGL decoder and waits before recovering', () => {
   const resolution = matteResolution(false, undefined, true)
   let now = 0

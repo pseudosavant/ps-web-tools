@@ -226,7 +226,11 @@ Open **Settings → Camera → Framing and video quality**. Both preferences sta
 - **Prefer hardware encoding** starts on. Room to Meet asks the browser which negotiated camera format it expects to encode smoothly and efficiently at the current size and frame rate. Turn it off to prefer software. Your browser and driver make the final choice. This leaves screen sharing and the other participant's encoder alone. If the browser cannot make this choice, video can still use its usual format.
 - **Keep people in frame** starts off. Turn it on to gently shift the visible part of one cropped remote camera at a time. On-device face detection checks where the eyes are after a sustained movement. It pauses for ambiguous faces. It respects reduced motion and leaves self view, full-frame video and screen shares alone. No face locations or crop hints leave your device. It never changes the outgoing picture. Try the [illustrated comparison](benchmarks/hd/framing21.html).
 
-The [0.4.0 study](benchmarks/hd/STUDY22.md) covers encoder choice, received picture quality and the latest XL moving-edge adjustments.
+In **People → Connections**, each active camera direction shows its frame size, frame rate, bitrate and average processing time when the browser reports them. The chart covers up to one minute. The target is the browser's current request. A still scene often needs much less. These samples stay in memory and are excluded from the diagnostics file.
+
+For a persistently overcompressed HD camera on a healthy connection, the app can try one other efficient H.264 profile that both browsers already agreed on. This keeps the current track and never raises your limits. See the [0.5.0 measurements](benchmarks/hd/STUDY23.md) and the [original codec comparison](benchmarks/hd/STUDY22.md).
+
+The mic meter now warns about sustained peaks. When you test your mic before joining, it also flags several seconds of near silence. These checks use the existing local meter. They do not record audio.
 
 Desktop effects default to 720p at up to 30 fps. Phones and touch-first tablets default to 480p at up to 15 fps. **Allow 1080p with effects** raises the output ceiling when the camera has enough detail. It keeps the same frame rate limits. The setting stays in this browser. If frame delivery or encoding struggles, the effect steps back down and waits for sustained recovery before trying HD again. The existing per-viewer video limits still apply.
 

@@ -115,6 +115,17 @@ test('People lists only remote peers, preserves failures and skips identical DOM
   renderPeerConnections(list, state, connections, failures)
   assert.equal(rows, list.children)
   assert.equal(failures.size, 1)
+  const peer = connections.get('a')
+  peer.sending = { codec:'H264', efficient:true, width:1920, height:1080, fps:30,
+    kbps:2200, target:3500, ms:23, rates:[2200] }
+  renderPeerConnections(list,state,connections,failures)
+  const row = list.children[0].children.at(-1)
+  assert.equal(row.className,'camera-health')
+  assert.equal(row.children[0].textContent,'Camera sent')
+  assert.match(row.children.at(-1).textContent,/2,200 kbps.*Target 3,500 kbps/)
+  peer.sampledAt -= 6500
+  renderPeerConnections(list,state,connections,failures)
+  assert.ok(!list.children[0].children.some(x=>x.className==='camera-health'))
 })
 
 test('browser notices persist offline, handle flapping and stop on departure', t => {

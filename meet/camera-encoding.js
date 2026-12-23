@@ -18,6 +18,18 @@ export function sameCodec(a, b) {
 export class CameraEncoders {
   #cache = new Map()
 
+  async alternate(codecs, size, current) {
+    // Require a different profile with the same packetization mode.
+    // Reusing a payload type or changing only the level need not reinitialize
+    // the encoder. Never synthesize a profile that the peer did not offer.
+    const profile = current?.sdpFmtpLine?.match(/\bprofile-level-id=(42|4d)/i)?.[1]?.toLowerCase()
+    if (!profile || !/^video\/H264$/i.test(current.mimeType)) return
+    const other = profile === '42' ? /\bprofile-level-id=4d/i : /\bprofile-level-id=42/i
+    const candidates = codecs.filter(c => /^video\/H264$/i.test(c.mimeType) &&
+      c.payloadType !== current.payloadType && /\bpacketization-mode=1\b/.test(c.sdpFmtpLine) && other.test(c.sdpFmtpLine))
+    return this.choose(candidates, size, true)
+  }
+
   // The browser's power-efficient flag is a hint. Both it and actual
   // acceleration can change under load. Keep these queries local and
   // short-lived. A slow or missing capability result never delays video.

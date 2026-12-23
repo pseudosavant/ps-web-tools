@@ -54,6 +54,19 @@ async function check(width, height) {
           fixture.samples++
         })
       }
+      set onmessage(handler) {
+        if (!handler) { super.onmessage = null; return }
+        super.onmessage = event => {
+          if (event.data.type === 'view' && !fixture.delayed) {
+            fixture.delayed = true
+            setTimeout(() => handler(event), 320)
+          } else handler(event)
+        }
+      }
+      postMessage(data, ...rest) {
+        if (data.type === 'sample' && data.reset !== undefined) fixture.restarted = data.reset
+        super.postMessage(data, ...rest)
+      }
       terminate() {
         fixture.workers--
         super.terminate()
@@ -96,6 +109,7 @@ async function check(width, height) {
   assert.equal(requests.some(key => /\.(bin|wasm)$/.test(key)), false)
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.waitForFunction(() => fixture.samples >= 2, undefined, { timeout: 7500 })
+  assert.equal(await page.evaluate(() => fixture.restarted), .5)
   assert.ok(requests.includes('vendor/framing/yunet.wasm') && requests.includes('vendor/framing/yunet.bin'))
   await page.evaluate(() => fixture.redraw())
   if (clip) await page.waitForFunction(() => Math.abs(parseFloat(fixture.video.style.objectPosition) - 50) > 3,

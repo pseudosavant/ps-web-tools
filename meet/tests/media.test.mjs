@@ -452,6 +452,59 @@ test('a preference with no matching encoder releases the previous choice', async
   assert.equal(camera.parameters.encodings[0].maxBitrate, 3_500_000)
 })
 
+for (const interrupted of [false,true]) test(interrupted ?
+  'a loss report during hardware recovery cancels the switch and restores the adaptive cap' :
+  'an undershooting HD sender gets one negotiated retry and keeps its caps', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { media, peers, profile } = environment(t)
+  navigator.mediaCapabilities = { async encodingInfo() { return { supported:true, smooth:true, powerEfficient:true } } }
+  profile('alice', 1, { camera:'normal', screen:'normal' })
+  await media.toggleCamera()
+  await untilIdle()
+  const { sent, connection } = peers.alice
+  const camera = sent.get('camera').senders[0]
+  const track = camera.track
+  camera.parameters.codecs = ['42001f','4d001f'].map((id,i) => ({
+    mimeType:'video/H264', payloadType:102+i, clockRate:90000, sdpFmtpLine:'packetization-mode=1;profile-level-id='+id
+  }))
+  connection.signalingState = 'stable'
+  connection.dispatchEvent(new Event('signalingstatechange'))
+  await untilIdle()
+  let poll = 0
+  connection.getStats = async () => {
+    const i = ++poll
+    const codec = camera.parameters.encodings[0].codec
+    const report = { id:'r', type:'outbound-rtp', kind:'video', mediaSourceId:'src', codecId:'codec'+codec.payloadType,
+      frameWidth:1920, frameHeight:1080, framesPerSecond:30, framesEncoded:45*i, timestamp:1500*i, bytesSent:75000*i,
+      qpSum:45*47*i, targetBitrate:3500000, qualityLimitationReason:'none', powerEfficientEncoder:true,
+      transportId:'transport', remoteId:'remote' }
+    return new Map([['r',report],['src',{trackIdentifier:track.id}],[report.codecId,codec],
+      ['transport',{type:'transport',selectedCandidatePairId:'pair'}],
+      ['pair',{state:'succeeded',availableOutgoingBitrate:5000000}],['remote',{fractionLost:interrupted && i===4 ? .03 : 0}]])
+  }
+  async function expect(payload, cap) {
+    t.mock.timers.tick(1500)
+    await untilIdle()
+    const encoding = camera.parameters.encodings[0]
+    assert.equal(encoding.codec?.payloadType,payload)
+    assert.equal(encoding.maxBitrate,cap)
+    assert.equal(encoding.maxFramerate,30)
+    assert.equal(camera.track,track)
+  }
+  await expect(102,3500000)
+  await expect(102,3500000)
+  await expect(102,2200000)
+  if (interrupted) {
+    for (let i=0;i<5;i++) await expect(102,3500000)
+    return
+  }
+  await expect(103,2200000)
+  await expect(103,3500000)
+  connection.dispatchEvent(new Event('signalingstatechange'))
+  for (let i=0;i<6;i++) await expect(103,3500000)
+  assert.equal(media.getState().connections.get('alice').sending.kbps,400)
+})
+
 test('a driver rejecting codec choice still accepts the camera rate, scale and bitrate', async t => {
   let rejected = 0
   const { media, peers, profile } = environment(t, {
