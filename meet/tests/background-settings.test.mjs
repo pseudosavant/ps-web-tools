@@ -26,7 +26,12 @@ test('camera grain reduction is opt-in and only accepts an explicit saved boolea
     }
     rememberBackgroundPreference({ mode, denoise: true })
     assert.equal(readBackgroundPreference().denoise, true)
-    rememberBackgroundPreference({ mode, denoise: false })
+    rememberBackgroundPreference({ mode, denoise: false, autoContrast: true, whiteBalance: true })
+    assert.equal(readBackgroundPreference().autoContrast, true)
+    assert.equal(readBackgroundPreference().whiteBalance, true)
+    rememberBackgroundPreference({ mode, autoContrast: 'true', whiteBalance: 1 })
+    assert.equal(readBackgroundPreference().autoContrast, undefined)
+    assert.equal(readBackgroundPreference().whiteBalance, undefined)
     assert.equal(readBackgroundPreference().denoise, undefined)
   }
 })

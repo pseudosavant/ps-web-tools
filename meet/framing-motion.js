@@ -37,12 +37,17 @@ export function positionAt({ position, motion, at }, now) {
 export function schedule(width, initial = .5) {
   if (!(width >= .45 && width <= .88)) throw RangeError('Invalid camera crop')
   if (!(initial >= 0 && initial <= 1)) throw RangeError('Invalid starting position')
-  const edge = Math.max(width / 2, .5 - .09)
+  // Permit the whole crop range. A centered square on a 16:9 camera
+  // hides almost 22% on each side, even for a fully visible face.
+  const edge = width / 2
   const bound = x => clamp(x, edge, 1 - edge)
   const css = x => clamp((x - width / 2) / (1 - width), 0, 1)
   const deadBand = Math.max(.04, width * .065)
+  // A small drift close to the physical edge can clip a cheek even when
+  // the usual eye-position dead band would keep the crop stationary.
+  const clipped = face => face.l < center - width / 2 + .012 || face.r > center + width / 2 - .012
   const slack = .012
-  const maxTravel = .18
+  const maxTravel = Math.max(.18, 1 - width)
   const samples = []
   let center = bound(width / 2 + initial * (1 - width))
   let pan, available = maxTravel, holdUntil = -Infinity
@@ -84,7 +89,8 @@ export function schedule(width, initial = .5) {
       }
       return
     }
-    if (now < holdUntil || Math.abs(dx) < deadBand) return stop(now)
+    const needsRoom = clipped(face)
+    if (now < holdUntil || Math.abs(dx) < (needsRoom ? .004 : deadBand)) return stop(now)
     const sign = Math.sign(dx)
     if (sign !== direction) {
       samples.length = 0
@@ -96,14 +102,18 @@ export function schedule(width, initial = .5) {
     if (now - began < 1.2 - epsilon || samples.length < 3) return
     const sorted = [...samples].sort((a, b) => a - b)
     const eye = (sorted[sorted.length >> 1] + sorted[(sorted.length - 1) >> 1]) * .5
-    const requested = sign * (bound(eye - sign * slack) - center)
-    const amount = Math.min(.12, available, requested)
-    if (amount < deadBand - slack - epsilon) {
+    const requested = sign * (bound(eye - sign * (needsRoom ? 0 : slack)) - center)
+    // Never stop partway across on a confirmed move to the opposite side.
+    const amount = needsRoom ? requested : Math.min(available, requested)
+    if (amount < (needsRoom ? .004 : deadBand - slack) - epsilon) {
       holdUntil = now + Math.max(0, (deadBand - slack - available) * 20 / maxTravel)
       return stop(now)
     }
     const target = bound(center + sign * amount)
-    pan = { sign, start: center, target, elapsed: 0, duration: Math.max(1, 1.875 * amount / .055), braking: false }
+    // Normal adjustments stay slow. For a clipped face allow a longer
+    // continuous glide instead of repeatedly stopping short of the edge.
+    const speed = .055 + .052 * clamp((amount - .10) / .12, 0, 1)
+    pan = { sign, start: center, target, elapsed: 0, duration: Math.max(1, 1.875 * amount / speed), braking: false }
     direction = 0
     samples.length = 0
   }
@@ -111,7 +121,7 @@ export function schedule(width, initial = .5) {
   function advance(now) {
     const dt = now - (last ?? now)
     last = now
-    // An 18% travel budget replenishes in 20 seconds.
+    // Allow one complete crossing, then limit repeated reversals.
     available = Math.min(maxTravel, available + maxTravel * dt / 20)
     if (!pan) return
     pan.elapsed += Math.min(dt, .08)
@@ -137,7 +147,7 @@ export function schedule(width, initial = .5) {
     const checking = !!pan
     const faces = checking ? verify() : probe()
     let face = singleFace(faces, width)
-    const far = face && Math.abs(bound(face.x) - center) >= deadBand && now >= holdUntil
+    const far = face && Math.abs(bound(face.x) - center) >= (clipped(face) ? .004 : deadBand) && now >= holdUntil
     if (faces.length > 1) wasGroup = now
     if (checking) {
       latest = now

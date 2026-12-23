@@ -465,16 +465,23 @@ line two
                 <option value="xl" disabled>XL · WebGL 2 (experimental)</option>
               </select>
             </label>
-            <div id="background-resolution">
-              <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p with effects</label>
-              <p id="background-output-limit" class="hint" role="status"></p>
-              <label class="check"><input id="background-denoise" type="checkbox"> Reduce camera grain</label>
-            </div>
             <p id="background-detail-hint" class="hint"></p>
           </div>
-          <p id="background-status" class="background-status" role="status"></p>
-          <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>
         </fieldset>
+        <details id="camera-adjustments" class="settings-details">
+          <summary>Image adjustments</summary>
+          <div>
+            <label class="check"><input id="background-denoise" type="checkbox"> Reduce camera grain (720p+)</label>
+            <label class="check"><input id="camera-contrast" type="checkbox"> Auto contrast</label>
+            <label class="check"><input id="camera-white-balance" type="checkbox"> Auto white balance</label>
+          </div>
+        </details>
+        <div id="background-resolution" hidden>
+          <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p with effects</label>
+          <p id="background-output-limit" class="hint" role="status"></p>
+        </div>
+        <p id="background-status" class="background-status" role="status"></p>
+        <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>
         <details id="outgoing-quality" class="settings-details">
           <summary>Framing and video quality</summary>
           <div class="camera-options">

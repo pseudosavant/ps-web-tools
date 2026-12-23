@@ -96,6 +96,8 @@ const single=flags.delete('senderCap')
 const cap=flags.delete('fps15')?15:flags.delete('fps24')?24:30
 const extra=flags.delete('dynamic')
 const denoise=flags.delete('noise')
+const color=flags.delete('color24')
+const native720=flags.delete('native720')
 const files=current ? new Map() : trial21([...flags].join('+')||'stock')
 if(current){
   // Local alternatives to separate upgrading the XL grid from a drop in output size.
@@ -209,6 +211,14 @@ if(use384){
 if(denoise){
   assert.ok(current)
   s=change(s,"mode:'blur',blurLevel","mode:'blur',denoise:true,blurLevel")
+}
+if(color){
+  assert.ok(current)
+  s=change(s,"mode:'blur',","mode:'blur',autoContrast:true,whiteBalance:true,")
+}
+if(native720){
+  assert.ok(current && process.env.HEIGHT19==='720')
+  s=change(s,'width:{exact:1920},height:{exact:1080}', 'width:{exact:1280},height:{exact:720}')
 }
 if(extra)s=change(s,"sender.setParameters(parameters)","sender.setParameters({...parameters,degradationPreference:'balanced'})")
 if(recovery || warmup)s=change(s,'callback = video.requestVideoFrameCallback(sample)\n    try {','await sleep(8300)\n    callback = video.requestVideoFrameCallback(sample)\n    try {')

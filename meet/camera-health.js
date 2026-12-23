@@ -67,3 +67,34 @@ export function hasHeadroom(reports, report, rate) {
     pair?.state === 'succeeded' && Number.isFinite(pair.availableOutgoingBitrate) &&
     pair.availableOutgoingBitrate >= rate * 1.1 && remote?.fractionLost >= 0 && remote.fractionLost < .01
 }
+
+// A low-resolution encoder can survive a thumbnail or an earlier bandwidth
+// reduction. Compare against the input to this sender, never its mask size.
+export function checkResolution(entry, reports, report, source, cap, allowed) {
+  const previous = entry.scaleCheck
+  const input = Math.min(source.width, source.height)
+  const target = Math.min(input, cap?.height)
+  const sent = Math.min(report?.frameWidth, report?.frameHeight)
+  const transport = reports.get(report?.transportId)
+  const pair = reports.get(transport?.selectedCandidatePairId)
+  const remote = reports.get(report?.remoteId)
+  if (!allowed || !entry.detail || !(target >= 720 && sent > 0 && sent < target * .65) ||
+      report.qualityLimitationReason !== 'none' || !(report.framesPerSecond >= 12) ||
+      !Number.isFinite(report.timestamp) || !(report.framesEncoded > 0) ||
+      pair?.state !== 'succeeded' || !(pair.availableOutgoingBitrate >= cap.bitrate * 1100) ||
+      !(remote?.fractionLost >= 0 && remote.fractionLost < .01)) {
+    entry.scaleCheck = null
+    return
+  }
+  const { timestamp, id, framesEncoded } = report
+  const same = previous && previous.id === id && previous.target === target &&
+    timestamp > previous.timestamp && timestamp - previous.timestamp < 3000 && framesEncoded > previous.framesEncoded
+  const since = same ? previous.since : timestamp
+  const reapplied = same && previous.reapplied
+  entry.scaleCheck = { id, timestamp, framesEncoded, target, since, reapplied }
+  if (!reapplied && timestamp - since >= 4500) {
+    entry.scaleCheck.reapplied = true
+    return 'reapply'
+  }
+  if (reapplied && timestamp - since >= 10500) return 'refresh'
+}

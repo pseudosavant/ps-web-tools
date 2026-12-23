@@ -4,7 +4,7 @@ import { normalizeBlurLevel, normalizeOutputHeight, isXL, availableDetail } from
 import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
 import { AdaptiveVideoQuality, maxVideoFrameRate, profiles } from './video-quality.js'
 import { CameraEncoders, sameCodec } from './camera-encoding.js'
-import { cameraHealth, hasHeadroom, recoveryRate } from './camera-health.js'
+import { cameraHealth, checkResolution, hasHeadroom, recoveryRate } from './camera-health.js'
 
 const kinds = ['audio', 'camera', 'screen']
 const videoKinds = ['camera', 'screen']
@@ -12,6 +12,8 @@ const processingKeys = ['echoCancellation', 'noiseSuppression', 'autoGainControl
 const captureHandle = 'ps-web-tools-meeting'
 const captureLabels = { audio: 'microphone', camera: 'camera', screen: 'screen sharing' }
 const backgroundModes = ['off', 'blur', 'replace']
+const processingCamera = (settings, cap) => settings.mode !== 'off' || settings.autoContrast ||
+  settings.whiteBalance || (settings.denoise && (cap || 720) >= 720)
 const backgroundErrors = new Set(['unavailable', 'camera-frame', 'model', 'image', 'processing'])
 const backgroundRenderers = new Map([['longpipe-webgl', 'webgl'], ['longpipe-webgpu', 'webgpu']])
 const backgroundStartupDeadline = 45_000
@@ -476,6 +478,7 @@ export class MeetingMedia extends EventTarget {
       record.negotiated = () => {
         if (pc.signalingState !== 'stable' || !this.#canShare(record) || !record.sent.camera) return
         record.sent.camera.encoder = null
+        record.sent.camera.limit = ''
         this.#schedule(record)
       }
       pc.addEventListener?.('signalingstatechange', record.negotiated)
@@ -676,8 +679,14 @@ export class MeetingMedia extends EventTarget {
         for (const kind of kinds) {
           if (!this.#canShare(record)) break
           const tracks = this.#desired(record, kind)
+          // Keep the sender's identity while the replacement graph starts.
+          // The old clone is stopped. Off, failure and leave revoke it normally.
+          if (kind === 'camera' && record.sent.camera?.replacing && !tracks.length &&
+              (this.#cameraInput || this.#pending.has('camera')) && record.requests?.camera !== 'off') continue
           const signature = tracks.map(track => track.id).join(' ')
-          if (record.sent[kind]?.signature !== signature) {
+          // A quick on/off can return to the same physical track while its
+          // old per-viewer clone is already stopped. It needs a fresh clone.
+          if (record.sent[kind]?.signature !== signature || record.sent[kind]?.replacing) {
             if (record.sent[kind]?.replacing && tracks.length === 1) {
               await this.#replaceInput(record, kind, tracks[0])
             } else {
@@ -730,9 +739,13 @@ export class MeetingMedia extends EventTarget {
       if (kind === 'camera') {
         published.encoder = null
         published.recovery = null
+        published.limit = ''
+        published.limitRetry = null
+        published.scaleCheck = null
         await this.#applySenderLimit(record, kind)
       }
-      if (this.#canShare(record) && record.sent[kind] === published && this.#desired(record, kind)[0] === source) {
+      if (this.#canShare(record) && record.sent[kind] === published && clone.readyState === 'live' &&
+          this.#desired(record, kind)[0] === source) {
         published.replacing = false
         clone.enabled = true
       }
@@ -951,7 +964,7 @@ export class MeetingMedia extends EventTarget {
   }
 
   #cameraSettings(fallback = false) {
-    const mobileEffect = this.#background.mode !== 'off' && this.#mobile
+    const mobileEffect = processingCamera(this.#background, this.#quality.camera.height) && this.#mobile
     const { height, frameRate } = this.#quality.camera
     const rows = fallback ? Math.min(height ?? 480, 480) : height ?? (mobileEffect ? this.#background.outputHeight : 1080)
     const fps = fallback ? Math.min(frameRate ?? 24, 24) : frameRate ?? maxVideoFrameRate
@@ -1040,7 +1053,7 @@ export class MeetingMedia extends EventTarget {
     // Phones may only allow a single physical camera at a time. Elsewhere,
     // keep the current input live until the new one has actually opened.
     if (replacement !== undefined && kind === 'camera' && this.#mobile) {
-      this.#retireCapture(kind)
+      this.#retireCapture(kind, true)
       for (const record of this.#records.values()) this.#publishProfile(record)
       this.#updateAudience()
     }
@@ -1048,7 +1061,7 @@ export class MeetingMedia extends EventTarget {
     let stream
     try {
       // A saved effect can outlive GPU support. Check before requesting camera access.
-      if (kind === 'camera' && !this.#cameraInput && this.#background.mode !== 'off') {
+      if (kind === 'camera' && !this.#cameraInput && processingCamera(this.#background, this.#quality.camera.height)) {
         const support = await this.#backgroundSupport()
         const { webgl, webgpu } = support
         if (this.#pending.get(kind) !== token || this.#disposed) return false
@@ -1058,9 +1071,9 @@ export class MeetingMedia extends EventTarget {
         if (!isXL(detail)) {
           this.#background = { ...this.#background, detail, renderer: preferredRenderer(this.#background.mode, support, this.#mobile) }
         }
-        if (!webgl && !webgpu && this.#background.mode !== 'off') {
+        if (!webgl && !webgpu && processingCamera(this.#background, this.#quality.camera.height)) {
           this.#backgroundStatus = { status: 'error', backend: null, error: 'unavailable' }
-          this.#notice('Background effect failed. Camera off.')
+          this.#notice('Camera processing failed. Camera off.')
           return false
         }
       }
@@ -1079,7 +1092,7 @@ export class MeetingMedia extends EventTarget {
         }
         prepare?.(stream)
         if (replacement !== undefined) {
-          if (this.#captured(kind)) this.#retireCapture(kind, kind === 'audio' || this.#background.mode === 'off')
+          if (this.#captured(kind)) this.#retireCapture(kind, true)
           this.#inputDevices[kind] = replacement
         }
       }
@@ -1125,7 +1138,10 @@ export class MeetingMedia extends EventTarget {
       }
       return false
     } finally {
-      if (this.#pending.get(kind) === token) this.#pending.delete(kind)
+      if (this.#pending.get(kind) === token) {
+        this.#pending.delete(kind)
+        if (kind === 'camera' && replacement !== undefined && !this.#cameraInput) this.#hideCamera()
+      }
       this.#change()
     }
   }
@@ -1170,10 +1186,14 @@ export class MeetingMedia extends EventTarget {
     try { work?.effect?.stop?.() } catch { /* Still release the physical camera if pipeline cleanup fails. */ }
   }
 
-  #hideCamera() {
+  #hideCamera(replacing = false) {
     this.#local.camera = null
     for (const record of this.#records.values()) {
-      this.#unpublish(record, 'camera')
+      const published = record.sent.camera
+      if (replacing && published?.ready && record.room.replaceTrack) {
+        published.replacing = true
+        stopTracks(published.stream)
+      } else this.#unpublish(record, 'camera')
       this.#publishProfile(record)
     }
     this.#updateAudience()
@@ -1200,14 +1220,14 @@ export class MeetingMedia extends EventTarget {
     stopTracks(source)
     this.#backgroundStatus = { status: 'error', backend: null, error: reason }
     this.#change()
-    this.#notice('Background effect failed. Camera off.')
+    this.#notice('Camera processing failed. Camera off.')
   }
 
   async #refreshCamera({ renderer = this.#background.renderer, excludeRenderer } = {}) {
     const source = this.#cameraInput
-    if (this.#backgroundWork) this.#hideCamera()
+    if (this.#backgroundWork) this.#hideCamera(!!source)
     this.#stopBackground()
-    if (!source || this.#background.mode === 'off') {
+    if (!source || !processingCamera(this.#background, this.#quality.camera.height)) {
       this.#backgroundStatus = { status: 'idle', backend: null }
       if (this.#local.camera !== source) {
         this.#local.camera = source
@@ -1218,7 +1238,7 @@ export class MeetingMedia extends EventTarget {
     }
 
     // Revoke every copy synchronously so a delayed negotiation cannot send raw frames.
-    if (this.#local.camera) this.#hideCamera()
+    if (this.#local.camera) this.#hideCamera(true)
     else for (const record of this.#records.values()) this.#publishProfile(record)
     // A fixed-resolution camera can ignore capture constraints. Respect a
     // low sender cap even if the camera still supplies high-resolution video.
@@ -1269,7 +1289,7 @@ export class MeetingMedia extends EventTarget {
       effect.track.addEventListener('ended', settings.onError, { once: true })
       this.#local.camera = new MediaStream([effect.track])
       this.#backgroundStatus = { status: 'active', backend: effect.backend }
-      if (isXL(settings.detail)) this.#backgroundStatus.maskWidth = effect.maskWidth
+      if (settings.mode !== 'off' && isXL(settings.detail)) this.#backgroundStatus.maskWidth = effect.maskWidth
       this.#updateAudience({ sourceChanged: true })
       this.#change()
     } catch (error) {
@@ -1279,22 +1299,24 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  setBackground({ mode = 'off', image = null, blurLevel, outputHeight, detail, denoise } = {}) {
+  setBackground({ mode = 'off', image = null, blurLevel, outputHeight, detail, denoise, autoContrast, whiteBalance } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
     detail = availableDetail(detail, this.#effectCapabilities, this.#mobile)
     const next = {
       mode, image, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
       detail, denoise: denoise === true,
+      autoContrast: autoContrast === true, whiteBalance: whiteBalance === true,
       renderer: detail === 'xl' ? 'webgl' : detail === 'xl-webgpu' ? 'webgpu' : preferredRenderer(mode, this.#effectCapabilities, this.#mobile)
     }
     const previous = this.#background
     this.#background = next
     const resized = next.outputHeight !== previous.outputHeight
-    if (resized && this.#mobile && this.#cameraInput && mode !== 'off' && !this.#quality.camera.height) {
+    if (resized && this.#mobile && this.#cameraInput && processingCamera(next, this.#quality.camera.height) && !this.#quality.camera.height) {
       void this.#updateCameraHeight(this.#cameraInput.getVideoTracks()[0])
     }
     if (next.mode === previous.mode && next.image === previous.image && next.detail === previous.detail &&
-        next.renderer === previous.renderer && (mode === 'off' || next.denoise === previous.denoise)) {
+        next.renderer === previous.renderer && next.denoise === previous.denoise &&
+        next.autoContrast === previous.autoContrast && next.whiteBalance === previous.whiteBalance) {
       const effect = this.#backgroundWork?.effect
       if (resized && this.#backgroundWork) {
         this.#backgroundWork.pressure = null
@@ -1435,8 +1457,7 @@ export class MeetingMedia extends EventTarget {
       }
       const constraints = this.#cameraSettings()
       await Promise.allSettled(tracks.map(async track => track.applyConstraints(constraints)))
-      if (this.#backgroundWork && this.#background.denoise &&
-          this.#backgroundWork.denoise !== ((this.#quality.camera.height || 720) >= 720)) {
+      if (this.#background.denoise && ((previous.height || 720) >= 720) !== ((this.#quality.camera.height || 720) >= 720)) {
         await this.#refreshCamera()
       }
     }
@@ -1639,6 +1660,27 @@ export class MeetingMedia extends EventTarget {
       if (outgoing?.readyState === 'live') {
         const { report } = matchVideoReport(reports, outgoing, record.connection, true)
         if (report) record.stats.sending = cameraHealth(camera, reports, report, true)
+        const source = outgoing.getSettings()
+        const cap = this.#adaptive.limits(record, 'camera', this.#quality.camera)
+        const sent = record.stats.sending
+        if (sent && cap) {
+          sent.source = Math.min(source.width, source.height)
+          sent.ceiling = cap.height
+          sent.limitation = report.qualityLimitationReason
+          sent.thumbnail = record.requests.camera === 'thumbnail'
+        }
+        const action = checkResolution(camera, reports, report, source, cap, !this.#mobile && !record.applying &&
+          !camera.replacing && !camera.recovery?.cap && !audioStressed && !globalThis.document?.hidden &&
+          outgoing.enabled && !outgoing.muted && record.connection.connectionState === 'connected' &&
+          record.connection.signalingState === 'stable' && camera.retried !== camera.signature)
+        if (action === 'reapply') {
+          camera.limit = ''
+          this.#schedule(record)
+        } else if (action === 'refresh' && record.room.replaceTrack) {
+          camera.retried = camera.signature
+          camera.refresh = true
+          this.#schedule(record)
+        }
         this.#checkEncoder(record, camera, reports, report, audioStressed || !outgoing.enabled || outgoing.muted)
       }
       if (this.#mobile) this.#checkMobileCamera(record, reports, audioStressed)

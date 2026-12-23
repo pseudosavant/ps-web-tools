@@ -50,22 +50,27 @@ function savedBlurLevel({ mode, blurLevel, blurScale: scale }) {
   return normalizeBlurLevel(blurLevel)
 }
 
+function imagePreferences(settings) {
+  return Object.fromEntries(['denoise', 'autoContrast', 'whiteBalance']
+    .filter(name => settings[name] === true).map(name => [name, true]))
+}
+
 export function readBackgroundPreference() {
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey))
     if (saved && ['off', 'blur', 'replace'].includes(saved.mode)) {
       return { mode: saved.mode, blurLevel: savedBlurLevel(saved), outputHeight: normalizeOutputHeight(saved.outputHeight),
-        ...detailPreference(saved.detail), ...(saved.denoise === true ? { denoise: true } : {}) }
+        ...detailPreference(saved.detail), ...imagePreferences(saved) }
     }
   } catch { /* The default also works without storage. */ }
   return { mode: 'off', blurLevel: 'low', outputHeight: 720 }
 }
 
-export function rememberBackgroundPreference({ mode, blurLevel, outputHeight, detail, denoise }) {
+export function rememberBackgroundPreference({ mode, blurLevel, outputHeight, detail, ...options }) {
   try {
     localStorage.setItem(preferenceKey, JSON.stringify({
       mode, blurScale, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
-      ...detailPreference(detail), ...(denoise === true ? { denoise: true } : {})
+      ...detailPreference(detail), ...imagePreferences(options)
     }))
   } catch { /* This call still uses the preference. */ }
 }

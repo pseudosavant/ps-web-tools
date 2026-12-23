@@ -1300,9 +1300,10 @@ test('revocation and switching on blur revoke even pending replacement clones', 
   assert.equal(pending.get('alice').readyState, 'ended')
   await media.setBackground({ mode: 'blur' })
   assert.equal(pending.get('bob').readyState, 'ended')
+  const revoked = [...pending.values()]
   gate.resolve()
   await untilIdle()
-  assert.ok([...pending.values()].every(track => !track.enabled))
+  assert.ok(revoked.every(track => !track.enabled && track.readyState === 'ended'))
   assert.ok(peers.bob.sent.get('camera').senders[0].track.getSettings().processed)
   assert.equal(peers.alice.sent.size, 0)
 })
@@ -1356,6 +1357,79 @@ test('a mobile camera switch frees the old hardware and retries only the chosen 
   assert.deepEqual(requests.slice(1).map(r => r.deviceId), [{ exact: 'back' }, { exact: 'back' }])
   assert.equal(requests[2].height.ideal, 480)
   assert.equal(media.getState().activeInputDevices.camera, 'back')
+  await untilIdle()
+  assert.equal(peers.alice.sent.get('camera').senders[0].track.getSettings().deviceId, 'back')
+})
+
+test('a failed phone camera switch releases retained senders after retiring the old camera', async t => {
+  const { media, profile, peers } = environment(t, { mobile: true, getUserMedia: async ({ video }) => {
+    if (video.deviceId) throw new DOMException('No rear camera', 'NotFoundError')
+    return new Stream([new Track('video', { deviceId: 'front' })])
+  } })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  assert.equal(await media.setInputDevice('camera', 'back'), false)
+  assert.equal(peers.alice.sent.has('camera'), false)
+  assert.equal(media.getState().cameraOn, false)
+})
+
+test('image adjustments without a background retain the remote camera and respect low camera caps', async t => {
+  const jobs = []
+  const { media, peers, profile } = environment(t, {
+    backgroundEffect: async (input, settings) => {
+      jobs.push(settings)
+      const track = new Track('video', { processed: true })
+      return { track, backend: 'longpipe-webgl', stop: () => track.stop() }
+    }
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const publication = peers.alice.sent.get('camera')
+  const raw = media.getState().local.camera
+  for (const key of ['autoContrast', 'whiteBalance', 'denoise']) {
+    await media.setBackground({ mode: 'off', [key]: true })
+    await untilIdle()
+    assert.equal(jobs.at(-1)[key], true)
+    assert.equal(jobs.at(-1).mode, 'off')
+    assert.equal(peers.alice.sent.get('camera'), publication)
+    assert.equal(publication.senders[0].track.getSettings().processed, true)
+  }
+  await media.setQuality('camera', { height: 540 })
+  await untilIdle()
+  assert.equal(media.getState().local.camera, raw)
+  await media.setQuality('camera', { height: 1080 })
+  await untilIdle()
+  assert.equal(media.getState().background.status, 'active')
+  assert.equal(peers.alice.sent.get('camera'), publication)
+  await media.setBackground({ mode: 'off' })
+  await untilIdle()
+  assert.equal(media.getState().local.camera, raw)
+  assert.equal(peers.alice.sent.get('camera'), publication)
+})
+
+test('immediately reversing a filter toggle revives the original input on the existing sender', async t => {
+  const start = Promise.withResolvers()
+  const { media, peers, profile } = environment(t, { backgroundEffect: () => start.promise })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const publication = peers.alice.sent.get('camera')
+  const old = publication.senders[0].track
+  const loading = media.setBackground({ mode: 'blur' })
+  assert.equal(old.readyState, 'ended')
+  await media.setBackground({ mode: 'off' })
+  const late = new Track('video')
+  start.resolve({ track: late, stop: () => late.stop() })
+  await loading
+  await untilIdle()
+  assert.equal(late.readyState, 'ended')
+  assert.equal(peers.alice.sent.get('camera'), publication)
+  const active = publication.senders[0].track
+  assert.notEqual(active, old)
+  assert.equal(active.readyState, 'live')
+  assert.equal(active.enabled, true)
 })
 
 test('changing cameras and moving between blur levels never shares an unprocessed frame', async t => {
@@ -1387,7 +1461,7 @@ test('changing cameras and moving between blur levels never shares an unprocesse
   assert.equal(media.getState().activeInputDevices.camera, 'second')
   assert.ok([jobs[0].input, jobs[0].track, copy].every(track => track.readyState === 'ended'))
   assert.equal(jobs[0].settings.signal.aborted, true)
-  assert.equal(published(), undefined)
+  assert.equal(published(), copy)
   assert.equal(media.getState().local.camera, null)
   assert.equal(jobs[1].settings.renderer, 'webgl')
   assert.equal(jobs[1].settings.blurLevel, 'high')
@@ -1435,7 +1509,7 @@ test('changing the output ceiling during startup or playback keeps the protected
   await media.setQuality('camera', { height: 540 })
   const switching = media.setBackground({ mode: 'replace', outputHeight: 1080 })
   assert.equal(first.readyState, 'ended')
-  assert.equal(copy(), undefined)
+  assert.equal(copy(), first)
   jobs[1].finish()
   await switching
   await untilIdle()
@@ -1684,7 +1758,8 @@ test('enabling background blur revokes even a negotiating raw camera without cha
   assert.equal(media.getState().local.camera, null)
   assert.equal(media.getState().background.status, 'loading')
   assert.ok(rawCopies.every(track => track.readyState === 'ended'))
-  assert.ok(['alice', 'bob'].every(peerId => !peers[peerId].sent.has('camera')))
+  assert.equal(peers.alice.sent.has('camera'), false)
+  assert.equal(peers.bob.sent.get('camera').senders[0].track, rawCopies[1])
   assert.equal(peers.alice.sent.get('screen').stream, sharedScreen)
   waitForRaw = false
   finishRawPublication()
@@ -1817,6 +1892,7 @@ test('camera grain changes retain capture, revoke old copies and publish only pr
   await media.toggleCamera()
   await untilIdle()
   const shared = () => peers.alice.sent.get('camera').stream.getVideoTracks()[0]
+  const publication = peers.alice.sent.get('camera')
   assert.equal(jobs[0].settings.denoise, false)
   for (const denoise of [true, false]) {
     const old = shared()
@@ -1828,6 +1904,7 @@ test('camera grain changes retain capture, revoke old copies and publish only pr
     await untilIdle()
     assert.equal(jobs.at(-1).input, jobs[0].input)
     assert.equal(jobs.at(-1).settings.denoise, denoise)
+    assert.equal(peers.alice.sent.get('camera'), publication)
     assert.ok(shared().getSettings().processed)
     await media.setBackground({ mode: 'blur', denoise, blurLevel: 'high' })
     assert.equal(jobs.length, count + 1)
@@ -1923,7 +2000,7 @@ test('a lost WebGL effect retries once on WebGPU without publishing raw video', 
   assert.equal(initial.input.readyState, 'live')
   assert.equal(initial.settings.signal.aborted, true)
   assert.equal(initialCopy.readyState, 'ended')
-  assert.equal(peers.alice.sent.has('camera'), false)
+  assert.equal(peers.alice.sent.get('camera').senders[0].track, initialCopy)
   await untilIdle()
 
   const backup = effects[1]

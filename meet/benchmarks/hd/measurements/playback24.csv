@@ -1,0 +1,17 @@
+run,source,height,variant,history,meter,codec,efficient,sendFps,displayed,delay,cores,worker50,worker95,encodeMs,kbps,sizes,drops,mask
+1,adaptive,720,release+hardware+seed1467+auto,FP16,off,video/H264,true,30.007,29.65,82.55,1.35,2,3.4,11.037,1512.644,1280x720,2,640
+2,adaptive,720,release+hardware+seed1467+auto+native720,FP16,off,video/H264,true,29.755,29.3975,83.625,1.393,2.1,3.7,13.018,1551.922,1280x720,3,640
+3,adaptive,720,release+hardware+seed1467+auto+native720+noise+color24,FP16,synchronous,video/H264,true,29.56,28.32,100.475,1.394,2,13.5,12.305,1811.56,1280x720,12,640
+4,adaptive,720,release+hardware+seed1467+auto+noise+color24,FP16,synchronous,video/H264,true,29.437,28.98,110.7,1.516,2.2,16.9,13.834,1827.926,1280x720,6,640
+5,adaptive,720,release+hardware+seed1467+auto+noise+color24,FP16,synchronous,video/H264,true,29.357,27.3975,105.75,1.419,2.2,17.4,13.248,1751.735,1280x720,21,640
+6,adaptive,720,release+hardware+seed1467+auto+native720+noise+color24,FP16,synchronous,video/H264,true,27.186,27.96,238.3,1.642,2.1,24.5,15.685,1801.421,1280x720,15,384/448/640
+7,adaptive,720,release+hardware+seed1467+auto+native720,FP16,off,video/H264,true,27.512,25.235,132.7,1.582,2.1,13.1,13.739,1711.215,1280x720,17,640/512
+8,adaptive,720,release+hardware+seed1467+auto,FP16,off,video/H264,true,20.418,15.905,318.375,1.634,2.8,107,22.305,1671.878,1280x720,23,384/448/384
+9,adaptive,720,release+hardware+seed1467+auto+noise+color24,FP16,asynchronous,video/H264,true,26.159,23.8175,195.875,1.994,2.4,32.4,15.33,1925.966,1280x720,8,384/448/640/512
+10,adaptive,720,release+hardware+seed1467+auto+noise+color24,FP16,asynchronous,video/H264,true,26.451,26.315,188.95,1.868,2.2,12.1,14.084,1716.607,1280x720,2,384/448/640
+11,adaptive,720,release+hardware+seed1467+auto,selective,off,video/H264,true,28.13,26.9025,103.8,1.52,2,10,12.529,1749.491,1280x720,22,640/512
+12,adaptive,720,release+hardware+seed1467+auto+noise+color24,selective,asynchronous,video/H264,true,28.064,26.8175,187.525,1.554,2,8.4,11.995,1651.735,1280x720,17,384/448/640
+13,xl1024,1080,release+hardware+seed2200+noise+color24,selective,asynchronous,video/H264,true,29.092,29.815,154.4,1.719,1.6,3,26.397,2685.275,1920x1080,2,1024
+14,xl,1080,release+hardware+seed2200+noise+color24,selective,asynchronous,video/H264,true,23.421,21.145,230.55,1.802,1.9,73.5,35.456,2533.847,1920x1080,44,1280
+15,adaptive,720,release+hardware+seed1467+auto+noise+color24,selective,asynchronous,video/H264,true,30.012,29.5675,73.175,1.253,1.9,2.4,9.739,1519.22,1280x720,6,640
+16,adaptive,720,release+hardware+seed1467+auto,selective,off,video/H264,true,30.02,29.9,78.05,1.219,1.9,2.4,9.653,1566.934,1280x720,2,640

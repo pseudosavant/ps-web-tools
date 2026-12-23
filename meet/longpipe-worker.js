@@ -1,5 +1,5 @@
 import { createTemporalMatte } from './background-models.js'
-import * as lib from './vendor/background-effects/longpipe/model.js'
+import { createColorMeter } from './camera-color.js'
 
 let settings
 let effect
@@ -17,7 +17,7 @@ function cameraSource(frame, size) {
   if (!frame.rotation && !frame.flip) {
     const w = frame.displayWidth, h = frame.displayHeight
     if (w === width && h === height) return frame
-    if (settings.backend === 'webgl' && Math.max(settings.width, settings.height) >= 640 &&
+    if (settings.backend === 'webgl' && (settings.mode === 'off' || Math.max(settings.width, settings.height) >= 640) &&
         Math.max(w, h) <= 1920 && Math.min(w, h) <= 1080) return frame
   }
   if (!resize || resize.canvas.width !== width || resize.canvas.height !== height) {
@@ -39,7 +39,7 @@ async function modelBytes(file, expected) {
   return bytes
 }
 
-async function loadModel(xl, hd) {
+async function loadModel(xl, hd, library) {
   if (xl) {
     const [bytes, { unpackWeights }] = await Promise.all([
       modelBytes('model_xl.packed.bin', '4c5dd0c85a8f09847621dc9d495747c6d7fe45ddaeaecf185b4ba23b2ee9c9f0'),
@@ -51,7 +51,7 @@ async function loadModel(xl, hd) {
     modelBytes('model_small.f16.bin'),
     hd && modelBytes('model_hd.f16.bin', 'd774e0ff9293793e72eefe94aa0875dab39412efa30d787310ce44a1810895a7')
   ])
-  const weights = lib.loadWeightsFromBinary(small)
+  const weights = (await library).loadWeightsFromBinary(small)
   if (parameters) {
     // The 640 model reuses the Small encoder. Only the trained decoder
     // parameters are different, in the order from package-models.mjs.
@@ -74,13 +74,13 @@ async function loadModel(xl, hd) {
 async function prepare(width, height) {
   effect?.close()
   try {
-    effect = await settings.createGpuEffect({ ...settings, width, height, lib })
+    effect = await settings.createGpuEffect({ ...settings, width, height })
   } catch (error) {
-    if (!settings.noise) throw error
+    if (!settings.noise || settings.mode === 'off') throw error
     // A driver may reject vertex texture access. Retry the same protected
     // effect with its original compositor. Never send unprocessed video.
     settings.noise = undefined
-    effect = await settings.createGpuEffect({ ...settings, width, height, lib })
+    effect = await settings.createGpuEffect({ ...settings, width, height })
   }
   settings.width = width
   settings.height = height
@@ -98,11 +98,14 @@ self.addEventListener('message', async ({ data }) => {
       // Fetch only the requested renderer. Its module tree and optional
       // history shader can load while the model bytes are still arriving.
       const useHistory = data.backend === 'webgl' && (hd || xl || (data.learned && long >= 448))
-      const [weights, { createGpuEffect }, { createCameraHistory }, filters] = await Promise.all([
-        loadModel(xl, hd),
+      const imageOnly = data.mode === 'off'
+      const library = imageOnly ? null : import('./vendor/background-effects/longpipe/model.js')
+      const [weights, { createGpuEffect }, { createCameraHistory }, filters, lib] = await Promise.all([
+        imageOnly ? null : loadModel(xl, hd, library),
         data.backend === 'webgpu' ? import('./longpipe-webgpu.js') : import('./longpipe-webgl.js'),
-        useHistory ? import('./longpipe-history.js').catch(() => ({})) : {},
-        data.denoise === true ? import('./longpipe-noise.js').catch(() => ({})) : {}
+        useHistory && !imageOnly ? import('./longpipe-history.js').catch(() => ({})) : {},
+        data.denoise === true ? import('./longpipe-noise.js').catch(() => ({})) : {},
+        library
       ])
       let history = createTemporalMatte
       if (createCameraHistory) history = (gpu, rgb, alpha) => {
@@ -110,7 +113,9 @@ self.addEventListener('message', async ({ data }) => {
         catch { return createTemporalMatte(gpu, rgb, alpha) }
       }
       const noise = data.backend === 'webgpu' ? filters.noiseWGSL : filters.noiseGLSL
-      settings = { ...data, noise, weights, createGpuEffect, createTemporalMatte: history, config: xl ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small }
+      if (imageOnly && !noise && !data.autoContrast && !data.whiteBalance) throw Error('Grain filter unavailable')
+      settings = { ...data, noise, weights, lib, meter: createColorMeter(data), createGpuEffect, createTemporalMatte: history,
+        config: imageOnly ? null : xl ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small }
       await prepare(data.width, data.height)
       self.postMessage({ ready: true })
       return
@@ -147,15 +152,16 @@ self.addEventListener('message', async ({ data }) => {
     const started = settings.measure && probe ? performance.now() : 0
     // A driver can reject a shader on first dispatch. Retry each optional
     // step once, staying on the same protected effect until a frame passes.
+    const levels = !data.warmup && settings.meter ? settings.meter.read(source, effect.asyncLevels) : undefined
     for (;;) {
       try {
-        output = await effect.render(source, data.strength, data.size)
+        output = await effect.render(source, data.strength, data.size, levels)
         if (changed || finish) await effect.sync()
         break
       } catch (error) {
-        if (!changed) throw error
+        if (!changed || settings.mode === 'off') throw error
         if (settings.noise) settings.noise = undefined
-        else if (settings.learned && effect.integer && settings.config !== lib.TIER_CONFIG.xl) settings.learned = false
+        else if (settings.learned && effect.integer && settings.config !== settings.lib.TIER_CONFIG.xl) settings.learned = false
         else throw error
         output?.close()
         output = undefined

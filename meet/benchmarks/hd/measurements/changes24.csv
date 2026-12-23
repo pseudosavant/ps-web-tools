@@ -1,0 +1,11 @@
+id,value,ms,scale,cap
+background-denoise,true,1000,1,4500000
+camera-contrast,true,579,1,4500000
+camera-white-balance,true,347,1,4500000
+background-mode,blur,1363,1,4500000
+background-denoise,false,1298,1,4500000
+blur-level,medium,180,1,4500000
+background-mode,replace,1158,1,4500000
+camera-white-balance,false,1162,1,4500000
+background-mode,off,380,1,4500000
+camera-contrast,false,312,1,4500000

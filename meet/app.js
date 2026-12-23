@@ -21,7 +21,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.5.0'
+const version = '0.6.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -831,8 +831,8 @@ function renderMedia() {
   if (preview.srcObject !== previewStream) preview.srcObject = previewStream
   preview.hidden = !previewStream
   id('preview-avatar').hidden = Boolean(previewStream)
-  const previewStatus = failedBackground ? 'Background effect failed. Camera off.' :
-    startingBackground ? 'Starting background effect…' : 'Camera temporarily paused'
+  const previewStatus = failedBackground ? 'Camera processing failed. Camera off.' :
+    startingBackground ? 'Starting camera effects…' : 'Camera temporarily paused'
   text(id('preview-camera-status'), t(data.cameraError ?? previewStatus))
   id('preview-camera-status').hidden = !data.cameraError && !failedBackground && !startingBackground && !cameraInterrupted
   setPressed(id('screen-button'), sharing)
@@ -1004,6 +1004,8 @@ async function checkBackgroundSupport() {
   renderBackground(data.background, data.cameraError, data.quality.camera.height)
 }
 
+const imageControls = { denoise: 'background-denoise', autoContrast: 'camera-contrast', whiteBalance: 'camera-white-balance' }
+
 function renderBackground({ mode, blurLevel, outputHeight, status, backend, error, maskWidth }, cameraError, cameraCap) {
   if (status === 'error' && error === 'unavailable') {
     backgroundSupport = { webgl: false, webgpu: false }
@@ -1024,11 +1026,18 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   id('blur-level').value = blurLevel
   id('background-detail-options').hidden = !supported || mode === 'off'
   id('background-hd').checked = outputHeight === 1080
-  id('background-denoise').checked = backgroundPreference.denoise === true
+  const { height: limit, frameRate, mobile } = backgroundLimits(outputHeight)
+  const processingLimit = mode === 'off' ? Math.max(720, limit) : limit
+  const height = Math.min(processingLimit, cameraCap || processingLimit)
+  for (const [key, control] of Object.entries(imageControls)) {
+    const checkbox = id(control)
+    checkbox.checked = backgroundPreference[key] === true
+    checkbox.disabled = !checkbox.checked && (!supported || (key === 'denoise' && height < 720))
+  }
+  id('background-resolution').hidden = !supported || (mode === 'off' &&
+    !Object.keys(imageControls).some(key => backgroundPreference[key]))
+  text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps.', { height: String(height), frameRate }))
   if (supported && mode !== 'off') {
-    const { height: limit, frameRate, mobile } = backgroundLimits(outputHeight)
-    const height = Math.min(limit, cameraCap || limit)
-    id('background-denoise').closest('label').hidden = height < 720
     const detail = id('background-detail')
     const webglXL = !mobile && backgroundSupport?.webgl
     const webgpuXL = !mobile && backgroundSupport?.packedXL
@@ -1044,7 +1053,6 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
       hint = t('XL refines edges around hair and hands. It downloads about 8 MB on first use.')
     }
     text(id('background-detail-hint'), hint)
-    text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps.', { height: String(height), frameRate }))
   }
   const showImage = supported && mode === 'replace'
   id('background-image-options').hidden = !showImage
@@ -1059,7 +1067,9 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   message.dataset.state = cameraError ? 'error' : status
   id('background-retry').hidden = !cameraError && (status !== 'error' || error === 'unavailable')
   if (cameraError) text(message, t(cameraError))
-  else if (status === 'loading') text(message, t('Starting background effect…'))
+  else if (status === 'loading') text(message, t('Starting camera effects…'))
+  else if (mode === 'off' && status === 'error') text(message, t('Camera processing failed. Camera off.'))
+  else if (mode === 'off') text(message, '')
   else if (status === 'error') text(message, t(backgroundErrors[error] ?? backgroundErrors.processing))
   else if (unavailable && mode !== 'off') text(message, t(backgroundErrors.unavailable))
   else if (status === 'active') {
@@ -1073,8 +1083,8 @@ function activeDetail() {
 }
 
 function applyBackground() {
-  const { mode, blurLevel, outputHeight, denoise } = backgroundPreference
-  media?.setBackground({ mode, blurLevel, outputHeight, denoise, detail: activeDetail(),
+  const { mode, blurLevel, outputHeight, denoise, autoContrast, whiteBalance } = backgroundPreference
+  media?.setBackground({ mode, blurLevel, outputHeight, denoise, autoContrast, whiteBalance, detail: activeDetail(),
     image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
 }
 
@@ -1280,11 +1290,13 @@ id('background-detail').addEventListener('change', event => {
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })
-id('background-denoise').addEventListener('change', event => {
-  backgroundPreference.denoise = event.target.checked
-  rememberBackgroundPreference(backgroundPreference)
-  applyBackground()
-})
+for (const [key, control] of Object.entries(imageControls)) {
+  id(control).addEventListener('change', event => {
+    backgroundPreference[key] = event.target.checked
+    rememberBackgroundPreference(backgroundPreference)
+    applyBackground()
+  })
+}
 id('background-hd').addEventListener('change', event => {
   backgroundPreference.outputHeight = event.target.checked ? 1080 : 720
   rememberBackgroundPreference(backgroundPreference)
@@ -1500,7 +1512,8 @@ window.addEventListener('meeting-languagechange', () => {
 })
 
 // Start compact on narrow screens. Keep the user's choice when switching tabs.
-id('outgoing-quality').open = window.matchMedia('(min-width: 30rem)').matches
+id('camera-adjustments').open = window.matchMedia('(min-width: 30rem)').matches
+id('outgoing-quality').open = window.matchMedia('(min-width: 30rem) and (min-height: 860px)').matches
 mountQualityFields()
 freshMedia()
 void readBackgroundImage().then(image => {

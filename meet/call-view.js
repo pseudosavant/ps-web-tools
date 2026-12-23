@@ -920,7 +920,9 @@ export class CallView {
     let layoutChanged = false
     this.#updatePin(descriptors, visible)
     this.#updateSpeaker(descriptors, media)
-    if (this.fullscreenTile && !descriptors.some(tile => tile.key === this.fullscreenTile && tile.stream)) {
+    if (this.fullscreenTile && !descriptors.some(tile => tile.key === this.fullscreenTile &&
+        (tile.stream || (tile.self && tile.kind === 'camera' &&
+          (media.background?.status === 'loading' || media.pending?.has('camera')))))) {
       this.#leaveFullscreen({ redraw: false })
     }
     const normalChildren = []
@@ -942,8 +944,8 @@ export class CallView {
       const paused = self && media.interrupted?.has(kind)
       const backgroundStatus = self && !screen ? media.background.status : null
       tile.status = !self && !screen && media.hiddenCameras?.has(person.peerId) ? t('Video off for you') :
-        backgroundStatus === 'error' ? t('Background effect failed. Camera off.') :
-        backgroundStatus === 'loading' ? t('Starting background effect…') :
+        backgroundStatus === 'error' ? t('Camera processing failed. Camera off.') :
+        backgroundStatus === 'loading' ? t('Starting camera effects…') :
         paused ? t(screen ? 'Share paused' : 'Camera paused') : ''
       this.#labelTile(tile, person.name, pinned, expanded, fullFrame)
       this.#renderDetail(tile, media)

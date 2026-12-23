@@ -26,7 +26,8 @@ const scene=xl?Number(process.env.SCENE21 || 111):0
 assert.ok(!xl || [111,112,114,115,127,137,139,141,144,154,156].includes(scene))
 assert.ok(heights.every(v=>[540,720,1080].includes(v)))
 assert.ok(apis.every(v=>['webgl','webgpu'].includes(v)))
-assert.ok(variants[0]==='stock' && variants.every(v=>noiseProfiles21.includes(v)))
+const candidates = ['prior24','soft24','light24','range24','slope24','joint24']
+assert.ok(variants[0]==='stock' && variants.every(v=>noiseProfiles21.includes(v) || candidates.includes(v)))
 assert.ok(!xl || process.env.HD)
 assert.ok(!cpu || !qualityOnly)
 
@@ -238,7 +239,11 @@ async function capture() {
 try {
   const assets=new Map()
   for(const name of variants)for(const api of apis){
-    let shader=inject21(api,name,count)
+    let shader=inject21(api,candidates.includes(name)?'axisGuard':name,count)
+    if (candidates.includes(name)) {
+      const { noiseTrial } = await import('./noise24.mjs')
+      shader = noiseTrial(api,name,shader)
+    }
     if(wide && name==='axisGuard'){
       const next=shader.replace(/smoothstep\(\.18,\s*\.52,\s*total\//,'smoothstep(.14,.60,total/')
       assert.notEqual(next,shader)

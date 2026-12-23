@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { tracker as earlier } from './framing20.js'
 import { sampler, tracker, viewerPolicy as prototype, schedule, positionAt } from './framing21.js'
+import * as current from '../../framing-motion.js'
 const viewerPolicy=process.argv.includes('--small-faces') ? {...prototype,minFace:.05} : prototype
 
 const baseline = JSON.parse(await readFile(join(process.env.HD,'round20framing/run.json'),'utf8'))
@@ -33,6 +34,8 @@ const one = x=>[face(x)]
 
 function replay({ clips,costs,truth }, { name, width=9/16, small=160, big=448, phase=0, ...policy }, custom, audit) {
   const follow = sampler({width,...policy})
+  const camera = name === 'current' && current.schedule(width)
+  let plan = { at:0, position:.5 }
   const old = earlier({width})
   let before=.5, center=.5, lastDirection=0, travel=0, peak=0, reversals=0, clipped=0
   let ms=0, checks=0, calls=0, moves=0, inMotion=0, previousMoving=false
@@ -52,7 +55,13 @@ function replay({ clips,costs,truth }, { name, width=9/16, small=160, big=448, p
       return video(big)
     }
     const observe=!(i%6) && k>=due
-    if (name==='previous') {
+    if (name==='current') {
+      if (observe) {
+        plan=camera(now,probe,check)
+        due=k+Math.round(plan.next*5)
+      }
+      center=width/2+(1-width)*current.positionAt(plan,now)
+    } else if (name==='previous') {
       let event
       if (observe) {
         event=probe()
@@ -272,7 +281,7 @@ if (process.argv.includes('--turns')) {
     {name:'320',big:320}, {name:'224',big:224}, {name:'single',big:160},
     {name:'higher',small:224}, {name:'reference',small:448,big:448},
     ...[.05,.075,.08,.09,.10,.12,.14].map(maxOffset=>({name:'limit '+maxOffset,maxOffset})),
-    {name:'viewer',...viewerPolicy,big:320}, {name:'viewer448',...viewerPolicy},
+    {name:'viewer',...viewerPolicy,big:320}, {name:'current',big:320}, {name:'viewer448',...viewerPolicy},
     {name:'without brake',...viewerPolicy,big:320,smoothStop:false},
     {name:'viewerFast',...viewerPolicy,idle:1.2,big:320},
     {name:'viewerWide',...viewerPolicy,big:320,width:27/32}

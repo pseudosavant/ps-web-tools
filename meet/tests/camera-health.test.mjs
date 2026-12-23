@@ -1,9 +1,40 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cameraHealth, recoveryRate } from '../camera-health.js'
+import { cameraHealth, checkResolution, recoveryRate } from '../camera-health.js'
 import { CameraEncoders } from '../camera-encoding.js'
 
 const h264 = { mimeType:'video/H264', payloadType:102, sdpFmtpLine:'packetization-mode=1;profile-level-id=42001f' }
+test('only a persistently undersized HD stream with ample headroom qualifies for recovery', () => {
+  const { reports, entry } = setup()
+  entry.detail = true
+  const cap = { height: 1080, bitrate: 3500 }
+  const source = { width: 720, height: 1280 }
+  let i = 0
+  const poll = (change, allowed = true) => checkResolution(entry, reports, {
+    id: 'video', timestamp: ++i * 1500, framesEncoded: i * 36, framesPerSecond: 24,
+    frameWidth: 180, frameHeight: 320, qualityLimitationReason: 'none',
+    remoteId: 'remote', transportId: 'transport', ...change
+  }, source, cap, allowed)
+  for (const reason of ['bandwidth', 'cpu', 'other', undefined]) {
+    for (let n = 0; n < 12; n++) assert.equal(poll({ qualityLimitationReason: reason }), undefined)
+  }
+  for (const reject of [() => { entry.detail = false }, () => { cap.height = 180 },
+    () => { reports.get('pair').availableOutgoingBitrate = 1e6 },
+    () => { reports.get('remote').fractionLost = .05 }, () => { source.width = 480 }]) {
+    reject()
+    for (let n = 0; n < 12; n++) assert.equal(poll(), undefined)
+    entry.detail = true
+    cap.height = 1080
+    source.width = 720
+    reports.get('pair').availableOutgoingBitrate = 5e6
+    reports.get('remote').fractionLost = 0
+  }
+  for (let n = 0; n < 12; n++) assert.equal(poll({}, false), undefined)
+  assert.deepEqual(Array.from({length: 4}, () => poll()), [undefined, undefined, undefined, 'reapply'])
+  assert.equal(poll({ frameWidth: 720, frameHeight: 1280 }), undefined)
+  assert.deepEqual(Array.from({length: 8}, () => poll()),
+    [undefined, undefined, undefined, 'reapply', undefined, undefined, undefined, 'refresh'])
+})
 function setup() {
   const entry = {}
   const reports = new Map([

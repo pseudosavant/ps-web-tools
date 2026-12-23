@@ -1,9 +1,9 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const cacheName = `${cachePrefix}48`
+const cacheName = `${cachePrefix}49`
 const shell = './index.html'
 const assets = [
   shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js', './camera-encoding.js', './camera-health.js',
-  './framing.js', './framing-motion.js',
+  './framing.js', './framing-motion.js', './camera-color.js',
   './transfers.js', './input-picker.js', './manifest.webmanifest', './controls.png', './icon-192.png', './icon-512.png',
   './stage.css', './chat-markdown.js', './i18n.js', './mobile.js', './video-quality.js', './privacy-tools.js', './conversation.svg',
   './lobby-privacy.js', './active-call.js', './call-discovery.js', './startup-timing.js',

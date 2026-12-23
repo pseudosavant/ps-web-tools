@@ -41,8 +41,11 @@ async function check(locale, width, supported = true) {
       { kind: 'videoinput', deviceId: 'one', label: 'Front camera' },
       { kind: 'videoinput', deviceId: 'two', label: 'Back camera' }
     ]
-    localStorage.setItem('ps-web-tools-meeting-camera-background',
-      JSON.stringify({ mode: 'blur', blurLevel: 'very-low', blurScale: 2, detail: 'light', outputHeight: 1080 }))
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('ps-web-tools-meeting-camera-background',
+        JSON.stringify({ mode: 'blur', blurLevel: 'very-low', blurScale: 2, detail: 'light', outputHeight: 1080 }))
+      sessionStorage.setItem('seeded', '1')
+    }
   })
   try {
     await page.goto(guestUrl)
@@ -106,7 +109,8 @@ async function check(locale, width, supported = true) {
       assert.equal(await page.inputValue('#blur-level'), 'very-low')
       assert.equal(await page.locator('#display-settings [data-quality]').count(), 0)
       assert.equal(await page.locator('#camera-settings [data-quality]').count(), 2)
-      assert.equal(await page.locator('#outgoing-quality').evaluate(panel => panel.open), !mobile)
+      assert.equal(await page.locator('#outgoing-quality').evaluate(panel => panel.open), false)
+      assert.equal(await page.locator('#camera-adjustments').evaluate(panel => panel.open), !mobile)
       if (!mobile) {
         const top = name => page.locator('#' + name).evaluate(el => el.getBoundingClientRect().top)
         assert.equal(await top('background-mode'), await top('blur-level'))
@@ -129,7 +133,8 @@ async function check(locale, width, supported = true) {
       assert.ok(await page.isHidden('#background-image-choose'))
       assert.equal(await page.isChecked('#background-denoise'), !mobile)
       assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollHeight <= body.clientHeight))
-      if (mobile) await page.click('#outgoing-quality summary')
+      if (mobile) await page.click('#camera-adjustments summary')
+      await page.click('#outgoing-quality summary')
       const fields = page.locator('#camera-settings [data-quality-key]')
       assert.equal(await fields.count(), 6)
       const rates = await page.locator('[data-quality-key="frameRate"]').evaluateAll(selects =>
@@ -143,7 +148,8 @@ async function check(locale, width, supported = true) {
       const cameraLimit = page.locator('[data-quality=camera] [data-quality-key=height]')
       const screenLimit = page.locator('[data-quality=screen] [data-quality-key=height]')
       await cameraLimit.selectOption('540')
-      await page.waitForSelector('#background-denoise', { state: 'hidden' })
+      assert.ok(await page.isVisible('#background-denoise'))
+      assert.equal(await page.isDisabled('#background-denoise'), mobile)
       await cameraLimit.selectOption('720')
       if (!mobile) {
         await page.waitForSelector('#background-denoise')
@@ -155,6 +161,15 @@ async function check(locale, width, supported = true) {
       await page.click('#input-settings')
       assert.equal(await cameraLimit.inputValue(), '720')
       assert.equal(await screenLimit.inputValue(), '1440')
+      await cameraLimit.selectOption('')
+      await page.uncheck('#background-hd')
+      await page.selectOption('#background-mode', 'off')
+      assert.ok(await page.isEnabled('#background-denoise'))
+      await page.check('#background-denoise')
+      await page.check('#camera-contrast')
+      await page.check('#camera-white-balance')
+      assert.ok((await page.textContent('#background-output-limit')).includes('720'))
+      assert.ok(await page.isHidden('#background-detail-options'))
       await page.click('#settings-dialog .button-primary[data-close]')
     }
     await page.click('#preview [data-input-options="audio"]')
@@ -184,6 +199,12 @@ async function check(locale, width, supported = true) {
     await page.reload()
     await page.waitForSelector('#preview')
     await checkPreferences(false, true)
+    if (supported) {
+      assert.equal(await page.inputValue('#background-mode'), 'off')
+      for (const control of ['#background-denoise', '#camera-contrast', '#camera-white-balance']) {
+        assert.ok(await page.isChecked(control))
+      }
+    }
     assert.equal(await page.evaluate(() => window.captures), 0)
     await page.click('#additional-settings-tab')
     await page.click('#settings-help')

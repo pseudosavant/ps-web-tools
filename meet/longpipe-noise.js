@@ -56,8 +56,8 @@ export const noiseWGSL = {
       let diff = (w.x*x+w.y*y)/(w.x+w.y);
       let amount = grain*(1.-smoothstep(180./65025., 1400./65025., dot(diff, diff)));
       let tone = dot(diff, vec3f(.2126, .7152, .0722));
-      let smoothTone = .66 * (1. - smoothstep(510./65025., 1460./65025., min(turn.x, turn.y)));
-      return rgb + amount * (.84 * diff + (smoothTone - .84) * tone);
+      let smoothTone = .76 * (1. - smoothstep(510./65025., 1460./65025., min(turn.x, turn.y)));
+      return rgb + amount * (.94 * diff + (smoothTone - .94) * tone);
     }`
 }
 
@@ -109,7 +109,7 @@ export const noiseGLSL = {
       vec3 diff = (w.x*x+w.y*y)/(w.x+w.y);
       float amount = grain*(1.-smoothstep(180./65025., 1400./65025., dot(diff, diff)));
       float tone = dot(diff, vec3(.2126, .7152, .0722));
-      float smoothTone = .66 * (1. - smoothstep(510./65025., 1460./65025., min(turn.x, turn.y)));
-      return rgb + amount * (.84 * diff + (smoothTone - .84) * tone);
+      float smoothTone = .76 * (1. - smoothstep(510./65025., 1460./65025., min(turn.x, turn.y)));
+      return rgb + amount * (.94 * diff + (smoothTone - .94) * tone);
     }`
 }

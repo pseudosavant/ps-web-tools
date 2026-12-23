@@ -2,9 +2,11 @@
 // outgoing track stay on the page, so a failed worker cannot expose raw video.
 export async function startCompositeWorker({
   backend, mode, image, width, height, signal, timeout = 30000, measure = false, benchmark = false, learned = false, denoise = false,
+  autoContrast = false, whiteBalance = false,
 }) {
   signal.throwIfAborted()
-  if (!['webgl', 'webgpu'].includes(backend) || !['blur', 'replace'].includes(mode)) {
+  const imageOnly = mode === 'off' && (denoise || autoContrast || whiteBalance)
+  if (!['webgl', 'webgpu'].includes(backend) || (!imageOnly && !['blur', 'replace'].includes(mode))) {
     throw new Error('Unsupported GPU effect')
   }
   const worker = new Worker(new URL('./longpipe-worker.js', import.meta.url), { type: 'module' })
@@ -107,7 +109,8 @@ export async function startCompositeWorker({
       ctx.fillStyle = gradient
       ctx.fillRect(0, 0, width, height)
     }
-    await exchange({ backend, mode, width, height, measure, benchmark, learned, denoise }, mode === 'replace' ? image : null, timeout)
+    await exchange({ backend, mode, width, height, measure, benchmark, learned, denoise, autoContrast, whiteBalance },
+      mode === 'replace' ? image : null, timeout)
     if (failure) throw failure
     return { backend: 'longpipe-' + backend, render, close, get gpuMs() { return gpuMs } }
   } catch (error) {

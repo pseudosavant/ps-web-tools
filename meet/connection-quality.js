@@ -62,6 +62,17 @@ function appendCamera(item, stats, sending) {
   const detail = document.createElement('div')
   detail.textContent = values.join(' · ')
   row.append(detail)
+  if (sending && stats.ceiling) {
+    const line = document.createElement('div')
+    const limits = []
+    if (stats.source > 0) limits.push(t('Source {height}p', { height: String(stats.source) }))
+    limits.push(t('Limit {height}p', { height: String(stats.ceiling) }))
+    if (stats.thumbnail) limits.push(t('Thumbnail'))
+    if (stats.limitation === 'cpu') limits.push(t('CPU limited'))
+    if (stats.limitation === 'bandwidth') limits.push(t('Bandwidth limited'))
+    line.textContent = limits.join(' · ')
+    row.append(line)
+  }
   if (stats.rates.length > 1) {
     const chart = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     chart.setAttribute('viewBox', '0 0 240 24')

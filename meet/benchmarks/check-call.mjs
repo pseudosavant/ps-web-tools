@@ -140,6 +140,74 @@ async function checkRecovery(host, guest) {
   assert.ok(attempts <= 1 && healthy >= 2, 'Expected sustained HD recovery without cycling profiles')
 }
 
+async function checkAdjustments(host, guest) {
+  await guest.click('#dock-people')
+  await guest.setViewportSize({ width: 1440, height: 900 })
+  const remote = guest.locator('.tile:not(.tile-self, .tile-screen)')
+  await remote.locator('.tile-fullscreen').click()
+  await guest.waitForSelector('body.meeting-fullscreen-active')
+  await guest.evaluate(() => {
+    const video = document.querySelector('.tile:not(.tile-self) video')
+    window.originalCamera = { video, stream: video.srcObject, track: video.srcObject.getVideoTracks()[0],
+      native: document.fullscreenElement, exits: 0 }
+    document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) originalCamera.exits++ })
+  })
+  const inspect = () => host.evaluate(() => {
+    const sender = window.pcs.flatMap(pc => pc.getSenders()).find(s => s.track?.kind === 'video')
+    const parameters = sender?.getParameters()
+    return { scale: parameters?.encodings[0]?.scaleResolutionDownBy, cap: parameters?.encodings[0]?.maxBitrate }
+  })
+  await host.waitForFunction(() => window.pcs.flatMap(pc => pc.getSenders()).some(s =>
+    s.track?.kind === 'video' && s.getParameters().encodings[0]?.maxBitrate === 4500000))
+  if (process.env.SCALE24 === '1') {
+    // Simulate a sender that kept a stale thumbnail scale after returning
+    // to HD. Do not change the source, loss reporting or available bitrate.
+    await host.evaluate(async () => {
+      const sender = window.pcs.flatMap(pc => pc.getSenders()).find(s => s.track?.kind === 'video')
+      const parameters = sender.getParameters()
+      parameters.encodings[0].scaleResolutionDownBy = 4
+      await sender.setParameters(parameters)
+    })
+    await guest.waitForFunction(() => originalCamera.video.videoHeight > 0 && originalCamera.video.videoHeight <= 270)
+    const started = Date.now()
+    const low = await guest.evaluate(() => originalCamera.video.videoHeight)
+    await guest.waitForFunction(() => originalCamera.video.videoHeight >= 720, null, { timeout: 23000 })
+    console.log({ low, recovered: await guest.evaluate(() => originalCamera.video.videoHeight),
+      recoveryMs: Date.now() - started, ...await inspect() })
+    assert.equal((await inspect()).scale, 1)
+  }
+  await host.click('#settings-button')
+  if (!await host.isVisible('#background-denoise')) await host.click('#camera-adjustments summary')
+  const actions = [
+    ['background-denoise', true], ['camera-contrast', true], ['camera-white-balance', true],
+    ['background-mode', 'blur'], ['background-denoise', false], ['blur-level', 'medium'],
+    ['background-mode', 'replace'], ['camera-white-balance', false], ['background-mode', 'off'],
+    ['camera-contrast', false]
+  ]
+  for (const [id, value] of actions) {
+    const start = Date.now()
+    if (typeof value === 'boolean') await host.setChecked('#' + id, value)
+    else await host.selectOption('#' + id, value)
+    await host.waitForFunction(() => ['active', 'idle'].includes(document.querySelector('#background-status').dataset.state))
+    await guest.evaluate(async () => {
+      const { video, stream, track, native } = originalCamera
+      for (let i = 0; i < 4; i++) await Promise.race([
+        new Promise(resolve => video.requestVideoFrameCallback(() => resolve())),
+        new Promise((_, reject) => setTimeout(() => reject(Error('Playback stalled')), 5000))
+      ])
+      if (!document.body.classList.contains('meeting-fullscreen-active') || document.fullscreenElement !== native ||
+          originalCamera.exits || !video.isConnected || video.srcObject !== stream ||
+          stream.getVideoTracks()[0] !== track || track.readyState !== 'live') throw Error('Lost fullscreen or track')
+    })
+    console.log(JSON.stringify({ id, value, ms: Date.now() - start, ...await inspect() }))
+  }
+  await host.keyboard.press('Escape')
+  await remote.locator('.tile-fullscreen').evaluate(el => el.click())
+  await guest.waitForSelector('body.meeting-fullscreen-active', { state: 'detached' })
+  await guest.setViewportSize({ width: 320, height: 700 })
+  await guest.click('#dock-people')
+}
+
 export async function inCall(host, guest) {
   for (const page of [host, guest]) assert.equal(await page.locator('#entry-footer').isVisible(), false)
   assert.equal(await host.evaluate(() => window.held), 1)
@@ -164,7 +232,8 @@ export async function inCall(host, guest) {
   await host.waitForSelector('.tile:not(.tile-self) .tile-mic-status[hidden]', { state: 'attached' })
   assert.equal(await guest.innerText('#people-list [data-action=mute]'), 'Mute')
 
-  if (process.env.RECOVERY23 === '1') await checkRecovery(host, guest)
+  if (process.env.FILTERS24 === '1') await checkAdjustments(host, guest)
+  else if (process.env.RECOVERY23 === '1') await checkRecovery(host, guest)
   await guest.waitForSelector('#connections-list .camera-health svg')
   const info = guest.locator('#connections-list .camera-health').first()
   assert.match(await info.innerText(), /Camera received/)

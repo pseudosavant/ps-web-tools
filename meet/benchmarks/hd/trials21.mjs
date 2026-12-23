@@ -36,6 +36,22 @@ export function trial21(variant,profile='') {
   const variants=new Set(variant.split('+'))
   const use=name=>variants.delete(name)
   use('stock')
+  if (process.env.STUDY24 === '1') {
+    // Pin both sides of these shader-only trials to the same 0.5.0 graph.
+    const name = 'longpipe-webgpu.js'
+    trial.set(name, execFileSync('git', ['show', '783b61c:meet/' + name], { cwd: root, encoding: 'utf8' }))
+    for (const f of files.filter(f => f !== name)) trial.set(f, readFileSync(root + f, 'utf8').replaceAll('\r\n','\n'))
+    if (use('mask8')) {
+      render('texture(width, height).createView()', "texture(width, height, 'rgba8unorm').createView()")
+      render('pipeline(shaders.matte)', "pipeline(shaders.matte, 'rgba8unorm')")
+    }
+    if (use('blur8')) {
+      render('temp = texture(sw, sh)', "temp = texture(sw, sh, 'rgba8unorm')")
+      render("pipeline(blur, 'rgba16float', { horizontal: 1 })", "pipeline(blur, 'rgba8unorm', { horizontal: 1 })")
+    }
+    if (use('center24')) render('taps[0].x * textureSampleLevel(src, linear, uv, 0.)',
+      'taps[0].x * textureLoad(src, vec2u(p.xy), 0)')
+  }
   if(process.env.STUDY23==='1')trials23(trial,variants)
   if(process.env.STUDY22==='1')trials22(trial,variants)
   for(const option of ['direct','direct3','direct5','paired3','paired','early']) if(use(option))

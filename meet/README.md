@@ -215,7 +215,13 @@ With **Automatic** detail, a local capability check chooses a renderer. On compu
 
 Very low and Low blur reuse a reduced, already blurred background on the GPU to suppress flicker in still areas. The filter rejects history near people and on large color changes. It clears history on camera changes, pauses and resizing. Medium and stronger levels keep their existing blur. XL WebGPU now writes four opacity values per thread and stores a single number per pixel. This saves 3.75 to 5.625 MiB of GPU memory. The motion correction adjusts the boundary on the current frame only. No camera frames are saved. See the [0.2.0 measurements](benchmarks/hd/STUDY20.md) for the earlier tests.
 
-**Reduce camera grain** is an optional setting for HD video with blur or a replacement background. It is off by default. Your browser remembers the setting. The filter checks each frame for noise and smooths the foreground where the mask is opaque. It skips video below 720p. Fine textures can look softer in low light. Try the [noise comparison](benchmarks/hd/noise21.html).
+Open **Settings → Camera → Image adjustments** to try three independent controls. All start off. This browser remembers each choice. They work with any background setting. With the background off they skip the segmentation model entirely. They require WebGL 2 or WebGPU.
+
+- **Reduce camera grain (720p+)** smooths noisy areas in HD video. With a background effect, it filters the opaque foreground. Fine textures can look softer in low light.
+- **Auto contrast** expands a narrow range of light and dark tones. It can make grain more visible. It cannot restore detail already lost in bright or dark areas.
+- **Auto white balance** reduces color casts using bright, near-neutral areas of the camera image. If the room has strongly colored lighting, compare with the setting off.
+
+The color controls share a small camera sample twice a second. They adjust the video locally and leave the camera hardware settings and replacement image alone. Changing settings can briefly pause the picture while a new effect starts. The same remote tile stays in fullscreen when the browser supports replacing the track. See the [0.6.0 camera measurements](benchmarks/hd/STUDY24.md).
 
 Version 0.3.0 reuses GPU buffers and packs the camera and opacity data more tightly. Compatible WebGPU devices can import the camera frame directly. The [performance study](benchmarks/hd/STUDY21.md) includes playback and power measurements.
 
@@ -227,6 +233,8 @@ Open **Settings → Camera → Framing and video quality**. Both preferences sta
 - **Keep people in frame** starts off. Turn it on to gently shift the visible part of one cropped remote camera at a time. On-device face detection checks where the eyes are after a sustained movement. It pauses for ambiguous faces. It respects reduced motion and leaves self view, full-frame video and screen shares alone. No face locations or crop hints leave your device. It never changes the outgoing picture. Try the [illustrated comparison](benchmarks/hd/framing21.html).
 
 In **People → Connections**, each active camera direction shows its frame size, frame rate, bitrate and average processing time when the browser reports them. The chart covers up to one minute. The target is the browser's current request. A still scene often needs much less. These samples stay in memory and are excluded from the diagnostics file.
+
+If a picture stays small, check the sending computer. **Source** is the size going into the encoder after any effects. **Limit** is the current outgoing ceiling for this viewer. **Thumbnail** means the viewer requested a smaller picture. A CPU or bandwidth label shows a limit reported by the browser. On a healthy desktop connection with unexplained low resolution, the app can reapply the limits and refresh that viewer's outgoing track once.
 
 For a persistently overcompressed HD camera on a healthy connection, the app can try one other efficient H.264 profile that both browsers already agreed on. This keeps the current track and never raises your limits. See the [0.5.0 measurements](benchmarks/hd/STUDY23.md) and the [original codec comparison](benchmarks/hd/STUDY22.md).
 

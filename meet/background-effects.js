@@ -132,9 +132,10 @@ async function openImage(file, signal) {
  */
 export async function createBackgroundEffect(sourceTrack, {
   mode, image, blurLevel, signal, onError, onBackend, onMaskChange, outputHeight, detail = 'auto', denoise = false,
-  renderer, excludeRenderer, strictRenderer = false, fixedSize,
+  renderer, excludeRenderer, strictRenderer = false, fixedSize, autoContrast = false, whiteBalance = false,
 } = {}) {
-  if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
+  const imageOnly = mode === 'off' && (denoise || autoContrast || whiteBalance)
+  if (!imageOnly && mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
   if (sourceTrack?.kind !== 'video' || sourceTrack.readyState !== 'live') {
     throw effectError('camera-frame', 'No camera track is available')
   }
@@ -152,7 +153,7 @@ export async function createBackgroundEffect(sourceTrack, {
 
   // Pace segmentation itself. Limiting canvas capture alone still processes every source frame.
   const limits = backgroundLimits()
-  const output = effectResolution(limits.height, outputHeight)
+  const output = effectResolution(imageOnly ? 720 : limits.height, outputHeight)
   // Only the final composite changes. Keep the model, worker and track alive.
   let strength = blurStrength[normalizeBlurLevel(blurLevel)]
   function setBlurLevel(level) {
@@ -193,7 +194,7 @@ export async function createBackgroundEffect(sourceTrack, {
 
   // Keep camera capture on the current worker until its replacement has
   // compiled all shaders and finished a blank frame at the target size.
-  const packedXL = detail === 'xl-webgpu' && !!support.packedXL && !limits.mobile
+  const packedXL = !imageOnly && detail === 'xl-webgpu' && !!support.packedXL && !limits.mobile
   const adaptive = size => matteResolution(limits.mobile, size, packedXL && engine === 'webgpu')
   let resolution = adaptive()
   let activeSize = fixedSize ?? resolution.size
@@ -201,11 +202,11 @@ export async function createBackgroundEffect(sourceTrack, {
   let warming = false
   let supportedWidth = 1280
   // The preview and controlled benchmarks can pin the network dimensions.
-  let fixed = !!fixedSize
+  let fixed = !!fixedSize || imageOnly
 
   function openRenderer(backend, size, portrait, timeout) {
     return startCompositeWorker({
-      backend, mode, image: background, signal: lifetime, timeout, measure: !fixed, denoise,
+      backend, mode, image: background, signal: lifetime, timeout, measure: !fixed, denoise, autoContrast, whiteBalance,
       learned: !limits.mobile && detail !== 'light',
       width: portrait ? size.h : size.w, height: portrait ? size.w : size.h,
     })

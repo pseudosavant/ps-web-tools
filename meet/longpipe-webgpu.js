@@ -180,9 +180,22 @@ const motion = `
     return clamp(moved + .83 * fade * (round(moved) - moved), 0., 1.);
   }`
 
-function composite(useBlur, adjustMotion, noise) {
+function composite(useBlur, adjustMotion, noise, meter, imageOnly) {
+  const correct = value => meter ? `(${value}) * levels.rgb + levels.a` : value
   const original = 'textureLoad(camera, vec2u(p.xy), 0).rgb'
   const foreground = noise ? `cleanCamera(${original}, uv, grain)` : original
+  const input = `${noise?.vertex ?? plane}
+    @group(0) @binding(0) var camera: texture_2d<f32>;
+    @group(0) @binding(1) var linear: sampler;
+    ${meter ? `@group(0) @binding(${imageOnly ? 2 : adjustMotion ? 6 : 4}) var<uniform> levels: vec4f;` : ''}
+    ${noise?.fragment ?? ''}`
+  const start = `@fragment fn fs(@builtin(position) p: vec4f${noise ? ', @location(0) @interpolate(flat) grain: f32' : ''}) -> @location(0) vec4f {
+      let size = vec2f(textureDimensions(camera));
+      let uv = p.xy / size;`
+  if (imageOnly) return `${input}
+    ${start}
+      return vec4f(${correct(foreground)}, 1.);
+    }`
   // When all four values are the same endpoint, neither the camera guide
   // nor detail refinement can change the opacity. Center the gather on
   // exactly the same four texels as guided, even at fractional zoom levels.
@@ -192,28 +205,25 @@ function composite(useBlur, adjustMotion, noise) {
       let corners = textureGather(0, mask, linear, center);
       ${useBlur ? `if (all(corners == vec4f(0.))) {
         let field = textureSampleLevel(back, linear, uv, 0.);
-        return vec4f(encodeSRGB(field.rgb / max(field.a, 0.0001)), 1.);
+        return vec4f(${correct('encodeSRGB(field.rgb / max(field.a, 0.0001))')}, 1.);
       }` : ''}
       if (all(corners == vec4f(1.))) {
-        return vec4f(${foreground}, 1.);
+        return vec4f(${correct(foreground)}, 1.);
       }` : ''
   const background = useBlur ? `
     let field = textureSampleLevel(back, linear, uv, 0.);
     let bg = field.rgb / max(field.a, 0.0001);
-    return vec4f(encodeSRGB(mix(bg, decodeSRGB(color), a)), 1.);` : `
+    return vec4f(${correct('encodeSRGB(mix(bg, decodeSRGB(color), a))')}, 1.);` : `
     let ratio = vec2f(textureDimensions(back)) / size;
     let covered = (uv - .5) * min(ratio.x, ratio.y) / ratio + .5;
     let layer = textureSampleLevel(back, linear, covered, 0.);
     let bg = mix(vec3f(49.,67.,94.)/255., layer.rgb, layer.a);
-    return vec4f(mix(bg, color, a), 1.);`
-  return `${noise?.vertex ?? plane}
-    @group(0) @binding(0) var camera: texture_2d<f32>;
-    @group(0) @binding(1) var linear: sampler;
+    return vec4f(mix(bg, ${correct('color')}, a), 1.);`
+  return `${input}
     @group(0) @binding(2) var mask: texture_2d<f32>;
     @group(0) @binding(3) var back: texture_2d<f32>;
     ${useBlur ? transfer : ''}
     ${detailWGSL}
-    ${noise?.fragment ?? ''}
     ${adjustMotion ? motion : ''}
     // Joint upsampling with the full camera picture as the color guide.
     fn guided(uv: vec2f, rgb: vec3f) -> f32 {
@@ -232,9 +242,7 @@ function composite(useBlur, adjustMotion, noise) {
       }
       return clamp(acc.x / acc.y, 0., 1.);
     }
-    @fragment fn fs(@builtin(position) p: vec4f${noise ? ', @location(0) @interpolate(flat) grain: f32' : ''}) -> @location(0) vec4f {
-      let size = vec2f(textureDimensions(camera));
-      let uv = p.xy / size;${endpoints}
+    ${start}${endpoints}
       let color = textureLoad(camera, vec2u(p.xy), 0).rgb;
       let refined = refineDetail(uv, color, guided(uv, color));
       let a = ${adjustMotion ? 'movingEdge(uv, refined)' : 'refined'};
@@ -243,6 +251,7 @@ function composite(useBlur, adjustMotion, noise) {
 }
 
 export async function createGpuEffect(settings) {
+  if (settings.mode === 'off') return createRenderer(settings)
   // XL is optional. Reject an unsupported graph so the current protected
   // worker keeps running instead of allocating a floating-point XL graph.
   if (settings.config && settings.config === settings.lib.TIER_CONFIG?.xl) {
@@ -270,7 +279,7 @@ export async function createGpuEffect(settings) {
   return createRenderer(settings)
 }
 
-async function createRenderer({ mode, background, width, height, optimized, weights, config, lib, noise }) {
+async function createRenderer({ mode, background, width, height, optimized, weights, config, lib, noise, meter }) {
   const canvas = new OffscreenCanvas(width, height)
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) throw new Error('WebGPU unavailable')
@@ -296,13 +305,14 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     check()
     device.pushErrorScope('validation')
     const dtype = half ? 'f16' : 'f32'
-    const gpu = await lib.WebGPUBackend.create({ device, canvas, dtype })
+    const imageOnly = mode === 'off'
+    const gpu = imageOnly ? null : await lib.WebGPUBackend.create({ device, canvas, dtype })
     const integer = !!optimized?.installIntegerKernels(gpu, jobs)
     if (!integer && optimized?.requireInteger) throw new Error('Packed XL unavailable')
     const compact = integer && optimized.inputChannels === 3
-    const input = gpu.tensor(height, width, compact ? 3 : 4)
-    const model = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
-    const shaders = inferenceShaders(width, height, dtype, compact)
+    const input = gpu?.tensor(height, width, compact ? 3 : 4)
+    const model = gpu && new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
+    const shaders = gpu && inferenceShaders(width, height, dtype, compact)
     if (integer) {
       // Both packed graphs write one half per pixel. The reference uses four.
       const history = model.output.c === 1 ? optimized.historyShader(true, compact) : optimized.historyWGSL
@@ -313,7 +323,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     const compositor = jobs.length
     const compute = (integer && device.createComputePipelineAsync) || device.createComputePipeline
     const render = (integer && device.createRenderPipelineAsync) || device.createRenderPipeline
-    jobs.push(compute.call(device, {
+    jobs.push(gpu && compute.call(device, {
       layout: 'auto', compute: { module: device.createShaderModule({ code: shaders.input }), entryPoint: 'ingest' }
     }))
     const modules = new Map()
@@ -327,9 +337,17 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     }
     const pipeline = (...args) => jobs.push(compile(...args))
     const useBlur = mode === 'blur'
-    pipeline(shaders.matte)
+    // Opacity and guide colors are bounded. Halve the two history textures
+    // on the measured HD and compact XL grids. Keep inference at full precision.
+    const grid = Math.max(width, height)
+    const historyFormat = integer && (grid === 640 || grid === 1024) ? 'rgba8unorm' : 'rgba16float'
+    if (gpu) pipeline(shaders.matte, historyFormat)
+    else jobs.push(null)
     const adjustMotion = optimized?.requireInteger === true
-    pipeline(composite(useBlur, adjustMotion, noise), gpu.canvasFormat)
+    const display = imageOnly && canvas.getContext('webgpu')
+    const format = gpu?.canvasFormat ?? navigator.gpu.getPreferredCanvasFormat()
+    if (display) display.configure({ device, format, alphaMode: 'opaque' })
+    pipeline(composite(useBlur, adjustMotion, noise, meter, imageOnly), format)
     if (useBlur) {
       pipeline(isolate)
       pipeline(blur, 'rgba16float', { horizontal: 1 })
@@ -360,8 +378,23 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       entries: items.map((resource, binding) => ({ binding, resource }))
     })
     const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+    // Once the first frame establishes levels, read a tiny camera sample
+    // asynchronously. Use the existing upload, never the rendered backdrop.
+    // A 64 pixel row is exactly one aligned 256 byte copy.
+    const probeIndex = jobs.length
+    if (meter) pipeline(`${plane}
+      @group(0) @binding(0) var source: texture_2d<f32>;
+      @group(0) @binding(1) var linear: sampler;
+      @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+        return textureSampleLevel(source, linear, p.xy / vec2f(64., 36.), 0.);
+      }`, 'rgba8unorm')
+    const sample = meter && device.createTexture({ size: [64, 36], format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC })
+    const readback = meter && device.createBuffer({ size: 256 * 36, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
+    let sampleGroup, reading = false, asyncLevels = !!meter
     const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
-    const history = uniform(16)
+    const history = gpu && uniform(16)
+    const color = meter && uniform(16)
     const taps = useBlur && uniform(13 * 16)
     const texture = (w, h, format = 'rgba16float', viewFormats = []) => device.createTexture({
       size: [w, h], format, viewFormats,
@@ -370,8 +403,10 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     const backgroundView = background && texture(background.width, background.height, 'rgba8unorm')
     if (backgroundView) device.queue.copyExternalImageToTexture({ source: background },
       { texture: backgroundView }, [background.width, background.height])
-    const masks = [0, 1].map(() => texture(width, height).createView())
-    const [ingest, refine, finish, reduce, across, down, fineReduce, lowReduce, quiet] = (await Promise.all(jobs)).slice(compositor)
+    const masks = imageOnly ? [] : [0, 1].map(() => texture(width, height, historyFormat).createView())
+    const programs = await Promise.all(jobs)
+    const probe = programs[probeIndex]
+    const [ingest, refine, finish, reduce, across, down, fineReduce, lowReduce, quiet] = programs.slice(compositor)
     const smoothing = masks.map(prior => resources(refine, { buffer: input.buffer },
       { buffer: model.output.buffer }, prior, { buffer: history }))
     const error = await device.popErrorScope()
@@ -391,6 +426,14 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         last = -Infinity
       }
       camera = source.createView()
+      if (probe) sampleGroup = resources(probe, camera, sampler)
+      if (imageOnly) {
+        const entries = [{ binding: 0, resource: camera }]
+        if (noise) entries.push({ binding: 1, resource: sampler })
+        if (color) entries.push({ binding: 2, resource: { buffer: color } })
+        finishGroups = [device.createBindGroup({ layout: finish.getBindGroupLayout(0), entries })]
+        return
+      }
       ingestGroup = resources(ingest, camera, sampler, { buffer: input.buffer })
       if (useBlur) {
         const scale = reducer === fineReduce ? 2 : 4
@@ -415,7 +458,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       finishGroups = masks.map((mask, i) => {
         const scene = (reduced?.[i] || reduced?.[0] || backgroundView)?.createView()
         return resources(finish, camera, sampler, mask, ...(scene ? [scene] : []),
-          ...(adjustMotion ? [masks[1 - i], { buffer: history }] : []))
+          ...(adjustMotion ? [masks[1 - i], { buffer: history }] : []), ...(color ? [{ buffer: color }] : []))
       })
     }
 
@@ -432,12 +475,14 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     return {
       close,
       integer,
+      get asyncLevels() { return asyncLevels },
       async sync() {
-        await gpu.sync()
+        if (gpu) await gpu.sync()
+        else await device.queue.onSubmittedWorkDone()
         check()
       },
       resetHistory() { last = -Infinity },
-      async render(frame, strength = 0.15) {
+      async render(frame, strength = 0.15, size, levels) {
         check()
         const w = frame.displayWidth ?? frame.width, h = frame.displayHeight ?? frame.height
         const changed = !source || source.width !== w || source.height !== h
@@ -455,7 +500,8 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         }
         const now = performance.now()
         const recent = now > last && now - last < 125
-        device.queue.writeBuffer(history, 0, new Float32Array([recent ? 0.58 : 0, recent && !reconfigure ? 1 : 0]))
+        if (history) device.queue.writeBuffer(history, 0, new Float32Array([recent ? 0.58 : 0, recent && !reconfigure ? 1 : 0]))
+        if (color) device.queue.writeBuffer(color, 0, levels ?? new Float32Array([1, 1, 1, 0]))
         last = now
         if (useBlur) {
           const next = blurRadius(w, h, strength)
@@ -471,7 +517,12 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         if (!imported) {
           device.queue.copyExternalImageToTexture({ source: frame }, { texture: source }, [w, h])
         }
-        gpu.batch(() => {
+        if (imageOnly) {
+          const encoder = device.createCommandEncoder()
+          if (imported) draw(encoder, convert, imported, camera)
+          draw(encoder, finish, finishGroups[0], display.getCurrentTexture().createView())
+          device.queue.submit([encoder.finish()])
+        } else gpu.batch(() => {
           if (imported) draw(gpu.batchEncoder(), convert, imported, camera)
           const pass = gpu.computePass()
           pass.setPipeline(ingest)
@@ -489,6 +540,19 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           draw(encoder, finish, finishGroups[index], gpu.getCurrentDisplayTexture().createView())
         })
         index = 1 - index
+        if (levels && asyncLevels && !reading && meter.due(now)) {
+          reading = true
+          const encoder = device.createCommandEncoder()
+          draw(encoder, probe, sampleGroup, sample.createView())
+          encoder.copyTextureToBuffer({ texture: sample }, { buffer: readback, bytesPerRow: 256 }, [64, 36])
+          device.queue.submit([encoder.finish()])
+          readback.mapAsync(GPUMapMode.READ).then(() => {
+            if (!closed) meter.accept(new Uint8Array(readback.getMappedRange()))
+          }).catch(() => { asyncLevels = false }).finally(() => {
+            if (!closed) readback.unmap()
+            reading = false
+          })
+        }
         // Capture before yielding so the browser cannot expire the current
         // presentation texture while we wait for first-use validation.
         const output = canvas.transferToImageBitmap()
@@ -501,7 +565,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
               last = -Infinity
               // Revalidate the entire frame with the original upload path.
               reducer = null
-              return this.render(frame, strength)
+              return this.render(frame, strength, size, levels)
             }
             if (error) throw error
             if (imported) checkedImport = true

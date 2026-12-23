@@ -7,6 +7,16 @@ export function instrumentGPU(source, suite) {
     assert.equal(source.split(key).length,2,key)
     source = source.replace(key,()=>replacement)
   }
+  // Only instrument segmentation. The standalone camera filter needs
+  // neither a test clock nor a simulated model.
+  if (source.includes('config, lib, noise, meter })')) {
+    sub('weights, config, lib, noise, meter })','meter, weights, config, lib, noise })')
+    sub('const input = gpu?.tensor', 'const input = gpu.tensor')
+    sub('const model = gpu && new lib.TierModel', 'const model = new lib.TierModel')
+    sub('const shaders = gpu && inferenceShaders', 'const shaders = inferenceShaders')
+    sub('async render(frame, strength = 0.15, size, levels)', 'async render(frame, strength = 0.15)')
+    sub('return this.render(frame, strength, size, levels)', 'return this.render(frame, strength)')
+  }
   const tail = source.includes('weights, config, lib, noise })') ? 'lib, noise' : 'lib'
   sub('weights, config, ' + tail + ' })','weights, config, ' + tail + ', options = {} })')
   sub('const model = new lib.TierModel',`

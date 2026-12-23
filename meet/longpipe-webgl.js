@@ -224,10 +224,58 @@ function backgroundBlur(gl) {
   return filter
 }
 
-export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte, noise }) {
+// Color and grain alone require one draw and no segmentation weights.
+function imageRenderer(gl, canvas, noise, meter) {
+  const finish = pass(gl, `
+    ${noise?.fragment ?? ''}
+    uniform vec4 levels;
+    void main() {
+      vec2 p = vec2(uv.x, 1. - uv.y);
+      vec3 rgb = texture(source, p).rgb;
+      ${noise ? 'rgb = cleanCamera(rgb, p);' : ''}
+      result = vec4(${meter ? 'rgb * levels.rgb + levels.a' : 'rgb'}, 1.);
+    }`, noise?.vertex)
+  const color = finish.uniform('levels')
+  const source = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, source)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  return {
+    close() { gl.getExtension('WEBGL_lose_context')?.loseContext() },
+    resetHistory() {},
+    async sync() {
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      if (!fence) throw Error('Camera filter unavailable')
+      gl.flush()
+      try {
+        let state
+        do {
+          await new Promise(resolve => setTimeout(resolve, 0))
+          state = gl.clientWaitSync(fence, 0, 0)
+        } while (state === gl.TIMEOUT_EXPIRED)
+        if (state === gl.WAIT_FAILED) throw Error('Camera filter unavailable')
+      } finally { gl.deleteSync(fence) }
+      if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error('Camera filter failed')
+    },
+    render(frame, strength, size, levels) {
+      const w = size?.width ?? frame.displayWidth ?? frame.width
+      const h = size?.height ?? frame.displayHeight ?? frame.height
+      if (canvas.width !== w) canvas.width = w
+      if (canvas.height !== h) canvas.height = h
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame)
+      if (levels) gl.uniform4fv(color, levels)
+      finish.draw(null, source)
+      return gl.canvas.transferToImageBitmap()
+    }
+  }
+}
+
+export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte, noise, meter }) {
   const canvas = new OffscreenCanvas(width, height)
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false, failIfMajorPerformanceCaveat: true })
   if (!gl?.getExtension('EXT_color_buffer_float')) throw new Error('WebGL 2 floating-point textures unavailable')
+  if (mode === 'off') return imageRenderer(gl, canvas, noise, meter)
   const gpu = lib.WebGLBackend.create({ canvas, dtype: 'f16' })
   let closed = false, history
   function close() {
@@ -248,8 +296,10 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
     history = createTemporalMatte(gpu, input, network.output)
     const resize = downsample(gl, false)
     const blur = mode === 'blur' ? backgroundBlur(gl) : null
+    const correct = value => meter ? `(${value}) * levels.rgb + levels.a` : value
     const finish = pass(gl, `
       uniform vec2 crop;
+      uniform vec4 levels;
       ${blur ? transfer : ''}
       ${detailGLSL}
       ${noise?.fragment ?? ''}
@@ -279,16 +329,17 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         if (a > 0. && a < 1.) {
           a = refineDetail(p, rgb, clamp(guided(p, rgb), 0., 1.));
         }
-        vec4 bg = texture(backdrop, (p - .5) * crop + .5);
-        ${blur || noise ? `if (a >= 1.) { result = vec4(${noise ? 'cleanCamera(rgb, p)' : 'rgb'}, 1.); return; }` : ''}
+        ${blur || noise ? `if (a >= 1.) { result = vec4(${correct(noise ? 'cleanCamera(rgb, p)' : 'rgb')}, 1.); return; }` : ''}
+        vec4 bg = textureLod(backdrop, (p - .5) * crop + .5, 0.);
         ${blur ? `
           bg.rgb /= max(bg.a, .0001);
-          if (a <= 0.) { result = vec4(encodeSRGB(bg.rgb), 1.); return; }
-          result = vec4(encodeSRGB(mix(bg.rgb, decodeSRGB(rgb), a)), 1.);` : `
+          if (a <= 0.) { result = vec4(${correct('encodeSRGB(bg.rgb)')}, 1.); return; }
+          result = vec4(${correct('encodeSRGB(mix(bg.rgb, decodeSRGB(rgb), a))')}, 1.);` : `
           bg.rgb = mix(vec3(49.,67.,94.)/255., bg.rgb, bg.a);
-          result = vec4(mix(bg.rgb, rgb, a), 1.);`}
+          result = vec4(mix(bg.rgb, ${correct('rgb')}, a), 1.);`}
       }`, noise?.vertex)
     const crop = finish.uniform('crop')
+    const color = finish.uniform('levels')
     const stepUV = resize.uniform('stepUV')
     function upload(texture, bitmap) {
       gl.bindTexture(gl.TEXTURE_2D, texture)
@@ -313,7 +364,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         await gpu.sync()
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
       },
-      render(frame, strength, size) {
+      render(frame, strength, size, levels) {
         if (closed || gl.isContextLost()) throw new Error('Lost GPU context')
         const inputWidth = frame.displayWidth ?? frame.width, inputHeight = frame.displayHeight ?? frame.height
         const w = size?.width ?? inputWidth, h = size?.height ?? inputHeight
@@ -336,6 +387,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
         const backdrop = blur ? blur(source, matte, w, h, strength, inputWidth, inputHeight) : image
         const aspect = blur ? 1 : w * background.height / (h * background.width)
         gl.useProgram(finish.program)
+        if (levels) gl.uniform4fv(color, levels)
         gl.uniform2f(crop, Math.min(1, aspect), Math.min(1, 1 / aspect))
         finish.draw(null, source, matte, backdrop)
         for (let i = 0; i < 3; i++) gl.bindSampler(i, null)

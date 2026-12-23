@@ -20,13 +20,13 @@ test('framing requires a substantial horizontal crop of a large enough landscape
   }
 })
 
-test('the production crop preserves the measured timing, speed and braking across layouts', () => {
+test('small movements preserve the measured timing, speed and braking across layouts', () => {
   for (const width of [.45, .5625, .84375, .88]) {
     const follow = schedule(width)
     const reference = lab.schedule({ ...lab.viewerPolicy, width })
     let now = 0
     for (let i = 0; i < 220; i++) {
-      const x = [.5, .64, .593, .62, .41, .33, .5, .72][Math.floor(i / 6) % 8]
+      const x = [.5, .58, .55, .575, .5, .52, .5, .58][Math.floor(i / 6) % 8]
       const low = i % 43 === 29 ? empty : solo(x)
       const high = i % 39 === 30 ? () => [face(.61), face(.4)] : low
       const plan = follow(now, low, high)
@@ -41,6 +41,41 @@ test('the production crop preserves the measured timing, speed and braking acros
       now += plan.next + Math.abs(Math.sin(i)) * .015
     }
   }
+})
+
+test('a sustained face at either edge becomes fully visible without overshoot or sudden motion', () => {
+  for (const width of [.45, .5625, .75, .88]) for (const side of [0, 1]) {
+    const follow = schedule(width)
+    const target = solo(side ? .909 : .091)
+    let now = 0, previous = .5
+    while (now < 9) {
+      const plan = follow(now, target, target)
+      for (let step = 0; step < plan.next - 1e-5; step += .025) {
+        const x = positionAt(plan, now + step)
+        assert.ok(x >= 0 && x <= 1)
+        if (now + step < 1.2) assert.equal(x, .5)
+        assert.ok((x - previous) * (side ? 1 : -1) >= -1e-6)
+        assert.ok(Math.abs(x - previous) * (1 - width) < .0027)
+        previous = x
+      }
+      now += plan.next
+    }
+    assert.ok(Math.abs(previous - side) < .001)
+  }
+})
+
+test('framing reaches both sides after a crossing and clears a clipped cheek within the dead band', () => {
+  const follow = schedule(.5625, .06)
+  let t = 0, left = 0, right = 0, returned = 0
+  while (t < 34) {
+    const x = t < 4 || t >= 18 ? .081 : .919
+    const plan = follow(t, solo(x), solo(x))
+    if (t < 4) left = plan.position
+    else if (t < 18) right = plan.position
+    else returned = plan.position
+    t += plan.next
+  }
+  assert.ok(left < .001 && right > .999 && returned < .001)
 })
 
 test('a short lean, uncertain confirmation or group never authorizes a move', () => {
