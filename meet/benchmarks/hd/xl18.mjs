@@ -141,10 +141,10 @@ export function xlRenderer18(source,mode) {
     const integer=${floating?'false':'optimized.installIntegerKernels(gpu,jobs)'}
     ${floating?'':"if(!integer)throw Error('Packed XL kernels are unavailable')"}`)
   // These experiments supply their own history layout for each trial.
-  if (source.includes('optimized.historyShader(true)')) {
+  if (source.includes('optimized.historyShader(true')) {
     const begin=source.indexOf('    if (integer) {',source.indexOf('const shaders = inferenceShaders'))
     const finish=source.indexOf('\n    }',begin)
-    assert.ok(begin>0 && finish>begin && source.slice(begin,finish).includes('optimized.historyShader(true)'))
+    assert.ok(begin>0 && finish>begin && source.slice(begin,finish).includes('optimized.historyShader(true'))
     source=source.slice(0,begin)+"    shaders.matte = 'enable f16; alias T = vec4h;' + optimized.historyWGSL"+source.slice(finish+6)
   } else source=change(source,'if (integer) shaders.matte =','shaders.matte =')
   return ioRendererXL18(source,partsXL18(mode).flags)

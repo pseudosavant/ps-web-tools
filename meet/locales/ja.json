@@ -35,6 +35,7 @@
   "Using a lighter effect for now.": "現在は負荷の軽いエフェクトを使用しています。",
   "XL is unavailable here. Automatic detail is active.": "この環境では XL を使用できないため、精細度を自動調整します。",
   "Allow 1080p with effects": "背景効果の使用時に 1080p を許可",
+  "Reduce camera grain": "映像のノイズを減らす",
   "Up to {height}p at {frameRate} fps.": "最大 {height}p、{frameRate} fps。",
   "Maximum bit rate": "最大ビットレート",
   "Blur": "ぼかし",

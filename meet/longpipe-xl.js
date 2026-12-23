@@ -1,6 +1,6 @@
 // Longpipe XL on WebGPU. These kernels are specific to the two packaged
 // mask sizes and the E wrapper. The public Small path never imports them.
-import { installPackedGraph, repeat, storage, kernel, operation, dot } from './longpipe-integer.js'
+import { installPackedGraph, repeat, scratch, kernel, operation, dot } from './longpipe-integer.js'
 
 function check(condition) {
   if (!condition) throw new Error('Unexpected XL network layout')
@@ -8,18 +8,28 @@ function check(condition) {
 
 // Maximum words per input pixel for each class of single-reader buffer.
 // XL's additional 2x reduction precedes the first depthwise operation.
-const capacity = { expansion: 9 / 16, depthwise: 3 / 16, dynamic: 3 / 32, scale: 1 / 64 }
+const capacity = { wide: 9 / 16, narrow: 3 / 16, scale: 1 / 64 }
+
+// Only the XL graph owns both readers of the original camera tensor.
+// Store three independent halves. A vec3h array would still have a fourth
+// padding lane. Recreate the constant one for the input convolution.
+export const inputChannels = 3
+const rgb = `array<f16>;
+    fn colorAt(i: u32) -> V {
+      let p = 3u * i;
+      return V(camera[p], camera[p+1u], camera[p+2u], 1.);
+    }`
 
 // The input convolution downsamples an even grid. Its last tap lands on
 // the final pixel, so only the top and left edges need a zero-padding check.
 function stem(gpu, x, layer, cfg) {
   const w = x.w / 2, h = x.h / 2
-  check(x.w === gpu.canvas.width && x.h === gpu.canvas.height && x.c === 4 && cfg.outChannels === 4 &&
+  check(x.w === gpu.canvas.width && x.h === gpu.canvas.height && x.c === inputChannels && cfg.outChannels === 4 &&
     layer.weights instanceof Uint16Array && layer.bias instanceof Uint16Array &&
     cfg.activation === 'relu' && layer.weights.length === 144 && layer.bias.length === 4)
   const output = gpu.tensor(h, w, 4)
   const run = kernel(gpu, `
-    @group(0) @binding(0) var<storage,read> src:array<V>;
+    @group(0) @binding(0) var<storage,read> camera:${rgb}
     @group(0) @binding(1) var<storage,read> weights:array<mat4x4h>;
     @group(0) @binding(2) var<storage,read> bias:array<V>;
     @group(0) @binding(3) var<storage,read_write> dst:array<V>;
@@ -33,7 +43,7 @@ function stem(gpu, x, layer, cfg) {
         const guard = [dx < 0 && 'id.x != 0u', dy < 0 && 'id.y != 0u'].filter(Boolean)
         const index = dy * x.w + dx
         return `${guard.length ? 'if (' + guard.join(' && ') + ') ' : ''}{
-          sum += weights[${k}u]*src[at ${index < 0 ? '-' : '+'} ${Math.abs(index)}u];
+          sum += weights[${k}u]*colorAt(at ${index < 0 ? '-' : '+'} ${Math.abs(index)}u);
         }`
       })}
       dst[id.y*${w}u + id.x] = max(sum,V(0));
@@ -76,18 +86,19 @@ function project(gpu, buffers, w, h, groups, out, skip, output) {
 // Both reconstruction stages fuse a deferred 2x resize with a 3x3 filter.
 // Keep the two upsampled features and the four detail channels in a tile
 // with a one-pixel border. The first stage produces two values per pixel.
-// The RGB stage computes two adjacent pixels per thread and emits opacity.
+// The RGB stage computes four adjacent pixels per thread and emits opacity.
 function head(gpu, low, detail, layer, intermediate) {
   const { w, h } = low
   const scale = intermediate ? 2 : 1
   check(w * scale === gpu.canvas.width && h * scale === gpu.canvas.height &&
-    low.deferred && low.c === 4 && detail.w === w && detail.h === h && detail.c === 4 &&
+    low.deferred && low.c === 4 && detail.w === w && detail.h === h && detail.c === (intermediate ? 4 : inputChannels) &&
     layer.weights instanceof Uint16Array && layer.bias instanceof Uint16Array &&
-    low.buffer.size === w * h && layer.weights.length === (intermediate ? 108 : 72) &&
+    low.buffer === gpu.scratch[intermediate ? 'narrow' : 'wide'] && low.buffer?.size >= w * h &&
+    layer.weights.length === (intermediate ? 108 : 72) &&
     layer.bias.length === (intermediate ? 2 : 1))
   // Keep only opacity at full resolution. All supported widths divide by 64.
   const output = intermediate
-    ? { w, h, c: 4, pair: true, buffer: storage(gpu, w * h) }
+    ? { w, h, c: 4, pair: true, buffer: scratch(gpu, 'wide', w * h) }
     : gpu.tensor(h, w, 1)
   const bias = new Uint16Array(4)
   bias.set(layer.bias)
@@ -95,7 +106,7 @@ function head(gpu, low, detail, layer, intermediate) {
   const pitch = dx + 2, n = pitch * (dy + 2)
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<vec2h>;
-    @group(0) @binding(1) var<storage,read> detail:array<V>;
+    @group(0) @binding(1) var<storage,read> ${intermediate ? 'detail:array<V>;' : 'camera:' + rgb}
     @group(0) @binding(2) var<storage,read> weights:array<${intermediate ? 'mat3x2h' : 'V'}>;
     @group(0) @binding(3) var<storage,read> bias:array<V>;
     @group(0) @binding(4) var<storage,read_write> dst:array<${intermediate ? 'vec2h' : 'f16'}>;
@@ -112,7 +123,8 @@ function head(gpu, low, detail, layer, intermediate) {
           let top = .75*vec2f(src[p.y*${w/2}u+p.x])+.25*vec2f(src[p.y*${w/2}u+q.x]);
           let bottom = .75*vec2f(src[q.y*${w/2}u+p.x])+.25*vec2f(src[q.y*${w/2}u+q.x]);
           tile[i] = vec2h(.75*top+.25*bottom);
-          colors[i] = detail[pos.y*${w}u+pos.x];
+          let pixel = pos.y*${w}u+pos.x;
+          colors[i] = ${intermediate ? 'detail[pixel]' : 'colorAt(pixel)'};
         } else {
           tile[i] = vec2h(0);
           colors[i] = V(0);

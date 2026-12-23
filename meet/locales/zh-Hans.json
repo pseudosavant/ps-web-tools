@@ -35,6 +35,7 @@
   "Using a lighter effect for now.": "目前正在使用较轻量的效果。",
   "XL is unavailable here. Automatic detail is active.": "此设备无法使用 XL，已改用自动调节。",
   "Allow 1080p with effects": "使用背景效果时允许 1080p",
+  "Reduce camera grain": "减少画面噪点",
   "Up to {height}p at {frameRate} fps.": "最高 {height}p、每秒 {frameRate} 帧。",
   "Maximum bit rate": "最高比特率",
   "Blur": "模糊",

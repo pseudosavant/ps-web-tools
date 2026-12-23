@@ -282,7 +282,7 @@ export class MeetingMedia extends EventTarget {
   #cameraInput = null
   #cameraError = null
   #inputDevices = { audio: '', camera: '' }
-  #background = { mode: 'off', image: null, blurLevel: 'low', outputHeight: 720, detail: 'auto', renderer: 'webgl' }
+  #background = { mode: 'off', image: null, blurLevel: 'low', outputHeight: 720, detail: 'auto', denoise: false, renderer: 'webgl' }
   #backgroundStatus = { status: 'idle', backend: null }
   #backgroundWork = null
   #pending = new Map()
@@ -1109,12 +1109,15 @@ export class MeetingMedia extends EventTarget {
     // Revoke every copy synchronously so a delayed negotiation cannot send raw frames.
     if (this.#local.camera) this.#hideCamera()
     else for (const record of this.#records.values()) this.#publishProfile(record)
-    const work = { controller: new AbortController(), effect: null, excludeRenderer }
+    // A fixed-resolution camera can ignore capture constraints. Respect a
+    // low sender cap even if the camera still supplies high-resolution video.
+    const denoise = this.#background.denoise && (this.#quality.camera.height || 720) >= 720
+    const work = { controller: new AbortController(), effect: null, excludeRenderer, denoise }
     this.#backgroundWork = work
     this.#backgroundStatus = { status: 'loading', backend: null }
     const settings = {
       ...this.#background,
-      renderer, excludeRenderer,
+      renderer, excludeRenderer, denoise,
       signal: work.controller.signal,
       onError: error => this.#backgroundFailed(work, error),
       onMaskChange: width => {
@@ -1165,12 +1168,12 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  setBackground({ mode = 'off', image = null, blurLevel, outputHeight, detail } = {}) {
+  setBackground({ mode = 'off', image = null, blurLevel, outputHeight, detail, denoise } = {}) {
     if (this.#disposed || !backgroundModes.includes(mode)) return
     detail = availableDetail(detail, this.#effectCapabilities, this.#mobile)
     const next = {
       mode, image, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
-      detail,
+      detail, denoise: denoise === true,
       renderer: detail === 'xl' ? 'webgl' : detail === 'xl-webgpu' ? 'webgpu' : preferredRenderer(mode, this.#effectCapabilities, this.#mobile)
     }
     const previous = this.#background
@@ -1179,7 +1182,8 @@ export class MeetingMedia extends EventTarget {
     if (resized && this.#mobile && this.#cameraInput && mode !== 'off' && !this.#quality.camera.height) {
       void this.#updateCameraHeight(this.#cameraInput.getVideoTracks()[0])
     }
-    if (next.mode === previous.mode && next.image === previous.image && next.detail === previous.detail && next.renderer === previous.renderer) {
+    if (next.mode === previous.mode && next.image === previous.image && next.detail === previous.detail &&
+        next.renderer === previous.renderer && (mode === 'off' || next.denoise === previous.denoise)) {
       const effect = this.#backgroundWork?.effect
       if (resized && this.#backgroundWork) {
         this.#backgroundWork.pressure = null
@@ -1320,6 +1324,10 @@ export class MeetingMedia extends EventTarget {
       }
       const constraints = this.#cameraSettings()
       await Promise.allSettled(tracks.map(async track => track.applyConstraints(constraints)))
+      if (this.#backgroundWork && this.#background.denoise &&
+          this.#backgroundWork.denoise !== ((this.#quality.camera.height || 720) >= 720)) {
+        await this.#refreshCamera()
+      }
     }
     for (const record of this.#records.values()) this.#schedule(record)
     this.#change()

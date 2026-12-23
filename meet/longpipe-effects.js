@@ -1,7 +1,7 @@
 // The compositor receives only a borrowed source. Camera capture and the
 // outgoing track stay on the page, so a failed worker cannot expose raw video.
 export async function startCompositeWorker({
-  backend, mode, image, width, height, signal, timeout = 30000, measure = false, benchmark = false, learned = false,
+  backend, mode, image, width, height, signal, timeout = 30000, measure = false, benchmark = false, learned = false, denoise = false,
 }) {
   signal.throwIfAborted()
   if (!['webgl', 'webgpu'].includes(backend) || !['blur', 'replace'].includes(mode)) {
@@ -107,7 +107,7 @@ export async function startCompositeWorker({
       ctx.fillStyle = gradient
       ctx.fillRect(0, 0, width, height)
     }
-    await exchange({ backend, mode, width, height, measure, benchmark, learned }, mode === 'replace' ? image : null, timeout)
+    await exchange({ backend, mode, width, height, measure, benchmark, learned, denoise }, mode === 'replace' ? image : null, timeout)
     if (failure) throw failure
     return { backend: 'longpipe-' + backend, render, close, get gpuMs() { return gpuMs } }
   } catch (error) {

@@ -216,6 +216,35 @@ function batchLinks(gpu, build) {
   }
 }
 
+// Only recycle hidden planes that feed exactly one adjacent operation.
+// The packaged encoder alternates expansion and depthwise outputs. Keep
+// their pools separate so a draw never samples its own render target.
+function reuseHidden(gl, steps) {
+  const slots = new Map(), readers = new Map()
+  for (const { op } of steps) {
+    for (const { texture } of op.samplers ?? []) readers.set(texture, (readers.get(texture) ?? 0) + 1)
+  }
+  for (const [i, { op, name, options }] of steps.entries()) {
+    const expand = name === 'Conv2d' && options?.kernel === 1 && options.activation === 'relu6'
+    if (!expand && name !== 'DepthwiseConv2d') continue
+    const next = steps[i + 1]
+    const out = op.output
+    if (!out?.texture || !out.texW || !out.texH || !op.samplers || !next?.op.samplers ||
+        next.input !== out || readers.get(out.texture) !== 1 || op.glCache || next.op.glCache) continue
+    const sampler = next.op.samplers.find(s => s.texture === out.texture)
+    if (!sampler) continue
+    const key = `${name}:${out.texW}x${out.texH}`
+    const shared = slots.get(key)
+    if (!shared) {
+      slots.set(key, out.texture)
+    } else if (shared !== next.op.output?.texture && !op.samplers.some(s => s.texture === shared)) {
+      const original = out.texture
+      out.texture = sampler.texture = shared
+      gl.deleteTexture(original)
+    }
+  }
+}
+
 export function createNetwork(gpu, input, weights, config, lib, pass, target, sampler) {
   const { gl } = gpu
   const stock = () => new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
@@ -225,6 +254,9 @@ export function createNetwork(gpu, input, weights, config, lib, pass, target, sa
   const parallel = gl.getExtension('KHR_parallel_shader_compile')
   const extension = Math.max(input.w, input.h) >= 640 && parallel
   const ops = { ...gpu.ops }
+  // Keep the existing smaller grids. A second layout saves little there.
+  const compact = Math.max(input.w, input.h) >= 640 && gpu.dtype === 'f16' &&
+    typeof gl.R16F === 'number' && typeof gl.RG16F === 'number' && gl.getExtension('EXT_color_buffer_float')
   if (extension) {
     // Only the desktop HD and XL tiers use these mask dimensions. A direct
     // view of the uploaded binary16 pairs requires little-endian storage.
@@ -264,8 +296,32 @@ export function createNetwork(gpu, input, weights, config, lib, pass, target, sa
     return stock()
   }
   const fused = shader => (low, detail) => {
-    const output = gpu.tensor(detail.h, detail.w, 4)
-    const destination = target(gl, output.texture, detail.w, detail.h)
+    // The intermediate reader only samples xy. History only samples red.
+    // Keep the vendor's single-plane dimensions and reduce the attachment.
+    let output, destination
+    if (compact) {
+      const pair = shader === middle
+      const allocator = Object.create(gpu)
+      allocator.textureFormat = { ...gpu.textureFormat,
+        internalFormat: pair ? gl.RG16F : gl.R16F, format: pair ? gl.RG : gl.RED }
+      // Scope any format error to this optional attachment. A bad earlier
+      // allocation must still stop the graph before its first camera frame.
+      if (gl.getError() !== gl.NO_ERROR) throw new Error('GPU network allocation failed')
+      try {
+        output = allocator.tensor(detail.h, detail.w, 4)
+        destination = target(gl, output.texture, detail.w, detail.h)
+      } catch (error) {
+        if (output) gl.deleteTexture(output.texture)
+        const code = gl.getError()
+        if (gl.isContextLost() || ![gl.NO_ERROR, gl.INVALID_ENUM, gl.INVALID_VALUE, gl.INVALID_OPERATION].includes(code)) {
+          throw error
+        }
+      }
+    }
+    if (!destination) {
+      output = gpu.tensor(detail.h, detail.w, 4)
+      destination = target(gl, output.texture, detail.w, detail.h)
+    }
     return { output, run() {
       gl.bindSampler(0, sampler)
       shader.draw(destination, low.texture, detail.texture)
@@ -277,6 +333,17 @@ export function createNetwork(gpu, input, weights, config, lib, pass, target, sa
   ops.BilinearUpsample = (x, size) => x.c === 4 ? skip(x) : gpu.ops.BilinearUpsample(x, size)
   if (middle) ops.CatConv6to2 = fused(middle)
   ops.UpFinal = fused(final)
+  const steps = []
+  if (compact) {
+    for (const [name, make] of Object.entries(ops)) {
+      if (typeof make !== 'function') continue
+      ops[name] = (...args) => {
+        const op = make(...args)
+        steps.push({ name, op, input: args[0], options: args[2] })
+        return op
+      }
+    }
+  }
   const backend = Object.create(gpu)
   backend.ops = ops
   const build = () => new lib.TierModel(backend, input, weights.base, weights.wrapper, config.wrapper, config.base)
@@ -285,6 +352,7 @@ export function createNetwork(gpu, input, weights, config, lib, pass, target, sa
     try { model = batchLinks(gpu, build) }
     catch { return stock() }
   } else model = build()
+  if (compact) reuseHidden(gl, steps)
   if (extension) model.optimize = specialize(gl, operations, extension)
   return model
 }

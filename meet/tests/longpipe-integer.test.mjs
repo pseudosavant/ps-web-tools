@@ -89,6 +89,8 @@ test('the integer graph runs all 37 packed layers at each supported size and ori
       build(gpu)
       assert.equal(calls.length,groups.length)
       assert.equal(groups.filter(g => g.code.includes('dot4I8Packed')).length,37)
+      assert.match(groups.at(-1).code, /dst:array<f16>/)
+      assert.equal(groups.at(-1).buffers.at(-1).size, w*h*2)
     }
   }
 })
@@ -109,9 +111,9 @@ test('scratch allocations are independent and always overwritten before another 
     }
     const scratch = [...access.entries()].filter(([,uses])=>uses.indexOf('W') !== uses.lastIndexOf('W'))
     assert.deepEqual(scratch.map(([buffer])=>buffer.size).sort((a,b)=>a-b),
-      [.25,1,2.25,6].map(bytes=>bytes*w*h))
+      [.25,2.25,6].map(bytes=>bytes*w*h))
     for (const [buffer,uses] of scratch) {
-      assert.equal(uses,'WR'.repeat(buffer.size === 6*w*h ? 10 : 11))
+      assert.equal(uses,'WR'.repeat(buffer.size === 6*w*h ? 14 : buffer.size === 2.25*w*h ? 25 : 11))
     }
   }
 })
@@ -266,7 +268,8 @@ test('the packed stages reuse expansion storage and retain padding in both decod
   assert.equal(new Set(depth.map(g => g.buffers[0])).size,1)
   assert.equal(depth[0].buffers[0].size,448 * 256 * 6)
   const head = groups.find(g => g.code.includes('weights:array<vec2u>'))
-  assert.equal(head.buffers[0].size, 112 * 64 * 32 * 2)
+  assert.equal(head.buffers[0],depth[0].buffers[0])
+  assert.ok(head.buffers[0].size >= 112 * 64 * 32 * 2)
   assert.equal(head.buffers[1].size,576)
   const blocks = groups.filter(g => g.code.includes('let channel = V('))
   assert.equal(blocks.length,4)
@@ -301,16 +304,21 @@ test('quantized depthwise and feature rows keep the signed offsets for zero padd
   }
 })
 
-test('deferred interpolation reuses four producer buffers and preserves the final mask layout', half, t => {
+test('deferred interpolation alternates the shared buffers and emits one opacity per pixel', half, t => {
   const { gpu, groups, calls } = prepare(t, 448, 256)
   build(gpu)
   assert.equal(calls.length, 55)
   const packs = groups.filter(g => g.code.includes('var<storage,read> lo:array<V>'))
-  assert.deepEqual(packs.map(g => g.buffers[0].size), [14 * 8 * 128 * 2, 28 * 16 * 64 * 2])
+  assert.equal(packs.length, 2)
+  assert.equal(packs[0].buffers[0].size, 14 * 8 * 128 * 2)
+  assert.equal(packs[0].buffers[1], packs[1].buffers[1])
+  assert.ok(packs[1].buffers[0].size >= 28 * 16 * 64 * 2)
   const [features, mask] = groups.slice(-2)
-  assert.equal(features.buffers[3].size, 224 * 128 * 2 * 2)
+  assert.equal(features.buffers[0], packs[0].buffers[1])
+  assert.equal(features.buffers[3], packs[1].buffers[0])
+  assert.ok(features.buffers[3].size >= 224 * 128 * 2 * 2)
   assert.equal(features.buffers[3], mask.buffers[0])
-  assert.equal(mask.buffers[4].size, 448 * 256 * 4 * 2)
+  assert.equal(mask.buffers[4].size, 448 * 256 * 2)
   for (const { code } of [features, mask]) {
     assert.ok(code.includes('workgroupBarrier()'))
     assert.ok(code.indexOf('workgroupBarrier()') < code.indexOf('return;'))

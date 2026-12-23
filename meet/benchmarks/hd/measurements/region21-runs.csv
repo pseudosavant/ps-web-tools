@@ -1,0 +1,42 @@
+test,script,arguments
+alias1,gpu,"run=switch base=1024 methods=base,tile,focus,shared,pan,sharedPan frames=16 scenes=112,127 steps=6 out=alias1"
+alias2,gpu,"run=switch base=1280 methods=base,tile,focus,shared,pan,sharedPan frames=16 scenes=13,156 steps=6 out=alias2"
+b1,gpu,"run=blur base=1024 methods=base,tile,panTile,shared,sharedPan,sharedWide frames=8 scenes=13,112,127,137,144,156 out=b1"
+b2,gpu,"run=blur base=1280 methods=base,tile,panTile,shared,sharedPan,sharedWide frames=8 scenes=13,112,127,137,144,156 out=b2"
+bh,gpu,"run=blur base=1024 methods=base,tile,panTile,sharedPan,sharedWide frames=8 scenes=13,112,127,137,144,156 strength=1 out=bh"
+bv,gpu,"run=blur base=1024 methods=base,tile,panTile,sharedPan,sharedWide frames=8 scenes=13,112,127,137,144,156 strength=0.075 out=bv"
+g10,gpu,"run=static base=1024 methods=base,sharedSimple,sharedGentle,sharedPanGentle frames=42 scenes=112,156 steps=10 out=g10"
+g12,gpu,"run=static base=1280 methods=base,sharedSimple,sharedGentle,sharedPanGentle frames=44 scenes=112,156 steps=12 out=g12"
+g12small,gpu,"run=static base=1024 methods=base,sharedSimple frames=44 scenes=112,127,137,156 steps=12 out=g12small"
+g6,gpu,"run=static base=1024 methods=base,sharedSimple,sharedGentle,sharedPanGentle frames=38 scenes=112,156 steps=6 out=g6"
+gm,gpu,"run=switch base=1280 methods=base,shared,sharedSimple,sharedGentle frames=40 scenes=13,112,127,156 steps=6 out=gm"
+jumps,gpu,"run=static base=1024 methods=base,shared,sharedEase,sharedSimple,sharedPanEase frames=38 scenes=112,156 steps=6 out=jumps"
+p1a,gpu,"run=time base=1024 methods=base,full,tile,panTile,wideTile,overlay height=1080 rounds=24 out=p1a"
+p1b,gpu,"run=time base=1024 methods=base,sharedFull,shared,sharedPan,sharedWide,sharedCross height=1080 rounds=24 out=p1b"
+p1c,gpu,"run=time base=1024 methods=base,warp,context,smooth,smoothWide,balanced,reduced height=1080 rounds=20 out=p1c"
+p2a,gpu,"run=time base=1280 methods=base,full,tile,panTile,wideTile,overlay height=1080 rounds=24 out=p2a"
+p2b,gpu,"run=time base=1280 methods=base,sharedFull,shared,sharedPan,sharedWide,sharedCross height=1080 rounds=24 out=p2b"
+p2c,gpu,"run=time base=1280 methods=base,warp,context,smooth,smoothWide,balanced,reduced height=1080 rounds=20 out=p2c"
+p720,gpu,"run=time base=1024 methods=base,full,tile,shared,sharedPan,sharedWide height=720 rounds=24 out=p720"
+q1a,gpu,"run=quality base=1024 methods=base,tile,panTile,shared,sharedPan,sharedWide frames=48 scenes=13,111,112,114,115,127,137,139,141,144,154,156 out=q1a"
+q1b,gpu,"run=quality base=1024 methods=base,warp,context,smooth,smoothWide,balanced,reduced frames=48 scenes=13,111,112,114,115,127,137,139,141,144,154,156 out=q1b"
+q2a,gpu,"run=quality base=1280 methods=base,tile,panTile,shared,sharedPan,sharedWide frames=48 scenes=13,111,112,114,115,127,137,139,141,144,154,156 out=q2a"
+q2b,gpu,"run=quality base=1280 methods=base,warp,context,smooth,smoothWide,balanced,reduced frames=8 scenes=13,111,112,114,115,127,137,139,141,144,154,156 out=q2b"
+r1follow,play,layout=tracked method=sharedPan base=1024 ms=6000 reverse=0 out=r1follow
+r2follow,play,layout=trackedReveal method=panTile base=1024 ms=6000 reverse=0 out=r2follow
+r3,play,layout=lease method=tile base=1024 ms=3000 reverse=0 out=r3
+r3follow,play,layout=tracked method=panTile base=1024 ms=6000 reverse=1 out=r3follow
+r4,play,layout=local method=shared base=1024 ms=3000 reverse=0 out=r4
+r4follow,play,layout=trackedReveal method=sharedPan base=1280 ms=6000 reverse=0 out=r4follow
+r5follow,play,layout=tracked method=sharedPan base=1280 ms=6000 reverse=1 out=r5follow
+r6follow,play,layout=tracked method=sharedPan base=1024 ms=6000 reverse=1 out=r6follow
+r7follow,play,layout=tracked method=sharedPan base=1280 ms=6000 reverse=0 out=r7follow
+safe1,gpu,"run=safety base=1024 methods=smooth,smoothWide,wide out=safe1"
+safe2,gpu,"run=safety base=1280 methods=smooth,smoothWide,wide out=safe2"
+safety1,gpu,"run=safety base=1024 methods=tile,shared,panTile,sharedPan,wideTile,sharedWide,crop,warp out=safety1"
+safety2,gpu,"run=safety base=1280 methods=tile,shared,panTile,sharedPan,wideTile,sharedWide,crop,warp out=safety2"
+st1,gpu,"run=static base=1024 methods=base,tile,shared,sharedPan,sharedWide frames=40 scenes=112,127,137,156 steps=6 out=st1"
+start1,gpu,"run=start base=1024 methods=base,tile,shared,sharedPan height=1080 rounds=3 out=start1"
+start2,gpu,"run=start base=1280 methods=base,tile,shared,sharedPan height=1080 rounds=3 out=start2"
+sw1,gpu,"run=switch base=1024 methods=base,tile,shared,sharedPan frames=40 scenes=13,112,127,156 steps=6 out=sw1"
+sw2,gpu,"run=switch base=1280 methods=base,tile,shared,sharedPan frames=40 scenes=13,112,127,156 steps=6 out=sw2"

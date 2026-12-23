@@ -35,6 +35,7 @@
   "Using a lighter effect for now.": "Momentan ist ein weniger aufwendiger Effekt aktiv.",
   "XL is unavailable here. Automatic detail is active.": "XL ist hier nicht verfügbar. Die Kantendetails werden automatisch angepasst.",
   "Allow 1080p with effects": "1080p mit Effekten zulassen",
+  "Reduce camera grain": "Bildrauschen reduzieren",
   "Up to {height}p at {frameRate} fps.": "Bis zu {height}p mit {frameRate} Bildern pro Sekunde.",
   "Maximum bit rate": "Maximale Bitrate",
   "Blur": "Weichzeichnen",

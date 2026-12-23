@@ -24,10 +24,11 @@ export function alpha17(item,source,mode='alpha16') {
   if(item!=='longpipe-integer.js') return source
   const start=source.indexOf('function head(gpu, input, layer, rgb)')
   assert.ok(start>0,'Missing final head')
-  let head=swap(source.slice(start),'const output = gpu.tensor(h, w, 4)',
+  const scalar=source.slice(start).includes('const output = gpu.tensor(h, w, 1)')
+  let head=swap(source.slice(start),scalar?'const output = gpu.tensor(h, w, 1)':'const output = gpu.tensor(h, w, 4)',
     'const output = { w, h, c: 1, buffer: storage(gpu, '+(half?'w * h / 2':'w * h')+') }')
-  head=swap(head,'dst:array<V>;','dst:array<'+element+'>;')
+  head=swap(head,scalar?'dst:array<f16>;':'dst:array<V>;','dst:array<'+element+'>;')
   // Preserve the original rounding when the storage is wider.
-  head=swap(head,'V(1./(1.+exp(-v)),0,0,0);',element+'(1./(1.+exp(-v)));')
+  head=swap(head,scalar?'1./(1.+exp(-v));':'V(1./(1.+exp(-v)),0,0,0);',element+'(1./(1.+exp(-v)));')
   return source.slice(0,start)+head
 }

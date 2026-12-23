@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import * as lib from '../vendor/background-effects/longpipe/model.js'
-import { installIntegerKernels } from '../longpipe-xl.js'
+import { installIntegerKernels, inputChannels } from '../longpipe-xl.js'
 import { unpackWeights } from '../longpipe-packed.js'
 
 const half = { skip: !globalThis.Float16Array }
@@ -64,7 +64,7 @@ function build(gpu, pending) {
   const { width, height } = gpu.canvas
   assert.ok(installIntegerKernels(gpu, pending))
   const { wrapper, base } = lib.TIER_CONFIG.xl
-  const model = new lib.TierModel(gpu, gpu.tensor(height, width, 4), weights.base, weights.wrapper, wrapper, base)
+  const model = new lib.TierModel(gpu, gpu.tensor(height, width, inputChannels), weights.base, weights.wrapper, wrapper, base)
   assert.deepEqual([model.output.w, model.output.h, model.output.buffer.size], [width, height, width * height * 2])
   return model
 }
@@ -81,9 +81,9 @@ function checkScratch(calls, pixels) {
   }
   const reused = [...access].filter(([, uses]) => uses.indexOf('W') !== uses.lastIndexOf('W'))
   assert.deepEqual(reused.map(([buffer]) => buffer.size / pixels).sort((a, b) => a - b),
-    [1 / 16, 3 / 8, 3 / 4, 9 / 4])
+    [1 / 16, 3 / 4, 9 / 4])
   for (const [buffer, uses] of reused) {
-    assert.equal(uses, 'WR'.repeat(buffer.size === 9 / 4 * pixels ? 23 : 24))
+    assert.equal(uses, 'WR'.repeat(buffer.size === 9 / 4 * pixels ? 29 : buffer.size === 3 / 4 * pixels ? 52 : 24))
   }
 }
 
@@ -145,10 +145,26 @@ test('XL dispatches, dependencies and upload bytes match beta 18 in both orienta
     assert.match(last.code, /dst:array<f16>/)
     const size = [...last.size]
     size[0] *= 2
-    assert.equal(fingerprint([...calls.slice(0, -1), { ...last, size }]), expected)
+    // The planar stem and spatial pass cover the same positions in two
+    // dimensions. Reconstruct the old dispatches and shape uniform with
+    // the independent reference operator, keeping all actual weight bytes.
+    const reference = prepare(t, w, h)
+    const src = { w: w / 4, h: h / 4, c: 4, buffer: calls[2].buffers[0] }
+    reference.gpu.ops.Conv2d(src, weights.base.encoder.stem,
+      { outChannels: 32, kernel: 3, stride: 2, padding: 'same', activation: 'relu6' }).run()
+    const original = reference.calls[0]
+    const [input, matrix, bias, output] = calls[2].buffers
+    assert.deepEqual(matrix.data, original.buffers[1].data)
+    assert.deepEqual(bias.data, original.buffers[2].data)
+    assert.deepEqual(calls[2].size, [Math.ceil(w / 128), Math.ceil(h / 64), 2])
+    assert.deepEqual(calls[3].size, [Math.ceil(w / 128), Math.ceil(h / 64), 8])
+    const trace = [...calls.slice(0, -1), { ...last, size }]
+    trace[2] = { ...original, buffers: [input, matrix, bias, original.buffers[3], output] }
+    trace[3] = { ...calls[3], size: [w * h / 512, 1, 1] }
+    assert.equal(fingerprint(trace), expected)
     checkScratch(calls, w * h)
-    assert.equal(allocations.length, 220)
-    assert.equal(allocations.reduce((a, b) => a + b), Math.max(w, h) === 1280 ? 30370032 : 22788368)
+    assert.equal(allocations.length, 208)
+    assert.equal(allocations.reduce((a, b) => a + b), Math.max(w, h) === 1280 ? 23703776 : 18332768)
   }
 })
 

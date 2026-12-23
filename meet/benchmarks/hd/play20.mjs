@@ -16,10 +16,13 @@ const change = async (file,a,b) => {
   files.set(file,body.replace(a,()=>b))
 }
 const sender = 'benchmarks/hd/receiver19.js'
-if (variant==='stock') {
+// Archive both generations so the pacing and packed layouts are stable.
+const release20 = 'b671fbf8d15fb011d8e19e71c3b28ec542d59d89'
+if (variant !== 'raw') {
   for (const file of ['longpipe-webgpu.js','longpipe-webgl.js','longpipe-xl.js','longpipe-integer.js',
-    'longpipe-history-wg.js','longpipe-kernel.js','longpipe-selection.js','background-effects.js','background-models.js']) {
-    files.set(file,execFileSync('git',['show',baseline+':meet/'+file],{encoding:'utf8'}))
+    'longpipe-history-wg.js','longpipe-kernel.js','longpipe-selection.js','background-effects.js','background-models.js',
+    'longpipe-network.js','longpipe-worker.js','longpipe-effects.js']) {
+    files.set(file,execFileSync('git',['show',(variant==='stock'?baseline:release20)+':meet/'+file],{encoding:'utf8'}))
   }
 }
 // The early release trials used the old output layout with the new

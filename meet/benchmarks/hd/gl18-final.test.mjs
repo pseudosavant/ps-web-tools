@@ -8,6 +8,7 @@ import {settings18,override18} from './trial18.mjs'
 import {fileURLToPath} from 'node:url'
 
 import {beta17} from './source18.mjs'
+import {pinned} from './trials21.mjs'
 const original=beta17('longpipe-network.js')
 const next=variant(original)
 import {createNetwork} from '../../longpipe-network.js'
@@ -36,7 +37,10 @@ assert.equal(offset,decoder.byteLength)
 
 test('candidate is a standalone transformation of the pristine module',async()=>{
   assert.equal(next,variant(original))
-  assert.equal(next,(await readFile(new URL('../../longpipe-network.js',import.meta.url),'utf8')).replaceAll('\r\n','\n'))
+  // Verify the original deployment independently of newer workspace allocation.
+  assert.equal(next,pinned('longpipe-network.js').replaceAll('\r\n','\n'))
+  const current=await readFile(new URL('../../longpipe-network.js',import.meta.url),'utf8')
+  assert.equal(current.replaceAll('\r\n','\n').split('// Only recycle hidden planes')[0],next.split('export function createNetwork')[0])
   assert.throws(()=>variant(next))
   assert.doesNotMatch(next,/\bimport\b|benchmarks|gl18/)
   assert.match(next,/const extension = Math.max\(input.w, input.h\) >= 640 && parallel/)

@@ -112,7 +112,9 @@ async function check({ mobile = false, unsupported = false } = {}) {
   const page = await context.newPage()
   const errors = []
   const models = []
-  let blockModels = false, blockXL = false, xlFailures = 0
+  let rejected = false
+  page.on('console', msg => { if (msg.text() === 'Test GPU rejected optional grain shader') rejected = true })
+  let blockModels = false, blockXL = false, xlFailures = 0, failNoise = false, injected = 0
   page.on('pageerror', error => errors.push(error.message))
   await context.route('**/*', async route => {
     const url = route.request().url()
@@ -124,6 +126,26 @@ async function check({ mobile = false, unsupported = false } = {}) {
     if (!path.startsWith(root + sep)) return route.abort()
     if (unsupported && url.endsWith('/longpipe-support.js')) {
       const body = 'self.OffscreenCanvas = undefined\n' + await readFile(path, 'utf8')
+      return route.fulfill({ contentType: 'text/javascript', body })
+    }
+    if (failNoise && /\/longpipe-web(gl|gpu)\.js$/.test(url)) {
+      // Simulate rejection of the optional shader after its first dispatch.
+      // Keep the real camera pipeline, including ownership of the frame.
+      const code = await readFile(path, 'utf8')
+      const body = code.replace('function createGpuEffect(', 'function originalEffect(') + `
+        export async function createGpuEffect(settings) {
+          const result = await originalEffect(settings)
+          if (settings.noise) {
+            const sync = result.sync.bind(result)
+            result.sync = async () => {
+              await sync()
+              console.log('Test GPU rejected optional grain shader')
+              throw Error('Rejected the optional filter')
+            }
+          }
+          return result
+        }`
+      injected++
       return route.fulfill({ contentType: 'text/javascript', body })
     }
     if (url.includes('/vendor/background-effects/')) models.push(url.slice(home.length))
@@ -207,6 +229,8 @@ async function check({ mobile = false, unsupported = false } = {}) {
     const packed = await page.locator('#background-detail option[value="xl-webgpu"]').isEnabled()
     if (mobile) assert.equal(packed, false)
     assert.ok(!await page.isChecked('#background-hd'))
+    assert.ok(!await page.isChecked('#background-denoise'))
+    assert.equal(await page.isVisible('#background-denoise'), !mobile)
     assert.equal(await page.inputValue('#blur-level'), 'low')
     assert.equal(await page.evaluate(() => window.sources.length), 0)
     await done()
@@ -239,6 +263,13 @@ async function check({ mobile = false, unsupported = false } = {}) {
     await shortEdge(mobile ? 480 : 720)
     assert.ok(await page.evaluate(() => window.firstTrack === document.querySelector('#preview-video').srcObject.getVideoTracks()[0]))
     assert.ok(await page.evaluate(() => !window.MediaStreamTrackProcessor || window.directFrames > 1))
+    if (mobile) await page.check('#background-hd')
+    await page.check('#background-denoise')
+    await active(mobile)
+    await page.waitForFunction(() => window.firstTrack.readyState === 'ended')
+    assert.equal(await page.evaluate(() => window.rawLeaks), 0)
+    assert.equal(await page.evaluate(() => window.sources.length), 1)
+    if (mobile) await page.uncheck('#background-hd')
     if (packed) {
       const detail = page.locator('#background-detail')
       const xlFrame = async (mode, width, w, h) => {
@@ -297,6 +328,21 @@ async function check({ mobile = false, unsupported = false } = {}) {
       }, choice)
       await active(!mobile)
     }
+    if (mobile) await page.check('#background-hd')
+    await page.uncheck('#background-denoise')
+    await active(!mobile)
+    if (!mobile) {
+      failNoise = true
+      await page.check('#background-denoise')
+      await active(!mobile)
+      assert.ok(injected > 0)
+      assert.ok(rejected)
+      failNoise = false
+      await page.uncheck('#background-denoise')
+      await active(!mobile)
+    }
+    assert.equal(await page.evaluate(() => window.rawLeaks), 0)
+    if (mobile) await page.uncheck('#background-hd')
     assert.ok(models.some(path => path.endsWith('.bin')))
     assert.ok(models.every(path => path.startsWith('vendor/background-effects/longpipe/')))
     assert.equal(await page.evaluate(() => window.firstTrack.readyState), 'ended')

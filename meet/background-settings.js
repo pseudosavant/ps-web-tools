@@ -55,17 +55,17 @@ export function readBackgroundPreference() {
     const saved = JSON.parse(localStorage.getItem(preferenceKey))
     if (saved && ['off', 'blur', 'replace'].includes(saved.mode)) {
       return { mode: saved.mode, blurLevel: savedBlurLevel(saved), outputHeight: normalizeOutputHeight(saved.outputHeight),
-        ...detailPreference(saved.detail) }
+        ...detailPreference(saved.detail), ...(saved.denoise === true ? { denoise: true } : {}) }
     }
   } catch { /* The default also works without storage. */ }
   return { mode: 'off', blurLevel: 'low', outputHeight: 720 }
 }
 
-export function rememberBackgroundPreference({ mode, blurLevel, outputHeight, detail }) {
+export function rememberBackgroundPreference({ mode, blurLevel, outputHeight, detail, denoise }) {
   try {
     localStorage.setItem(preferenceKey, JSON.stringify({
       mode, blurScale, blurLevel: normalizeBlurLevel(blurLevel), outputHeight: normalizeOutputHeight(outputHeight),
-      ...detailPreference(detail)
+      ...detailPreference(detail), ...(denoise === true ? { denoise: true } : {})
     }))
   } catch { /* This call still uses the preference. */ }
 }

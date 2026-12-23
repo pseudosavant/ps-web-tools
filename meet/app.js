@@ -21,7 +21,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.2.0'
+const version = '0.3.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -851,7 +851,7 @@ function renderMedia() {
     .filter(([key]) => typeof data.actualProcessing[key] === 'boolean')
     .map(([key, label]) => t(data.actualProcessing[key] ? '{setting} on' : '{setting} off', { setting: t(label) }))
   text(id('audio-settings-actual'), actual.length ? t('The browser is using {settings}.', { settings: new Intl.ListFormat(locale()).format(actual) }) : '')
-  renderBackground(data.background, data.cameraError)
+  renderBackground(data.background, data.cameraError, data.quality.camera.height)
   inputPicker.render(data)
   audioCheck.render(data)
 
@@ -993,16 +993,16 @@ async function checkBackgroundSupport() {
   if (backgroundSupport === undefined) {
     backgroundSupport = null
     const data = media.getState()
-    renderBackground(data.background, data.cameraError)
+    renderBackground(data.background, data.cameraError, data.quality.camera.height)
     const detected = await detectBackgroundSupport().catch(() => ({ webgl: false, webgpu: false }))
     // A failed startup while the check was running takes precedence.
     backgroundSupport ??= detected
   }
   const data = media.getState()
-  renderBackground(data.background, data.cameraError)
+  renderBackground(data.background, data.cameraError, data.quality.camera.height)
 }
 
-function renderBackground({ mode, blurLevel, outputHeight, status, backend, error, maskWidth }, cameraError) {
+function renderBackground({ mode, blurLevel, outputHeight, status, backend, error, maskWidth }, cameraError, cameraCap) {
   if (status === 'error' && error === 'unavailable') {
     backgroundSupport = { webgl: false, webgpu: false }
   }
@@ -1022,8 +1022,11 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   id('blur-level').value = blurLevel
   id('background-detail-options').hidden = !supported || mode === 'off'
   id('background-hd').checked = outputHeight === 1080
+  id('background-denoise').checked = backgroundPreference.denoise === true
   if (supported && mode !== 'off') {
-    const { height, frameRate, mobile } = backgroundLimits(outputHeight)
+    const { height: limit, frameRate, mobile } = backgroundLimits(outputHeight)
+    const height = Math.min(limit, cameraCap || limit)
+    id('background-denoise').closest('label').hidden = height < 720
     const detail = id('background-detail')
     const webglXL = !mobile && backgroundSupport?.webgl
     const webgpuXL = !mobile && backgroundSupport?.packedXL
@@ -1068,8 +1071,8 @@ function activeDetail() {
 }
 
 function applyBackground() {
-  const { mode, blurLevel, outputHeight } = backgroundPreference
-  media?.setBackground({ mode, blurLevel, outputHeight, detail: activeDetail(),
+  const { mode, blurLevel, outputHeight, denoise } = backgroundPreference
+  media?.setBackground({ mode, blurLevel, outputHeight, denoise, detail: activeDetail(),
     image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
 }
 
@@ -1272,6 +1275,11 @@ id('background-detail').addEventListener('change', event => {
     return
   }
   backgroundPreference.detail = normalizeDetail(event.target.value)
+  rememberBackgroundPreference(backgroundPreference)
+  applyBackground()
+})
+id('background-denoise').addEventListener('change', event => {
+  backgroundPreference.denoise = event.target.checked
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })

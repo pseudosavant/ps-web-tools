@@ -35,6 +35,7 @@
   "Using a lighter effect for now.": "Por ahora se está usando un efecto más ligero.",
   "XL is unavailable here. Automatic detail is active.": "XL no está disponible en este dispositivo. El detalle se ajusta automáticamente.",
   "Allow 1080p with effects": "Permitir 1080p con efectos",
+  "Reduce camera grain": "Reducir el ruido de la imagen",
   "Up to {height}p at {frameRate} fps.": "Hasta {height}p a {frameRate} fps.",
   "Maximum bit rate": "Tasa de bits máxima",
   "Blur": "Desenfocar",

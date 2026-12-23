@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'">
+  <title>Camera grain | Room to Meet</title>
+  <style>
+    * { box-sizing:border-box }
+    body {
+      padding:clamp(12px,4vw,52px);
+      min-height:100vh;
+      margin:0;
+      font:1rem/1.5 system-ui,sans-serif;
+      color:#122b54;
+      background:radial-gradient(ellipse at top left,#d7edff,transparent 75%),
+        linear-gradient(120deg,#f2f7ff,#eaefff 64%,#e2f6fb);
+    }
+    main { margin:auto; width:min(100%,1040px) }
+    h1 { font-size:clamp(1.85rem,4vw,2.6rem); letter-spacing:-.04em; line-height:1.2; margin:.12em 0 }
+    header span { font-size:.78rem; font-weight:750; text-transform:uppercase; letter-spacing:.11em; color:#3156a3 }
+    p { color:#384e70; margin:.55em 0 1.3em; max-width:80ch }
+    section { background:#fff; padding:clamp(12px,2.4vw,26px); border-radius:22px; box-shadow:0 12px 38px #24417814 }
+    .controls { display:flex; align-items:center; gap:10px 18px; flex-wrap:wrap; margin:0 0 20px }
+    button,select {
+      font:inherit; font-size:.96rem; font-weight:650; color:#22447a;
+      background:#f1f6ff; border:1px solid #cadaf6;
+      padding:.5rem .7rem; border-radius:11px; min-height:44px; cursor:pointer;
+    }
+    button { min-width:6.3rem; background:#284eac; border-color:#284eac; color:white }
+    button:hover { background:#193c98 }
+    input { width:1.1rem; height:1.1rem; accent-color:#284eac }
+    label { display:inline-flex; gap:7px; align-items:center; font-weight:600 }
+    :disabled { opacity:.75; cursor:default }
+    :focus-visible { outline:3px solid #214bc1; outline-offset:3px }
+    .frames { display:grid; grid-template-columns:1fr 1fr; gap:clamp(12px,2vw,20px) }
+    figure { margin:0; min-width:0 }
+    canvas { width:100%; height:auto; border-radius:13px; display:block; background:#e7effa }
+    figcaption { font-size:1.05rem; padding-bottom:7px; font-weight:700; letter-spacing:-.015em }
+    #hint { margin:17px 0 0 }
+    #status { font-weight:650; margin:4px 0 0; color:#274b98; font-variant-numeric:tabular-nums }
+    footer { font-size:.9rem; margin-top:1.1rem }
+    @media(max-width:620px) {
+      h1 { font-size:1.7rem }
+      body { font-size:.94rem }
+      .controls { gap:8px 10px; margin:0 0 12px }
+      button { min-width:5rem }
+      select,button { font-size:.9rem; padding:.5rem }
+      .frames { grid-template-columns:1fr }
+      figcaption { font-size:.95rem; padding-bottom:4px }
+      header p { margin-bottom:1em }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <span>Room to Meet · Camera lab</span>
+    <h1>Camera grain</h1>
+    <p>Watch the shadows, the speaker grille and the moving dial. Both views use the same frame. This demo runs locally without your camera.</p>
+  </header>
+  <section aria-label="Foreground noise comparison">
+    <div class="controls">
+      <button type="button" id="play" disabled>Play</button>
+      <label>Light
+        <select id="light" disabled>
+          <option value="clean">No grain</option>
+          <option value="sensor" selected>Noisy</option>
+          <option value="night">Dim</option>
+        </select>
+      </label>
+      <label>Filter
+        <select id="filter" disabled>
+          <option value="axisGuard">Directional</option>
+          <option value="derivative">Guide</option>
+          <option value="axisStrong">Stronger</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="residual" disabled> Show errors</label>
+    </div>
+    <div class="frames">
+      <figure><figcaption>Original</figcaption><canvas width="400" height="240" id="original">A radio and houseplant with simulated grain.</canvas></figure>
+      <figure><figcaption>Noise reduction</figcaption><canvas width="400" height="240" id="filtered">The same radio after spatial noise reduction.</canvas></figure>
+    </div>
+    <p id="hint">Try dim light, then pause to inspect the fine lines.</p>
+    <p role="status" id="status">Preparing the WebGL 2 comparison…</p>
+  </section>
+  <footer>
+    <p>Each view shows a 400 × 240 crop of a synthetic 720p foreground. The score compares color errors against the clean drawing using root mean square. Playback pauses after 20 seconds.</p>
+  </footer>
+</main>
+<script type="module" src="./noise21-demo.js"></script>
+</body>
+</html>

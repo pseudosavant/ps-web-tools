@@ -35,6 +35,7 @@
   "Using a lighter effect for now.": "फ़िलहाल हल्के इफ़ेक्ट का इस्तेमाल हो रहा है।",
   "XL is unavailable here. Automatic detail is active.": "यहाँ XL उपलब्ध नहीं है। किनारों की बारीकी अपने आप तय होगी।",
   "Allow 1080p with effects": "इफ़ेक्ट के साथ 1080p की अनुमति दें",
+  "Reduce camera grain": "कैमरे की तस्वीर का दानेदारपन कम करें",
   "Up to {height}p at {frameRate} fps.": "अधिकतम {height}p, {frameRate} फ़्रेम प्रति सेकंड पर।",
   "Maximum bit rate": "अधिकतम बिटरेट",
   "Blur": "धुंधला करें",

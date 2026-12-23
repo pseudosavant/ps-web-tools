@@ -10,10 +10,11 @@ const repeat = (n, fn) => Array.from({ length: n }, (_, i) => fn(i)).join('\n')
 const storage = (gpu, words) => gpu.device.createBuffer({ size: 4 * words, usage: GPUBufferUsage.STORAGE })
 
 // Most tensors use one contiguous image plane per group of four channels.
-// Each temporary has a single consumer. Reuse its storage
-// after that dispatch. Keep residuals and decoder skips in separate buffers.
-// The maximum number of words per input pixel follows from the Small graph.
-const capacity = { expansion: 3 / 2, depthwise: 9 / 16, dynamic: 1 / 4, scale: 1 / 16 }
+// Two work buffers alternate. Each writer fills everything its next reader
+// uses. Keep scales separate because expansion reads them alongside the input.
+// Never recycle residuals, skip features or the persistent zero-padded borders.
+// These are the maximum 32-bit words per input pixel for the Small graph.
+const capacity = { wide: 3 / 2, narrow: 9 / 16, scale: 1 / 16 }
 
 function scratch(gpu, role, words) {
   const limit = gpu.canvas.width * gpu.canvas.height * (gpu.xl?.capacity ?? capacity)[role]
@@ -128,7 +129,7 @@ const dot = a => `vec4i(dot4I8Packed(${a}, m.x), dot4I8Packed(${a}, m.y),
 // Keep the maximum reduction local to one invocation.
 function packDynamic(gpu, input) {
   const pixels = input.w * input.h, groups = input.c / 4
-  const buffer = scratch(gpu, 'dynamic', pixels * groups)
+  const buffer = scratch(gpu, 'narrow', pixels * groups)
   const scales = scratch(gpu, 'scale', pixels)
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<V>;
@@ -158,7 +159,7 @@ function pointwise(gpu, x, layer, skip, expand) {
   // Only the bottleneck (128 channels on Small, 256 on XL) feeds the decoder directly.
   // Each other expansion feeds a depthwise layer accepting byte inputs.
   const narrow = expand && out !== (gpu.xl ? 64 : 32)
-  const output = narrow ? { w, h, c: out * 4, bytes: true, buffer: scratch(gpu, 'expansion', w * h * out) }
+  const output = narrow ? { w, h, c: out * 4, bytes: true, buffer: scratch(gpu, 'wide', w * h * out) }
     : gpu.tensor(h, w, out * 4)
   const result = narrow ? 'pack4xU8(vec4u(round(vec4f(clamp(value,V(0),V(6)))*42.5)))'
     : expand ? 'clamp(value,V(0),V(6))' : skip ? 'value + residual[p]' : 'value'
@@ -232,7 +233,7 @@ function byteDepthwise(gpu, x, layer, k, stride) {
   const groups = x.c / 4, taps = k * k, n = Math.ceil(taps / 4)
   const { packed, params } = byteRows(layer, taps, x.c, (i, c) => i * x.c + c,
     (i, c) => ((i >> 2) * x.c + c) * 4 + (i & 3), n * 4 * x.c)
-  const output = { w, h, c: x.c, packed: true, buffer: scratch(gpu, 'depthwise', w * h * groups) }
+  const output = { w, h, c: x.c, packed: true, buffer: scratch(gpu, 'narrow', w * h * groups) }
   const gather = i => i >= taps ? '0u' : `loadPixel(x+${i%k}u,y+${Math.floor(i/k)}u,g)`
   const dotProducts = repeat(n, i => `{
         let t = vec4u(${[0,1,2,3].map(j => gather(4*i+j)).join(',')});
@@ -263,6 +264,40 @@ function byteDepthwise(gpu, x, layer, k, stride) {
   return operation(gpu, output, run)
 }
 
+// The first 3x3 convolution reads four channels. Keep four groups of
+// outputs in registers per invocation so the groups share nine input loads.
+// Store each group in a separate plane for adjacent reads in the next pass.
+function first(gpu, x, layer, cfg) {
+  const w = x.w / 2, h = x.h / 2, groups = 8, lanes = 4
+  check(Number.isInteger(w) && Number.isInteger(h) && x.c === 4 && cfg.activation === 'relu6' &&
+    cfg.outChannels === 32 && layer.weights.length === 144 * groups && layer.bias.length === 32)
+  const output = { w, h, c: 32, planes: true, buffer: scratch(gpu, 'wide', 2 * groups * w * h) }
+  const run = kernel(gpu, `
+    @group(0) @binding(0) var<storage,read> src:array<V>;
+    @group(0) @binding(1) var<storage,read> weights:array<mat4x4h>;
+    @group(0) @binding(2) var<storage,read> bias:array<V>;
+    @group(0) @binding(3) var<storage,read_write> dst:array<V>;
+    @compute @workgroup_size(16,8)
+    fn main(@builtin(global_invocation_id) id:vec3u) {
+      if (id.x >= ${w}u || id.y >= ${h}u) { return; }
+      let base = 2u*(id.x+id.y*${x.w}u);
+      let g = id.z*${lanes}u;
+      ${repeat(lanes, j => `var v${j} = bias[g+${j}u];`)}
+      ${repeat(9, k => {
+        const dx = k % 3, dy = Math.floor(k / 3)
+        const guard = [dx === 2 && `id.x+1u<${w}u`, dy === 2 && `id.y+1u<${h}u`].filter(Boolean)
+        return `${guard.length ? 'if (' + guard.join(' && ') + ')' : ''} {
+          let pix = src[base+${dy*x.w+dx}u];
+          ${repeat(lanes, j => `v${j} += weights[g+${k*groups+j}u]*pix;`)}
+        }`
+      })}
+      let p = id.y*${w}u+id.x;
+      ${repeat(lanes, j => `dst[(g+${j}u)*${w*h}u+p] = clamp(v${j},V(0),V(6));`)}
+    }`, [x.buffer, gpu.upload(layer.weights).buffer, gpu.upload(layer.bias).buffer, output.buffer],
+    Math.ceil(w / 16), Math.ceil(h / 8), groups / lanes)
+  return operation(gpu, output, run)
+}
+
 // Each depthwise result feeds a single projection. Emit the packed
 // activation directly to avoid another read, conversion and full-size write.
 function depthwise(gpu, x, layer, config) {
@@ -273,33 +308,30 @@ function depthwise(gpu, x, layer, config) {
     layer.weights.length === side * side * x.c && layer.bias.length === x.c)
   if (x.bytes) return byteDepthwise(gpu, x, layer, side, stride)
   // The stem has no expansion. Keep its original floating-point inputs.
-  const w = Math.ceil(x.w / stride), h = Math.ceil(x.h / stride)
-  const groups = x.c / 4, count = h * w * groups
-  const inset = (n, out) => Math.floor(((out - 1) * stride + side - n) / 2)
-  const output = { w, h, c: x.c, packed: true, buffer: scratch(gpu, 'depthwise', count) }
+  check(x.planes && side === 3 && stride === 1 && padding === 1)
+  const { w, h } = x, groups = x.c / 4
+  const output = { w, h, c: x.c, packed: true, buffer: scratch(gpu, 'narrow', w * h * groups) }
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<V>;
     @group(0) @binding(1) var<storage,read> weights:array<V>;
     @group(0) @binding(2) var<storage,read> bias:array<V>;
     @group(0) @binding(3) var<storage,read_write> dst:array<u32>;
-    @compute @workgroup_size(64)
+    @compute @workgroup_size(16,8)
     fn main(@builtin(global_invocation_id) id:vec3u) {
-      if (id.x >= ${count}u) { return; }
-      let g = id.x % ${groups}u;
-      let p = id.x / ${groups}u;
-      let x = p % ${w}u * ${stride}u - ${inset(x.w, w)}u;
-      let y = p / ${w}u * ${stride}u - ${inset(x.h, h)}u;
-      var v = bias[g];
-      for (var j=0u; j<${side}u; j++) {
-        if (y+j >= ${x.h}u) { continue; }
-        for (var i=0u; i<${side}u; i++) {
-          if (x+i >= ${x.w}u) { continue; }
-          v += src[((y+j)*${x.w}u+x+i)*${groups}u+g]*weights[(j*${side}u+i)*${groups}u+g];
-        }
-      }
-      dst[g*${w*h}u+p] = pack4xI8(vec4i(round(vec4f(clamp(v,V(0),V(6))) * 42.5)) - vec4i(128));
+      if (id.x >= ${w}u || id.y >= ${h}u) { return; }
+      let p = id.z*${w*h}u+id.y*${w}u+id.x;
+      var v = bias[id.z];
+      ${repeat(9, k => {
+        const dx = k % 3 - 1, dy = Math.floor(k / 3) - 1, delta = dy * w + dx
+        const guard = [dx < 0 && 'id.x>0u', dx > 0 && `id.x+1u<${w}u`,
+          dy < 0 && 'id.y>0u', dy > 0 && `id.y+1u<${h}u`].filter(Boolean)
+        return `${guard.length ? 'if (' + guard.join(' && ') + ')' : ''} {
+          v += src[p${delta < 0 ? '-' : '+'}${Math.abs(delta)}u]*weights[${k*groups}u+id.z];
+        }`
+      })}
+      dst[p] = pack4xI8(vec4i(round(vec4f(clamp(v,V(0),V(6))) * 42.5)) - vec4i(128));
     }`, [x.buffer, gpu.upload(layer.weights).buffer, gpu.upload(layer.bias).buffer, output.buffer],
-    Math.ceil(count / 64))
+    Math.ceil(w / 16), Math.ceil(h / 8), groups)
   return operation(gpu, output, run)
 }
 
@@ -321,11 +353,13 @@ function decoder(gpu, low, high, layer) {
   // Initialize the border once. The first pass writes the entire interior
   // in the second pass's packed format, keeping the FP16 rounding step.
   if (!high) check(low.padded && low.buffer.size === count * 4)
-  const packed = high ? storage(gpu, count) : low.buffer
+  // The merge reads the previous narrow result into the wide workspace.
+  // Its second filter can then overwrite the previous narrow result.
+  const packed = high ? scratch(gpu, 'wide', count) : low.buffer
   const output = high ? {
     w, h, c: out * 4, padded: true,
     buffer: upload(gpu, new Uint32Array(plane * out).fill(0x80808080))
-  } : gpu.tensor(h, w, out * 4)
+  } : { w, h, c: out * 4, buffer: scratch(gpu, 'narrow', 2 * w * h * out) }
   const pack = !high ? undefined : kernel(gpu, `
     @group(0) @binding(0) var<storage,read> lo:array<V>;
     @group(0) @binding(1) var<storage,read_write> dst:array<u32>;
@@ -423,7 +457,7 @@ function upsample(gpu, input, cfg, layer) {
   }
   check(c === 32 && cfg.outChannels === c && cfg.activation === 'relu6' &&
     layer.bias.length === c && layer.weights.length === c * c)
-  const output = gpu.tensor(2 * h, 2 * w, c)
+  const output = { w: 2 * w, h: 2 * h, c, buffer: scratch(gpu, 'wide', 2 * w * h * c) }
   const buffers = [input.buffer, gpu.upload(layer.weights).buffer, gpu.upload(layer.bias).buffer]
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<V>;
@@ -462,7 +496,7 @@ function byteHead(gpu, x, layer) {
   check(x.deferred && x.c === 32)
   const { packed, params } = byteRows(layer, 288, 2, (i, c) => i * 2 + c,
     (i, c) => (i >> 2) * 8 + c * 4 + (i & 3), 576)
-  const output = { w, h, c: 4, pair: true, buffer: storage(gpu, w * h) }
+  const output = { w, h, c: 4, pair: true, buffer: scratch(gpu, 'narrow', w * h) }
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<V>;
     @group(0) @binding(1) var<storage,read> weights:array<vec2u>;
@@ -509,7 +543,7 @@ function byteHead(gpu, x, layer) {
 function head(gpu, input, layer, rgb) {
   const { w, h, c } = input
   check(input.deferred && c === 4 && rgb.w === w && rgb.h === h && layer.bias.length === 1 && layer.weights.length === 72)
-  const output = gpu.tensor(h, w, 4)
+  const output = gpu.tensor(h, w, 1)
   const bias = new Uint16Array(4)
   bias.set(layer.bias)
   const buffers = [input.buffer, gpu.upload(layer.weights).buffer, gpu.upload(bias).buffer, rgb.buffer]
@@ -518,7 +552,7 @@ function head(gpu, input, layer, rgb) {
     @group(0) @binding(1) var<storage,read> weights:array<V>;
     @group(0) @binding(2) var<storage,read> bias:array<V>;
     @group(0) @binding(3) var<storage,read> rgb:array<V>;
-    @group(0) @binding(${buffers.length}) var<storage,read_write> dst:array<V>;
+    @group(0) @binding(${buffers.length}) var<storage,read_write> dst:array<f16>;
     var<workgroup> tile:array<vec2h,324>;
     @compute @workgroup_size(16,16)
     fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) local:vec3u) {
@@ -544,7 +578,7 @@ function head(gpu, input, layer, rgb) {
           v += dot(weights[${i+9}].xyz, rgb[p].xyz);
         }
       }`)}
-      dst[id.y*${w}u+id.x] = V(1./(1.+exp(-v)),0,0,0);
+      dst[id.y*${w}u+id.x] = 1./(1.+exp(-v));
     }`, [...buffers, output.buffer], Math.ceil(w / 16), Math.ceil(h / 16))
   return operation(gpu, output, run)
 }
@@ -559,7 +593,7 @@ export function installIntegerKernels(backend, jobs) {
 
 // The XL operators live in a separate, lazy-loaded module. Both graphs use
 // the same compiler, quantization, decoder and intermediate buffer allocator.
-export { repeat, storage, kernel, operation, dot }
+export { repeat, scratch, kernel, operation, dot }
 
 export function installPackedGraph(backend, jobs, xl) {
   const gpu = Object.create(backend)
@@ -591,6 +625,7 @@ export function installPackedGraph(backend, jobs, xl) {
     if (cfg.kernel === 3 && cfg.stride === 1 && cfg.padding === 1 && cfg.activation === 'relu6') {
       return decoder(gpu, x, null, layer)
     }
+    if (cfg.kernel === 3 && cfg.stride === 2 && cfg.padding === 'same') return first(gpu, x, layer, cfg)
     return Conv2d(x, layer, cfg)
   }
   ops.UpsampleSigmoid = skip

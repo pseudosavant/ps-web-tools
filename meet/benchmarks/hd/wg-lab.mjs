@@ -7,7 +7,8 @@ export function instrumentGPU(source, suite) {
     assert.equal(source.split(key).length,2,key)
     source = source.replace(key,()=>replacement)
   }
-  sub('weights, config, lib })','weights, config, lib, options = {} })')
+  const tail = source.includes('weights, config, lib, noise })') ? 'lib, noise' : 'lib'
+  sub('weights, config, ' + tail + ' })','weights, config, ' + tail + ', options = {} })')
   sub('const model = new lib.TierModel',`
     if (options.head) {
       const { tuneHead } = await import('./benchmarks/hd/int-head.js')
@@ -26,8 +27,10 @@ export function instrumentGPU(source, suite) {
   sub('const shaders = inferenceShaders',`
     if (layers && !layers.length) throw Error('No pointwise operations replaced')
     const shaders = inferenceShaders`)
-  sub('const shaders = inferenceShaders(width, height, dtype)', `
-    const shaders = inferenceShaders(width, height, dtype)
+  const call = source.includes('inferenceShaders(width, height, dtype, compact)') ?
+    'const shaders = inferenceShaders(width, height, dtype, compact)' : 'const shaders = inferenceShaders(width, height, dtype)'
+  sub(call, `
+    ${call}
     if (options.historyShader) shaders.matte = (half ? 'enable f16; alias T=vec4h;' : 'alias T=vec4f;') + options.historyShader`)
   if (suite === 'cost') {
     sub("half ? ['shader-f16'] : []", "[...(half ? ['shader-f16'] : []), ...(options.profile ? ['timestamp-query'] : [])]")

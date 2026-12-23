@@ -19,10 +19,35 @@ const xl = unpackWeights(await read('model_xl.packed.bin'))
 // Run the actual graph builders without a display. Record allocations,
 // dispatches and deferred program swaps. Browser checks cover the pixels.
 function build({ optimized = true, width = 640, height = 384, parallel = false,
-  reject = false, rejectFirstLink = false, extra = false, learned = false, rejectFeatures = false } = {}) {
+  reject = false, rejectFirstLink = false, extra = false, learned = false, rejectFeatures = false,
+  compact = false, rejectTarget = false, rejectAllocation = false } = {}) {
   const stats = { programs: 0, dispatches: 0, swaps: 0, kernels: [], shaders: [], links: 0, checks: [], removed: 0 }
+  stats.recycled = 0
+  stats.formats = []
   const gl = new Proxy({
-    getExtension: () => parallel ? { COMPLETION_STATUS_KHR: 9 } : null,
+    ...(compact ? { R16F: 0x822d, RG16F: 0x822f } : {}),
+    getExtension: name => name === 'EXT_color_buffer_float' ? compact : parallel ? { COMPLETION_STATUS_KHR: 9 } : null,
+    NO_ERROR: 0,
+    getError() {
+      const code = stats.failure
+      stats.failure = 0
+      return code || 0
+    },
+    texImage2D(_, level, format) {
+      if (typeof format !== 'number') return
+      stats.formats.push(format)
+      if (rejectAllocation) {
+        stats.failure = gl.INVALID_ENUM
+        throw Error('Unsupported format')
+      }
+    },
+    bindTexture(_, texture) { assert.ok(!texture?.deleted) },
+    framebufferTexture2D(_, slot, type, texture) { assert.ok(!texture?.deleted) },
+    deleteTexture(texture) {
+      assert.ok(!texture.deleted)
+      texture.deleted = true
+      stats.recycled++
+    },
     createShader: type => ({ type }),
     getShaderParameter: (shader, key) => key === 'SHADER_TYPE' ? shader.type : true,
     shaderSource: (_, source) => stats.shaders.push(source),
@@ -58,13 +83,43 @@ function build({ optimized = true, width = 640, height = 384, parallel = false,
   const config = extra ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small
   const weights = extra ? xl : small
   const create = learned ? lab.createNetwork : createNetwork
-  const graph = optimized ? create(gpu, input, weights, config, lib, pass, () => ({}), {}, learned) :
+  const target = () => {
+    if (rejectTarget && !stats.rejected) {
+      stats.rejected = true
+      stats.failure = gl.INVALID_OPERATION
+      throw Error('Unsupported target')
+    }
+    return {}
+  }
+  const graph = optimized ? create(gpu, input, weights, config, lib, pass, target, {}, learned) :
     new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
   assert.equal(gpu.gl,gl)
   assert.deepEqual([graph.output.w, graph.output.h], [width, height])
   graph.run()
   return { graph, stats }
 }
+
+test('WebGL recycles only hidden HD and XL textures and retains full fallback on rejected targets', () => {
+  for (const [width, height, extra] of [[448,256,false],[640,384,false],[640,1024,true],[1280,768,true]]) {
+    const options = { width, height, extra }
+    const control = build(options)
+    const { graph, stats } = build({ ...options, compact: true })
+    assert.equal(stats.dispatches, control.stats.dispatches)
+    assert.equal(stats.programs, control.stats.programs)
+    assert.equal(stats.recycled > 0, width >= 640)
+    assert.deepEqual(stats.formats, width < 640 ? [] : extra ? [0x822f, 0x822d] : [0x822d])
+    graph.run()
+    assert.equal(stats.dispatches, 2 * control.stats.dispatches)
+  }
+  const { stats } = build({ compact: true, rejectTarget: true })
+  assert.ok(stats.rejected)
+  assert.equal(stats.dispatches, build().stats.dispatches)
+  assert.equal(stats.failure, 0)
+  const fallback = build({ compact: true, extra: true, rejectAllocation: true }).stats
+  assert.deepEqual(fallback.formats, [0x822f, 0x822d])
+  assert.equal(fallback.failure, 0)
+  assert.equal(fallback.dispatches, build({ extra: true }).stats.dispatches)
+})
 
 test('fusion preserves mask dimensions and removes unused shader programs and draws', () => {
   for (const [width,height,extra] of [[448,256,false],[384,640,false],[1024,640,true],[640,1024,true]]) {

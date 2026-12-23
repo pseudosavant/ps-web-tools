@@ -113,6 +113,10 @@ async function check(locale, width, supported = true) {
       await page.selectOption('#background-mode', 'replace')
       assert.ok(await page.isHidden('#blur-level'))
       assert.ok(await page.isVisible('#background-image-choose'))
+      if (!mobile) {
+        await page.check('#background-denoise')
+        assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background')).denoise), true)
+      }
       await page.setInputFiles('#background-image-file', resolve(root, 'icon-192.png'))
       await page.waitForSelector('#background-image-remove')
       assert.equal(await page.textContent('#background-image-name'), 'icon-192.png')
@@ -122,6 +126,7 @@ async function check(locale, width, supported = true) {
       await page.selectOption('#background-mode', 'blur')
       assert.equal(await page.inputValue('#blur-level'), 'very-low')
       assert.ok(await page.isHidden('#background-image-choose'))
+      assert.equal(await page.isChecked('#background-denoise'), !mobile)
       assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollHeight <= body.clientHeight))
       if (mobile) await page.click('#outgoing-quality summary')
       const fields = page.locator('#camera-settings [data-quality-key]')
@@ -133,7 +138,13 @@ async function check(locale, width, supported = true) {
       }
       const cameraLimit = page.locator('[data-quality=camera] [data-quality-key=height]')
       const screenLimit = page.locator('[data-quality=screen] [data-quality-key=height]')
+      await cameraLimit.selectOption('540')
+      await page.waitForSelector('#background-denoise', { state: 'hidden' })
       await cameraLimit.selectOption('720')
+      if (!mobile) {
+        await page.waitForSelector('#background-denoise')
+        assert.ok(await page.isChecked('#background-denoise'))
+      }
       await screenLimit.selectOption('1440')
       await page.click('#settings-dialog .button-primary[data-close]')
       await open('blur')

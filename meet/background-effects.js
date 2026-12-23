@@ -131,7 +131,7 @@ async function openImage(file, signal) {
  * A requested effect never returns the input track, including while loading or after a failure.
  */
 export async function createBackgroundEffect(sourceTrack, {
-  mode, image, blurLevel, signal, onError, onBackend, onMaskChange, outputHeight, detail = 'auto',
+  mode, image, blurLevel, signal, onError, onBackend, onMaskChange, outputHeight, detail = 'auto', denoise = false,
   renderer, excludeRenderer, strictRenderer = false, fixedSize,
 } = {}) {
   if (mode !== 'blur' && mode !== 'replace') throw new Error('Unexpected background effect')
@@ -205,7 +205,7 @@ export async function createBackgroundEffect(sourceTrack, {
 
   function openRenderer(backend, size, portrait, timeout) {
     return startCompositeWorker({
-      backend, mode, image: background, signal: lifetime, timeout, measure: !fixed,
+      backend, mode, image: background, signal: lifetime, timeout, measure: !fixed, denoise,
       learned: !limits.mobile && detail !== 'light',
       width: portrait ? size.h : size.w, height: portrait ? size.w : size.h,
     })
@@ -409,9 +409,14 @@ export async function createBackgroundEffect(sourceTrack, {
         const now = frame.timestamp / 1000
         const frameInterval = interval()
         if (sourceTrack.muted || !frame.displayWidth || !frame.displayHeight) continue
-        if (now >= lastFrameAt && now - lastFrameAt < frameInterval - 3) continue
-        lastFrameAt = now < lastFrameAt ? now : Math.min(now, lastFrameAt + frameInterval)
-        lastFrameAt = Math.max(now - frameInterval / 2, lastFrameAt)
+        // A direct reader already follows capture cadence. A camera reduced
+        // from 30 to 24 fps can legitimately alternate 33 and 67 ms gaps.
+        // Enforce only the effect ceiling here. Keep the actual source rate
+        // for delivery and adaptive quality measurements.
+        const minimum = 1000 / maxOutputFrameRate
+        if (now >= lastFrameAt && now - lastFrameAt < minimum - 3) continue
+        lastFrameAt = now < lastFrameAt ? now : Math.min(now, lastFrameAt + minimum)
+        lastFrameAt = Math.max(now - minimum / 2, lastFrameAt)
         const size = outputSize(frame.displayWidth, frame.displayHeight, output.height)
         switchWhenReady(size.width, size.height)
         rendering = true

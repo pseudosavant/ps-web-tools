@@ -24,15 +24,19 @@ const downsample = `
   }
 `
 
-function inferenceShaders(width, height, dtype) {
+function inferenceShaders(width, height, dtype, compact) {
   const tensor = dtype === 'f16' ? 'enable f16; alias T = vec4<f16>;' : 'alias T = vec4f;'
   const input = `${tensor}
     ${downsample}
-    @group(0) @binding(2) var<storage, read_write> rgb: array<T>;
+    @group(0) @binding(2) var<storage, read_write> rgb: array<${compact ? 'f16' : 'T'}>;
     @compute @workgroup_size(8, 8) fn ingest(@builtin(global_invocation_id) id: vec3u) {
       let size = vec2f(${width}, ${height});
       let uv = (vec2f(id.xy) + 0.5) / size;
-      rgb[id.y * ${width}u + id.x] = T(vec4f(box(uv, size), 1.));
+      let i = id.y * ${width}u + id.x;
+      let color = T(vec4f(box(uv, size), 1.));
+      ${compact ? `rgb[3u*i] = color.r;
+      rgb[3u*i+1u] = color.g;
+      rgb[3u*i+2u] = color.b;` : 'rgb[i] = color;'}
     }`
 
   // Same motion gate as the WebGL matte. Carry opacity and low-resolution
@@ -169,20 +173,22 @@ const motion = `
     return clamp(a + .30 * advance - .25 * hold, 0., 1.);
   }`
 
-function composite(useBlur, adjustMotion) {
+function composite(useBlur, adjustMotion, noise) {
+  const original = 'textureLoad(camera, vec2u(p.xy), 0).rgb'
+  const foreground = noise ? `cleanCamera(${original}, uv, grain)` : original
   // When all four values are the same endpoint, neither the camera guide
   // nor detail refinement can change the opacity. Center the gather on
   // exactly the same four texels as guided, even at fractional zoom levels.
-  const endpoints = useBlur ? `
+  const endpoints = useBlur || noise ? `
       let dim = vec2f(textureDimensions(mask));
       let center = (floor(uv * dim - .5) + 1.) / dim;
       let corners = textureGather(0, mask, linear, center);
-      if (all(corners == vec4f(0.))) {
+      ${useBlur ? `if (all(corners == vec4f(0.))) {
         let field = textureSampleLevel(back, linear, uv, 0.);
         return vec4f(encodeSRGB(field.rgb / max(field.a, 0.0001)), 1.);
-      }
+      }` : ''}
       if (all(corners == vec4f(1.))) {
-        return vec4f(textureLoad(camera, vec2u(p.xy), 0).rgb, 1.);
+        return vec4f(${foreground}, 1.);
       }` : ''
   const background = useBlur ? `
     let field = textureSampleLevel(back, linear, uv, 0.);
@@ -193,13 +199,14 @@ function composite(useBlur, adjustMotion) {
     let layer = textureSampleLevel(back, linear, covered, 0.);
     let bg = mix(vec3f(49.,67.,94.)/255., layer.rgb, layer.a);
     return vec4f(mix(bg, color, a), 1.);`
-  return `${plane}
+  return `${noise?.vertex ?? plane}
     @group(0) @binding(0) var camera: texture_2d<f32>;
     @group(0) @binding(1) var linear: sampler;
     @group(0) @binding(2) var mask: texture_2d<f32>;
     @group(0) @binding(3) var back: texture_2d<f32>;
     ${useBlur ? transfer : ''}
     ${detailWGSL}
+    ${noise?.fragment ?? ''}
     ${adjustMotion ? motion : ''}
     // Joint upsampling with the full camera picture as the color guide.
     fn guided(uv: vec2f, rgb: vec3f) -> f32 {
@@ -218,7 +225,7 @@ function composite(useBlur, adjustMotion) {
       }
       return clamp(acc.x / acc.y, 0., 1.);
     }
-    @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    @fragment fn fs(@builtin(position) p: vec4f${noise ? ', @location(0) @interpolate(flat) grain: f32' : ''}) -> @location(0) vec4f {
       let size = vec2f(textureDimensions(camera));
       let uv = p.xy / size;${endpoints}
       let color = textureLoad(camera, vec2u(p.xy), 0).rgb;
@@ -236,10 +243,10 @@ export async function createGpuEffect(settings) {
         !navigator.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product')) {
       throw new Error('Packed XL unavailable')
     }
-    const [{ installIntegerKernels }, { historyWGSL, historyShader }] = await Promise.all([
+    const [{ installIntegerKernels, inputChannels }, { historyWGSL, historyShader }] = await Promise.all([
       import('./longpipe-xl.js'), import('./longpipe-history-wg.js')
     ])
-    return createRenderer({ ...settings, optimized: { installIntegerKernels, historyWGSL, historyShader, requireInteger: true } })
+    return createRenderer({ ...settings, optimized: { installIntegerKernels, inputChannels, historyWGSL, historyShader, requireInteger: true } })
   }
   // For Small, start with a fresh GPU device
   // if this driver's shader compiler or pipeline validation rejects it.
@@ -247,16 +254,16 @@ export async function createGpuEffect(settings) {
       Math.max(settings.width, settings.height) >= 448 && globalThis.Float16Array &&
       navigator.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product')) {
     try {
-      const [{ installIntegerKernels }, { historyWGSL }] = await Promise.all([
+      const [{ installIntegerKernels }, { historyWGSL, historyShader }] = await Promise.all([
         import('./longpipe-integer.js'), import('./longpipe-history-wg.js')
       ])
-      return await createRenderer({ ...settings, optimized: { installIntegerKernels, historyWGSL } })
+      return await createRenderer({ ...settings, optimized: { installIntegerKernels, historyWGSL, historyShader } })
     } catch { /* Retry the floating-point graph before the first protected frame. */ }
   }
   return createRenderer(settings)
 }
 
-async function createRenderer({ mode, background, width, height, optimized, weights, config, lib }) {
+async function createRenderer({ mode, background, width, height, optimized, weights, config, lib, noise }) {
   const canvas = new OffscreenCanvas(width, height)
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) throw new Error('WebGPU unavailable')
@@ -285,12 +292,13 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     const gpu = await lib.WebGPUBackend.create({ device, canvas, dtype })
     const integer = !!optimized?.installIntegerKernels(gpu, jobs)
     if (!integer && optimized?.requireInteger) throw new Error('Packed XL unavailable')
-    const input = gpu.tensor(height, width, 4)
+    const compact = integer && optimized.inputChannels === 3
+    const input = gpu.tensor(height, width, compact ? 3 : 4)
     const model = new lib.TierModel(gpu, input, weights.base, weights.wrapper, config.wrapper, config.base)
-    const shaders = inferenceShaders(width, height, dtype)
+    const shaders = inferenceShaders(width, height, dtype, compact)
     if (integer) {
-      // Small stores opacity in the first of four channels. Packed XL stores one.
-      const history = model.output.c === 1 ? optimized.historyShader(true) : optimized.historyWGSL
+      // Both packed graphs write one half per pixel. The reference uses four.
+      const history = model.output.c === 1 ? optimized.historyShader(true, compact) : optimized.historyWGSL
       shaders.matte = 'enable f16; alias T = vec4h;' + history
     }
     // Start the compositor alongside the integer network. Retain synchronous
@@ -302,18 +310,19 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       layout: 'auto', compute: { module: device.createShaderModule({ code: shaders.input }), entryPoint: 'ingest' }
     }))
     const modules = new Map()
-    const pipeline = (code, format = 'rgba16float', constants = {}) => {
+    const compile = (code, format = 'rgba16float', constants = {}) => {
       if (!modules.has(code)) modules.set(code, device.createShaderModule({ code }))
       const module = modules.get(code)
-      jobs.push(render.call(device, {
+      return render.call(device, {
         layout: 'auto', vertex: { module, entryPoint: 'vs' },
         fragment: { module, entryPoint: 'fs', targets: [{ format }], constants }
-      }))
+      })
     }
+    const pipeline = (...args) => jobs.push(compile(...args))
     const useBlur = mode === 'blur'
     pipeline(shaders.matte)
     const adjustMotion = optimized?.requireInteger === true
-    pipeline(composite(useBlur, adjustMotion), gpu.canvasFormat)
+    pipeline(composite(useBlur, adjustMotion, noise), gpu.canvasFormat)
     if (useBlur) {
       pipeline(isolate)
       pipeline(blur, 'rgba16float', { horizontal: 1 })
@@ -321,6 +330,23 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       pipeline(isolate, 'rgba16float', { fine: 1, linearInput: 1 })
       pipeline(isolate, 'rgba16float', { linearInput: 1 })
       pipeline(quietBlur)
+    }
+    // Keep camera conversion and inference in one encoder. Compiling the
+    // optional import path must never prevent the regular copy from working.
+    let convert, checkedImport = false
+    if (typeof device.importExternalTexture === 'function' && typeof VideoFrame === 'function') {
+      device.pushErrorScope('validation')
+      let candidate
+      try {
+        candidate = compile(`${plane}
+          @group(0) @binding(0) var video: texture_external;
+          @fragment fn fs(@builtin(position) p:vec4f) -> @location(0) vec4f {
+            return vec4f(textureLoad(video, vec2u(p.xy)).rgb, 1.);
+          }`, 'rgba8unorm')
+      } catch { /* The synchronous compiler can reject external textures. */ }
+      jobs.push(Promise.all([candidate, device.popErrorScope()]).then(([program, error]) => {
+        if (!error) convert = program
+      }, () => {}))
     }
     const resources = (program, ...items) => device.createBindGroup({
       layout: program.getBindGroupLayout(0),
@@ -345,7 +371,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     if (error) throw error
     check()
 
-    let source, reduced, temp, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups, vertical
+    let source, camera, reduced, temp, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups, vertical
     let sigma, index = 0, last = -Infinity, reducer
     function resize(w, h) {
       // A live change in blur strength can resize the background grid.
@@ -357,7 +383,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         source = texture(w, h, 'rgba8unorm', useBlur ? ['rgba8unorm-srgb'] : [])
         last = -Infinity
       }
-      const camera = source.createView()
+      camera = source.createView()
       ingestGroup = resources(ingest, camera, sampler, { buffer: input.buffer })
       if (useBlur) {
         const scale = reducer === fineReduce ? 2 : 4
@@ -410,9 +436,14 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         const changed = !source || source.width !== w || source.height !== h
         const nextReducer = halfGrid(strength) ? fineReduce : fineBlur(strength) ? lowReduce : reduce
         const reconfigure = changed || nextReducer !== reducer
+        // Cropped, rotated, scaled or mirrored frames retain browser handling.
+        const direct = convert && frame instanceof VideoFrame && !frame.rotation && !frame.flip &&
+          frame.codedWidth === w && frame.codedHeight === h &&
+          frame.visibleRect?.width === w && frame.visibleRect.height === h
+        const validate = reconfigure || (direct && !checkedImport)
+        if (validate) device.pushErrorScope('validation')
         if (reconfigure) {
           reducer = nextReducer
-          device.pushErrorScope('validation')
           resize(w, h)
         }
         const now = performance.now()
@@ -424,8 +455,17 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           if (next !== sigma) device.queue.writeBuffer(taps, 0, reducer === fineReduce ? fineGaussian(next) : gaussian(next))
           sigma = next
         }
-        device.queue.copyExternalImageToTexture({ source: frame }, { texture: source }, [w, h])
+        let imported
+        if (direct) {
+          try {
+            imported = resources(convert, device.importExternalTexture({ source: frame }))
+          } catch { convert = undefined }
+        }
+        if (!imported) {
+          device.queue.copyExternalImageToTexture({ source: frame }, { texture: source }, [w, h])
+        }
         gpu.batch(() => {
+          if (imported) draw(gpu.batchEncoder(), convert, imported, camera)
           const pass = gpu.computePass()
           pass.setPipeline(ingest)
           pass.setBindGroup(0, ingestGroup)
@@ -445,10 +485,19 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         // Capture before yielding so the browser cannot expire the current
         // presentation texture while we wait for first-use validation.
         const output = canvas.transferToImageBitmap()
-        if (reconfigure) {
+        if (validate) {
           try {
             const error = await device.popErrorScope()
+            if (error && imported) {
+              output.close()
+              convert = undefined
+              last = -Infinity
+              // Revalidate the entire frame with the original upload path.
+              reducer = null
+              return this.render(frame, strength)
+            }
             if (error) throw error
+            if (imported) checkedImport = true
             check()
           } catch (error) {
             output.close()

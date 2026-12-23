@@ -325,14 +325,15 @@ function pipeline18(src,{trace,gate,present,clock}) {
     swap('worker.render(frame, strength, frameDeadline, true, size)',
       'worker.render(frame, strength, frameDeadline, true, size, {row18})')
   }
+  const interval=src.includes('const minimum = 1000 / maxOutputFrameRate')?'minimum':'frameInterval'
   const drop=trace?' { if(row18) row18.skipped=true; continue }':' continue'
   if (clock) {
     swap(`if (now >= lastFrameAt && now - lastFrameAt < frameInterval - 3) continue
         lastFrameAt = now < lastFrameAt ? now : Math.min(now, lastFrameAt + frameInterval)
-        lastFrameAt = Math.max(now - frameInterval / 2, lastFrameAt)`,
+        lastFrameAt = Math.max(now - frameInterval / 2, lastFrameAt)`.replaceAll('frameInterval',interval),
     'if (!clock18(now,frameInterval))'+drop)
   } else if (trace) {
-    swap('lastFrameAt < frameInterval - 3) continue','lastFrameAt < frameInterval - 3)'+drop)
+    swap(`lastFrameAt < ${interval} - 3) continue`,`lastFrameAt < ${interval} - 3)`+drop)
   }
   if (trace || present) {
     swap('function present(result, frameInterval) {',`function present(result, frameInterval, gpu18 = worker.gpuMs, row18) {

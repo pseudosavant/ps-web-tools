@@ -39,6 +39,11 @@ const options = {
   liveXL264: {original:true,fixedSize:{w:1024,h:640},h264:true},
   live640HD: { original:true, hd:true, fixedSize:{w:640,h:384} },
   live1024HD: { original:true, hd:true, fixedSize:{w:1024,h:640} },
+  // Match the release receiver study in a separate, marked picture test.
+  ...Object.fromEntries(['Default','H264','VP9'].map(codec => ['picture21'+codec, {
+    original:true, hd:true, backend:'webgpu', detail:'xl-webgpu', fixedSize:{w:1024,h:640},
+    h264:codec==='H264', vp918:codec==='VP9'
+  }])),
   live1080: { original: true, live: true, hd: true },
   beta: { original: true },
   canvas: { original: true, hd: true },
@@ -425,7 +430,7 @@ try {
   } else for (let round = 0; round < runs; round++) {
     for (const name of round % 2 ? cases.toReversed() : cases) {
       let config = { ...options[name] }
-      trial = undefined
+      trial = codec ? new Map() : undefined
       if ((live || suite==='burst') && /^v\d+_/.test(name)) {
         const {trialModules} = await import('./trial14.mjs')
         trial = await trialModules(config,dir)

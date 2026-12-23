@@ -100,6 +100,39 @@ function replyFrame(worker, frame, gpuMs) {
   worker.reply(frame ? { output: { width: frame.width, height: frame.height, close() { this.closed = true } }, gpuMs } : { ready: true })
 }
 
+test('a direct camera already paced to 24 fps preserves its uneven frames and still caps 60 fps', async t => {
+  let pending
+  const processor = class {
+    constructor() {
+      this.readable = { getReader: () => ({
+        read: () => new Promise(resolve => { pending = resolve }),
+        async cancel() { pending({ done: true }) },
+        releaseLock() {}
+      }) }
+    }
+  }
+  const { source, drawn, errors } = await camera(t, { processor, mobile: false, outputHeight: 1080 })
+  async function deliver(n) {
+    pending({ value: {
+      width: 1920, height: 1080, displayWidth: 1920, displayHeight: 1080,
+      timestamp: Math.round(n * 1000000 / 60), close() {}
+    } })
+    await flush()
+  }
+  source.frameRate = 24
+  const initial = drawn.length
+  // Keep four frames of each five-frame group on a 30 fps source.
+  for (let n = 0; n < 30; n++) if (n % 5 !== 4) await deliver(2 * n)
+  assert.equal(drawn.length - initial, 24)
+  await deliver(56)
+  assert.equal(drawn.length - initial, 24)
+  source.frameRate = 60
+  const before = drawn.length
+  for (let n = 0; n < 60; n++) await deliver(n)
+  assert.equal(drawn.length - before, 30)
+  assert.deepEqual(errors, [])
+})
+
 test('direct reader takes one frame at a time and recovers a rejected transfer without exposing raw video', async t => {
   let pending, cancelled = 0
   const processor = class {

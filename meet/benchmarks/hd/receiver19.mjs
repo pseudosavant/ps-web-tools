@@ -97,7 +97,8 @@ async function endpoint(browser,source,overrides) {
   return page
 }
 
-export async function main(env,role='--local',overrides,variant) {
+export async function main(env,role='--local',overrides,variant,measure) {
+  assert.ok(!measure || role==='--local')
   assert.ok(!overrides || role==='--local')
   const opts = settings(env)
   assert.ok(['--local','--sender','--receiver'].includes(role))
@@ -122,12 +123,13 @@ export async function main(env,role='--local',overrides,variant) {
       ? await receiver.evaluate(async offer=>(await import('./benchmarks/hd/receiver19.js')).receive(offer),offer)
       : await paste('answer',tag)
     if (!sender) process.stderr.write('Private answer\n'+token(answer,tag)+'\n')
+    const end = await measure?.(browser,receiver)
     const [sourceStats,rows] = await Promise.all([
       sender && sender.evaluate(answer=>window.accept19(answer),answer),
       receiver && receiver.evaluate(opts=>window.measure19(opts),{...opts,paired:!sender})
     ])
     console.log(JSON.stringify({browser:browser.version(),role,variant,...opts,
-      sender:sourceStats || undefined,rows:rows || undefined}))
+      resources:await end?.(),sender:sourceStats || undefined,rows:rows || undefined}))
     if (sender) assert.ok(sourceStats.valid,'Invalid sender. Check dimensions and visibility.')
     if (receiver) {
       assert.ok(rows.length===4*opts.count && rows.every(r=>r.valid),'Invalid windows. Check dimensions and visibility.')

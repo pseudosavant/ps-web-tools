@@ -35,6 +35,7 @@
   "Using a lighter effect for now.": "يُستخدم حاليًا تأثير أخفّ.",
   "XL is unavailable here. Automatic detail is active.": "لا يتوفر XL هنا. يتم ضبط تفاصيل الحواف تلقائيًا.",
   "Allow 1080p with effects": "السماح بدقة 1080p مع التأثيرات",
+  "Reduce camera grain": "تقليل تشويش صورة الكاميرا",
   "Up to {height}p at {frameRate} fps.": "حتى {height}p بمعدل {frameRate} إطارًا في الثانية.",
   "Maximum bit rate": "أقصى معدل نقل للبيانات",
   "Blur": "تمويه",

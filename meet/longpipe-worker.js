@@ -73,7 +73,15 @@ async function loadModel(xl, hd) {
 // Compile one orientation at a time. Reuse downloaded weights after rotation.
 async function prepare(width, height) {
   effect?.close()
-  effect = await settings.createGpuEffect({ ...settings, width, height, lib })
+  try {
+    effect = await settings.createGpuEffect({ ...settings, width, height, lib })
+  } catch (error) {
+    if (!settings.noise) throw error
+    // A driver may reject vertex texture access. Retry the same protected
+    // effect with its original compositor. Never send unprocessed video.
+    settings.noise = undefined
+    effect = await settings.createGpuEffect({ ...settings, width, height, lib })
+  }
   settings.width = width
   settings.height = height
 }
@@ -90,17 +98,19 @@ self.addEventListener('message', async ({ data }) => {
       // Fetch only the requested renderer. Its module tree and optional
       // history shader can load while the model bytes are still arriving.
       const useHistory = data.backend === 'webgl' && (hd || xl || (data.learned && long >= 448))
-      const [weights, { createGpuEffect }, { createCameraHistory }] = await Promise.all([
+      const [weights, { createGpuEffect }, { createCameraHistory }, filters] = await Promise.all([
         loadModel(xl, hd),
         data.backend === 'webgpu' ? import('./longpipe-webgpu.js') : import('./longpipe-webgl.js'),
-        useHistory ? import('./longpipe-history.js').catch(() => ({})) : {}
+        useHistory ? import('./longpipe-history.js').catch(() => ({})) : {},
+        data.denoise === true ? import('./longpipe-noise.js').catch(() => ({})) : {}
       ])
       let history = createTemporalMatte
       if (createCameraHistory) history = (gpu, rgb, alpha) => {
         try { return createCameraHistory(gpu, rgb, alpha) }
         catch { return createTemporalMatte(gpu, rgb, alpha) }
       }
-      settings = { ...data, weights, createGpuEffect, createTemporalMatte: history, config: xl ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small }
+      const noise = data.backend === 'webgpu' ? filters.noiseWGSL : filters.noiseGLSL
+      settings = { ...data, noise, weights, createGpuEffect, createTemporalMatte: history, config: xl ? lib.TIER_CONFIG.xl : lib.TIER_CONFIG.small }
       await prepare(data.width, data.height)
       self.postMessage({ ready: true })
       return
@@ -135,20 +145,22 @@ self.addEventListener('message', async ({ data }) => {
     }
     const finish = settings.benchmark && (data.finishBatch !== false || batchSize >= 8)
     const started = settings.measure && probe ? performance.now() : 0
-    try {
-      output = await effect.render(source, data.strength, data.size)
-      if (changed || finish) await effect.sync()
-    } catch (error) {
-      // Some drivers validate on first dispatch. Keep the frame private
-      // until a fresh floating-point renderer has finished processing it.
-      if (!changed || !effect.integer) throw error
-      if (settings.config === lib.TIER_CONFIG.xl) throw error
-      output?.close()
-      output = undefined
-      settings.learned = false
-      await prepare(settings.width, settings.height)
-      output = await effect.render(source, data.strength, data.size)
-      await effect.sync()
+    // A driver can reject a shader on first dispatch. Retry each optional
+    // step once, staying on the same protected effect until a frame passes.
+    for (;;) {
+      try {
+        output = await effect.render(source, data.strength, data.size)
+        if (changed || finish) await effect.sync()
+        break
+      } catch (error) {
+        if (!changed) throw error
+        if (settings.noise) settings.noise = undefined
+        else if (settings.learned && effect.integer && settings.config !== lib.TIER_CONFIG.xl) settings.learned = false
+        else throw error
+        output?.close()
+        output = undefined
+        await prepare(settings.width, settings.height)
+      }
     }
     if (data.warmup) effect.resetHistory()
     if (changed || finish) {

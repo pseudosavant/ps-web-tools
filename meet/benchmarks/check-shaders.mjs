@@ -85,6 +85,52 @@ try {
             background: actual[4 * 48 + 1], foreground: actual[4 * 512] })
         }
       }
+      // Some drivers accept external textures at compilation, then reject
+      // the first camera frame. Exercise both failures with a real device.
+      if (mode === 'replace' && webgpu && globalThis.GPUDevice?.prototype.importExternalTexture) {
+        const device = GPUDevice.prototype
+        const { importExternalTexture, popErrorScope } = device
+        const copy = GPUQueue.prototype.copyExternalImageToTexture
+        for (const failure of ['import', 'validation']) {
+          let attempts = 0, copies = 0, injected = false
+          let effect
+          try {
+            device.importExternalTexture = function (options) {
+              attempts++
+              if (failure === 'import') throw Error('Camera import unavailable')
+              return importExternalTexture.call(this, options)
+            }
+            device.popErrorScope = async function () {
+              const error = await popErrorScope.call(this)
+              if (attempts && !injected && failure === 'validation') {
+                injected = true
+                return new GPUValidationError('Camera import rejected')
+              }
+              return error
+            }
+            GPUQueue.prototype.copyExternalImageToTexture = function (...args) {
+              if (args[0].source === frame) copies++
+              return copy.apply(this, args)
+            }
+            effect = await webgpu.createGpuEffect(settings)
+            // Warm up on a bitmap as the worker does. The first camera
+            // import needs its own check even if dimensions do not change.
+            await pixels(effect, camera, 0)
+            for (let i = 0; i < 2; i++) {
+              const p = await pixels(effect, frame, 0)
+              if (p[4 * 48 + 1] !== 127 || Math.abs(p[4 * 512] - 212) > 1) throw Error('Unsafe import fallback')
+            }
+            await effect.sync()
+            if (attempts > 1 || copies !== 2 || (attempts && failure === 'validation' && !injected)) {
+              throw Error('Failed camera import was not disabled')
+            }
+          } finally {
+            effect?.close()
+            Object.assign(device, { importExternalTexture, popErrorScope })
+            GPUQueue.prototype.copyExternalImageToTexture = copy
+          }
+        }
+      }
       for (const effect of [baseline, ...Object.values(renderers)]) {
         await effect.sync()
         effect.close()

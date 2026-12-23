@@ -17,6 +17,20 @@ function preferences(t) {
   return value => storage.setItem(key, JSON.stringify(value))
 }
 
+test('camera grain reduction is opt-in and only accepts an explicit saved boolean', t => {
+  const saveRaw = preferences(t)
+  for (const mode of ['blur', 'replace', 'off']) {
+    for (const denoise of [undefined, null, 1, false, 'true', 'false', [], {}]) {
+      saveRaw({ mode, denoise })
+      assert.equal(readBackgroundPreference().denoise, undefined)
+    }
+    rememberBackgroundPreference({ mode, denoise: true })
+    assert.equal(readBackgroundPreference().denoise, true)
+    rememberBackgroundPreference({ mode, denoise: false })
+    assert.equal(readBackgroundPreference().denoise, undefined)
+  }
+})
+
 test('new users start with effects off and low blur, and all five strengths persist independently of effect mode', t => {
   const saveRaw = preferences(t)
   assert.deepEqual(readBackgroundPreference(), { mode: 'off', blurLevel: 'low', outputHeight: 720 })

@@ -1584,6 +1584,46 @@ test('changing the measured renderer and recovering from device loss never publi
   assert.equal(effects.length, 3)
 })
 
+test('camera grain changes retain capture, revoke old copies and publish only processed tracks', async t => {
+  const jobs = []
+  const { media, peers, profile } = environment(t, {
+    backgroundEffect: async (input, settings) => {
+      const track = new Track('video', { processed: true })
+      jobs.push({ input, settings, track })
+      return { track, backend: 'longpipe-' + settings.renderer, stop: () => track.stop() }
+    }
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'normal' })
+  await media.setBackground({ mode: 'blur' })
+  await media.toggleCamera()
+  await untilIdle()
+  const shared = () => peers.alice.sent.get('camera').stream.getVideoTracks()[0]
+  assert.equal(jobs[0].settings.denoise, false)
+  for (const denoise of [true, false]) {
+    const old = shared()
+    const count = jobs.length
+    const updated = media.setBackground({ mode: 'blur', denoise })
+    assert.equal(old.readyState, 'ended')
+    assert.equal(media.getState().local.camera, null)
+    await updated
+    await untilIdle()
+    assert.equal(jobs.at(-1).input, jobs[0].input)
+    assert.equal(jobs.at(-1).settings.denoise, denoise)
+    assert.ok(shared().getSettings().processed)
+    await media.setBackground({ mode: 'blur', denoise, blurLevel: 'high' })
+    assert.equal(jobs.length, count + 1)
+    if (denoise) {
+      await media.setQuality('camera', { height: 540 })
+      assert.equal(jobs.at(-1).settings.denoise, false)
+      await media.setQuality('camera', { height: 720 })
+      assert.equal(jobs.at(-1).settings.denoise, true)
+      assert.equal(jobs.length, count + 3)
+      await untilIdle()
+      assert.ok(shared().getSettings().processed)
+    }
+  }
+})
+
 test('a saved WebGPU XL choice uses the automatic renderer when packed operations disappear', async t => {
   const jobs = []
   const { media } = environment(t, {

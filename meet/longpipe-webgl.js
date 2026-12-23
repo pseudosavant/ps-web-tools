@@ -11,7 +11,7 @@ const vertex = `
     gl_Position = vec4(2. * uv - 1., 0., 1.);
   }`
 
-function pass(gl, code) {
+function pass(gl, code, vs = vertex) {
   const program = gl.createProgram()
   function attach(type, source) {
     const shader = gl.createShader(type)
@@ -20,7 +20,7 @@ function pass(gl, code) {
     gl.attachShader(program, shader)
     gl.deleteShader(shader)
   }
-  attach(gl.VERTEX_SHADER, vertex)
+  attach(gl.VERTEX_SHADER, vs)
   attach(gl.FRAGMENT_SHADER, `
     in vec2 uv;
     uniform highp sampler2D source, matte, backdrop;
@@ -52,6 +52,7 @@ function target(gl, texture, w, h) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
   if (!fbo || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    if (fbo) gl.deleteFramebuffer(fbo)
     throw new Error('GPU effect framebuffer unavailable')
   }
   return { fbo, texture, w, h }
@@ -223,7 +224,7 @@ function backgroundBlur(gl) {
   return filter
 }
 
-export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte }) {
+export function createGpuEffect({ mode, background, width, height, weights, config, lib, createTemporalMatte, noise }) {
   const canvas = new OffscreenCanvas(width, height)
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false, failIfMajorPerformanceCaveat: true })
   if (!gl?.getExtension('EXT_color_buffer_float')) throw new Error('WebGL 2 floating-point textures unavailable')
@@ -251,6 +252,7 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
       uniform vec2 crop;
       ${blur ? transfer : ''}
       ${detailGLSL}
+      ${noise?.fragment ?? ''}
       // Follow full-resolution color edges when upsampling the matte.
       // Favor nearby pixels with similar colors, especially around hair.
       float guided(vec2 p, vec3 rgb) {
@@ -278,14 +280,14 @@ export function createGpuEffect({ mode, background, width, height, weights, conf
           a = refineDetail(p, rgb, clamp(guided(p, rgb), 0., 1.));
         }
         vec4 bg = texture(backdrop, (p - .5) * crop + .5);
+        ${blur || noise ? `if (a >= 1.) { result = vec4(${noise ? 'cleanCamera(rgb, p)' : 'rgb'}, 1.); return; }` : ''}
         ${blur ? `
-          if (a >= 1.) { result = vec4(rgb, 1.); return; }
           bg.rgb /= max(bg.a, .0001);
           if (a <= 0.) { result = vec4(encodeSRGB(bg.rgb), 1.); return; }
           result = vec4(encodeSRGB(mix(bg.rgb, decodeSRGB(rgb), a)), 1.);` : `
           bg.rgb = mix(vec3(49.,67.,94.)/255., bg.rgb, bg.a);
           result = vec4(mix(bg.rgb, rgb, a), 1.);`}
-      }`)
+      }`, noise?.vertex)
     const crop = finish.uniform('crop')
     const stepUV = resize.uniform('stepUV')
     function upload(texture, bitmap) {

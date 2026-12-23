@@ -1,6 +1,6 @@
 # Room to Meet background experiments
 
-Start with the [0.2.0 study](STUDY20.md) for camera noise, background flicker, moving edges, framing and receiver playback. The [beta 19 study](STUDY19.md) describes the optional packed WebGPU XL renderer.
+Start with the [0.3.0 study](STUDY21.md) for GPU memory, direct video import, call performance and power use. Try [camera grain reduction](noise21.html) and [gentle framing](framing21.html) without camera access. See [square-tile feedback](region21.md) for the crop experiment. The [0.2.0 study](STUDY20.md) covers background flicker, moving edges, framing and earlier playback tests. The [beta 19 study](STUDY19.md) describes the optional packed WebGPU XL renderer.
 
 See the [beta 18 study](STUDY18.md) for the faster WebGPU and WebGL paths, motion tests on unseen clips, packed XL and sustained receiver playback. Use its [setup instructions](STUDY18.md#reproducing-the-results) before running the individual experiment recipes.
 

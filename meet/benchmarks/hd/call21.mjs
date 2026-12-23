@@ -1,0 +1,170 @@
+// Resource and pacing counters for two isolated local Chromium endpoints.
+// Keep process IDs and camera data out of the report.
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {meter21,delta21} from './meter21.mjs'
+import {main} from './receiver19.mjs'
+import {pinned,trial21} from './trials21.mjs'
+import {change} from './profile18.mjs'
+
+const round=x=>Math.round(x*1000)/1000
+async function measure(browser,receiver) {
+  const session=await browser.newBrowserCDPSession()
+  async function sample(){
+    const [{processInfo},energy]=await Promise.all([session.send('SystemInfo.getProcessInfo'),meter?.sample()])
+    return {t:performance.now(),energy,procs:new Map(processInfo.map(p=>[p.id,p]))}
+  }
+  function interval(start,end){
+    const cpu={}
+    const seconds=(end.t-start.t)/1000
+    let lost=0,added=0,total=0
+    for(const key of start.procs.keys())if(!end.procs.has(key))lost++
+    for(const [key,{type,cpuTime}] of end.procs){
+      const prior=start.procs.get(key)
+      if(!prior)added++
+      const t=cpuTime-(prior?.cpuTime||0)
+      assert.ok(t>=0&&Number.isFinite(t))
+      cpu[type]=(cpu[type]||0)+t
+      total+=t
+    }
+    return {seconds:round(seconds),coreSeconds:round(total),cores:round(total/seconds),...delta21(start.energy,end.energy,seconds),
+      cpu:Object.fromEntries(Object.entries(cpu).map(([k,v])=>[k,round(v)])),lost,added}
+  }
+  const windows=[]
+  let from
+  await receiver.exposeFunction('counter21',async active=>{
+    const endpoint=await sample()
+    if(from)windows.push(interval(from,endpoint))
+    from=active?endpoint:null
+  })
+  const start=await sample()
+  return async()=>{
+    const end=await sample()
+    await session.detach()
+    return {...interval(start,end),windows}
+  }
+}
+
+function capture21(pc) {
+  return pc.getStats().then(stats=>{
+    for(const item of stats.values())if(item.type==='outbound-rtp'&&item.kind==='video')return item
+  })
+}
+function metrics21(a,b) {
+  const round=x=>Number.isFinite(x)?Math.round(x*1000)/1000:null
+  const delta=k=>b[k]-a[k]
+  if(!a||!b||b.id!==a.id||!(delta('framesEncoded')>0))throw Error('Sender stats missing')
+  const frames=delta('framesEncoded')
+  const timing=window.render21||[]
+  const latency=timing.map(x=>x[0]).sort((a,b)=>a-b)
+  const cadence=timing.map(x=>x[1]).sort((a,b)=>a-b)
+  return {
+    frames,sendFps:round(frames*1000/delta('timestamp')),seconds:round(delta('timestamp')/1000),
+    encodeMs:round(delta('totalEncodeTime')*1000/frames),kbps:round(8*delta('bytesSent')/delta('timestamp')),
+    qp:round(delta('qpSum')/frames),encoder:b.encoderImplementation??null,
+    efficient:b.powerEfficientEncoder??null,
+    inputFrames:window.input21,renderFrames:latency.length,worker50:round(latency[Math.floor(.5*latency.length)]),
+    worker95:round(latency[Math.floor(.95*latency.length)]),gap95:round(cadence[Math.floor(.95*cadence.length)]),
+    late:cadence.filter(t=>t>50).length
+  }
+}
+
+const variant=process.argv[2]||'stock'
+const flags=new Set(variant.split('+'))
+const use384=flags.delete('force384')
+const current=flags.delete('release')
+const automatic=flags.delete('auto')
+const gl=flags.delete('gl')
+const codec=flags.delete('h264')?'H264':flags.delete('vp9')?'VP9':null
+const nativeRate=flags.delete('nativeRate')
+const ceiling=flags.delete('ceiling')
+const single=flags.delete('senderCap')
+const cap=flags.delete('fps15')?15:flags.delete('fps24')?24:30
+const extra=flags.delete('dynamic')
+const denoise=flags.delete('noise')
+const files=current ? new Map() : trial21([...flags].join('+')||'stock')
+if(current){
+  if(flags.delete('tiny')){
+    const r='longpipe-webgpu.js'
+    files.set(r,(await readFile(r,'utf8')).replace('Math.max(settings.width, settings.height) >= 448','Math.max(settings.width, settings.height) >= 384'))
+  }
+  assert.equal(flags.size,0)
+}
+else {
+  for(const name of ['background-effects.js','background-models.js','longpipe-selection.js','longpipe-worker.js','longpipe-effects.js'])
+    files.set(name,pinned(name))
+}
+if(flags.has('resize')){
+  const file='longpipe-worker.js'
+  files.set(file,change(files.get(file),"if (settings.backend === 'webgl' &&",
+    "if (settings.backend === 'webgpu' && w>=width && h>=height) return frame\n    if (settings.backend === 'webgl' &&"))
+}
+const sender='benchmarks/hd/receiver19.js'
+let s=await readFile(sender,'utf8')
+s=change(s,'const trace = trace19()',`const trace = trace19()
+  let counters,finish
+  ${capture21.toString()}
+  ${metrics21.toString()}`)
+s=change(s,'started = true',`started = true
+      counters=capture21(pc)
+      window.input21=0
+      window.render21=[]`)
+s=change(s,"done.send('ok')",`finish=capture21(pc)
+      window.render21=window.render21||[]
+      done.send('ok')`)
+s=change(s,'const summary = trace.report()','const summary = {...trace.report(),work:metrics21(await counters,await finish)}')
+if(automatic || gl) {
+  assert.equal(process.env.RECEIVER19,'adaptive')
+  s=change(s,"detail:source==='small'?'auto':'xl-webgpu'","detail:'auto'")
+  s=change(s,"renderer:'webgpu',strictRenderer:true",gl?"renderer:'webgl',strictRenderer:true":"renderer:undefined")
+  s=change(s,"effect.backend !== 'longpipe-webgpu'","!['longpipe-webgpu','longpipe-webgl'].includes(effect.backend)")
+}
+if(cap!==30&&!single){
+  // Use the actual camera constraint and the sender cap. Check the browser
+  // granted it on this test device before interpreting energy readings.
+  s=change(s,'frameRate:{ideal:30}','frameRate:{ideal:'+cap+',max:'+cap+'}')
+  s=change(s,"camera.getSettings().frameRate !== 30) throw Error('Expected a 30 fps recording')",
+    "camera.getSettings().frameRate !== "+cap+") throw Error('Capture cap not applied')")
+}
+if(cap!==30){
+  s=change(s,'parameters.encodings[0].maxFramerate = 30','parameters.encodings[0].maxFramerate = '+cap)
+}
+if (codec) {
+  // Keep both signaling and the media stream inside the loopback harness.
+  // Fail the run if the receiver did not negotiate the requested codec.
+  s=s.replaceAll('video/VP8','video/'+codec).replaceAll('VP8 unavailable',codec+' unavailable').replaceAll('Expected VP8','Expected '+codec)
+}
+if(use384){
+  assert.equal(process.env.RECEIVER19,'small')
+  s=change(s,"small:{w:448,h:256}","small:{w:384,h:224}")
+}
+if(denoise){
+  assert.ok(current)
+  s=change(s,"mode:'blur',blurLevel","mode:'blur',denoise:true,blurLevel")
+}
+if(extra)s=change(s,"sender.setParameters(parameters)","sender.setParameters({...parameters,degradationPreference:'balanced'})")
+s=change(s,'let a = await snapshot(width)','await window.counter21(true)\n        let a = await snapshot(width)')
+s=change(s,'const b = await snapshot(width)','const b = await snapshot(width)\n          await window.counter21(n+1<count)')
+files.set(sender,s)
+const file='background-effects.js'
+let effect=files.get(file)??await readFile(file,'utf8')
+effect=change(effect,'async function pump() {','async function pump() {\n    let last21=performance.now()')
+effect=change(effect,'result = await worker.render(frame, strength, frameDeadline, true, size)',`const start21=performance.now()
+        result = await worker.render(frame, strength, frameDeadline, true, size)
+        const end21=performance.now()
+        window.render21?.push([end21-start21,end21-last21])
+        last21=end21`)
+effect=change(effect,'const now = frame.timestamp / 1000', 'const now = frame.timestamp / 1000\n        if(window.render21) window.input21++')
+// The 24 fps investigation first used the intermediate double limiter.
+if(current && cap===24 && !ceiling){
+  effect=change(effect,'const minimum = 1000 / maxOutputFrameRate','const minimum = frameInterval')
+}
+if(nativeRate) {
+  assert.ok(cap<30&&!single)
+  effect=change(effect,'if (now >= lastFrameAt && now - lastFrameAt < minimum - 3) continue',
+    'if (now === lastFrameAt) continue')
+}
+files.set(file,effect)
+const meter=process.env.ENERGY21==='1'?await meter21():null
+try{await main(process.env,'--local',files,variant,measure)}
+finally{meter?.stop()}

@@ -82,7 +82,13 @@ export function historyXL18(code,flags) {
 
 export function ioRendererXL18(source,flags) {
   if(!flags.some(k=>ioModes18.includes(k)))return source
-  if(flags.includes('xlColor18')) {
+  if(flags.includes('xlColor18') && source.includes('compact ? 3 : 4')) {
+    // The legacy graph supplies no inputChannels, so compact stays false.
+    source=change(source,'const input = gpu.tensor(height, width, compact ? 3 : 4)',
+      'const input = {...gpu.tensor(height,width,2),c:4}')
+    source=change(source,"rgb: array<${compact ? 'f16' : 'T'}>;",'rgb: array<u32>;')
+    source=change(source,'rgb[i] = color;', 'rgb[i] = pack4x8unorm(vec4f(box(uv, size), 1.));')
+  } else if(flags.includes('xlColor18')) {
     source=change(source,'const input = gpu.tensor(height, width, 4)',
       'const input = {...gpu.tensor(height,width,2),c:4}')
     source=change(source,'@binding(2) var<storage, read_write> rgb: array<T>;',
