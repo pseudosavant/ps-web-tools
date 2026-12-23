@@ -1,5 +1,7 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const cacheName = `${cachePrefix}50`
+const version = '0.8.0'
+const cacheName = cachePrefix + version
+let superseded = false
 const shell = './index.html'
 const assets = [
   shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js', './camera-encoding.js', './camera-health.js',
@@ -41,7 +43,7 @@ async function fetchModel(cache, request, pathname) {
     await cache.delete(request).catch(() => {})
   }
 
-  const response = await fetch(request)
+  const response = await fetch(request, { cache: 'no-cache' })
   // Hosts and authentication gateways may respond with a 200 HTML page for a missing asset.
   if (cacheableModel(response, pathname)) {
     await cache.put(request, response.clone()).catch(() => {})
@@ -55,18 +57,58 @@ function cacheShell(cache) {
 }
 
 self.addEventListener('install', event => {
-  // Install a complete release before it can serve a page. Let existing calls
-  // finish on the previous worker instead of taking them over mid-session.
-  event.waitUntil(caches.open(cacheName).then(cacheShell))
+  // Never wait for every meeting tab to close. Only switch after a complete
+  // install. Taking control must not navigate or restart a running call.
+  event.waitUntil(caches.open(cacheName).then(cacheShell).then(() => self.skipWaiting()))
 })
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys()
-    await Promise.all(keys.filter(key => key.startsWith(cachePrefix) && key !== cacheName).map(key => caches.delete(key)))
+    await Promise.all(keys.filter(key => key.startsWith(cachePrefix) && key !== cacheName &&
+      /^\d+(?:\.\d+\.\d+)?$/.test(key.slice(cachePrefix.length))).map(key => caches.delete(key)))
     await self.clients.claim()
   })())
 })
+
+async function navigate(event, cache) {
+  // Use a fixed URL even for invitations. One conditional request checks
+  // the entire release without revalidating dozens of modules on every visit.
+  const key = new Request(new URL(shell, self.registration.scope), { cache: 'no-cache', referrerPolicy: 'no-referrer' })
+  const installed = await cache.match(key)
+  let page
+  try {
+    page = await fetch(key)
+  } catch (error) {
+    if (installed && !superseded) return installed
+    throw error
+  }
+  if (!page.ok || page.redirected) return page
+  const html = await page.clone().text()
+  // A navigation can beat the browser's automatic worker update. Until
+  // the new worker takes over, bypass this worker's old JS and styles.
+  if (!html.includes(`<meta name="room-to-meet-version" content="${version}">`)) {
+    superseded = true
+    if (!self.registration.installing && !self.registration.waiting) {
+      event.waitUntil(self.registration.update().catch(() => {}))
+    }
+  } else if (!installed && !superseded && !self.registration.installing && !self.registration.waiting) {
+    event.waitUntil(cacheShell(cache).catch(() => {}))
+  }
+  return page
+}
+
+// A browser can reuse a previous page's in-memory module without asking
+// this worker, even after a successful update. Keep the durable copy only
+// in Cache Storage. Let each new document resolve its code here.
+function scopedResponse(response) {
+  if (!response.ok || response.redirected) return response
+  const headers = new Headers(response.headers)
+  headers.set('Cache-Control', 'no-store')
+  headers.delete('Content-Encoding')
+  headers.delete('Content-Length')
+  return new Response(response.body, { headers, status: response.status })
+}
 
 self.addEventListener('fetch', event => {
   const { request } = event
@@ -82,17 +124,10 @@ self.addEventListener('fetch', event => {
 
   event.respondWith((async () => {
     const cache = await caches.open(cacheName)
-    if (modelAsset) return fetchModel(cache, request, url.pathname).catch(() => Response.error())
-    // Never use a document URL with query data as a cache key or let a
-    // different document under this scope overwrite the meeting shell.
-    const key = navigation ? new Request(new URL(shell, self.registration.scope)) : request
-    const cached = await cache.match(key)
-    if (cached) return cached
-    // Another app on this origin can evict the whole cache while this worker
-    // stays registered. Repair it on the next visit without delaying the page.
-    if (navigation && !self.registration.installing && !self.registration.waiting) {
-      event.waitUntil(cacheShell(cache).catch(() => {}))
-    }
-    return fetch(key)
+    if (navigation) return navigate(event, cache)
+    const response = superseded ? await fetch(request, { cache: 'no-cache' }) :
+      modelAsset ? await fetchModel(cache, request, url.pathname).catch(() => Response.error()) :
+      await cache.match(request) ?? await fetch(request, { cache: 'no-cache' })
+    return /\.(?:js|css)$/.test(url.pathname) ? scopedResponse(response) : response
   })())
 })

@@ -65,7 +65,11 @@ function metrics21(a,b) {
   const timing=window.render21||[]
   const latency=timing.map(x=>x[0]).sort((a,b)=>a-b)
   const cadence=timing.map(x=>x[1]).sort((a,b)=>a-b)
+  const percentile = (col,p) => round(timing.map(x=>x[col]).sort((a,b)=>a-b)[Math.floor(p*timing.length)])
   return {
+    held:timing.filter(x=>x[4]>1).length,
+    input05:percentile(2,.05),input95:percentile(2,.95),frame05:percentile(1,.05),arrival05:percentile(3,.05),
+    arrival95:percentile(3,.95),waitMs:round(timing.reduce((sum,x)=>sum+x[4],0)/timing.length),
     frames,sendFps:round(frames*1000/delta('timestamp')),seconds:round(delta('timestamp')/1000),
     encodeMs:round(delta('totalEncodeTime')*1000/frames),kbps:round(8*delta('bytesSent')/delta('timestamp')),
     qp:round(delta('qpSum')/frames),encoder:b.encoderImplementation??null,codec:b.codec,fmtp:b.fmtp,
@@ -99,9 +103,16 @@ const denoise=flags.delete('noise')
 const color=flags.delete('color24')
 const imageOnly=flags.delete('image25')
 const control25=flags.delete('before25')
+const control26=flags.delete('before26')
 const native720=flags.delete('native720')
 const files=current ? new Map() : trial21([...flags].join('+')||'stock')
 if(current){
+  if (control26) {
+    const { execFileSync } = await import('node:child_process')
+    for (const f of ['longpipe-webgpu.js','background-effects.js','longpipe-noise.js','camera-color.js']) {
+      files.set(f,execFileSync('git',['show','a26d427:meet/'+f],{encoding:'utf8'}))
+    }
+  }
   if (control25) {
     const { execFileSync } = await import('node:child_process')
     for (const f of ['longpipe-webgpu.js','longpipe-webgl.js','longpipe-worker.js','longpipe-noise.js','camera-color.js']) {
@@ -233,18 +244,63 @@ if(native720){
   s=change(s,'width:{exact:1920},height:{exact:1080}', 'width:{exact:1280},height:{exact:720}')
 }
 if(extra)s=change(s,"sender.setParameters(parameters)","sender.setParameters({...parameters,degradationPreference:'balanced'})")
+if (process.env.CROSS26) {
+  const schedule = process.env.CROSS26.split(',').map(Number)
+  assert.ok(current && denoise && imageOnly && !control26 && !process.env.PACE26)
+  assert.ok(schedule.length === 4 && schedule.every(v=>v===1||v===0))
+  s=change(s,"if (data === 'start') {",`if(data==='pace:on'||data==='pace:off') {
+      window.hold26 = data==='pace:off'
+      return
+    }
+    if (data === 'start') {`)
+  s=change(s,'video.width = width',`const paced = ${JSON.stringify(schedule)}[block]
+        done.send(paced ? 'pace:on' : 'pace:off')
+        video.width = width`)
+  s=change(s,'rows.push({block,width,n,', 'rows.push({block,width,n,paced,')
+}
+if (process.env.PLAYOUT26) {
+  const targets = process.env.PLAYOUT26.split(',').map(x => x === 'auto' ? null : Number(x))
+  assert.ok(targets.length === 4 && targets.every(x => x === null || (Number.isInteger(x) && x >= 0 && x <= 120)))
+  s=change(s,'video.width = width',`
+        const rx = pc.getReceivers().find(r=>r.track.kind==='video')
+        const goal = ${JSON.stringify(targets)}[block]
+        if(!('jitterBufferTarget' in rx)) throw Error('No jitterBufferTarget support')
+        if (rx.jitterBufferTarget !== goal) rx.jitterBufferTarget=goal
+        video.width = width`)
+  s=change(s,'rows.push({block,width,n,', 'rows.push({block,width,n,goal,')
+  s=change(s,'decoded,total,drops,',`decoded,total,drops,
+    targetMs:round(1000*delta('jitterBufferTargetDelay')/delta('jitterBufferEmittedCount')),
+    floorMs:round(1000*delta('jitterBufferMinimumDelay')/delta('jitterBufferEmittedCount')),
+    processMs:round(1000*delta('totalProcessingDelay')/decoded),
+    arrivalGap95:p95(frames.slice(1).map((f,i)=>f.receiveTime-frames[i].receiveTime)),
+    renderLead50:round(frames.map(f=>f.expectedDisplayTime-f.presentationTime).sort((a,b)=>a-b)[frames.length>>1]),
+    freezes:delta('freezeCount'),`)
+}
 if(recovery || warmup)s=change(s,'callback = video.requestVideoFrameCallback(sample)\n    try {','await sleep(8300)\n    callback = video.requestVideoFrameCallback(sample)\n    try {')
 s=change(s,'let a = await snapshot(width)','await window.counter21(true)\n        let a = await snapshot(width)')
 s=change(s,'const b = await snapshot(width)','const b = await snapshot(width)\n          await window.counter21(n+1<count)')
 files.set(sender,s)
 const file='background-effects.js'
 let effect=files.get(file)??await readFile(file,'utf8')
-effect=change(effect,'async function pump() {','async function pump() {\n    let last21=performance.now()')
+const pace=Number(process.env.PACE26 || 0)
+assert.ok([0,30,33,-8,-12,-16].includes(pace))
+effect=change(effect,'async function pump() {','async function pump() {\n    let last21=performance.now(), input21, arrived21, due21=0')
 effect=change(effect,'result = await worker.render(frame, strength, frameDeadline, true, size)',`const start21=performance.now()
         result = await worker.render(frame, strength, frameDeadline, true, size)
         const end21=performance.now()
-        window.render21?.push([end21-start21,end21-last21])
-        last21=end21`)
+        ${pace < 0 ? `due21=Math.max(end21,Math.min(due21+1000/30,end21+${-pace}))
+        const early=due21-end21
+        if(early>1) await new Promise(r=>setTimeout(r,early))` : pace > 0 ?
+        `const early = last21 + ${pace} - end21
+        if (early > 1) await new Promise(r=>setTimeout(r,Math.min(12,early)))` : ''}
+        `)
+const present21 = 'rendering = false\n        if (!lifetime.aborted) present(result, frameInterval)'
+effect=change(effect,present21,`const shown = performance.now()
+        window.render21?.push([end21-start21,shown-last21,now-input21,start21-arrived21,shown-end21])
+        last21=shown
+        input21=now
+        arrived21=start21
+        `+present21)
 effect=change(effect,'const now = frame.timestamp / 1000', 'const now = frame.timestamp / 1000\n        if(window.render21) window.input21++')
 // The 24 fps investigation first used the intermediate double limiter.
 if(current && cap===24 && !ceiling){
@@ -254,6 +310,10 @@ if(nativeRate) {
   assert.ok(cap<30&&!single)
   effect=change(effect,'if (now >= lastFrameAt && now - lastFrameAt < minimum - 3) continue',
     'if (now === lastFrameAt) continue')
+}
+if (effect.includes('const wait = pace(now,')) {
+  // A trial may bypass the production clock, never add a second wait.
+  effect=change(effect,'if (pace && !document.hidden', 'if ('+(pace ? 'false' : '!window.hold26')+' && pace && !document.hidden')
 }
 files.set(file,effect)
 const meter=process.env.ENERGY21==='1'?await meter21():null

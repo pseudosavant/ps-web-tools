@@ -26,10 +26,16 @@ Run `npm run test:background` with the same browser setup and a working GPU. It 
 
 ### Before releasing an update
 
-1. Update the version in `package.json` and `app.js`. Increment the cache version in `sw.js` when shipping app changes. Keep the manifest, service worker and links relative to the tool folder.
-2. Run the tests and the join benchmark. Check the [removal and rejoin scenario](SECURITY.md#regression-checks). Test a fresh install and an update during a call. The new worker takes over after all tabs using the old one close.
+1. Set the same new version in `package.json`, `app.js`, the version meta tag in `index.html` and `sw.js`. The version also names the release cache. Keep the manifest, service worker and links relative to the tool folder.
+2. Run the tests and the join benchmark. Check the [removal and rejoin scenario](SECURITY.md#regression-checks). Run `npm run test:update` with Edge or Chrome. It simulates two releases on a private server with another tab open. Check a fresh install and an update during a call.
 3. Check the hosted HTTPS build from a laptop and from Safari on iPhone or iPad. Try the guest QR code, a saved private start link, permissions, camera recovery, a file transfer, background effects and reconnecting after a lock or app switch.
 4. Repeat on separate connections using home Wi-Fi and a phone hotspot. Check audio and video in both directions. Public discovery and direct connections need a real network test. The offline cache only makes the interface and previously used resources available.
+
+### How updates work
+
+Opening or reloading the meeting page checks the version in a fresh copy of `index.html`. The check uses a fixed path without invitation data. When the version matches, the service worker reuses the installed scripts and styles. It also caches the optional camera models as needed.
+
+When the version changes, the page requests current assets while the worker installs the full release. Open tabs keep running without a forced reload. Reload after the call to pick up the new version. On the first visit from 0.7.0 or earlier, the old worker may serve its cached copy once. Give the update time to install, then reload normally.
 
 ### Measure join speed
 
@@ -223,7 +229,7 @@ Color and grain alone allow up to 1080p on desktop or 720p on mobile by default,
 - **Auto contrast** expands a narrow range of light and dark tones. It can make grain more visible. It cannot restore detail already lost in bright or dark areas.
 - **Auto white balance** reduces color casts using bright, near-neutral areas of the camera image. If the room has strongly colored lighting, compare with the setting off.
 
-The color controls share a small camera sample twice a second. They adjust the video locally and leave the camera hardware settings and replacement image alone. Changing settings can briefly pause the picture while a new effect starts. The same remote tile stays in fullscreen when the browser supports replacing the track. See the [0.7.0 camera measurements](benchmarks/hd/STUDY25.md) and [0.6.0 comparisons](benchmarks/hd/STUDY24.md).
+The color controls share a small camera sample twice a second. They adjust the video locally and leave the camera hardware settings and replacement image alone. Changing settings can briefly pause the picture while a new effect starts. The same remote tile stays in fullscreen when the browser supports replacing the track. See the [0.8.0 playback study](benchmarks/hd/STUDY26.md), [0.7.0 camera measurements](benchmarks/hd/STUDY25.md) and [0.6.0 comparisons](benchmarks/hd/STUDY24.md).
 
 Version 0.3.0 reuses GPU buffers and packs the camera and opacity data more tightly. Compatible WebGPU devices can import the camera frame directly. The [performance study](benchmarks/hd/STUDY21.md) includes playback and power measurements.
 

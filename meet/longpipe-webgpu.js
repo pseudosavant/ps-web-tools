@@ -409,10 +409,12 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       }`, 'rgba8unorm')
     const sample = meter && device.createTexture({ size: [64, 36], format: 'rgba8unorm',
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC })
+    const sampleView = sample?.createView()
     const readback = meter && device.createBuffer({ size: 256 * 36, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
     let sampleGroup, reading = false, asyncLevels = !!meter
     const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
     const history = gpu && uniform(16)
+    const weightsApplied = history && new Float32Array(2)
     const color = meter && uniform(16)
     const neutral = meter && new Float32Array([1, 1, 1, 0])
     const applied = meter && new Float32Array(4)
@@ -434,7 +436,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
     if (error) throw error
     check()
 
-    let source, camera, reduced, temp, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups, vertical
+    let source, camera, reduced, temp, fields, intermediate, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups, vertical
     let sigma, index = 0, last = -Infinity, reducer
     function resize(w, h) {
       // A live change in blur strength can resize the background grid.
@@ -466,9 +468,11 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           reduced = [texture(sw, sh)]
           if (vertical === quiet) reduced.push(texture(sw, sh))
           temp = texture(sw, sh)
-          acrossGroups = masks.map((mask, i) => resources(across, (reduced[i] || reduced[0]).createView(), sampler, { buffer: taps }, mask))
-          downGroups = masks.map((mask, i) => resources(vertical, temp.createView(), sampler, { buffer: taps }, mask,
-            ...(vertical === quiet ? [reduced[1 - i].createView(), { buffer: history }] : [])))
+          fields = reduced.map(texture => texture.createView())
+          intermediate = temp.createView()
+          acrossGroups = masks.map((mask, i) => resources(across, fields[i] || fields[0], sampler, { buffer: taps }, mask))
+          downGroups = masks.map((mask, i) => resources(vertical, intermediate, sampler, { buffer: taps }, mask,
+            ...(vertical === quiet ? [fields[1 - i], { buffer: history }] : [])))
         }
         sigma = undefined
         // The sRGB view decodes the four samples before interpolation.
@@ -477,7 +481,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
         reduceGroups = masks.map(mask => resources(reducer, view, sampler, mask))
       }
       finishGroups = masks.map((mask, i) => {
-        const scene = (reduced?.[i] || reduced?.[0] || backgroundView)?.createView()
+        const scene = fields?.[i] || fields?.[0] || backgroundView?.createView()
         return resources(finish, camera, sampler, mask, ...(scene ? [scene] : []),
           ...(adjustMotion ? [masks[1 - i], { buffer: history }] : []), ...(color ? [{ buffer: color }] : []))
       })
@@ -491,6 +495,11 @@ async function createRenderer({ mode, background, width, height, optimized, weig
       pass.setBindGroup(0, group)
       pass.draw(3)
       pass.end()
+    }
+
+    function sampleCamera(encoder) {
+      draw(encoder, probe, sampleGroup, sampleView)
+      encoder.copyTextureToBuffer({ texture: sample }, { buffer: readback, bytesPerRow: 256 }, [64, 36])
     }
 
     return {
@@ -523,7 +532,17 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           resize(w, h)
         }
         const recent = now > last && now - last < 125
-        if (history) device.queue.writeBuffer(history, 0, new Float32Array([recent ? 0.58 : 0, recent && !reconfigure ? 1 : 0]))
+        if (history) {
+          // WebGPU buffers start zeroed. Both weights usually stay unchanged
+          // until a resize or a gap in capture.
+          const blend = recent ? Math.fround(.58) : 0
+          const valid = recent && !reconfigure ? 1 : 0
+          if (weightsApplied[0] !== blend || weightsApplied[1] !== valid) {
+            weightsApplied[0] = blend
+            weightsApplied[1] = valid
+            device.queue.writeBuffer(history, 0, weightsApplied)
+          }
+        }
         if (color) {
           const value = levels ?? neutral
           if (applied[0] !== value[0] || applied[1] !== value[1] || applied[2] !== value[2] || applied[3] !== value[3]) {
@@ -555,6 +574,7 @@ async function createRenderer({ mode, background, width, height, optimized, weig
             if (imported) draw(encoder, convert, imported, camera)
             draw(encoder, finish, finishGroups[0], target)
           }
+          if (measure) sampleCamera(encoder)
           device.queue.submit([encoder.finish()])
         } else gpu.batch(() => {
           if (imported) draw(gpu.batchEncoder(), convert, imported, camera)
@@ -566,20 +586,17 @@ async function createRenderer({ mode, background, width, height, optimized, weig
           const encoder = gpu.batchEncoder()
           draw(encoder, refine, smoothing[1 - index], masks[index])
           if (useBlur) {
-            const field = (reduced[index] || reduced[0]).createView()
+            const field = fields[index] || fields[0]
             draw(encoder, reducer, reduceGroups[index], field)
-            draw(encoder, across, acrossGroups[index], temp.createView())
+            draw(encoder, across, acrossGroups[index], intermediate)
             draw(encoder, vertical, downGroups[index], field)
           }
           draw(encoder, finish, finishGroups[index], gpu.getCurrentDisplayTexture().createView())
+          if (measure) sampleCamera(encoder)
         })
         index = 1 - index
         if (measure) {
           reading = true
-          const encoder = device.createCommandEncoder()
-          draw(encoder, probe, sampleGroup, sample.createView())
-          encoder.copyTextureToBuffer({ texture: sample }, { buffer: readback, bytesPerRow: 256 }, [64, 36])
-          device.queue.submit([encoder.finish()])
           readback.mapAsync(GPUMapMode.READ).then(() => {
             if (!closed) meter.accept(new Uint8Array(readback.getMappedRange()))
           }).catch(() => { asyncLevels = false }).finally(() => {

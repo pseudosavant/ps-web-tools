@@ -5,14 +5,21 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
-const grain = process.argv.includes('--grain')
+const trial = process.env.GRAIN26
+const grain = process.argv.includes('--grain') || !!(trial && trial !== 'color')
+const probe = process.env.METER26 === '1'
 const origin = 'http://127.0.0.1:4173/meet/'
 const assets = new Map()
 for (const file of ['camera-color.js', 'longpipe-webgpu.js', 'longpipe-kernel.js', 'longpipe-detail.js', 'background-settings.js']) {
-  assets.set('prior/' + file, execFileSync('git', ['show', 'e71daaf:meet/' + file]))
+  assets.set('prior/' + file, execFileSync('git', ['show', (trial ? 'a26d427' : 'e71daaf') + ':meet/' + file]))
   assets.set('next/' + file, readFileSync(file))
 }
-if (grain) {
+if (trial && grain) {
+  const { candidate } = await import('./grain26.mjs')
+  const original = execFileSync('git', ['show', 'a26d427:meet/longpipe-noise.js'], { encoding: 'utf8' })
+  assets.set('prior/longpipe-noise.js', original)
+  assets.set('next/longpipe-noise.js', trial === 'release' ? readFileSync('longpipe-noise.js') : candidate(original, trial))
+} else if (grain) {
   // Try skipping the RGBA intermediate even when the shader samples
   // neighbors. This moves chroma interpolation ahead of RGB conversion.
   const file = 'longpipe-webgpu.js'
@@ -38,7 +45,7 @@ try {
     return route.fulfill({ contentType: 'application/javascript', body })
   })
   await page.goto(origin)
-  const result = await page.evaluate(async grain => {
+  const result = await page.evaluate(async ({grain, trial, probe}) => {
     const median = a => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]
     let seed = 12345678
     const random = () => (seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 24
@@ -70,11 +77,13 @@ try {
     }
     if (!sum) throw Error('Bad gains')
     const w = 1920, h = 1080
-    const noise = grain && (await import('./longpipe-noise.js')).noiseWGSL
-    const programs = []
+    const programs = [], samples = [[],[]]
     for (const prefix of ['prior', 'next']) {
+      const slot = programs.length
+      const noise = grain && (await import(trial ? './' + prefix + '/longpipe-noise.js' : './longpipe-noise.js')).noiseWGSL
       const { createGpuEffect } = await import('./' + prefix + '/longpipe-webgpu.js')
-      programs.push(await createGpuEffect({ mode: 'off', width: 448, height: 256, noise, meter: { due: () => false } }))
+      programs.push(await createGpuEffect({ mode: 'off', width: 448, height: 256, noise,
+        meter: { due: () => probe, accept: pixels => samples[slot].push(pixels.slice()) } }))
     }
     const frames = Array.from({ length: 4 }, (_, n) => {
       const data = new Uint8Array(w * h * 1.5)
@@ -86,6 +95,9 @@ try {
     })
     const levels = new Float32Array([1.87, 1.83, 1.74, -.19])
     let draws = 0
+    let submits = 0
+    const submit = GPUQueue.prototype.submit
+    GPUQueue.prototype.submit = function (...args) { submits++; return submit.apply(this, args) }
     const begin = GPUCommandEncoder.prototype.beginRenderPass
     GPUCommandEncoder.prototype.beginRenderPass = function (...args) { draws++; return begin.apply(this, args) }
     const checks = []
@@ -98,17 +110,25 @@ try {
     }
     for (const input of frames) {
       draws = 0
+      submits = 0
       const a = await read(programs[0], input)
-      const before = draws
+      const before = draws, first = submits
       const b = await read(programs[1], input)
+      if (probe) {
+        await Promise.all(programs.map(p => p.sync()))
+        for (let n=0;n<100 && samples.some(list=>list.length<=checks.length);n++) await new Promise(r=>setTimeout(r,2))
+        if (samples.some(list=>list.length!==checks.length+1) ||
+          !samples[0].at(-1).every((v,i)=>v===samples[1].at(-1)[i])) throw Error('Meter mismatch')
+      }
       let peak = 0, total = 0
       for (let i = 0; i < a.length; i++) {
         const change = Math.abs(a[i] - b[i])
         peak = Math.max(peak, change)
         total += change
       }
-      checks.push({ peak, total, before, after: draws - before })
+      checks.push({ peak, total, before, after: draws - before, submits: [first, submits - first] })
     }
+    GPUQueue.prototype.submit = submit
     GPUCommandEncoder.prototype.beginRenderPass = begin
     const times = [[], []]
     for (let i = -4; i < 24; i++) for (const j of i % 2 ? [1,0] : [0,1]) {
@@ -120,8 +140,9 @@ try {
     for (const item of [...programs, ...frames]) item.close()
     return { drift, meterUs: meter.map(median), checks, frameMs: times.map(median),
       wins: times[1].filter((x,i) => x < times[0][i]).length, times }
-  }, grain)
+  }, {grain, trial, probe})
   console.log(JSON.stringify(result))
   assert.ok(result.drift < 1e-6)
-  assert.ok(result.checks.every(r => (grain || r.peak <= 1) && r.after === 1))
+  assert.ok(result.checks.every(r => (trial ? trial === 'constant' || r.peak === 0 : grain || r.peak <= 1) &&
+    r.after === (probe ? 3 : trial && grain ? 2 : 1)))
 } finally { await browser.close() }

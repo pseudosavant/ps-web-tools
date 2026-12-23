@@ -12,19 +12,13 @@ async function asset(extension, integrity) {
   return response.arrayBuffer()
 }
 
-function reader(cpu, width, ratio) {
-  const height = Math.round(width * ratio)
-  const ctx = new OffscreenCanvas(width, height).getContext('2d', { alpha: false, willReadFrequently: true })
-  return source => {
-    let pixels
-    try {
-      ctx.drawImage(source, 0, 0, width, height)
-      pixels = ctx.getImageData(0, 0, width, height).data
-      return cpu.detect(pixels, width, height)
-    } finally {
-      pixels?.fill(0)
-      ctx.clearRect(0, 0, width, height)
-    }
+function detect(cpu, ctx) {
+  const { width, height } = ctx.canvas
+  const pixels = ctx.getImageData(0, 0, width, height).data
+  try {
+    return cpu.detect(pixels, width, height)
+  } finally {
+    pixels.fill(0)
   }
 }
 
@@ -36,16 +30,26 @@ async function setup({ width, ratio, initial }) {
     asset('bin', 'sha256-J+OvopKoZ8N56clbS+frVtfUjuP1V4RA2dyUp+hmiK0='),
   ])
   const cpu = await detector(binary, weights)
-  const probe = reader(cpu, 160, ratio)
-  const verify = reader(cpu, 320, ratio)
-  // Scale once before reading pixels, including when a sample needs two checks.
+  // The staged image already has the verifier's exact dimensions. Read
+  // it directly instead of copying it to a second 320 pixel canvas.
   const height = Math.round(320 * ratio)
   const stage = new OffscreenCanvas(320, height).getContext('2d', { alpha: false })
+  const smallHeight = Math.round(160 * ratio)
+  const small = new OffscreenCanvas(160, smallHeight).getContext('2d', { alpha: false, willReadFrequently: true })
+  function probe() {
+    try {
+      small.drawImage(stage.canvas, 0, 0, 160, smallHeight)
+      return detect(cpu, small)
+    } finally {
+      small.clearRect(0, 0, 160, smallHeight)
+    }
+  }
+  const verify = () => detect(cpu, stage)
   return (frame, at, reset) => {
     try {
       if (reset !== undefined) advance = schedule(width, reset)
       stage.drawImage(frame, 0, 0, 320, height)
-      return advance(at, () => probe(stage.canvas), () => verify(stage.canvas))
+      return advance(at, probe, verify)
     } finally {
       stage.clearRect(0, 0, 320, height)
       cpu.clear()

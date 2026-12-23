@@ -1,0 +1,7 @@
+trial,path,pairs,wins,baseMs,testMs
+frame2,probe,48,26,9.65,9.35
+frame2,verify,48,28,10.35,10.45
+frame2,both,48,31,12.4,11.95
+frame3,probe,48,26,8.9,8.7
+frame3,verify,48,26,9.5,9.55
+frame3,both,48,28,17.8,17.75

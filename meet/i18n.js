@@ -147,7 +147,7 @@ async function loadCatalog(tag, signal) {
   let messages
   if (!signal.aborted) {
     try {
-      const response = await fetch(url, { signal, redirect: 'error' })
+      const response = await fetch(url, { signal, redirect: 'error', cache: 'no-cache' })
       messages = await readCatalog(response.clone())
       if (messages && !response.redirected) await cache?.put(url, response).catch(() => {})
     } catch { /* The last usable copy can still be read offline. */ }

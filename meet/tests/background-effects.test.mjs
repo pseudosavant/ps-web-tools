@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
-import { createBackgroundEffect } from '../background-effects.js'
+import { cameraPacer, createBackgroundEffect } from '../background-effects.js'
 
 // Drive the real frame scheduler and compositor with a deterministic camera and worker.
 async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = replyFrame, renderer = 'webgl',
@@ -12,7 +12,8 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
   const errors = []
   const source = Object.assign(new EventTarget(), {
     kind: 'video', readyState: 'live', frameRate: 30,
-    getSettings() { return { frameRate: this.frameRate } }
+    settingsReads: 0,
+    getSettings() { this.settingsReads++; return { frameRate: this.frameRate } }
   })
   let nextFrame
   let output
@@ -100,6 +101,25 @@ function replyFrame(worker, frame, gpuMs) {
   worker.reply(frame ? { output: { width: frame.width, height: frame.height, close() { this.closed = true } }, gpuMs } : { ready: true })
 }
 
+test('the camera clock only delays early frames in an uneven 30 fps stream', () => {
+  for (const spacing of [1000 / 30, 1000 / 24, 1000 / 15, 1000 / 60]) {
+    const wait = cameraPacer()
+    for (let i = 0; i < 90; i++) assert.equal(wait(i * spacing, i * spacing + 1), 0)
+  }
+  const wait = cameraPacer()
+  let clock = 0, delays = 0
+  for (let i = 0; i < 120; i++) {
+    const delay = wait(clock, clock + 1)
+    assert.ok(delay >= 0 && delay <= 12)
+    if (i < 30) assert.equal(delay, 0)
+    if (delay > 1) delays++
+    clock += (i % 5 === 4) ? 46 : 30
+  }
+  assert.ok(delays > 50)
+  assert.equal(wait(clock + 500, clock + 501), 0)
+  assert.equal(wait(0, 1), 0)
+})
+
 test('a direct camera already paced to 24 fps preserves its uneven frames and still caps 60 fps', async t => {
   let pending
   const processor = class {
@@ -130,6 +150,7 @@ test('a direct camera already paced to 24 fps preserves its uneven frames and st
   const before = drawn.length
   for (let n = 0; n < 60; n++) await deliver(n)
   assert.equal(drawn.length - before, 30)
+  assert.ok(source.settingsReads <= 6)
   assert.deepEqual(errors, [])
 })
 

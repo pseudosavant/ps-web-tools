@@ -21,7 +21,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.7.0'
+const version = '0.8.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -1534,5 +1534,5 @@ if (history.state?.cleared === true && !location.hash) {
   notify('Saved data cleared.')
 }
 if (location.protocol !== 'file:' && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('sw.js').catch(() => {})
+  void navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {})
 }

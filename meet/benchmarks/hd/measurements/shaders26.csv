@@ -1,0 +1,10 @@
+case,pairs,wins,baseMs,testMs,maxChannelChange,baseDraws,testDraws,baseSubmits,testSubmits
+shader2,24,12,2.313,2.363,0,2,2,,
+shader4,24,10,2.144,2.144,0,2,2,,
+shader8,24,6,2.181,2.206,0,2,2,,
+shader16,24,13,2.094,2.156,0,2,2,,
+shaderconstant,24,11,2.419,2.525,4,2,2,,
+verifycolor1,24,9,1.519,1.544,0,3,3,2,1
+verifycolor0,24,14,1.487,1.388,0,1,1,1,1
+verifyrelease1,24,12,2.094,2.081,0,3,3,2,1
+verifyrelease0,24,13,2.856,2.725,0,2,2,1,1

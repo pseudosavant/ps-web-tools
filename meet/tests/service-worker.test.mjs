@@ -6,12 +6,16 @@ import { runInNewContext } from 'node:vm'
 const source = await readFile(new URL('../sw.js', import.meta.url), 'utf8')
 const scope = 'https://example.test/ps-web-tools/meet/'
 const modelRoot = scope + 'vendor/background-effects/longpipe/'
+const current = JSON.parse(await readFile(new URL('../package.json', import.meta.url))).version
+const marker = `<meta name="room-to-meet-version" content="${current}">`
 
 function worker({ waiting = null } = {}) {
   const listeners = new Map()
   const entries = new Map()
   const network = new Map()
   const pending = []
+  const actions = []
+  const requests = []
   const cache = {
     addAll: async requests => {
       for (const request of requests) {
@@ -30,13 +34,16 @@ function worker({ waiting = null } = {}) {
     URL,
     Request,
     Response,
+    Headers,
     caches: { open: async () => cache },
     self: {
-      registration: { scope, waiting },
+      registration: { scope, waiting, update: async () => actions.push('update') },
+      skipWaiting: async () => actions.push('skipWaiting'),
       location: { origin: new URL(scope).origin },
       addEventListener: (type, listener) => listeners.set(type, listener)
     },
-    fetch: async request => {
+    fetch: async (request, options) => {
+      requests.push([request.url, options?.cache ?? request.cache])
       const response = network.get(request.url)
       if (!response) throw new Error('Offline')
       return response.clone()
@@ -45,6 +52,8 @@ function worker({ waiting = null } = {}) {
   return {
     entries,
     network,
+    actions,
+    requests,
     pending,
     install() {
       let installation
@@ -74,6 +83,10 @@ test('the nested Pages install has a separate app identity and a complete local 
   assert.equal(new URL(manifest.scope, scope).href, scope)
   assert.equal(manifest.id ? new URL(manifest.id, start.origin).href : start.href, scope)
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  assert.ok(html.includes(marker))
+  assert.ok(source.includes(`const version = '${current}'`))
+  assert.ok((await readFile(new URL('../app.js', import.meta.url), 'utf8')).includes(`const version = '${current}'`))
+  assert.deepEqual(app.actions, ['skipWaiting'])
   assert.equal(manifest.name, 'Room to Meet')
   assert.equal(manifest.short_name, manifest.name)
   assert.match(html, /<meta name="robots" content="noindex, nofollow">/)
@@ -97,27 +110,46 @@ test('the nested Pages install has a separate app identity and a complete local 
 test('a missing shell is restored on navigation without caching invite details or competing with an update', async () => {
   for (const waiting of [null, {}]) {
     const app = worker({ waiting })
-    app.network.set(scope + 'index.html', new Response('network'))
+    app.network.set(scope + 'index.html', new Response(marker))
     const response = await app.request(scope + '?source=private#meeting=secret', { mode: 'navigate' })
-    assert.equal(await response.text(), 'network')
+    assert.equal(await response.text(), marker)
     await Promise.all(app.pending)
     assert.equal(app.entries.has(scope + 'app.js'), !waiting)
     assert.ok([...app.entries.keys()].every(url => !url.includes('?') && !url.includes('#')))
   }
 })
 
-test('a live release stays consistent and unrelated URLs never replace the installed shell', async () => {
+test('the current release checks one clean URL and reuses its installed modules', async () => {
   const app = worker()
   const navigation = { mode: 'navigate' }
   app.entries.set(scope + 'index.html', new Response('installed'))
+  app.network.set(scope + 'index.html', new Response(marker))
   app.entries.set(scope + 'media.js', new Response('current media'))
   app.network.set(scope + 'media.js', new Response('next media'))
-  assert.equal(await (await app.request(scope + '?temporary=1#meeting=secret', navigation)).text(), 'installed')
-  assert.equal(await (await app.request(scope + 'media.js')).text(), 'current media')
+  assert.equal(await (await app.request(scope + '?temporary=1#meeting=secret', navigation)).text(), marker)
+  const module = await app.request(scope + 'media.js')
+  assert.equal(module.headers.get('Cache-Control'), 'no-store')
+  assert.equal(await module.text(), 'current media')
+  assert.deepEqual(app.requests, [[scope + 'index.html', 'no-cache']])
   assert.equal(app.request(scope + 'README.md', navigation), undefined)
   assert.equal(app.request(scope + 'media.js?secret=sensitive'), undefined)
   assert.equal(app.request(modelRoot + 'unrelated.html'), undefined)
   assert.equal(app.entries.size, 2)
+})
+
+test('new navigation cannot use stale scripts while an updated worker downloads', async () => {
+  const app = worker()
+  await app.install()
+  const next = marker.replace(current, '9.9.9')
+  app.network.set(scope + 'index.html', new Response(next))
+  app.network.set(scope + 'app.js', new Response('updated'))
+  assert.equal(await (await app.request(scope, { mode: 'navigate' })).text(), next)
+  await Promise.all(app.pending)
+  assert.deepEqual(app.actions, ['skipWaiting', 'update'])
+  assert.equal(await (await app.request(scope + 'app.js')).text(), 'updated')
+  assert.deepEqual(app.requests.at(-1), [scope + 'app.js', 'no-cache'])
+  app.network.clear()
+  await assert.rejects(app.request(scope + 'app.js'), /Offline/)
 })
 
 test('model requests recover from invalid cached responses and keep the working module offline', async () => {

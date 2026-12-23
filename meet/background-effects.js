@@ -9,6 +9,33 @@ const frameDeadline = 5_000
 const cameraDeadline = 10_000
 const startupDeadline = 40_000
 
+// Some 30 fps sources deliver a string of 30 ms frames followed by a
+// 46 ms gap. Smooth only that uneven cadence. Keep one processed frame
+// at most, with no drift after a late timer or a pause in capture.
+export function cameraPacer() {
+  const period = 1000 / 30
+  let last, start, due, count = 0, early = 0, late = 0, enabled = false
+  return (sample, ready) => {
+    const gap = sample - last
+    last = sample
+    if (!(gap >= 20 && gap <= 55)) {
+      start = sample
+      count = early = late = 0
+      enabled = false
+    } else {
+      if (gap < 32) early++
+      if (gap > 38) late++
+      if (++count === 30) {
+        enabled = early >= 5 && late >= 2 && Math.abs(sample - start - 1000) < 40
+        start = sample
+        count = early = late = 0
+      }
+    }
+    due = enabled ? Math.max(ready, Math.min(due + period, ready + 12)) : ready
+    return due - ready
+  }
+}
+
 function effectError(code, message, cause) {
   const error = new Error(message, { cause })
   error.code = code
@@ -406,6 +433,8 @@ export async function createBackgroundEffect(sourceTrack, {
   }
 
   async function pump() {
+    const pace = imageOnly && denoise && !limits.mobile && frames.manual ? cameraPacer() : null
+    let frameInterval, refreshAt = -Infinity
     while (!lifetime.aborted) {
       let frame, result, rendering = false
       try {
@@ -414,7 +443,12 @@ export async function createBackgroundEffect(sourceTrack, {
         if (lifetime.aborted) return
         if (next.done || !frame) throw new Error('Camera reader stopped')
         const now = frame.timestamp / 1000
-        const frameInterval = interval()
+        // Direct capture follows the source. Only the adaptive controller
+        // needs its reported rate. Keep the per-frame ceiling independent.
+        if (frameInterval === undefined || now >= refreshAt || now < lastFrameAt) {
+          frameInterval = interval()
+          refreshAt = now + 500
+        }
         if (sourceTrack.muted || !frame.displayWidth || !frame.displayHeight) continue
         // A direct reader already follows capture cadence. A camera reduced
         // from 30 to 24 fps can legitimately alternate 33 and 67 ms gaps.
@@ -428,6 +462,11 @@ export async function createBackgroundEffect(sourceTrack, {
         switchWhenReady(size.width, size.height)
         rendering = true
         result = await worker.render(frame, strength, frameDeadline, true, size)
+        if (pace && !document.hidden && frameInterval < 34 && Math.min(size.width, size.height) >= 1080) {
+          const wait = pace(now, performance.now())
+          if (wait > 1) await new Promise(resolve => setTimeout(resolve, wait))
+        }
+        if (sourceTrack.muted) continue
         rendering = false
         if (!lifetime.aborted) present(result, frameInterval)
       } catch (error) {
