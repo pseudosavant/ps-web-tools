@@ -215,7 +215,7 @@ With three or more viewers, Room to Meet counts every outgoing camera and screen
 
 Hold **Space** during a call to temporarily turn on an off microphone. Release it to turn the microphone off again. A soft outline appears around a participant's tile when their microphone audio comes through above the speaking threshold.
 
-In **Settings → Camera**, choose **Blur** or **Replace with image**. Use the built-in background or choose a JPG, PNG or WebP file. Your image and preferences stay in this browser. Room to Meet waits for a processed frame before sharing video. If no renderer works, the camera turns off. Check Settings for the reason and use **Retry camera** when available.
+In **Settings → Camera → Camera background**, choose **Blur** or **Image**. Choose a [built-in scene](benchmarks/backgrounds/README.md), the blue gradient or your own JPG, PNG or WebP file. Selecting a scene keeps your last upload available. Click the filename to use it again. Your image and preferences stay in this browser. Room to Meet waits for a processed frame before sharing video. If no renderer works, the camera turns off. Check Settings for the reason and use **Retry camera** when available.
 
 Room to Meet checks your browser and automatically chooses how to process your background. On computers with packed integer dot products, half precision and Float16Array, the app prefers WebGPU. On other devices it prefers WebGL 2 when available. If one path fails, the app can try the other one. It remembers a working fallback separately for blur and replacement. Clearing meeting data resets the fallback. The app stores no timings or graphics identifiers. There is no separate speed test during camera startup.
 
@@ -223,7 +223,7 @@ Very low and Low blur reuse a reduced, already blurred background on the GPU to 
 
 In **Settings → Camera → Image adjustments**, Auto contrast and Auto white balance start on. Grain reduction starts off. This browser remembers each choice. Older versions left unchecked options out of saved settings. Missing color choices now default to on. The controls work with any background setting. With the background off they skip the segmentation model entirely.
 
-Color and grain alone allow up to 1080p on desktop or 720p on mobile by default, at up to 30 fps. When a background is active, **Allow 1080p** moves beside that effect and controls its separate limit. Your outgoing camera limits still apply. Without working WebGL 2 or WebGPU, the camera can run without image adjustments. If you select blur or a replacement, the camera stays off until it can apply that background or you turn the background off.
+Color and grain alone allow up to 1080p on desktop or 720p on mobile by default, at up to 30 fps. With **Blur** or **Image**, **Max resolution** controls a separate limit. Choose 720p (the default) or 1080p. Your outgoing camera limits still apply. Without working WebGL 2 or WebGPU, the camera can run without image adjustments. If you select blur or a replacement, the camera stays off until it can apply that background or you turn the background off.
 
 - **Reduce camera grain (720p+)** smooths brightness and color noise separately. It works best on dim, grainy video. With a background effect, it filters the opaque foreground. Fine textures can look softer in low light. Other people may see a smaller change because video compression already removes some grain.
 - **Auto contrast** expands a narrow range of light and dark tones. It can make grain more visible. It cannot restore detail already lost in bright or dark areas.
@@ -235,7 +235,7 @@ Version 0.3.0 reuses GPU buffers and packs the camera and opacity data more tigh
 
 ### Framing and video quality
 
-Find **Keep people in frame** on the Camera tab. Expand **Video quality** to adjust encoding or outgoing limits. This section starts closed each time you open Settings. Both preferences stay in this browser. **Clear saved data** resets them. The footer shows the installed version outside a call. In a call, look in Settings.
+Find **Keep people in frame** under **Display → Video tiles**. On the Camera tab, expand **Video quality** to adjust encoding or outgoing limits. This section starts closed each time you open Settings. Both preferences stay in this browser. **Clear saved data** resets them. The footer shows the installed version outside a call. In a call, look in Settings.
 
 - **Prefer hardware encoding** starts on. Room to Meet asks the browser which negotiated camera format it expects to encode smoothly and efficiently at the current size and frame rate. Turn it off to prefer software. Your browser and driver make the final choice. This leaves screen sharing and the other participant's encoder alone. If the browser cannot make this choice, video can still use its usual format.
 - **Keep people in frame** starts off. Turn it on to gently shift the visible part of one cropped remote camera at a time. On-device face detection checks where the eyes are after a sustained movement. After confirmation, the view eases into a pan and slows to a stop over roughly 1.2 to 1.65 seconds. It travels faster for longer moves and pauses for ambiguous faces. It respects reduced motion and leaves self view, full-frame video and screen shares alone. No face locations or crop hints leave your device. It never changes the outgoing picture.
@@ -248,7 +248,7 @@ For a persistently overcompressed HD camera on a healthy connection, the app can
 
 The mic meter now warns about sustained peaks. When you test your mic before joining, it also flags several seconds of near silence. These checks use the existing local meter. They do not record audio.
 
-Desktop effects default to 720p at up to 30 fps. Phones and touch-first tablets default to 480p at up to 15 fps. **Allow 1080p** raises the output ceiling when the camera has enough detail. It keeps the same frame rate limits. The setting stays in this browser. If frame delivery or encoding struggles, the effect steps back down and waits for sustained recovery before trying HD again. The existing per-viewer video limits still apply.
+Desktop effects default to 720p at up to 30 fps. Phones and touch-first tablets default to 480p at up to 15 fps. Choosing **1080p** raises the output ceiling when the camera has enough detail. It keeps the same frame rate limits. The setting stays in this browser. If frame delivery or encoding struggles, the effect steps back down and waits for sustained recovery before trying HD again. The existing per-viewer video limits still apply.
 
 Supported browsers move camera frames directly into the worker. The video element path remains available elsewhere. Both GPU renderers refine uncertain edges with a small trained network and vary the blur radius near the subject. They accumulate blurred colors in linear light. Portrait video swaps the mask dimensions. Like any background effect, the mask can miss objects or leave part of a room visible.
 

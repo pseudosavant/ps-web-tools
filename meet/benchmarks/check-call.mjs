@@ -131,7 +131,7 @@ async function checkRecovery(host, guest) {
   if (process.env.BLUR23 === '1') {
     const settings = await host.evaluate(() => ({
       manualDetail: !!document.querySelector('#background-detail'),
-      hd: document.querySelector('#background-hd').checked, changes: window.outputChanges
+      hd: document.querySelector('#background-hd').value === '1080', changes: window.outputChanges
     }))
     console.log(JSON.stringify(settings))
     assert.ok(settings.hd && !settings.manualDetail && settings.changes.length > 0)

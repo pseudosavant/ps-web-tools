@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.9.0">
+  <meta name="room-to-meet-version" content="0.10.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -421,18 +421,22 @@ line two
     </div>
     <div id="settings-body" class="settings-body">
       <section id="camera-settings" class="settings-panel" role="tabpanel" aria-labelledby="camera-settings-tab">
-        <div class="input-field device-picker">
-          <label class="field">Camera<select id="camera-input" aria-describedby="camera-input-hint"></select></label>
-          <p class="hint" id="camera-input-hint" role="status"></p>
-          <button id="camera-reveal" class="button button-secondary" type="button" aria-describedby="camera-input-hint" hidden>Show devices</button>
-        </div>
-        <fieldset id="camera-background"><legend class="visually-hidden">Camera background</legend>
-          <div class="background-row">
-            <label class="field">Background effect
+        <fieldset id="camera-device">
+          <legend>Camera</legend>
+          <div class="input-field device-picker">
+            <select id="camera-input" aria-label="Camera" aria-describedby="camera-input-hint"></select>
+            <p class="hint" id="camera-input-hint" role="status"></p>
+            <button id="camera-reveal" class="button button-secondary" type="button" aria-describedby="camera-input-hint" hidden>Show devices</button>
+          </div>
+        </fieldset>
+        <fieldset id="camera-background">
+          <legend>Camera background</legend>
+          <div class="background-row" id="background-controls">
+            <label class="field">Effect
               <select id="background-mode" aria-describedby="background-support background-status">
                 <option value="off">Off</option>
                 <option value="blur" disabled>Blur</option>
-                <option value="replace" disabled>Replace with image</option>
+                <option value="replace" disabled>Image</option>
               </select>
             </label>
             <label id="blur-options" class="field" hidden>Blur strength
@@ -444,19 +448,36 @@ line two
                 <option value="very-high">Very high</option>
               </select>
             </label>
-            <div id="background-image-options" class="background-image-actions" hidden>
+            <div id="background-image-options" class="field" hidden>
+              <span>Your image</span>
               <input id="background-image-file" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden>
               <button id="background-image-choose" class="button button-secondary" type="button" aria-describedby="background-image-hint">Choose image</button>
-              <button id="background-image-remove" class="button button-secondary" type="button" hidden>Remove image</button>
             </div>
+            <label id="background-resolution" class="field" hidden>Max resolution
+              <select id="background-hd" dir="ltr" translate="no">
+                <option value="720">720p</option>
+                <option value="1080">1080p</option>
+              </select>
+            </label>
           </div>
           <div id="background-image-info" hidden>
-            <p id="background-image-name" dir="auto" class="background-image-name" hidden></p>
-            <p id="background-image-default" class="hint">Built-in background</p>
+            <div id="background-presets" role="group" aria-label="Built-in backgrounds">
+              <button id="background-image-default" type="button" data-preset="default" title="Blue gradient" aria-label="Blue gradient" aria-pressed="true"></button>
+              <button type="button" data-preset="studio" title="Tech studio" aria-label="Tech studio" aria-pressed="false"></button>
+              <button type="button" data-preset="office" title="Warm office" aria-label="Warm office" aria-pressed="false"></button>
+              <button type="button" data-preset="library" title="Reading room" aria-label="Reading room" aria-pressed="false"></button>
+              <button type="button" data-preset="garden" title="Garden" aria-label="Garden" aria-pressed="false"></button>
+            </div>
+            <div id="background-upload" hidden>
+              <button id="background-image-name" type="button" dir="auto" aria-pressed="false"></button>
+              <button id="background-image-remove" class="button button-secondary" type="button">Remove image</button>
+            </div>
             <p id="background-image-hint" class="hint">JPG, PNG or WebP up to 20 MB.</p>
             <p id="background-image-notice" class="background-status" role="status"></p>
           </div>
           <p id="background-support" class="hint" role="status" hidden></p>
+          <p id="background-status" class="background-status" role="status"></p>
+          <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>
         </fieldset>
         <fieldset id="camera-adjustments">
           <legend>Image adjustments</legend>
@@ -465,17 +486,7 @@ line two
             <label class="check"><input id="camera-white-balance" type="checkbox"> Auto white balance</label>
             <label class="check"><input id="background-denoise" type="checkbox"> Reduce camera grain (720p+)</label>
           </div>
-          <div id="background-resolution" hidden>
-            <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p</label>
-            <p id="background-output-limit" class="hint" role="status"></p>
-          </div>
         </fieldset>
-        <p id="background-status" class="background-status" role="status"></p>
-        <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>
-        <div class="framing-option">
-          <label class="check"><input id="keep-people-in-frame" type="checkbox" aria-describedby="framing-hint"> Keep people in frame</label>
-          <p id="framing-hint" class="hint">Gently follows one person in a cropped video. Only you see the change.</p>
-        </div>
         <details id="outgoing-quality" class="settings-details">
           <summary>Video quality</summary>
           <div class="camera-options">
@@ -518,6 +529,10 @@ line two
         <fieldset><legend>Video tiles</legend>
           <label class="check"><input id="auto-pin-screen-shares" type="checkbox" checked> Automatically pin screen shares</label>
           <label class="check"><input id="show-video-metrics" type="checkbox"> Show video metrics on tiles</label>
+          <div class="framing-option">
+            <label class="check"><input id="keep-people-in-frame" type="checkbox" aria-describedby="framing-hint"> Keep people in frame</label>
+            <p id="framing-hint" class="hint">Gently follows one person in a cropped video. Only you see the change.</p>
+          </div>
           <label class="check"><input id="hide-self" type="checkbox" aria-describedby="hide-self-help"> Hide self view</label>
           <p id="hide-self-help" class="hint">Others can still see you when your camera is on. Your tile stays visible when you are alone.</p>
         </fieldset>

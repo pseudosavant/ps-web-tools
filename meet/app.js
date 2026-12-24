@@ -21,7 +21,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.9.0'
+const version = '0.10.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -75,8 +75,11 @@ let closing = null
 let clearing = false
 let spaceHeld = false
 let backgroundImage = null
+let selectedScene = null
+let sceneRequest = null
 let backgroundImageMessage = ''
 let backgroundImageRevision = 0
+let uploadPending = false
 let backgroundImageSaves = Promise.resolve()
 let backgroundSupport
 let entryFeedback = { message: '', reason: '', values: {} }
@@ -808,6 +811,7 @@ function renderMedia() {
   const data = media.getState()
   const microphone = Boolean(data.local.audio)
   const camera = data.cameraOn
+  if (camera || data.pending.has('camera')) restoreScene()
   const sharing = Boolean(data.local.screen)
   const cameraInterrupted = Boolean(data.interrupted?.has('camera'))
   const startingBackground = data.background.status === 'loading'
@@ -968,7 +972,10 @@ function mountQualityFields() {
 }
 
 function selectSettingsTab(selected) {
-  if (selected === id('camera-settings-tab')) void checkBackgroundSupport()
+  if (selected === id('camera-settings-tab')) {
+    void checkBackgroundSupport()
+    restoreScene()
+  }
   for (const tab of settingsTabs) {
     const activeTab = tab === selected
     tab.setAttribute('aria-selected', String(activeTab))
@@ -1025,8 +1032,8 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   inputPicker.renderBackground(mode, supported, hint.hidden ? '' : hint.textContent)
   id('blur-options').hidden = !supported || mode !== 'blur'
   id('blur-level').value = blurLevel
-  id('background-hd').checked = outputHeight === 1080
-  const { height: limit, frameRate } = backgroundLimits(outputHeight, mode === 'off')
+  id('background-hd').value = String(outputHeight)
+  const { height: limit } = backgroundLimits(outputHeight, mode === 'off')
   const processingLimit = mode === 'off' ? Math.max(720, limit) : limit
   const height = Math.min(processingLimit, cameraCap || processingLimit)
   for (const [key, control] of Object.entries(imageControls)) {
@@ -1037,22 +1044,25 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   // These are independent saved limits. Keep the single control with
   // the effect whose resolution it changes, even after a live switch.
   const resolution = id('background-resolution')
-  const group = id(mode === 'off' ? 'camera-adjustments' : 'camera-background')
+  const group = id(mode === 'off' ? 'camera-adjustments' : 'background-controls')
   if (resolution.parentElement !== group) group.append(resolution)
   resolution.hidden = !supported || (mode === 'off' &&
     !Object.keys(imageControls).some(key => backgroundPreference[key]))
-  text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps.', { height: String(height), frameRate }))
   const showImage = supported && mode === 'replace'
   id('background-image-options').hidden = !showImage
   id('background-image-info').hidden = !showImage
-  id('background-image-default').hidden = Boolean(backgroundImage)
-  id('background-image-remove').hidden = !backgroundImage
-  id('background-image-name').hidden = !backgroundImage
+  id('background-upload').hidden = !backgroundImage
+  const custom = backgroundImage && !backgroundPreference.preset
+  id('background-image-name').setAttribute('aria-pressed', String(Boolean(custom)))
+  for (const button of id('background-presets').children) {
+    button.setAttribute('aria-pressed', String(!custom && button.dataset.preset === (selectedScene?.name ?? 'default')))
+  }
   text(id('background-image-name'), backgroundImage?.name || '')
   text(id('background-image-notice'), backgroundImageMessage ? t(backgroundImageMessage) : '')
 
   const message = id('background-status')
   message.dataset.state = cameraError ? 'error' : status
+  message.dataset.renderer = backgroundRenderers[backend] ?? ''
   id('background-retry').hidden = !cameraError && (status !== 'error' || error === 'unavailable')
   if (cameraError) text(message, t(cameraError))
   else if (status === 'loading') text(message, t('Starting camera effects…'))
@@ -1061,10 +1071,63 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   else if (mode === 'off') text(message, '')
   else if (status === 'error') text(message, t(backgroundErrors[error] ?? backgroundErrors.processing))
   else if (unavailable && mode !== 'off') text(message, t(backgroundErrors.unavailable))
-  else if (status === 'active') {
-    const renderer = backgroundRenderers[backend]
-    text(message, renderer ? t('Background effect active with {renderer}.', { renderer }) : t('Background effect active.'))
-  } else text(message, '')
+  else text(message, '')
+}
+
+function sceneBlob() {
+  return backgroundPreference.preset ? selectedScene?.blob ?? null : backgroundImage?.blob ?? null
+}
+
+function cancelScene() {
+  sceneRequest?.abort()
+  sceneRequest = null
+  id('background-presets').removeAttribute('aria-busy')
+}
+
+async function selectScene(name, restoring = false) {
+  cancelScene()
+  uploadPending = false
+  backgroundImageMessage = ''
+  const request = new AbortController()
+  sceneRequest = request
+  let scene = null
+  if (name && name !== 'default') {
+    id('background-presets').setAttribute('aria-busy', 'true')
+    try {
+      const response = await fetch('./backgrounds/' + name + '.webp', {
+        signal: request.signal, mode: 'same-origin', redirect: 'error'
+      })
+      if (!response.ok) throw new Error('Missing background')
+      const file = await response.blob()
+      const blob = file.type === 'image/webp' ? file : file.slice(0, file.size, 'image/webp')
+      // Validate before replacing a working image or saving the choice.
+      const image = new Image()
+      image.src = URL.createObjectURL(blob)
+      try { await image.decode() } finally { URL.revokeObjectURL(image.src) }
+      if (request.signal.aborted) return
+      scene = { name, blob }
+    } catch {
+      if (request.signal.aborted) return
+      cancelScene()
+      backgroundImageMessage = 'The background image could not be opened. Choose another image or try Blur.'
+      renderMedia()
+      return
+    }
+  }
+  cancelScene()
+  selectedScene = scene
+  if (!restoring) {
+    backgroundPreference.preset = name
+    rememberBackgroundPreference(backgroundPreference)
+  }
+  applyBackground()
+  renderMedia()
+}
+
+function restoreScene() {
+  const { mode, preset } = backgroundPreference
+  if (clearing || uploadPending || sceneRequest || selectedScene || backgroundImageMessage) return
+  if (mode === 'replace' && preset && preset !== 'default') void selectScene(preset, true)
 }
 
 function applyBackground() {
@@ -1074,7 +1137,7 @@ function applyBackground() {
   const outputHeight = mode === 'off' ? adjustmentHeight ?? (backgroundLimits().mobile ? 720 : 1080) :
     backgroundPreference.outputHeight
   media?.setBackground({ mode, blurLevel, outputHeight, denoise, autoContrast, whiteBalance, detail: 'auto',
-    image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
+    image: mode === 'replace' ? sceneBlob() : null })
 }
 
 function saveBackgroundImage(image, revision) {
@@ -1226,6 +1289,7 @@ id('confirm-clear').addEventListener('click', async () => {
   clearing = true
   for (const button of id('clear-dialog').querySelectorAll('button')) button.disabled = true
   backgroundImageRevision++
+  cancelScene()
   media.releaseCapture()
   discardPreviewKeys?.()
   discardPreviewKeys = null
@@ -1260,9 +1324,12 @@ function selectBackground(mode) {
   }
   if (mode === backgroundPreference.mode) return
   picker.value = mode
+  cancelScene()
+  backgroundImageMessage = ''
   backgroundPreference.mode = mode
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
+  restoreScene()
 }
 id('background-mode').addEventListener('change', event => selectBackground(event.target.value))
 id('blur-level').addEventListener('change', event => {
@@ -1279,7 +1346,7 @@ for (const [key, control] of Object.entries(imageControls)) {
 }
 id('background-hd').addEventListener('change', event => {
   const key = backgroundPreference.mode === 'off' ? 'adjustmentHeight' : 'outputHeight'
-  backgroundPreference[key] = event.target.checked ? 1080 : 720
+  backgroundPreference[key] = Number(event.target.value)
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })
@@ -1287,11 +1354,23 @@ id('background-retry').addEventListener('click', () => {
   id('background-mode').focus()
   void media.retryBackground()
 })
+for (const button of id('background-presets').children) {
+  button.addEventListener('click', () => {
+    backgroundImageRevision++
+    void selectScene(button.dataset.preset)
+  })
+}
+id('background-image-name').addEventListener('click', () => {
+  backgroundImageRevision++
+  void selectScene(undefined)
+})
 id('background-image-choose').addEventListener('click', () => id('background-image-file').click())
 id('background-image-file').addEventListener('change', async event => {
   const [file] = event.target.files
   event.target.value = ''
   if (!file) return
+  cancelScene()
+  uploadPending = true
   const revision = ++backgroundImageRevision
   backgroundImageMessage = ''
   renderMedia()
@@ -1300,14 +1379,16 @@ id('background-image-file').addEventListener('change', async event => {
     if (revision !== backgroundImageRevision) return
     backgroundImage = image
     saveBackgroundImage(image, revision)
-    applyBackground()
+    void selectScene(undefined)
   } catch {
     if (revision !== backgroundImageRevision) return
+    uploadPending = false
     backgroundImageMessage = 'This image could not be opened. Choose a JPG, PNG, or WebP image.'
   }
   renderMedia()
 })
 id('background-image-remove').addEventListener('click', () => {
+  uploadPending = false
   backgroundImage = null
   backgroundImageMessage = ''
   saveBackgroundImage(null, ++backgroundImageRevision)

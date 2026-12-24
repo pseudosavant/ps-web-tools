@@ -9,7 +9,7 @@ const version = JSON.parse(readFileSync('package.json')).version
 const next = '9.9.9'
 const requests = []
 let release, snapshots
-const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004' }
+const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c' }
 function previous(tag) {
   const id = versions[tag]
   const names = execFileSync('git', ['-c','core.safecrlf=false','diff','--diff-filter=M','--name-only','--relative',id, '--', '.'], { encoding:'utf8' })
@@ -64,16 +64,17 @@ try {
     await tab.goto(url)
     await check(tab, release)
     release = version
-    // The 0.8 worker must serve a consistent release on the first ordinary reload.
+    // Workers from 0.8 onward must serve a consistent release on the first ordinary reload.
     await tab.reload()
-    if (start === '0.8.0') await check(tab, version)
+    if (start !== '0.7.0') await check(tab, version)
     const active = async value => {
       const timeout = Date.now() + 20000
       while (!await tab.evaluate(async v => {
         const reg = await navigator.serviceWorker.getRegistration()
         const keys = await caches.keys()
         return reg?.active?.state === 'activated' && !reg.waiting && !reg.installing &&
-          keys.includes('ps-web-tools-meet-' + v) && !keys.includes('ps-web-tools-meet-50') && !keys.includes('ps-web-tools-meet-0.8.0')
+          keys.includes('ps-web-tools-meet-' + v) && !keys.includes('ps-web-tools-meet-50') && !keys.includes('ps-web-tools-meet-0.8.0') &&
+          !keys.includes('ps-web-tools-meet-0.9.0')
       }, value)) {
         assert.ok(Date.now() < timeout, 'The new worker did not activate')
         await new Promise(resolve => setTimeout(resolve, 100))

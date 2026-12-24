@@ -19,12 +19,20 @@ async function check(locale, width, supported = true) {
   })
   const page = await context.newPage()
   const errors = []
+  const images = []
+  let failGarden = false
+  let releaseLibrary
   page.on('pageerror', error => errors.push(error.message))
-  await context.route('**/*', route => {
+  await context.route('**/*', async route => {
     const url = route.request().url()
     if (!url.startsWith(home) || url.endsWith('.bin')) {
       errors.push('Unexpected network or model request')
       return route.abort()
+    }
+    if (url.includes('/backgrounds/')) {
+      images.push(url.split('/').at(-1))
+      if (url.endsWith('/library.webp')) await new Promise(resolve => { releaseLibrary = resolve })
+      if (failGarden && url.endsWith('/garden.webp')) return route.fulfill({ status: 503 })
     }
     if (url.endsWith('/longpipe-support.js')) {
       const body = 'self.postMessage(' + JSON.stringify({ webgl: supported, webgpu: false }) + ')'
@@ -112,14 +120,40 @@ async function check(locale, width, supported = true) {
       assert.equal(await page.locator('#camera-settings [data-quality]').count(), 2)
       assert.equal(await page.locator('#outgoing-quality').evaluate(panel => panel.open), false)
       assert.ok(await page.isVisible('#camera-adjustments #camera-contrast'))
-      assert.ok(await page.isVisible('#camera-settings #keep-people-in-frame'))
+      assert.equal(await page.locator('#camera-settings #keep-people-in-frame').count(), 0)
       assert.ok(await page.isVisible('#camera-background #background-hd'))
       assert.equal(await page.locator('#background-detail').count(), 0)
       if (!mobile) {
         const top = name => page.locator('#' + name).evaluate(el => el.getBoundingClientRect().top)
         assert.equal(await top('background-mode'), await top('blur-level'))
+        assert.equal(await top('background-mode'), await top('background-hd'))
       }
+      assert.deepEqual(images, [], 'Backgrounds must stay out of startup, blur and quick actions')
       await page.selectOption('#background-mode', 'replace')
+      const presets = page.locator('#background-presets')
+      const pick = name => presets.locator('[data-preset="' + name + '"]').click()
+      const selected = name => presets.locator('[data-preset="' + name + '"][aria-pressed="true"]').waitFor()
+      await selected('default')
+      await page.waitForLoadState('networkidle')
+      assert.deepEqual(images.sort(), ['garden-small.webp', 'library-small.webp', 'office-small.webp', 'studio-small.webp'])
+      await pick('studio')
+      await selected('studio')
+      assert.deepEqual(images.slice(4), ['studio.webp'])
+      failGarden = true
+      await pick('garden')
+      await page.waitForSelector('#background-image-notice:not(:empty)')
+      await selected('studio')
+      failGarden = false
+      await pick('garden')
+      await selected('garden')
+      assert.equal(await page.textContent('#background-image-notice'), '')
+      const count = images.length
+      await page.reload()
+      await page.waitForSelector('#entry-settings')
+      assert.equal(images.length, count, 'A saved background stays out of the entry page')
+      await page.click('#entry-settings')
+      await selected('garden')
+      assert.equal(await page.inputValue('#background-mode'), 'replace')
       assert.ok(await page.isHidden('#blur-level'))
       assert.ok(await page.isVisible('#background-image-choose'))
       if (!mobile) {
@@ -129,7 +163,20 @@ async function check(locale, width, supported = true) {
       await page.setInputFiles('#background-image-file', resolve(root, 'icon-192.png'))
       await page.waitForSelector('#background-image-remove')
       assert.equal(await page.textContent('#background-image-name'), 'icon-192.png')
+      const saved = page.locator('#background-image-name')
+      assert.equal(await saved.getAttribute('aria-pressed'), 'true')
+      await Promise.all([page.waitForRequest('**/library.webp'), pick('library')])
+      await pick('office')
+      await selected('office')
+      releaseLibrary()
+      await page.waitForLoadState('networkidle')
+      await selected('office')
+      assert.equal(await presets.getAttribute('aria-busy'), null)
+      assert.equal(await saved.getAttribute('aria-pressed'), 'false')
+      await saved.click()
+      assert.equal(await saved.getAttribute('aria-pressed'), 'true')
       await page.click('#background-image-remove')
+      await selected('default')
       assert.ok(await page.isVisible('#background-image-default'))
       assert.ok(await page.isHidden('#background-image-remove'))
       await page.selectOption('#background-mode', 'blur')
@@ -167,16 +214,16 @@ async function check(locale, width, supported = true) {
       assert.equal(await cameraLimit.inputValue(), '720')
       assert.equal(await screenLimit.inputValue(), '1440')
       await cameraLimit.selectOption('')
-      await page.uncheck('#background-hd')
+      await page.selectOption('#background-hd', '720')
       await page.selectOption('#background-mode', 'off')
-      assert.equal(await page.isChecked('#background-hd'), !mobile)
-      await page.uncheck('#background-hd')
+      assert.equal(await page.inputValue('#background-hd'), mobile ? '720' : '1080')
+      await page.selectOption('#background-hd', '720')
       assert.ok(await page.isEnabled('#background-denoise'))
       await page.check('#background-denoise')
       assert.ok(await page.isChecked('#camera-contrast'))
       assert.ok(await page.isChecked('#camera-white-balance'))
       await page.uncheck('#camera-contrast')
-      assert.ok((await page.textContent('#background-output-limit')).includes('720'))
+      assert.equal(await page.inputValue('#background-hd'), '720')
       assert.ok(await page.isVisible('#camera-adjustments #background-hd'))
       await page.click('#settings-dialog .button-primary[data-close]')
     }
@@ -190,21 +237,25 @@ async function check(locale, width, supported = true) {
     assert.ok(await footer.isVisible())
     assert.equal(await footer.textContent(), version)
     const hardware = page.locator('#camera-settings #hardware-encoding')
-    const framing = page.locator('#camera-settings #keep-people-in-frame')
+    const framing = page.locator('#display-settings #keep-people-in-frame')
     async function checkPreferences(preferHardware, keepInFrame) {
       await page.click('#entry-settings')
-      assert.ok(await framing.isVisible())
+      assert.ok(await framing.isHidden())
       assert.ok(await hardware.isHidden())
       await page.click('#outgoing-quality summary')
       assert.ok(await hardware.isEnabled() && await framing.isEnabled())
       assert.equal(await hardware.isChecked(), preferHardware)
+      await page.click('#display-settings-tab')
+      assert.ok(await framing.isVisible())
       assert.equal(await framing.isChecked(), keepInFrame)
+      await page.click('#camera-settings-tab')
       assert.equal(await page.textContent('#settings-dialog [data-version]'), version)
       assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollWidth <= body.clientWidth))
     }
     // These choices should work independently of support for background effects.
     await checkPreferences(true, false)
     await hardware.uncheck()
+    await page.click('#display-settings-tab')
     await framing.check()
     await page.reload()
     await page.waitForSelector('#preview')
@@ -212,7 +263,7 @@ async function check(locale, width, supported = true) {
     if (supported) {
       assert.equal(await page.inputValue('#background-mode'), 'off')
       assert.ok(!await page.isChecked('#camera-contrast'))
-      assert.ok(!await page.isChecked('#background-hd'))
+      assert.equal(await page.inputValue('#background-hd'), '720')
       for (const control of ['#background-denoise', '#camera-white-balance']) {
         assert.ok(await page.isChecked(control))
       }

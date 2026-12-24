@@ -17,6 +17,18 @@ function preferences(t) {
   return value => storage.setItem(key, JSON.stringify(value))
 }
 
+test('only bundled scene IDs survive a camera preference round trip', t => {
+  const raw = preferences(t)
+  for (const preset of ['default', 'studio', 'office', 'library', 'garden']) {
+    rememberBackgroundPreference({ mode: 'replace', preset })
+    assert.equal(readBackgroundPreference().preset, preset)
+  }
+  for (const preset of [undefined, 'https://example.org/image', '../file', ['garden'], 'unknown']) {
+    raw({ mode: 'replace', preset })
+    assert.equal(readBackgroundPreference().preset, undefined)
+  }
+})
+
 test('camera grain reduction is opt-in and only accepts an explicit saved boolean', t => {
   const saveRaw = preferences(t)
   for (const mode of ['blur', 'replace', 'off']) {

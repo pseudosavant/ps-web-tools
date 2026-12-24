@@ -183,13 +183,15 @@ async function check({ mobile = false, unsupported = false } = {}) {
     await page.waitForSelector('#background-status:is([data-state="active"],[data-state="error"])', { state: 'attached' })
     const label = await status.textContent()
     assert.equal(await status.getAttribute('data-state'), 'active', label)
-    assert.match(label, backend)
+    assert.equal(label, '')
+    const renderer = await status.getAttribute('data-renderer')
+    assert.match(renderer, backend)
     await page.waitForFunction(vertical => {
       const video = document.querySelector('#preview-video')
       return video.videoWidth && video.currentTime > .15 &&
         (video.videoWidth < video.videoHeight) === vertical && window.contrast() > 5
     }, portrait)
-    return label
+    return renderer
   }
   async function released() {
     await page.waitForFunction(() => !document.querySelector('#preview-video').srcObject &&
@@ -232,7 +234,7 @@ async function check({ mobile = false, unsupported = false } = {}) {
     assert.ok(await page.isVisible('#background-resolution'))
     assert.ok(await page.isChecked('#camera-contrast'))
     assert.ok(await page.isChecked('#camera-white-balance'))
-    assert.equal(await page.isChecked('#background-hd'), !mobile)
+    assert.equal(await page.inputValue('#background-hd'), mobile ? '720' : '1080')
     await mode.selectOption('blur')
     assert.equal(await page.locator('#background-detail').count(), 0)
     const packed = !mobile && await page.evaluate(async () => {
@@ -240,7 +242,7 @@ async function check({ mobile = false, unsupported = false } = {}) {
       return !!(await detectBackgroundSupport()).packedXL
     })
     const selectDetail = choice => page.evaluate(value => window.selectDetail(value), choice)
-    assert.ok(!await page.isChecked('#background-hd'))
+    assert.equal(await page.inputValue('#background-hd'), '720')
     assert.ok(!await page.isChecked('#background-denoise'))
     assert.ok(await page.isVisible('#background-denoise'))
     assert.equal(await page.isDisabled('#background-denoise'), mobile)
@@ -269,20 +271,20 @@ async function check({ mobile = false, unsupported = false } = {}) {
       }, height)
     }
     await shortEdge(mobile ? 480 : 720)
-    await page.check('#background-hd')
+    await page.selectOption('#background-hd', '1080')
     await shortEdge(1080)
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))?.outputHeight === 1080)
-    await page.uncheck('#background-hd')
+    await page.selectOption('#background-hd', '720')
     await shortEdge(mobile ? 480 : 720)
     assert.ok(await page.evaluate(() => window.firstTrack === document.querySelector('#preview-video').srcObject.getVideoTracks()[0]))
     assert.ok(await page.evaluate(() => !window.MediaStreamTrackProcessor || window.directFrames > 1))
-    if (mobile) await page.check('#background-hd')
+    if (mobile) await page.selectOption('#background-hd', '1080')
     await page.check('#background-denoise')
     await active(mobile)
     await page.waitForFunction(() => window.firstTrack.readyState === 'ended')
     assert.equal(await page.evaluate(() => window.rawLeaks), 0)
     assert.equal(await page.evaluate(() => window.sources.length), 1)
-    if (mobile) await page.uncheck('#background-hd')
+    if (mobile) await page.selectOption('#background-hd', '720')
     if (packed) {
       const xlFrame = async (mode, width, w, h) => {
         await page.waitForFunction(expected => window.xlFrames.filter(frame =>
@@ -302,13 +304,13 @@ async function check({ mobile = false, unsupported = false } = {}) {
       await active(false, /WebGPU/)
       await xlFrame('blur', 1024, 1280, 720)
       assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background')).detail), undefined)
-      await page.check('#background-hd')
+      await page.selectOption('#background-hd', '1080')
       await xlFrame('blur', 1024, 1920, 1080)
       await page.evaluate(() => window.orient(true, 2))
       await xlFrame('blur', 1024, 1080, 1920)
       await mode.selectOption('replace')
       await xlFrame('replace', 1024, 1080, 1920)
-      await page.uncheck('#background-hd')
+      await page.selectOption('#background-hd', '720')
       await xlFrame('replace', 1024, 720, 1280)
       blockXL = true
       const failed = page.waitForResponse(response => response.url().endsWith('model_xl.packed.bin') && response.status() === 503)
@@ -327,13 +329,20 @@ async function check({ mobile = false, unsupported = false } = {}) {
     await active(!mobile)
     await mode.selectOption('replace')
     await active(!mobile)
+    const library = page.locator('[data-preset="library"]')
+    await library.click()
+    await page.waitForSelector('[data-preset="library"][aria-pressed="true"]')
+    await active(!mobile)
+    assert.equal(await page.evaluate(() => window.rawLeaks), 0)
+    await page.click('#background-image-default')
+    await active(!mobile)
     assert.deepEqual(await page.evaluate(() => [...window.composedModes]), ['blur', 'replace'])
     for (const choice of mobile ? ['light', 'auto'] : ['xl', 'light', 'auto']) {
       await selectDetail(choice)
       assert.equal(await page.evaluate(() => window.testDetail), choice)
       await active(!mobile)
     }
-    if (mobile) await page.check('#background-hd')
+    if (mobile) await page.selectOption('#background-hd', '1080')
     await page.uncheck('#background-denoise')
     await active(!mobile)
     if (!mobile) {
@@ -347,7 +356,7 @@ async function check({ mobile = false, unsupported = false } = {}) {
       await active(!mobile)
     }
     assert.equal(await page.evaluate(() => window.rawLeaks), 0)
-    if (mobile) await page.uncheck('#background-hd')
+    if (mobile) await page.selectOption('#background-hd', '720')
     assert.ok(models.some(path => path.endsWith('.bin')))
     assert.ok(models.every(path => path.startsWith('vendor/background-effects/longpipe/')))
     assert.equal(await page.evaluate(() => window.firstTrack.readyState), 'ended')

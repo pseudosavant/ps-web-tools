@@ -48,6 +48,7 @@ function imagePreferences(settings) {
   // Earlier releases omitted unchecked options. Preserve explicit opt-outs
   // from now on. Keep the more expensive grain filter strictly opt-in.
   return {
+    ...(['default', 'studio', 'office', 'library', 'garden'].includes(settings.preset) ? { preset: settings.preset } : {}),
     autoContrast: settings.autoContrast !== false,
     whiteBalance: settings.whiteBalance !== false,
     ...(settings.denoise === true ? { denoise: true } : {}),
