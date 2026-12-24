@@ -180,29 +180,18 @@ const motion = `
     return clamp(moved + .83 * fade * (round(moved) - moved), 0., 1.);
   }`
 
-function composite(useBlur, adjustMotion, noise, meter, imageOnly, temporal) {
+function composite(useBlur, adjustMotion, noise, meter, imageOnly) {
   const correct = value => meter ? `(${value}) * levels.rgb + levels.a` : value
   const original = 'textureLoad(camera, vec2u(p.xy), 0).rgb'
-  const foreground = noise ? `cleanCamera(${original}, uv, grain).rgb` : original
+  const foreground = noise ? `cleanCamera(${original}, uv, grain)` : original
   const input = `${noise?.vertex ?? plane}
     @group(0) @binding(0) var camera: texture_2d<f32>;
     @group(0) @binding(1) var linear: sampler;
     ${meter ? `@group(0) @binding(${imageOnly ? 2 : adjustMotion ? 6 : 4}) var<uniform> levels: vec4f;` : ''}
     ${noise?.fragment ?? ''}`
-  const start = `@fragment fn fs(@builtin(position) p: vec4f${noise ? ', @location(0) @interpolate(flat) grain: vec2f' : ''}) -> @location(0) vec4f {
+  const start = `@fragment fn fs(@builtin(position) p: vec4f${noise ? ', @location(0) @interpolate(flat) grain: vec4f' : ''}) -> @location(0) vec4f {
       let size = vec2f(textureDimensions(camera));
       let uv = p.xy / size;`
-  if (temporal) return `${input}
-    ${noise.temporal}
-    @fragment fn fs(@builtin(position) p: vec4f, @location(0) @interpolate(flat) grain: vec2f) -> Filtered {
-      let uv = p.xy / vec2f(textureDimensions(camera));
-      let now = ${original};
-      let estimate = cleanCamera(now, uv, grain);
-      if (estimate.a == 0.) { return Filtered(vec4f(${correct('now')}, 1.), vec4f(0.)); }
-      let saved = textureLoad(prior, vec2u(p.xy), 0);
-      let clean = stabilize(now, estimate, saved, grain);
-      return Filtered(vec4f(${correct('clean')}, 1.), vec4f(clean, estimate.a));
-    }`
   if (imageOnly) return `${input}
     ${start}
       return vec4f(${correct(foreground)}, 1.);
@@ -290,7 +279,7 @@ export async function createGpuEffect(settings) {
   return createRenderer(settings)
 }
 
-async function createRenderer({ mode, background, width, height, optimized, temporalDenoise, weights, config, lib, noise, meter }) {
+async function createRenderer({ mode, background, width, height, optimized, weights, config, lib, noise, meter }) {
   const canvas = new OffscreenCanvas(width, height)
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) throw new Error('WebGPU unavailable')
@@ -317,8 +306,6 @@ async function createRenderer({ mode, background, width, height, optimized, temp
     device.pushErrorScope('validation')
     const dtype = half ? 'f16' : 'f32'
     const imageOnly = mode === 'off'
-    // No temporal color buffer can be bound to a blur or replacement.
-    const temporal = imageOnly && temporalDenoise && !!noise?.temporal
     const gpu = imageOnly ? null : await lib.WebGPUBackend.create({ device, canvas, dtype })
     const integer = !!optimized?.installIntegerKernels(gpu, jobs)
     if (!integer && optimized?.requireInteger) throw new Error('Packed XL unavailable')
@@ -340,29 +327,27 @@ async function createRenderer({ mode, background, width, height, optimized, temp
       layout: 'auto', compute: { module: device.createShaderModule({ code: shaders.input }), entryPoint: 'ingest' }
     }))
     const modules = new Map()
-    const compile = (code, format = 'rgba16float', constants = {}, saveColor = false) => {
+    const compile = (code, format = 'rgba16float', constants = {}) => {
       if (!modules.has(code)) modules.set(code, device.createShaderModule({ code }))
       const module = modules.get(code)
-      const targets = [{ format }]
-      if (saveColor) targets.push({ format: 'rgba8unorm' })
       return render.call(device, {
         layout: 'auto', vertex: { module, entryPoint: 'vs' },
-        fragment: { module, entryPoint: 'fs', targets, constants }
+        fragment: { module, entryPoint: 'fs', targets: [{ format }], constants }
       })
     }
     const pipeline = (...args) => jobs.push(compile(...args))
     const useBlur = mode === 'blur'
     // Opacity and guide colors are bounded. Halve the two history textures
-    // on the measured HD and compact XL grids. Keep inference at full precision.
+    // on the measured packed grids. The model still computes the same logits.
     const grid = Math.max(width, height)
-    const historyFormat = integer && (grid === 640 || grid === 1024) ? 'rgba8unorm' : 'rgba16float'
+    const historyFormat = integer && grid >= 448 && grid <= 1024 ? 'rgba8unorm' : 'rgba16float'
     if (gpu) pipeline(shaders.matte, historyFormat)
     else jobs.push(null)
     const adjustMotion = optimized?.requireInteger === true
     const display = imageOnly && canvas.getContext('webgpu')
     const format = gpu?.canvasFormat ?? navigator.gpu.getPreferredCanvasFormat()
     if (display) display.configure({ device, format, alphaMode: 'opaque' })
-    pipeline(composite(useBlur, adjustMotion, noise, meter, imageOnly, temporal), format, {}, temporal)
+    pipeline(composite(useBlur, adjustMotion, noise, meter, imageOnly), format)
     if (useBlur) {
       pipeline(isolate)
       pipeline(blur, 'rgba16float', { horizontal: 1 })
@@ -376,43 +361,35 @@ async function createRenderer({ mode, background, width, height, optimized, temp
     let directMeter, checkedMeter = false
     let convert, directColor, checkedImport = false, checkedColor = false
     if (typeof device.importExternalTexture === 'function' && typeof VideoFrame === 'function') {
-      device.pushErrorScope('validation')
-      let candidate
-      try {
-        candidate = compile(`${plane}
+      // All the import paths are optional. Compile independently so a
+      // driver that rejects one can still use the others.
+      function optional(shader, format, accept) {
+        device.pushErrorScope('validation')
+        let candidate
+        try { candidate = compile(shader, format) } catch { /* Keep browser conversion. */ }
+        jobs.push(Promise.all([candidate, device.popErrorScope()]).then(([program, error]) => {
+          if (!error && program) accept(program)
+        }, () => {}))
+      }
+      optional(`${plane}
           @group(0) @binding(0) var video: texture_external;
           @fragment fn fs(@builtin(position) p:vec4f) -> @location(0) vec4f {
             return vec4f(textureLoad(video, vec2u(p.xy)).rgb, 1.);
-          }`, 'rgba8unorm')
-      } catch { /* The synchronous compiler can reject external textures. */ }
-      jobs.push(Promise.all([candidate, device.popErrorScope()]).then(([program, error]) => {
-        if (!error) convert = program
-      }, () => {}))
+          }`, 'rgba8unorm', program => { convert = program })
       // Color alone needs no neighborhood reads. Combine conversion and
       // correction in one pass. Round to the same normalized 8-bit values
       // as the two-pass renderer. Meter the original, uncorrected video.
       if (imageOnly && meter && !noise) {
-        device.pushErrorScope('validation')
-        let fast
-        try {
-          fast = compile(`${plane}
+        optional(`${plane}
             @group(0) @binding(0) var video: texture_external;
             @group(0) @binding(1) var<uniform> levels: vec4f;
             @fragment fn fs(@builtin(position) p:vec4f) -> @location(0) vec4f {
               let rgb = round(saturate(textureLoad(video, vec2u(p.xy)).rgb) * 255.) / 255.;
               return vec4f(rgb * levels.rgb + levels.a, 1.);
-            }`, format)
-        } catch { /* Keep the ordinary conversion. */ }
-        jobs.push(Promise.all([fast, device.popErrorScope()]).then(([program, error]) => {
-          if (!error) directColor = program
-        }, () => {}))
-        // The centers of a 64 by 36 probe on a 1280 or 1920 camera
-        // sit between four texels. Quantize each one before averaging,
-        // just as the intermediate RGBA8 texture does.
-        device.pushErrorScope('validation')
-        let probeProgram
-        try {
-          probeProgram = compile(`${plane}
+            }`, format, program => { directColor = program })
+        // A 64 by 36 probe over a 1280 by 720 or 1920 by 1080 input
+        // samples the center of four texels. Quantize before averaging.
+        optional(`${plane}
             @group(0) @binding(0) var video: texture_external;
             fn tap(p: vec2u) -> vec3f {
               return round(saturate(textureLoad(video, p).rgb) * 255.);
@@ -424,11 +401,7 @@ async function createRenderer({ mode, background, width, height, optimized, temp
               let c = tap(i - vec2u(1, 0));
               let d = tap(i);
               return vec4f((a+b+c+d) / 1020., 1.);
-            }`, 'rgba8unorm')
-        } catch { /* Fall back to metering the ordinary camera texture. */ }
-        jobs.push(Promise.all([probeProgram, device.popErrorScope()]).then(([program, error]) => {
-          if (!error) directMeter = program
-        }, () => {}))
+            }`, 'rgba8unorm', program => { directMeter = program })
       }
     }
     const resources = (program, ...items) => device.createBindGroup({
@@ -476,7 +449,6 @@ async function createRenderer({ mode, background, width, height, optimized, temp
     check()
 
     let source, camera, reduced, temp, fields, intermediate, ingestGroup, reduceGroups, acrossGroups, downGroups, finishGroups, vertical
-    let saved, savedViews, lastTimestamp
     let sigma, index = 0, last = -Infinity, reducer = null
     function resize(w, h, bypass) {
       // A live change in blur strength can resize the background grid.
@@ -498,15 +470,7 @@ async function createRenderer({ mode, background, width, height, optimized, temp
         const entries = [{ binding: 0, resource: camera }]
         if (noise) entries.push({ binding: 1, resource: sampler })
         if (color) entries.push({ binding: 2, resource: { buffer: color } })
-        const layout = finish.getBindGroupLayout(0)
-        if (temporal) {
-          saved?.forEach(t => t.destroy())
-          saved = [texture(w, h, 'rgba8unorm'), texture(w, h, 'rgba8unorm')]
-          savedViews = saved.map(t => t.createView())
-          finishGroups = savedViews.map((_, i) => device.createBindGroup({
-            layout, entries: [...entries, { binding: 3, resource: savedViews[1 - i] }]
-          }))
-        } else finishGroups = [device.createBindGroup({ layout, entries })]
+        finishGroups = [device.createBindGroup({ layout: finish.getBindGroupLayout(0), entries })]
         return
       }
       ingestGroup = resources(ingest, camera, sampler, { buffer: input.buffer })
@@ -539,11 +503,10 @@ async function createRenderer({ mode, background, width, height, optimized, temp
       })
     }
 
-    const cleared = view => ({ view, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' })
-    function draw(encoder, program, group, view, save) {
-      const colorAttachments = [{ view, clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' }]
-      if (save) colorAttachments.push(cleared(save))
-      const pass = encoder.beginRenderPass({ colorAttachments })
+    function draw(encoder, program, group, view) {
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view, clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' }]
+      })
       pass.setPipeline(program)
       pass.setBindGroup(0, group)
       pass.draw(3)
@@ -630,18 +593,7 @@ async function createRenderer({ mode, background, width, height, optimized, temp
           if (imported && fused) draw(encoder, directColor, imported, target)
           else {
             if (imported) draw(encoder, convert, imported, camera)
-            if (temporal) {
-              const stamp = frame.timestamp
-              const jump = Number.isFinite(stamp) && Number.isFinite(lastTimestamp) &&
-                (stamp < lastTimestamp || stamp - lastTimestamp >= 125000)
-              // Fresh GPU textures start at zero. Explicitly invalidate
-              // the prior sample after a pause or a capture clock reset.
-              if (!changed && (!recent || jump)) {
-                encoder.beginRenderPass({ colorAttachments: [cleared(savedViews[1 - index])] }).end()
-              }
-              lastTimestamp = stamp
-              draw(encoder, finish, finishGroups[index], target, savedViews[index])
-            } else draw(encoder, finish, finishGroups[0], target)
+            draw(encoder, finish, finishGroups[0], target)
           }
           if (measure) sampleCamera(encoder, sampleDirect)
           device.queue.submit([encoder.finish()])

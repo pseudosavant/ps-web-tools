@@ -540,7 +540,7 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 .settings-details ul { margin: 5px 0 0; padding-inline-start: 1.35em; }
 .settings-details a { display: inline-block; min-height: 26px; padding-block: 3px; color: var(--accent-strong); font-size: .87rem; }
 .settings-dialog .hint { line-height: 1.35; }
-.settings-dialog [role=status]:empty, #background-detail-hint:empty { position: absolute; }
+.settings-dialog [role=status]:empty { position: absolute; }
 .settings-dialog select { text-overflow: ellipsis; }
 .settings-dialog .field { overflow-wrap: anywhere; hyphens: auto; }
 .device-picker { align-items: center; }
@@ -552,16 +552,31 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 .device-picker select { margin-top: 0; }
 .device-picker .hint { grid-column: 1 / -1; }
 .background-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 6px 12px; }
-.background-row:has(#blur-options[hidden] + #background-image-options[hidden]) .field, #background-detail-hint { grid-column: 1 / -1; }
+.background-row:has(#blur-options[hidden] + #background-image-options[hidden]) .field { grid-column: 1 / -1; }
 .background-image-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .background-image-actions .button { flex: 1 1 auto; padding-inline: 7px; }
-#background-detail-options .field { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
-#background-detail-options select { flex: 1; min-width: 0; margin: 0; }
-#camera-adjustments > div { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 14px; }
-#camera-adjustments .check { font-size: .86rem; cursor: pointer; }
-#camera-adjustments .check:has(:disabled) { opacity: .7; cursor: default; }
-#background-resolution { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+#camera-background { border: 0; padding: 0; }
+#camera-adjustments { padding-block: 5px 8px; }
+.adjustment-controls { display: flex; flex-wrap: wrap; column-gap: 15px; }
+#camera-settings .check { font-size: .87rem; cursor: pointer; }
+#camera-settings .check:has(:disabled) { opacity: .7; cursor: default; }
+#background-resolution { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
+#camera-adjustments #background-resolution { padding-top: 5px; border-block-start: 1px solid var(--line); }
 #background-output-limit { margin: 0; }
+.framing-option .check { font-weight: 650; }
+.framing-option .hint { padding-inline-start: 25px; }
+#outgoing-quality summary { display: flex; align-items: center; justify-content: space-between; list-style: none; }
+#outgoing-quality summary::-webkit-details-marker { display: none; }
+#outgoing-quality summary::after {
+  content: ''; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg); margin-inline: 5px; flex: none;
+}
+#outgoing-quality[open] summary::after { transform: translateY(2px) rotate(225deg); }
+@container (width < 30rem) {
+  .adjustment-controls { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; }
+  .adjustment-controls .check:last-child { grid-column: 1 / -1; }
+  #camera-settings .check { overflow-wrap: anywhere; hyphens: auto; }
+}
 @media (pointer: fine) {
   .settings-dialog select, .settings-panel .button { min-height: 38px; padding-block: 5px; }
 }
@@ -571,8 +586,12 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
   .settings-dialog .dialog-actions { margin-top: 0; padding-top: 6px; }
 }
 @media (max-width: 500px) and (max-height: 700px) {
+  .settings-dialog { max-height: calc(100dvh - 12px); padding-block: 6px; }
+  .settings-dialog .dialog-header { margin-bottom: 4px; }
+  .settings-dialog .dialog-actions { margin-top: 0; padding-top: 5px; }
   #camera-settings { gap: 6px; }
-  #camera-settings fieldset { gap: 5px; padding-block: 5px 8px; }
+  #background-resolution { column-gap: 7px; }
+  #camera-settings fieldset { gap: 4px; }
   #camera-settings .background-row { row-gap: 4px; }
 }
 @container (width < 30rem) {
@@ -598,7 +617,8 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
 .quality-fields .field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(105px, 46%); align-items: center; gap: 10px; font-size: .84rem; }
 .quality-fields select { margin: 0; padding-inline: 6px; }
 @container (min-width: 26rem) {
-  .camera-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .camera-options { grid-template-columns: auto 1fr; align-items: center; }
+  .camera-options .hint { padding-inline-start: 0; }
   .quality-limits { grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)); }
   #camera-quality-heading { grid-column: 2; }
   #screen-quality-heading { grid-column: 3; }

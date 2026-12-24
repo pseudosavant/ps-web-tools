@@ -184,6 +184,63 @@ export function kernel27(mode, asset) {
     swap('.5*(x+y), .25);','.5*(x+y), .13);')
     swap('chroma*edge*weight*gate.y*.94;', 'chroma*edge*weight*gate.y*.985;')
   }
+  // Shorter offsets can detect oscillation close to the pixel grid.
+  // Change only the four axis taps. Leave color sampling at 2.5 pixels.
+  for(const [label, distance] of [['near',1],['mid',1.25],['inside',.875],['quarter',1.125]]) {
+    if(!flags.has(label)) continue
+    swap('let d = 1.5/vec2f', 'let d = '+distance.toFixed(3)+'/vec2f')
+    s=s.replaceAll('1.6666667;', (2.5/distance).toFixed(7)+';')
+  }
+  if(flags.has('match')) {
+    // Restore the approximate variance of an averaged pair at each axis.
+    swap('let turn = .45*delta*delta + .72*bend*bend;', 'let turn = .26*delta*delta + .62*bend*bend;')
+    swap('let guarded = max(energy,3.8*line*line);','let guarded = max(energy,2.25*line*line);')
+    swap('smoothstep(.6*variance, 2.1*variance, line*line)', 'smoothstep(1.*variance, 3.5*variance, line*line)')
+  }
+  if(flags.has('point')) {
+    // Texel loads can replace bilinear samples exactly at unit distance.
+    const names=['a','b','c','e']
+    const destination=['vec2u(max(p.x,1u)-1u,p.y)','vec2u(min(p.x+1u,sz.x-1u),p.y)',
+      'vec2u(p.x,max(p.y,1u)-1u)','vec2u(p.x,min(p.y+1u,sz.y-1u))']
+    const replacement = names.map((key,i)=>'let '+key+' = textureLoad(camera, '+destination[i]+', 0).rgb;').join('\n      ')
+    remove('let a = textureSampleLevel(camera, linear, uv-u','let guide = vec3f',
+      'let sz = textureDimensions(camera);\n      let p = vec2u(uv*vec2f(sz));\n      '+replacement+'\n      ')
+  }
+  // Express energy in noise units. This makes every smoothstep use
+  // constant limits and moves the reciprocal up to the three vertices.
+  if(flags.has('units')) {
+    swap('vec4f(gate, sigma*sigma)', 'vec4f(gate, 1./(sigma*sigma))')
+    swap('let varianceXY = values.zw;', 'let inv = values.zw;')
+    swap('let turn = .45*delta*delta + .72*bend*bend;', 'let turn = (.45*delta*delta + .72*bend*bend)*inv.x;')
+    swap('let variance = varianceXY.x;', '')
+    swap('vec2f(1.1*variance)', 'vec2f(1.1)')
+    swap('1.7*variance, 6.*variance', '1.7, 6.')
+    swap('1.15*curvature*curvature', '1.15*curvature*curvature*inv.x')
+    swap('let guarded = max(energy,3.8*line*line);', 'let detail = line*line*inv.x;\n      let guarded = max(energy, 3.8*detail);')
+    swap('guarded/variance','guarded')
+    swap('.6*variance, 2.1*variance, line*line', '.6, 2.1, detail')
+    swap('let varC = varianceXY.y;', '')
+    swap('6.*varC, 25.*varC, dot(chroma, chroma)', '6., 25., dot(chroma, chroma)*inv.y')
+    swap('8.*variance, 40.*variance', '8., 40.')
+  }
+  if(flags.has('ahead')) {
+    const from=s.indexOf('let p1 = (u+v)'), to=s.indexOf('let offset = mix',from)
+    if(from<0||to<0)throw Error('No color taps')
+    const taps=s.slice(from,to)
+    s=s.slice(0,from)+s.slice(to)
+    swap('let x = .5*(a+b)-rgb;', taps+'let x = .5*(a+b)-rgb;')
+  }
+  if(flags.has('select')) {
+    swap('if (gate.y <= 0.) { return vec4f(base, key); }','')
+    swap('vec4f(resultColor, key)', 'vec4f(select(resultColor,base,gate.y<=0.), key)')
+  }
+  if(flags.has('corners')) {
+    // Expose the 2.5 pixel offsets explicitly so the compiler can issue
+    // the wide and narrow texture samples together.
+    swap('let d = 1.5/vec2f(textureDimensions(camera));', 'let step = 1./vec2f(textureDimensions(camera));\n      let d = 1.5*step;')
+    swap('let p1 = (u+v)*1.6666667;', 'let p1 = 2.5*step;')
+    swap('let p2 = (u-v)*1.6666667;', 'let p2 = vec2f(2.5,-2.5)*step;')
+  }
   if (flags.has('safe')) {
     swap('surrounding*surrounding/(.215*variance.x)','surrounding*surrounding/(.14*variance.x)')
     swap('detail*detail/(2.2*variance.x)','detail*detail/(1.65*variance.x)')

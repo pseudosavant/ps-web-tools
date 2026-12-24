@@ -14,12 +14,14 @@ const options={
   batch:mode==='layers'?1:Number(process.env.BATCH||6),
   level:process.env.LEVEL||'low',
   frameCount:Number(process.env.NFRAMES||4),
+  first:Number(process.env.FIRST27||0),
   screen:Number(process.env.OUTPUT_HEIGHT||1080),
   portrait:process.env.PORTRAIT==='1',
   scenes:(process.env.SCENES21||'111').split(',').map(Number),
   labels:process.env.LABELS21==='1',gl:process.env.GL21==='1',warm:process.env.WARM21==='1',video:process.env.VIDEO21==='1',yuv:process.env.YUV21==='1'
 }
-assert.ok(options.scenes.every(n=>Number.isInteger(n)&&n>=1)&&options.frameCount>=1&&options.frameCount<=48)
+assert.ok(options.scenes.every(n=>Number.isInteger(n)&&n>=1)&&options.frameCount>=1&&Number.isInteger(options.first)&&options.first>=0&&options.first+options.frameCount<=48)
+if(options.first)assert.ok(options.labels&&!options.yuv)
 const shapes={384:224,448:256,512:288,640:384,1024:640,1280:768}
 const root='http://127.0.0.1:4173/meet/'
 const assets=new Map()
@@ -76,7 +78,7 @@ try {
   }
 }finally{await browser.close()}
 
-async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,frameCount,portrait,scenes,labels,gl,warm,video,yuv,resample}){
+async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,frameCount,first,portrait,scenes,labels,gl,warm,video,yuv,resample}){
   const {timestamp18}=await import('./benchmarks/hd/profile18.js')
   const lib=await import('./vendor/background-effects/longpipe/model.js')
   const {unpackWeights}=await import('./0/longpipe-packed.js')
@@ -108,11 +110,14 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
       input.push(new VideoFrame(bytes,{format:'I420',codedWidth:1920,codedHeight:1080,timestamp:i*33333}))
       continue
     }
-    const stem='./v'+scene+'-'+String(i).padStart(2,'0')
+    const stem='./v'+scene+'-'+String(first+i).padStart(2,'0')
     const b=await createImageBitmap(await (await fetch(stem+'.png')).blob())
     if(labels){
       const alpha=await createImageBitmap(await (await fetch(stem+'-alpha.png')).blob())
-      mask.drawImage(alpha,0,0,width,height)
+      // Match the camera crop in both orientations before fitting the mask.
+      const scale = Math.max(W/alpha.width,H/alpha.height)
+      const sw=W/scale, sh=H/scale
+      mask.drawImage(alpha,(alpha.width-sw)/2,(alpha.height-sh)/2,sw,sh,0,0,width,height)
       truth.push(mask.getImageData(0,0,width,height).data)
       alpha.close()
     }
@@ -162,10 +167,14 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
         }
       }else effect.render=(frame,strength)=>render(frame,strength,size)
     }
-    return {effect,alpha}
+    if(effect.alpha27){
+      if(!labels||mode!=='quality') throw Error('Mask readback is only for labeled quality runs')
+      alpha=()=>effect.alpha27()
+    }
+    return {effect,alpha,stored:!!effect.alpha27}
   }
   const now=performance.now.bind(performance)
-  const report={mode,width,height,W,H,name,level,rounds,batch,scenes,video,yuv,resample}
+  const report={mode,width,height,W,H,name,level,rounds,batch,scenes,first,video,yuv,resample}
   const test=await prepare(names.indexOf(name))
   let ref
   let clock=0
@@ -214,7 +223,14 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
     if(gl)Object.assign(report,{gl,warm,refGL:ref.stats,trialGL:test.stats})
     let diff=0,changed=0,mae=0,err=0,peak=0,max=0,outlier=0
     let errorA=0,errorB=0,motionA=0,motionB=0,motion=0,previous
+    let lostA=0,lostB=0,revealedA=0,revealedB=0,edgeA=0,edgeB=0,edges=0
+    const clips=[]
     for(const [f,img] of input.entries()) {
+      if (first && f%frameCount===0) {
+        ref.effect.resetHistory()
+        test.effect.resetHistory()
+      }
+      if(labels && f%frameCount===0) clips.push({scene:scenes[f/frameCount],a:0,b:0,ma:0,mb:0,m:0})
       const a=await read(ref,img),b=await read(test,img)
       if(labels){
         for(let i=0;i<w*h;i++){
@@ -222,10 +238,21 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
           const ae=Math.abs(a.data[i*a.step]-x),be=Math.abs(b.data[i*b.step]-x)
           errorA+=ae
           errorB+=be
+          const clip=clips.at(-1)
+          clip.a+=ae
+          clip.b+=be
+          if(x>.05&&x<.95){edgeA+=ae;edgeB+=be;edges++}
+          if(x>.9&&ae>.5) lostA++
+          if(x>.9&&be>.5) lostB++
+          if(x<.1&&ae>.5) revealedA++
+          if(x<.1&&be>.5) revealedB++
           if(f%frameCount&&Math.abs(x-previous[4*i]/255)>.1){
             motion++
             motionA+=ae
             motionB+=be
+            clip.ma+=ae
+            clip.mb+=be
+            clip.m++
           }
         }
         previous=truth[f]
@@ -246,7 +273,8 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
       }
     }
     const quality={diff,changed,max,peak,alpha:mae/(input.length*w*h),rgb:err/(input.length*W*H*3),outlier,frameCount}
-    if(labels)quality.labels={errorA,errorB,motionA,motionB,motion,pixels:w*h*input.length}
+    if(labels)quality.labels={errorA,errorB,motionA,motionB,motion,pixels:w*h*input.length,
+      stored:!!ref.stored,edgeA,edgeB,edges,lostA,lostB,revealedA,revealedB,clips}
     if(mode==='quality')return {...report,...quality}
     const pairs=[]
     for(let n=0;n<rounds+2;n++){

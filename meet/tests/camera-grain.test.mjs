@@ -23,8 +23,7 @@ test('grain estimates stay inside all HD aspect ratios and avoid block alignment
 
 test('WebGL and WebGPU agree on brightness and color filtering', () => {
   const coefficients = source => source.match(/\b\d+\.\d*|\.\d+/g)
-  const spatial = shader => shader.fragment.replace(/let key = .*?;/,'').replace('vec4f(rgb, 0.)','rgb')
-  assert.deepEqual(coefficients(spatial(noiseGLSL)), coefficients(spatial(noiseWGSL)))
+  assert.deepEqual(coefficients(noiseGLSL.fragment), coefficients(noiseWGSL.fragment))
   for (const shader of [noiseWGSL, noiseGLSL]) {
     assert.match(shader.vertex, /< 720/)
     assert.match(shader.vertex, /wide = i % 3/)
@@ -33,5 +32,5 @@ test('WebGL and WebGPU agree on brightness and color filtering', () => {
     assert.doesNotMatch(shader.fragment, /prior|history|mask|backdrop|storage/)
     assert.match(shader.fragment, /if \(gate\.y <= 0\.\)/)
   }
-  assert.match(noiseWGSL.temporal, /if \(old\.a == 0\.\)/)
+  assert.ok(!noiseWGSL.temporal)
 })

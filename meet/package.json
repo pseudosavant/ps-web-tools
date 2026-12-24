@@ -1,6 +1,6 @@
 {
   "name": "ps-web-tools-meet",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "test:update": "node benchmarks/check-update.mjs",
     "test:background": "node benchmarks/check-camera-menu.mjs && node benchmarks/check-background.mjs",
     "test:framing": "node benchmarks/check-framing.mjs",
+    "test:grain": "node benchmarks/hd/grain27.mjs --verify",
     "test:shaders": "node benchmarks/check-shaders.mjs",
     "bench:join": "node benchmarks/join.mjs",
     "bench:video": "node benchmarks/video.mjs",

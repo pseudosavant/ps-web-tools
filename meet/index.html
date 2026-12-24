@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.8.0">
+  <meta name="room-to-meet-version" content="0.9.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -426,7 +426,7 @@ line two
           <p class="hint" id="camera-input-hint" role="status"></p>
           <button id="camera-reveal" class="button button-secondary" type="button" aria-describedby="camera-input-hint" hidden>Show devices</button>
         </div>
-        <fieldset><legend>Camera background</legend>
+        <fieldset id="camera-background"><legend class="visually-hidden">Camera background</legend>
           <div class="background-row">
             <label class="field">Background effect
               <select id="background-mode" aria-describedby="background-support background-status">
@@ -457,43 +457,30 @@ line two
             <p id="background-image-notice" class="background-status" role="status"></p>
           </div>
           <p id="background-support" class="hint" role="status" hidden></p>
-          <div id="background-detail-options" class="background-row" hidden>
-            <label class="field">Edge detail
-              <select id="background-detail" aria-describedby="background-detail-hint">
-                <option value="auto">Automatic</option>
-                <option value="light">Lower GPU use</option>
-                <option value="xl-webgpu" disabled>XL · WebGPU (experimental)</option>
-                <option value="xl" disabled>XL · WebGL 2 (experimental)</option>
-              </select>
-            </label>
-            <p id="background-detail-hint" class="hint"></p>
-          </div>
         </fieldset>
-        <details id="camera-adjustments" class="settings-details">
-          <summary>Image adjustments</summary>
-          <div>
-            <label class="check"><input id="background-denoise" type="checkbox"> Reduce camera grain (720p+)</label>
+        <fieldset id="camera-adjustments">
+          <legend>Image adjustments</legend>
+          <div class="adjustment-controls">
             <label class="check"><input id="camera-contrast" type="checkbox"> Auto contrast</label>
             <label class="check"><input id="camera-white-balance" type="checkbox"> Auto white balance</label>
+            <label class="check"><input id="background-denoise" type="checkbox"> Reduce camera grain (720p+)</label>
           </div>
-        </details>
-        <div id="background-resolution" hidden>
-          <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p with effects</label>
-          <p id="background-output-limit" class="hint" role="status"></p>
-        </div>
+          <div id="background-resolution" hidden>
+            <label class="check"><input id="background-hd" type="checkbox" aria-describedby="background-output-limit"> Allow 1080p</label>
+            <p id="background-output-limit" class="hint" role="status"></p>
+          </div>
+        </fieldset>
         <p id="background-status" class="background-status" role="status"></p>
         <button id="background-retry" class="button button-secondary" type="button" aria-describedby="background-status" hidden>Retry camera</button>
+        <div class="framing-option">
+          <label class="check"><input id="keep-people-in-frame" type="checkbox" aria-describedby="framing-hint"> Keep people in frame</label>
+          <p id="framing-hint" class="hint">Gently follows one person in a cropped video. Only you see the change.</p>
+        </div>
         <details id="outgoing-quality" class="settings-details">
-          <summary>Framing and video quality</summary>
+          <summary>Video quality</summary>
           <div class="camera-options">
-            <div>
-              <label class="check"><input id="keep-people-in-frame" type="checkbox" aria-describedby="framing-hint"> Keep people in frame</label>
-              <p id="framing-hint" class="hint">On-device face detection gently reframes one cropped video at a time.</p>
-            </div>
-            <div>
-              <label class="check"><input id="hardware-encoding" type="checkbox" aria-describedby="encoding-hint" checked> Prefer hardware encoding</label>
-              <p id="encoding-hint" class="hint">Use hardware when available. Turn off to prefer software.</p>
-            </div>
+            <label class="check"><input id="hardware-encoding" type="checkbox" aria-describedby="encoding-hint" checked> Prefer hardware encoding</label>
+            <p id="encoding-hint" class="hint">Use hardware when available. Turn off to prefer software.</p>
           </div>
           <div class="quality-limits">
             <h3>Outgoing quality</h3>

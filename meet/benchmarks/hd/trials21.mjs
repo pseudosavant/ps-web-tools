@@ -16,6 +16,7 @@ import {matrix21,matrixChoices} from './matrix21.mjs'
 import {depth21} from './depth21.mjs'
 import {trials23} from './trials23.mjs'
 import {trials22} from './trials22.mjs'
+import {fit27,readMasks27,search27} from './mask27.mjs'
 
 const base = 'b671fbf8d15fb011d8e19e71c3b28ec542d59d89'
 const root = fileURLToPath(new URL('../../',import.meta.url))
@@ -36,6 +37,21 @@ export function trial21(variant,profile='') {
   const variants=new Set(variant.split('+'))
   const use=name=>variants.delete(name)
   use('stock')
+  if (process.env.STUDY27 === '1') {
+    // Freeze the kernels before enabling any of the tested shortcuts.
+    const file='longpipe-webgpu.js'
+    for (const f of files) trial.set(f, (f===file || f==='longpipe-integer.js')
+      ? execFileSync('git',['show','2158ad4:meet/'+f],{cwd:root,encoding:'utf8'})
+      : readFileSync(root+f,'utf8').replaceAll('\r\n','\n'))
+    for (const name of ['fit','fitMean','fitDC','fitDW','fitDot']) {
+      if (use(name)) trial.set('longpipe-integer.js',fit27(trial.get('longpipe-integer.js'),name))
+    }
+    for (const name of ['searchRow','searchMean','searchSum','searchDot','searchDepth']) {
+      if (use(name)) trial.set('longpipe-integer.js',search27(trial.get('longpipe-integer.js'),name))
+    }
+    if (use('mask27')) render('(grid === 640 || grid === 1024)', 'grid <= 1024')
+    if (process.env.STORED27 === '1') trial.set(file,readMasks27(trial.get(file)))
+  }
   if (process.env.STUDY24 === '1') {
     // Pin both sides of these shader-only trials to the same 0.5.0 graph.
     const name = 'longpipe-webgpu.js'

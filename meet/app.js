@@ -15,13 +15,13 @@ import { createCallLifetime } from './call-lifetime.js'
 import { CallView, initials, setControlTitle } from './call-view.js'
 import { initializeLocalization, locale, t } from './i18n.js'
 import { createStartupTiming, renderStartupTiming } from './startup-timing.js'
-import { availableDetail, isXL, normalizeDetail, prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
+import { prepareBackgroundImage, readBackgroundImage, readBackgroundPreference, rememberBackgroundImage, rememberBackgroundPreference } from './background-settings.js'
 import { detectBackgroundSupport } from './longpipe-selection.js'
 
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.8.0'
+const version = '0.9.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -987,6 +987,7 @@ function openSettings(selected = settingsTabs[0]) {
     const kind = field.closest('[data-quality]').dataset.quality
     field.value = data.quality[kind]?.[field.dataset.qualityKey] || ''
   }
+  id('outgoing-quality').open = false
   showDialogue('settings-dialog')
   selectSettingsTab(selected)
 }
@@ -1006,7 +1007,7 @@ async function checkBackgroundSupport() {
 
 const imageControls = { denoise: 'background-denoise', autoContrast: 'camera-contrast', whiteBalance: 'camera-white-balance' }
 
-function renderBackground({ mode, blurLevel, outputHeight, status, backend, error, maskWidth }, cameraError, cameraCap) {
+function renderBackground({ mode, blurLevel, outputHeight, status, backend, error }, cameraError, cameraCap) {
   if (status === 'error' && error === 'unavailable') {
     backgroundSupport = { webgl: false, webgpu: false }
   }
@@ -1024,9 +1025,8 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   inputPicker.renderBackground(mode, supported, hint.hidden ? '' : hint.textContent)
   id('blur-options').hidden = !supported || mode !== 'blur'
   id('blur-level').value = blurLevel
-  id('background-detail-options').hidden = !supported || mode === 'off'
   id('background-hd').checked = outputHeight === 1080
-  const { height: limit, frameRate, mobile } = backgroundLimits(outputHeight, mode === 'off')
+  const { height: limit, frameRate } = backgroundLimits(outputHeight, mode === 'off')
   const processingLimit = mode === 'off' ? Math.max(720, limit) : limit
   const height = Math.min(processingLimit, cameraCap || processingLimit)
   for (const [key, control] of Object.entries(imageControls)) {
@@ -1034,26 +1034,14 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
     checkbox.checked = !unavailable && backgroundPreference[key] === true
     checkbox.disabled = !supported || (!checkbox.checked && key === 'denoise' && height < 720)
   }
-  id('background-resolution').hidden = !supported || (mode === 'off' &&
+  // These are independent saved limits. Keep the single control with
+  // the effect whose resolution it changes, even after a live switch.
+  const resolution = id('background-resolution')
+  const group = id(mode === 'off' ? 'camera-adjustments' : 'camera-background')
+  if (resolution.parentElement !== group) group.append(resolution)
+  resolution.hidden = !supported || (mode === 'off' &&
     !Object.keys(imageControls).some(key => backgroundPreference[key]))
   text(id('background-output-limit'), t('Up to {height}p at {frameRate} fps.', { height: String(height), frameRate }))
-  if (supported && mode !== 'off') {
-    const detail = id('background-detail')
-    const webglXL = !mobile && backgroundSupport?.webgl
-    const webgpuXL = !mobile && backgroundSupport?.packedXL
-    detail.querySelector('[value="xl"]').disabled = !webglXL
-    detail.querySelector('[value="xl-webgpu"]').disabled = !webgpuXL
-    detail.value = activeDetail()
-    let hint = ''
-    if (isXL(backgroundPreference.detail) && detail.value === 'auto') {
-      hint = t('XL is unavailable here. Automatic detail is active.')
-    } else if (isXL(detail.value) && status === 'active' && maskWidth) {
-      hint = maskWidth >= 1024 ? t('XL is active.') : t('Using a lighter effect for now.')
-    } else if (isXL(detail.value)) {
-      hint = t('XL refines edges around hair and hands. It downloads about 8 MB on first use.')
-    }
-    text(id('background-detail-hint'), hint)
-  }
   const showImage = supported && mode === 'replace'
   id('background-image-options').hidden = !showImage
   id('background-image-info').hidden = !showImage
@@ -1079,17 +1067,13 @@ function renderBackground({ mode, blurLevel, outputHeight, status, backend, erro
   } else text(message, '')
 }
 
-function activeDetail() {
-  return availableDetail(backgroundPreference.detail, backgroundSupport, backgroundLimits().mobile)
-}
-
 function applyBackground() {
   const { mode, blurLevel, denoise, autoContrast, whiteBalance, adjustmentHeight } = backgroundPreference
   // Color and grain alone need no segmentation. Keep a separate ceiling
   // so enabling default color correction doesn't lower desktop HD calls.
   const outputHeight = mode === 'off' ? adjustmentHeight ?? (backgroundLimits().mobile ? 720 : 1080) :
     backgroundPreference.outputHeight
-  media?.setBackground({ mode, blurLevel, outputHeight, denoise, autoContrast, whiteBalance, detail: activeDetail(),
+  media?.setBackground({ mode, blurLevel, outputHeight, denoise, autoContrast, whiteBalance, detail: 'auto',
     image: mode === 'replace' ? backgroundImage?.blob ?? null : null })
 }
 
@@ -1283,15 +1267,6 @@ function selectBackground(mode) {
 id('background-mode').addEventListener('change', event => selectBackground(event.target.value))
 id('blur-level').addEventListener('change', event => {
   backgroundPreference.blurLevel = event.target.value
-  rememberBackgroundPreference(backgroundPreference)
-  applyBackground()
-})
-id('background-detail').addEventListener('change', event => {
-  if (event.target.selectedOptions[0]?.disabled) {
-    event.target.value = activeDetail()
-    return
-  }
-  backgroundPreference.detail = normalizeDetail(event.target.value)
   rememberBackgroundPreference(backgroundPreference)
   applyBackground()
 })
@@ -1517,9 +1492,6 @@ window.addEventListener('meeting-languagechange', () => {
   renderMedia()
 })
 
-// Start compact on narrow screens. Keep the user's choice when switching tabs.
-id('camera-adjustments').open = window.matchMedia('(min-width: 30rem)').matches
-id('outgoing-quality').open = window.matchMedia('(min-width: 30rem) and (min-height: 860px)').matches
 mountQualityFields()
 freshMedia()
 void readBackgroundImage().then(image => {

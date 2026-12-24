@@ -24,12 +24,19 @@ function add(name, file) {
 }
 for (const f of ['longpipe-kernel','longpipe-detail','longpipe-network','longpipe-webgpu','longpipe-webgl','longpipe-noise']) {
   add(f+'.js',f+'.js')
-  assets.set('old/'+f+'.js',execFileSync('git',['show','d8b8004:meet/'+f+'.js'],{encoding:'utf8'}))
+  if(!verify) assets.set('old/'+f+'.js',execFileSync('git',['show','d8b8004:meet/'+f+'.js'],{encoding:'utf8'}))
+}
+// The first implementation is a frozen reference for the temporal,
+// kernel and resize experiments. Only release reads the current source.
+if (env.TASK27==='scale' || modes.some(m=>m==='spatial' || m==='temporal' || m.startsWith('kernel-'))) {
+  for(const file of ['longpipe-webgpu.js','longpipe-noise.js']) {
+    assets.set('temporal/'+file,execFileSync('git',['show','2158ad4:meet/'+file],{encoding:'utf8'}))
+  }
 }
 if(env.TASK27==='scale') {
   const { scale27 } = await import('./scale27.mjs')
   add('scale.js','benchmarks/hd/scale27-check.js')
-  for(const mode of ['linear','loads']) assets.set(mode+'/longpipe-webgpu.js',scale27(assets.get('longpipe-webgpu.js'),mode))
+  for(const mode of ['linear','loads']) assets.set(mode+'/longpipe-webgpu.js',scale27(assets.get('temporal/longpipe-webgpu.js'),mode))
 }
 if(env.TASK27==='view') {
   assert.ok(!real && modes[0]==='off')
@@ -38,10 +45,11 @@ if(env.TASK27==='view') {
   add('view.js','benchmarks/hd/grain27-view.js')
 }
 add('rtc.js','benchmarks/hd/grain27-rtc.js')
+add('camera-encoding.js','camera-encoding.js')
 add('batch.js','benchmarks/hd/grain27-batch.js')
 for (const mode of modes) {
-  if (['off','old','score','release','spatial'].includes(mode)) continue
-  const trial = mode.startsWith('kernel-') ? kernel27(mode, name=>assets.get(name)) :
+  if (['off','old','score','release','spatial','temporal'].includes(mode)) continue
+  const trial = mode.startsWith('kernel-') ? kernel27(mode, name=>assets.get('temporal/'+name)) :
     variants(mode, name=>assets.get('old/'+name))
   for (const [file, text] of Object.entries(trial)) assets.set(mode+'/'+file,text)
 }
@@ -122,7 +130,7 @@ try {
     }
   } else for (const api of backends) for (const amount of sets) {
     const opts = {api, amount, modes, count, real, height, start:Number(env.START27||0), stride:Number(env.STRIDE27||1),
-      gain:Number(env.GAIN27||1), kind:env.KIND27||'uniform', task:env.TASK27||'quality',duration:Number(env.MS27||4000),rate:Number(env.RATE27||3500000)}
+      gain:Number(env.GAIN27||1), kind:env.KIND27||'uniform', task:env.TASK27||'quality',recovery:env.RECOVER27==='1',duration:Number(env.MS27||4000),rate:Number(env.RATE27||3500000)}
     const result = await page.evaluate(async o=>{
       try {
         if(o.task==='scale') return await (await import('./scale.js')).scaled(o.real,o.count)

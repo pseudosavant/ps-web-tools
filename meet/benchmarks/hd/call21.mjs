@@ -107,11 +107,15 @@ const control26=flags.delete('before26')
 const native720=flags.delete('native720')
 const files=current ? new Map() : trial21([...flags].join('+')||'stock')
 if(current){
-  if (flags.delete('before27')) {
+  // Pin the experimental history path for comparisons after the release
+  // filter changes. The same revision contains the original resize trial.
+  const lab27 = flags.delete('lab27') || flags.has('scale27') || flags.has('spatial27') ||
+    [...flags].some(name=>name.startsWith('kernel-'))
+  if (lab27 || flags.delete('before27')) {
     const { execFileSync } = await import('node:child_process')
     for (const f of ['longpipe-webgpu.js','longpipe-webgl.js','longpipe-worker.js','longpipe-effects.js','background-effects.js',
       'longpipe-noise.js','background-models.js','longpipe-selection.js','camera-color.js']) {
-      files.set(f,execFileSync('git',['show','d8b8004:meet/'+f],{encoding:'utf8'}))
+      files.set(f,execFileSync('git',['show',(lab27?'2158ad4':'d8b8004')+':meet/'+f],{encoding:'utf8'}))
     }
   }
   if (control26) {
@@ -168,6 +172,13 @@ if(current){
     for(const [name,patch] of [['longpipe-webgpu.js',scale27],['longpipe-worker.js',scaleWorker27]]) {
       files.set(name,patch(files.get(name) ?? await readFile(name,'utf8')))
     }
+  }
+  if (flags.delete('clock27')) {
+    const file='background-effects.js'
+    let code=files.get(file) ?? await readFile(file,'utf8')
+    code=change(code,'const pace = imageOnly && denoise && !limits.mobile', 'const pace = !limits.mobile')
+    code=change(code,'Math.min(size.width, size.height) >= 1080','Math.min(size.width, size.height) >= 720')
+    files.set(file,code)
   }
   if(flags.delete('tiny')){
     const r='longpipe-webgpu.js'
@@ -282,7 +293,7 @@ if(native720){
 if(extra)s=change(s,"sender.setParameters(parameters)","sender.setParameters({...parameters,degradationPreference:'balanced'})")
 if (process.env.CROSS26) {
   const schedule = process.env.CROSS26.split(',').map(Number)
-  assert.ok(current && denoise && imageOnly && !control26 && !process.env.PACE26)
+  assert.ok(current && (denoise && imageOnly || variant.includes('clock27')) && !control26 && !process.env.PACE26)
   assert.ok(schedule.length === 4 && schedule.every(v=>v===1||v===0))
   s=change(s,"if (data === 'start') {",`if(data==='pace:on'||data==='pace:off') {
       window.hold26 = data==='pace:off'

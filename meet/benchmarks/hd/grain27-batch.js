@@ -82,7 +82,8 @@ function corrupt(data,amount,n,kind) {
 }
 
 export async function renderer(mode,api) {
-  const path = (mode==='release'||mode==='spatial') ? './' : './'+(['off','score'].includes(mode) ? 'old':mode)+'/'
+  const graph = ['off','score'].includes(mode) ? 'old' : mode==='spatial' ? 'temporal' : mode
+  const path = graph==='release' ? './' : './'+graph+'/'
   const {createGpuEffect} = await import(path+'longpipe-'+api+'.js')
   const gpu = api==='webgpu'
   let noise = mode==='off' ? undefined : (await import(path+'longpipe-noise.js'))[gpu?'noiseWGSL':'noiseGLSL']
@@ -90,11 +91,74 @@ export async function renderer(mode,api) {
     const body = gpu ? 'if (grain >= 0.) { return vec3f(grain); }' : 'if (grain >= 0.) return vec3(grain);'
     noise = {...noise,fragment:noise.fragment.replace('if (grain <= 0.)',body+' if (grain <= 0.)')}
   }
-  return createGpuEffect({mode:'off',width:448,height:256,noise,temporalDenoise:mode==='release'||(mode.startsWith('kernel-')&&!mode.endsWith('-spatial')),meter:{due:()=>false}})
+  return createGpuEffect({mode:'off',width:448,height:256,noise,temporalDenoise:mode==='temporal'||(mode.startsWith('kernel-')&&!mode.endsWith('-spatial')),meter:{due:()=>false}})
 }
 
 function makeFrame(data,n) {
   return new VideoFrame(data,{format:'I420',codedWidth:w,codedHeight:h,timestamp:Math.round(n*1e6/30)})
+}
+
+// With no simulated noise there is no clean target. Report a proxy for
+// visible shimmer on the original clips. Classify 8 by 8 blocks using
+// only the untreated frames and their quadrant averages. A per-block
+// mean change removes slow drift in illumination. Real motion and codec
+// artifacts can still contribute. These values are separate from RMSE.
+function naturalNoise() {
+  let px=0, referenceEnergy=0, outputEnergy=0, chromaEnergy=0, outColor=0
+  let pair
+  return {
+    add(ref,out) {
+      if(pair) {
+        for(let top=0;top<height;top+=8)for(let left=0;left<width;left+=8) {
+          let ymin=255,ymax=0, active=false
+          for(let r=0;r<8;r+=4)for(let c=0;c<8;c+=4) {
+            let a=0,b=0
+            for(let j=0;j<4;j++) {
+              const p=((top+r+j)*width+left+c)*4
+              for(let k=p;k<p+16;k+=4) {
+                a+=y(ref,k)
+                b+=y(pair.ref,k)
+              }
+            }
+            if(Math.abs(a-b)>48) active=true
+            ymin=Math.min(ymin,a/16,b/16)
+            ymax=Math.max(ymax,a/16,b/16)
+          }
+          if(active||ymax-ymin>6)continue
+          let ax=0,bx=0,sx=0,tx=0,cr=0,cb=0,ur=0,ub=0,ce=0,ue=0
+          for(let j=0;j<8;j++){
+            const p=((top+j)*width+left)*4
+            for(let k=p;k<p+32;k+=4){
+              const a=y(ref,k)-y(pair.ref,k), b=y(out,k)-y(pair.out,k)
+              ax+=a
+              bx+=b
+              sx+=a*a
+              tx+=b*b
+              const red=ref[k]-pair.ref[k]-a, blue=ref[k+2]-pair.ref[k+2]-a
+              const u=out[k]-pair.out[k]-b, v=out[k+2]-pair.out[k+2]-b
+              cr+=red
+              cb+=blue
+              ur+=u
+              ub+=v
+              ce+=red*red+blue*blue
+              ue+=u*u+v*v
+            }
+          }
+          referenceEnergy+=sx-ax*ax/64
+          outputEnergy+=tx-bx*bx/64
+          chromaEnergy+=ce-(cr*cr+cb*cb)/64
+          outColor+=ue-(ur*ur+ub*ub)/64
+          px+=64
+        }
+      }
+      pair={ref,out}
+    },
+    summary() {
+      const rms=(e,n)=>round(Math.sqrt(Math.max(e,0)/Math.max(n,1)))
+      return {px,rawLuma:rms(referenceEnergy,px),afterLuma:rms(outputEnergy,px),
+        rawColor:rms(chromaEnergy,px*2),afterColor:rms(outColor,px*2)}
+    }
+  }
 }
 
 function measurements(real) {
@@ -179,7 +243,7 @@ async function loadFrame(k) {
   }
   return rawFrames.get(k)
 }
-export async function batch({api,amount,modes,count,real,start,stride,gain,kind,task,duration,rate,height:inputHeight}){
+export async function batch({api,amount,modes,count,real,start,stride,gain,kind,task,duration,rate,recovery,height:inputHeight}){
   h=inputHeight
   w=h*16/9
   plane=w*h
@@ -209,6 +273,7 @@ export async function batch({api,amount,modes,count,real,start,stride,gain,kind,
     const noisy = kind === 'matched'
       ? new Uint8Array(await (await fetch('./matched/'+k)).arrayBuffer())
       : corrupt(data,amount,i,kind)
+    if(rtc)rtc.stamp(noisy,w,left,top,i)
     series.push({ref:makeFrame(data,i),input:makeFrame(noisy,i)})
   }
   if(task==='timing') {
@@ -229,8 +294,9 @@ export async function batch({api,amount,modes,count,real,start,stride,gain,kind,
   for(const mode of modes) {
     const model=await renderer(mode,api)
     const stats = measurements(real)
+    const natural=real && !amount && task==='quality' && gain===1 && naturalNoise()
     const scores=[]
-    const decoded=rtc && await rtc.deliver({series,model,levels,w,h,left,top,width,height,stats,ms:duration,rate})
+    const decoded=rtc && await rtc.deliver({series,model,levels,w,h,left,top,width,height,stats,ms:duration,rate,recovery})
     if(task==='quality'){
       let prev
       for (const item of series) {
@@ -238,12 +304,14 @@ export async function batch({api,amount,modes,count,real,start,stride,gain,kind,
         if(mode==='split-probe') scores.push([output[0]/8,output[1]/8])
         else if (mode==='score') scores.push(round(output[0]/255))
         else stats.add(item.clean,output,item.noisy,prev)
+        if(natural) natural.add(item.clean,output)
         prev=item.clean
       }
     }
     await model.sync()
     model.close()
     const summary=scores.length ? {scores} : stats.summary()
+    if(natural) summary.natural=natural.summary()
     results.push({api,height:h,real,kind,gain,amount,mode,...decoded,...summary})
   }
   for (const frame of series) {
@@ -295,9 +363,9 @@ async function timing(api,modes,series,levels) {
 export async function checkGrain(api) {
   const {createGpuEffect}=await import('./longpipe-'+api+'.js')
   const noise=(await import('./longpipe-noise.js'))[api==='webgpu'?'noiseWGSL':'noiseGLSL']
-  const create=temporalDenoise=>createGpuEffect({mode:'off',width:448,height:256,noise,temporalDenoise})
-  const spatial=await create(false)
-  const release=await create(true)
+  const create=()=>createGpuEffect({mode:'off',width:448,height:256,noise})
+  const spatial=await create()
+  const release=await create()
   const off=await createGpuEffect({mode:'off',width:448,height:256,meter:{due:()=>false}})
   const neutral=new Float32Array([1,1,1,0])
   const canvas=new OffscreenCanvas(160,128)
@@ -309,6 +377,21 @@ export async function checkGrain(api) {
   }
   const difference=(a,b)=>a.reduce((n,v,i)=>n+Math.abs(v-b[i]),0)
   function assert(ok,label){if(!ok)throw Error(api+' '+label)}
+  // Compare the RGB scatter on each channel with the untreated patch.
+  // Measuring around that channel's mean avoids assuming a YUV matrix.
+  function scatter(patch) {
+    const sum=[0,0,0]
+    let energy=0
+    for(let i=0;i<patch.length;i+=4) {
+      assert(patch[i+3]===255,'unexpected transparency')
+      for(let k=0;k<3;k++) {
+        sum[k]+=patch[i+k]
+        energy+=patch[i+k]**2
+      }
+    }
+    const count=patch.length/4
+    return Math.sqrt((energy-sum.reduce((s,v)=>s+v*v/count,0))/(3*count))
+  }
   const frames=[]
   function make(w,h,stamp,center=92,seed=200) {
     const data=new Uint8Array(w*h*3/2)
@@ -324,7 +407,9 @@ export async function checkGrain(api) {
     const a=make(1280,720,0), b=make(1280,720,33333,92,123)
     const want=read(await spatial.render(b))
     const input=read(await off.render(b,.15,undefined,neutral))
-    assert(difference(input,want)>input.length*.6,'filter inactive')
+    const ratio=round(scatter(want)/scatter(input))
+    assert(ratio<.8,'flat patch not cleaned '+ratio)
+    assert(Math.abs(input.reduce((x,y)=>x+y,0)-want.reduce((x,y)=>x+y,0))<input.length,'mean changed')
     assert(difference(read(await release.render(b)),want)===0,'first history not empty')
     const sample=async()=>{
       release.resetHistory()
@@ -333,8 +418,7 @@ export async function checkGrain(api) {
       return read(await release.render(b))
     }
     const change=difference(await sample(),want)
-    if(api==='webgpu')assert(change>1000,'no temporal effect')
-    else assert(!change,'unexpected WebGL history')
+    assert(!change,'unexpected camera history')
     release.resetHistory()
     assert(!difference(read(await release.render(b)),want),'reset kept a prior color')
     const gap=make(1280,720,500000,92,123)
@@ -348,7 +432,7 @@ export async function checkGrain(api) {
     const small=make(960,540,133332)
     assert(!difference(read(await release.render(small)),read(await off.render(small,.15,undefined,neutral))),'below threshold')
     await Promise.all([release.sync(),spatial.sync(),off.sync()])
-    return {api,change,pass:true}
+    return {api,change,ratio,pass:true}
   } finally {
     frames.forEach(frame=>frame.close())
     for(const effect of [release,spatial,off])effect.close()

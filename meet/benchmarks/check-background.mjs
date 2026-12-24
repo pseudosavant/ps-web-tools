@@ -124,6 +124,13 @@ async function check({ mobile = false, unsupported = false } = {}) {
     }
     const path = resolve(root, url.slice(home.length).split(/[?#]/)[0] || 'index.html')
     if (!path.startsWith(root + sep)) return route.abort()
+    // Keep explicit model selection strictly in this isolated test origin.
+    if (url.endsWith('/app.js')) {
+      const source = await readFile(path, 'utf8')
+      const body = source.replace("whiteBalance, detail: 'auto',", "whiteBalance, detail: window.testDetail ?? 'auto',") +
+        "\nwindow.selectDetail = detail => { window.testDetail = detail; applyBackground() }"
+      return route.fulfill({ contentType: 'text/javascript', body })
+    }
     if (unsupported && url.endsWith('/longpipe-support.js')) {
       const body = 'self.OffscreenCanvas = undefined\n' + await readFile(path, 'utf8')
       return route.fulfill({ contentType: 'text/javascript', body })
@@ -227,13 +234,14 @@ async function check({ mobile = false, unsupported = false } = {}) {
     assert.ok(await page.isChecked('#camera-white-balance'))
     assert.equal(await page.isChecked('#background-hd'), !mobile)
     await mode.selectOption('blur')
-    assert.equal(await page.inputValue('#background-detail'), 'auto')
-    assert.equal(await page.locator('#background-detail option[value="xl"]').isDisabled(), mobile)
-    const packed = await page.locator('#background-detail option[value="xl-webgpu"]').isEnabled()
-    if (mobile) assert.equal(packed, false)
+    assert.equal(await page.locator('#background-detail').count(), 0)
+    const packed = !mobile && await page.evaluate(async () => {
+      const { detectBackgroundSupport } = await import('./longpipe-selection.js')
+      return !!(await detectBackgroundSupport()).packedXL
+    })
+    const selectDetail = choice => page.evaluate(value => window.selectDetail(value), choice)
     assert.ok(!await page.isChecked('#background-hd'))
     assert.ok(!await page.isChecked('#background-denoise'))
-    if (!await page.isVisible('#background-denoise')) await page.click('#camera-adjustments summary')
     assert.ok(await page.isVisible('#background-denoise'))
     assert.equal(await page.isDisabled('#background-denoise'), mobile)
     assert.equal(await page.inputValue('#blur-level'), 'low')
@@ -276,7 +284,6 @@ async function check({ mobile = false, unsupported = false } = {}) {
     assert.equal(await page.evaluate(() => window.sources.length), 1)
     if (mobile) await page.uncheck('#background-hd')
     if (packed) {
-      const detail = page.locator('#background-detail')
       const xlFrame = async (mode, width, w, h) => {
         await page.waitForFunction(expected => window.xlFrames.filter(frame =>
           frame[0] === expected[0] && frame[1] >= expected[1] && frame[2] === expected[2] &&
@@ -285,18 +292,16 @@ async function check({ mobile = false, unsupported = false } = {}) {
             console.error(JSON.stringify(await page.evaluate(() => ({
               workers: window.workerLog, seen: [...new Set(window.xlFrames.map(f => f.join()))],
               status: document.querySelector('#background-status').textContent,
-              hint: document.querySelector('#background-detail-hint').textContent,
               rate: window.sources[0].getSettings().frameRate,
             }))))
             throw error
           })
-        assert.equal(await page.textContent('#background-detail-hint'), 'XL is active.')
       }
       assert.ok(!models.some(path => path.endsWith('model_xl.packed.bin')))
-      await detail.selectOption('xl-webgpu')
+      await selectDetail('xl-webgpu')
       await active(false, /WebGPU/)
       await xlFrame('blur', 1024, 1280, 720)
-      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background')).detail), 'xl-webgpu')
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background')).detail), undefined)
       await page.check('#background-hd')
       await xlFrame('blur', 1024, 1920, 1080)
       await page.evaluate(() => window.orient(true, 2))
@@ -309,14 +314,13 @@ async function check({ mobile = false, unsupported = false } = {}) {
       const failed = page.waitForResponse(response => response.url().endsWith('model_xl.packed.bin') && response.status() === 503)
       await mode.selectOption('blur')
       await active(true, /WebGPU/)
-      await page.waitForFunction(() => document.querySelector('#background-detail-hint').textContent === 'Using a lighter effect for now.')
       await failed
       await page.waitForFunction(() => document.querySelector('#preview-video').currentTime > 1)
       assert.equal(xlFailures, 1)
       assert.equal(await page.evaluate(() => window.rawLeaks), 0)
       await active(true, /WebGPU/)
       blockXL = false
-      await detail.selectOption('auto')
+      await selectDetail('auto')
       console.log('Verified WebGPU XL blur, replacement, rotation, resolution change and missing model fallback.')
     }
     await page.evaluate(portrait => window.orient(portrait), !mobile)
@@ -324,13 +328,9 @@ async function check({ mobile = false, unsupported = false } = {}) {
     await mode.selectOption('replace')
     await active(!mobile)
     assert.deepEqual(await page.evaluate(() => [...window.composedModes]), ['blur', 'replace'])
-    const detail = page.locator('#background-detail')
     for (const choice of mobile ? ['light', 'auto'] : ['xl', 'light', 'auto']) {
-      await detail.selectOption(choice)
-      await page.waitForFunction(expected => {
-        const pref = JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))
-        return (pref?.detail ?? 'auto') === expected
-      }, choice)
+      await selectDetail(choice)
+      assert.equal(await page.evaluate(() => window.testDetail), choice)
       await active(!mobile)
     }
     if (mobile) await page.check('#background-hd')
@@ -369,7 +369,7 @@ async function check({ mobile = false, unsupported = false } = {}) {
     await page.waitForFunction(() => document.querySelector('#background-status').dataset.state === 'active')
     assert.ok(await page.evaluate(() => document.querySelector('#preview-video').srcObject?.getVideoTracks()[0] !== window.sources[0]))
     await settings()
-    if (!await page.isVisible('#camera-contrast')) await page.click('#camera-adjustments summary')
+    assert.ok(await page.isVisible('#camera-contrast'))
     await page.uncheck('#camera-contrast')
     await page.uncheck('#camera-white-balance')
     assert.ok(await page.isHidden('#background-resolution'))

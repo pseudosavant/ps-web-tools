@@ -214,19 +214,3 @@ test('abort while presenting a completed frame discards that output too', async 
   await assert.rejects(pending, { name: 'AbortError' })
   assert.ok(output.closed)
 })
-
-test('only standalone WebGPU grain reduction can request camera color history', async t => {
-  const f = fixture(t)
-  for (const [backend, mode, denoise, temporalDenoise, allowed] of [
-    ['webgpu', 'off', true, true, true],
-    ['webgl', 'off', true, true, false],
-    ['webgpu', 'off', true, false, false],
-    ['webgpu', 'off', false, true, false],
-    ['webgpu', 'blur', true, true, false],
-    ['webgpu', 'replace', true, true, false],
-  ]) {
-    const worker = await f.start({ backend, mode, denoise, autoContrast: true, temporalDenoise, image: landscape })
-    assert.equal(f.requests.at(-1).temporalDenoise, allowed)
-    worker.close()
-  }
-})

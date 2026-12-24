@@ -12,7 +12,7 @@ export function stamp(data,w,x,y,index) {
   }
 }
 
-export async function deliver({series,model,levels,w,h,left,top,width,height,stats,ms,rate}) {
+export async function deliver({series,model,levels,w,h,left,top,width,height,stats,ms,rate,recovery}) {
   if (series.length > 63) throw Error('Counter supports up to 63 source frames')
   const pc = new RTCPeerConnection({iceServers:[]})
   const remote = new RTCPeerConnection({iceServers:[]})
@@ -84,11 +84,21 @@ export async function deliver({series,model,levels,w,h,left,top,width,height,sta
     await sendOffer(pc,remote)
     await sendOffer(remote,pc)
     const next=sender.getParameters()
-    const codec=next.codecs.find(c=>c.mimeType==='video/H264'&&c.sdpFmtpLine?.includes('profile-level-id=4d')&&
+    const encoders = recovery && new (await import('./camera-encoding.js')).CameraEncoders()
+    const size = {width:w,height:h,framerate:30,bitrate:rate}
+    const codec = recovery ? await encoders.choose(next.codecs,size,true) : next.codecs.find(c=>c.mimeType==='video/H264'&&c.sdpFmtpLine?.includes('profile-level-id=4d')&&
       c.sdpFmtpLine?.includes('packetization-mode=1'))
     if(!codec)throw Error('H264 Main unavailable')
     next.encodings[0].codec=codec
     await sender.setParameters(next)
+    const other = recovery && await encoders.alternate(sender.getParameters().codecs,size,codec)
+    if(recovery&&!other)throw Error('Missing alternate hardware profile')
+    async function stage(rate, profile) {
+      const params=sender.getParameters()
+      params.encodings[0].maxBitrate=rate
+      params.encodings[0].codec=profile
+      await sender.setParameters(params)
+    }
     const rx=await receiver
     read=new MediaStreamTrackProcessor({track:rx}).readable.getReader()
     const drain=consume(read)
@@ -100,10 +110,19 @@ export async function deliver({series,model,levels,w,h,left,top,width,height,sta
     }
     let target=performance.now()
     const first=target
-    let n=0
+    let n=0, step=0
     while(!from||performance.now()-state < ms) {
       const time=performance.now()
-      if(!from&&time-first>3500){
+      // Force the same staging sequence as call21 to compare delivered
+      // images with a similar hardware encoder budget. A real call only
+      // applies the recovery when sender statistics warrant it.
+      if(recovery) {
+        const elapsed=time-first
+        if(!step && elapsed>3200){await stage(2200000,codec);step++}
+        else if(step===1 && elapsed>4700){await stage(2200000,other);step++}
+        else if(step===2 && elapsed>6200){await stage(rate,other);step++}
+      }
+      if(!from&&time-first>(recovery?8300:3500)){
         from=await measure()
         state=time
       }

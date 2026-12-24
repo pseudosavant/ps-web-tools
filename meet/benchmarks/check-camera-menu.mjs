@@ -15,7 +15,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH 
 async function check(locale, width, supported = true) {
   const mobile = width < 500
   const context = await browser.newContext({
-    locale, viewport: { width, height: mobile ? 640 : 780 }, hasTouch: mobile, serviceWorkers: 'block'
+    locale, viewport: { width, height: mobile ? 640 : 980 }, hasTouch: mobile, serviceWorkers: 'block'
   })
   const page = await context.newPage()
   const errors = []
@@ -80,7 +80,7 @@ async function check(locale, width, supported = true) {
       assert.equal(await page.inputValue('#background-mode'), value)
       assert.deepEqual(await page.evaluate(() =>
         JSON.parse(localStorage.getItem('ps-web-tools-meeting-camera-background'))),
-        { mode: value, blurLevel: 'very-low', blurScale: 2, detail: 'light', outputHeight: 1080,
+        { mode: value, blurLevel: 'very-low', blurScale: 2, outputHeight: 1080,
           autoContrast: true, whiteBalance: true })
       if (!mobile) assert.ok(await camera.evaluate(button => document.activeElement === button))
     }
@@ -111,7 +111,10 @@ async function check(locale, width, supported = true) {
       assert.equal(await page.locator('#display-settings [data-quality]').count(), 0)
       assert.equal(await page.locator('#camera-settings [data-quality]').count(), 2)
       assert.equal(await page.locator('#outgoing-quality').evaluate(panel => panel.open), false)
-      assert.equal(await page.locator('#camera-adjustments').evaluate(panel => panel.open), !mobile)
+      assert.ok(await page.isVisible('#camera-adjustments #camera-contrast'))
+      assert.ok(await page.isVisible('#camera-settings #keep-people-in-frame'))
+      assert.ok(await page.isVisible('#camera-background #background-hd'))
+      assert.equal(await page.locator('#background-detail').count(), 0)
       if (!mobile) {
         const top = name => page.locator('#' + name).evaluate(el => el.getBoundingClientRect().top)
         assert.equal(await top('background-mode'), await top('blur-level'))
@@ -134,7 +137,6 @@ async function check(locale, width, supported = true) {
       assert.ok(await page.isHidden('#background-image-choose'))
       assert.equal(await page.isChecked('#background-denoise'), !mobile)
       assert.ok(await page.locator('#settings-body').evaluate(body => body.scrollHeight <= body.clientHeight))
-      if (mobile) await page.click('#camera-adjustments summary')
       await page.click('#outgoing-quality summary')
       const fields = page.locator('#camera-settings [data-quality-key]')
       assert.equal(await fields.count(), 6)
@@ -160,6 +162,8 @@ async function check(locale, width, supported = true) {
       await page.click('#settings-dialog .button-primary[data-close]')
       await open('blur')
       await page.click('#input-settings')
+      assert.ok(!await cameraLimit.isVisible())
+      await page.click('#outgoing-quality summary')
       assert.equal(await cameraLimit.inputValue(), '720')
       assert.equal(await screenLimit.inputValue(), '1440')
       await cameraLimit.selectOption('')
@@ -173,7 +177,7 @@ async function check(locale, width, supported = true) {
       assert.ok(await page.isChecked('#camera-white-balance'))
       await page.uncheck('#camera-contrast')
       assert.ok((await page.textContent('#background-output-limit')).includes('720'))
-      assert.ok(await page.isHidden('#background-detail-options'))
+      assert.ok(await page.isVisible('#camera-adjustments #background-hd'))
       await page.click('#settings-dialog .button-primary[data-close]')
     }
     await page.click('#preview [data-input-options="audio"]')
@@ -189,7 +193,9 @@ async function check(locale, width, supported = true) {
     const framing = page.locator('#camera-settings #keep-people-in-frame')
     async function checkPreferences(preferHardware, keepInFrame) {
       await page.click('#entry-settings')
-      if (!await hardware.isVisible()) await page.click('#outgoing-quality summary')
+      assert.ok(await framing.isVisible())
+      assert.ok(await hardware.isHidden())
+      await page.click('#outgoing-quality summary')
       assert.ok(await hardware.isEnabled() && await framing.isEnabled())
       assert.equal(await hardware.isChecked(), preferHardware)
       assert.equal(await framing.isChecked(), keepInFrame)

@@ -130,11 +130,11 @@ async function checkRecovery(host, guest) {
   }
   if (process.env.BLUR23 === '1') {
     const settings = await host.evaluate(() => ({
-      detail: document.querySelector('#background-detail').value,
+      manualDetail: !!document.querySelector('#background-detail'),
       hd: document.querySelector('#background-hd').checked, changes: window.outputChanges
     }))
     console.log(JSON.stringify(settings))
-    assert.ok(settings.hd && settings.detail === 'xl-webgpu' && settings.changes.length > 0)
+    assert.ok(settings.hd && !settings.manualDetail && settings.changes.length > 0)
   }
   assert.ok(previous?.efficient && previous.height >= 720 && previous.cap >= 3000000)
   assert.ok(attempts <= 1 && healthy >= 2, 'Expected sustained HD recovery without cycling profiles')
@@ -177,7 +177,7 @@ async function checkAdjustments(host, guest) {
     assert.equal((await inspect()).scale, 1)
   }
   await host.click('#settings-button')
-  if (!await host.isVisible('#background-denoise')) await host.click('#camera-adjustments summary')
+  assert.ok(await host.isVisible('#background-denoise'))
   const actions = [
     ['background-denoise', true], ['camera-contrast', false], ['camera-white-balance', false],
     ['background-mode', 'blur'], ['background-denoise', false], ['blur-level', 'medium'],

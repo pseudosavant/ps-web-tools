@@ -66,12 +66,14 @@ test('new users start with background off and low blur, and all five strengths p
   }
 })
 
-test('only explicit detail choices persist through changes in effect and resolution', t => {
+test('retired detail overrides never pin a renderer or change saved background choices', t => {
   const saveRaw = preferences(t)
   for (const detail of ['light', 'xl', 'xl-webgpu']) {
     for (const mode of ['blur', 'replace', 'off']) {
-      const expected = { mode, detail, outputHeight: 1080, blurLevel: 'medium', ...colors }
-      rememberBackgroundPreference(expected)
+      const expected = { mode, outputHeight: 1080, blurLevel: 'medium', ...colors }
+      saveRaw({ ...expected, blurScale: 2, detail })
+      assert.deepEqual(readBackgroundPreference(), expected)
+      rememberBackgroundPreference({ ...expected, detail })
       assert.deepEqual(readBackgroundPreference(), expected)
     }
   }

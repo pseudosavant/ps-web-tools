@@ -240,7 +240,6 @@ export async function createBackgroundEffect(sourceTrack, {
     return startCompositeWorker({
       backend, mode, image: background, signal: lifetime, timeout, measure: !fixed, denoise, autoContrast, whiteBalance,
       learned: !limits.mobile && detail !== 'light',
-      temporalDenoise: imageOnly && denoise && backend === 'webgpu' && !limits.mobile && !!support.packedXL,
       width: portrait ? size.h : size.w, height: portrait ? size.w : size.h,
     })
   }
