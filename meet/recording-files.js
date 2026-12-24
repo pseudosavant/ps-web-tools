@@ -80,6 +80,7 @@ export function recordingFiles(tracks, durationMs, gaps) {
   entries.push({ name: 'timing.json', blob: new Blob([manifest], { type: 'application/json' }) })
   return {
     mix: entries[0], durationMs, count: files.length - 1,
+    microphones: tracks.slice(1).filter(row => row.blob.size).map(({ label, offsetMs, blob }) => ({ label, offsetMs, blob })),
     bytes: entries.reduce((n, entry) => n + entry.blob.size, 0),
     archive: () => storedZip(entries),
   }

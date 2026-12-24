@@ -16,92 +16,89 @@ function setup({ openRoom = false, organizer = true, solo = false } = {}) {
     now: () => now, finished(result, reason) { ended.push(reason) },
     create: () => ({
       ready: Promise.resolve(), update: people => inputs.push(people.map(person => person.userId)),
-      silence: () => inputs.push([]), elapsed: () => now, finish() { inputs.push('closed') },
+      elapsed: () => now, finish() { inputs.push('closed') },
     })
   })
   function advance(ms) { now += ms; session.sync() }
   return { session, sent, state, other, inputs, ended, advance }
 }
 
-test('recording is local to the authorized organizer or an open room, with fresh consent per take', async () => {
+test('recording starts immediately and includes peers automatically after displaying the notice', async () => {
   assert.equal(setup({ organizer: false }).session.begin(), false)
   assert.equal(setup({ organizer: false, openRoom: true }).session.begin(), true)
   const { session, sent, inputs, ended } = setup()
   assert.ok(session.begin())
   await Promise.resolve()
   const id = sent[0].id
-  assert.equal(sent[0].type, 'ask')
-  session.receive({ id, type: 'yes' }, 'unknown')
-  session.receive({ id: newToken(), type: 'yes' }, 'peer')
-  assert.ok(inputs.every(input => !input.length))
-  session.receive({ id, type: 'yes' }, 'peer')
+  assert.equal(sent[0].type, 'live')
+  assert.equal(session.status().phase, 'live')
+  session.receive({ id, type: 'shown' }, 'unknown')
+  session.receive({ id: newToken(), type: 'shown' }, 'peer')
+  assert.deepEqual(inputs.at(-1), ['me'])
+  session.receive({ id, type: 'shown' }, 'peer')
   assert.deepEqual(inputs.at(-1), ['me', 'other'])
   session.receive({ id, type: 'stop' }, 'peer')
-  assert.deepEqual(ended, ['declined'])
+  assert.deepEqual(ended, ['stopped'])
   assert.equal(inputs.at(-1), 'closed')
-  assert.equal(session.status(), null)
   session.begin()
   await Promise.resolve()
-  session.receive({ id, type: 'yes' }, 'peer')
-  assert.equal(session.status().phase, 'waiting')
+  session.receive({ id, type: 'shown' }, 'peer')
+  assert.deepEqual(inputs.at(-1), ['me'])
   session.close()
   assert.equal(session.begin(), false)
 })
 
-test('a late arrival suspends capture and a changed transport cannot reuse an earlier consent', async () => {
+test('a late join or transport change never pauses the rest of the meeting', async () => {
   const { session, state, other, inputs, sent } = setup({ solo: true })
   session.begin()
   await Promise.resolve()
-  assert.deepEqual(inputs.at(-1), ['me'])
   state.participants.push(other)
   session.sync()
-  assert.deepEqual(inputs.at(-1), [])
+  assert.deepEqual(inputs.at(-1), ['me'])
   const { id } = sent.at(-1)
-  session.receive({ id, type: 'yes' }, 'peer')
+  session.receive({ id, type: 'shown' }, 'peer')
   assert.deepEqual(inputs.at(-1), ['me', 'other'])
   other.peerId = 'new'
   session.sync()
-  session.receive({ id, type: 'yes' }, 'peer')
-  assert.deepEqual(inputs.at(-1), [])
-  session.receive({ id, type: 'yes' }, 'new')
+  session.receive({ id, type: 'shown' }, 'new')
+  assert.deepEqual(inputs.at(-1), ['me'])
+  session.receive({ id: sent.at(-1).id, type: 'shown' }, 'new')
   assert.deepEqual(inputs.at(-1), ['me', 'other'])
+  assert.ok(inputs.every(people => people.includes('me')))
   state.sessionId = 'next'
   session.sync()
   assert.equal(session.status(), null)
 })
 
-test('ignore unapproved requests, late approvals and stale retries after revocation', () => {
+test('recording announcement is authenticated, nonblocking and cannot revive a stopped take', () => {
   const { session, other, sent } = setup({ organizer: false })
   const id = newToken()
-  const ask = () => session.receive({ type: 'ask', id, name: 'Spoof' }, 'peer')
-  ask()
+  const announce = () => session.receive({ type: 'live', id, name: 'Spoof' }, 'peer')
+  announce()
   assert.equal(session.status(), null)
   other.isOrganizer = true
-  ask()
+  announce()
   assert.equal(session.status().name, 'Other')
-  session.receive({ type: 'live', id }, 'peer')
-  assert.equal(session.status().phase, 'ask')
-  assert.deepEqual(sent, [])
-  session.allow()
-  assert.equal(sent.at(-1).type, 'yes')
-  session.receive({ type: 'live', id }, 'peer')
   assert.equal(session.status().phase, 'live')
+  assert.equal(sent.at(-1).type, 'shown')
   session.stop()
-  ask()
+  announce()
   assert.equal(session.status(), null)
   assert.equal(sent.at(-1).type, 'stop')
 })
 
-test('silence while waiting, fail closed on an old client or loss of acknowledgements', async () => {
-  for (const agrees of [false, true]) {
-    const { session, sent, advance, ended } = setup()
-    session.begin()
-    await Promise.resolve()
-    if (agrees) session.receive({ id: sent.at(-1).id, type: 'yes' }, 'peer')
-    advance(agrees ? 17000 : 61000)
-    assert.equal(session.status(), null)
-    assert.deepEqual(ended, ['timeout'])
-  }
+test('an outdated client or expired notice affects only that microphone', async () => {
+  const { session, sent, advance, inputs } = setup()
+  session.begin()
+  await Promise.resolve()
+  advance(6000)
+  assert.equal(session.status().excluded, true)
+  const id = sent.at(-1).id
+  session.receive({ id, type: 'shown' }, 'peer')
+  assert.equal(session.status().excluded, false)
+  advance(17000)
+  assert.deepEqual(inputs.at(-1), ['me'])
+  assert.equal(session.status().phase, 'live')
 })
 
 test('ZIP entries are stored with safe, distinct names and the timing file uses no private IDs', async () => {

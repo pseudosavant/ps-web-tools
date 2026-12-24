@@ -46,7 +46,17 @@ Leaving the paste screen clears the input. Leaving a call clears the participant
 
 **Save diagnostics** downloads a local JSON file. It includes the app version, browser family, rounded startup measurements, connection counts and network quality summaries. It excludes identity keys, names, invitation links, IP addresses, messages, file names and raw error logs. The app does not upload reports.
 
-**Clear saved data** removes the meeting library, saved name, preferences, background, cached language packs and this tab's rejoin credentials. Close other meeting tabs to discard their own session data. The offline app files remain installed. The action cannot erase history, clipboard contents, events in another calendar, saved reports or downloaded files.
+**Clear saved data** removes the meeting library, saved name, preferences, background, API keys, recordings and generated text in this tab, cached language packs and this tab's rejoin credentials. Close other meeting tabs to discard their own session data. The offline app files remain installed. The action cannot erase history, clipboard contents, events in another calendar, saved reports or downloaded files.
+
+## Local recordings and cloud exports
+
+Recording is optional. The current recorder sends notices over the admitted call connection. An automatic delivery receipt makes that peer's microphone eligible for recording. The receipt only indicates that the app rendered the notice. It cannot establish that someone saw it or agreed. A late arrival, stale receipt or incompatible client cannot pause other tracks. A missing receipt excludes that microphone. The feature cannot prevent recording by another app or modified client. Check recording and sharing permissions separately.
+
+Recorded audio, captions and recaps stay in the recording tab until downloaded, cleared or explicitly sent to a service. Voices, names and microphone background sounds may be sensitive. Chat, video, screen audio, room identifiers and participant identifiers are excluded from the API payload. Spoken information may still identify people or include private data. The remote service and any provider it routes to can process uploaded data under their own policies. Recording and exporting files locally make no AI service requests.
+
+**Saved API keys are plain text in local storage.** Other tools under this exact origin, browser extensions with access and anyone with access to this browser profile may read them. Consider a dedicated origin, a separate profile, limited spending and revocable keys. [OpenAI recommends keeping keys out of client-side environments](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety). Remove keys when unused. Removing a key here does not revoke it with the issuer or erase provider records.
+
+The two providers have separate keys and fixed HTTPS destinations. Invitations and peers cannot configure them. Uploads omit cookies and referrers, reject redirects and bypass caches. Summaries and transcripts are untrusted plain text. No returned markup, links or instructions run as code. The summary uses a separate button. Diagnostics omit audio, text and keys.
 
 ## Content from other participants
 

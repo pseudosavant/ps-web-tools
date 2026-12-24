@@ -1,3 +1,4 @@
+import { setupTranscripts } from './transcript-view.js'
 import { t } from './i18n.js'
 import { canRecord } from './recording-audio.js'
 import { createRecordingSession } from './recording-session.js'
@@ -18,9 +19,11 @@ function download(name, blob) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000)
 }
 
-export function setupRecordings({ getRun, getState, getMedia, showDialogue, notify }) {
+export function setupRecordings({ view, getRun, getState, getMedia, showDialogue, notify }) {
   const bar = id('record-bar')
-  const ask = id('record-consent')
+  const notice = id('record-notice')
+  let announced, noticeTimer, presented
+  const transcripts = setupTranscripts({ showDialogue, download, protect, notify, onProgress: showProgress })
   const takes = []
   let session, timer, finalizing = 0, generation = 0
   const startAllowed = (state = getState()) => state?.isOrganizer || getRun()?.invite.mode === 'open'
@@ -29,9 +32,17 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
     event.returnValue = true
   }
   function protect() {
-    const risk = session?.status()?.role === 'owner' || finalizing || takes.some(take => !take.downloaded)
+    const risk = session?.status()?.role === 'owner' || finalizing || takes.some(take => !take.downloaded || take.notes?.unsaved || take.notes?.busy)
     if (risk) window.addEventListener('beforeunload', guard)
     else window.removeEventListener('beforeunload', guard)
+  }
+
+  function showProgress(take, message) {
+    const rows = id('recordings-list').children
+    const status = rows[takes.indexOf(take)]?.querySelector('[data-progress]')
+    if (!status) return
+    status.hidden = !message
+    if (status.textContent !== message) status.textContent = message
   }
 
   function refreshList() {
@@ -48,7 +59,10 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
       const detail = document.createElement('p')
       detail.textContent = [time(files.durationMs), t('Mic tracks ({count})', { count: files.count }),
         (files.bytes / 1e6).toFixed(2) + ' MB'].join(' · ')
-      row.append(title, detail)
+      const progress = document.createElement('p')
+      progress.dataset.progress = ''
+      progress.hidden = true
+      row.append(title, detail, progress)
       function action(name, label, click, primary = false) {
         const button = document.createElement('button')
         button.type = 'button'
@@ -87,6 +101,8 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
         zip.disabled = true
         zip.textContent = t('Preparing ZIP…')
       }
+      const transcript = action('notes', 'Transcript and summary', () => transcripts.open(take))
+      transcript.setAttribute('aria-haspopup', 'dialog')
       const remove = action('delete', 'Delete', () => {
         remove.hidden = true
         const cancel = action('cancel', 'Cancel', () => {
@@ -96,6 +112,7 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
           remove.focus()
         })
         const confirm = action('confirm', 'Delete recording?', () => {
+          transcripts.discard(take)
           takes.splice(takes.indexOf(take), 1)
           refreshList()
           protect()
@@ -105,6 +122,8 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
         cancel.focus()
       })
       list.append(row)
+      if (take.notes?.busy) showProgress(take, take.notes.progress ?
+        t('Transcribing microphone {current} of {total}', take.notes.progress) : t(take.notes.message))
     }
   }
 
@@ -130,8 +149,7 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
       finalizing--
       protect()
     })
-    if (reason === 'declined') notify('A participant declined or stopped recording.')
-    if (reason === 'timeout') notify('Recording stopped because someone did not respond.')
+    if (reason === 'stopped') notify('Audio recording stopped.')
   }
 
   function tick() {
@@ -140,33 +158,74 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
     if (state?.role === 'owner') id('record-time').textContent = time(state.elapsed)
   }
 
+  function hideNotice() {
+    clearTimeout(noticeTimer)
+    if (notice.hidePopover && notice.matches(':popover-open')) notice.hidePopover()
+    notice.hidden = true
+  }
+
+  function announce() {
+    // Keep the announcement nonmodal. Give background tabs the full interval
+    // on their return. The red status bar stays for the entire recording.
+    clearTimeout(noticeTimer)
+    if (!announced || document.hidden) return
+    view.revealRecordingNotice()
+    notice.hidden = false
+    if (notice.showPopover && !notice.matches(':popover-open')) {
+      try { notice.showPopover() }
+      catch { notice.removeAttribute('popover') }
+    }
+    noticeTimer = setTimeout(hideNotice, 12000)
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearTimeout(noticeTimer)
+    else if (announced && (!notice.hidden || !presented)) {
+      presented = true
+      announce()
+    }
+  })
+  id('record-dismiss').onclick = hideNotice
+  id('record-leave').onclick = () => {
+    hideNotice()
+    id('leave-button').click()
+  }
+
   function render() {
     const state = session?.status()
-    const asking = state?.phase === 'ask'
     if (state && id('record-dialog').open) id('record-dialog').close()
     protect()
     if (timer && !state) { clearInterval(timer); timer = null }
     if (state && !timer) timer = setInterval(tick, 1000)
     id('record-open').hidden = !session || !startAllowed() || Boolean(state)
-    bar.hidden = !state || asking
-    if (!asking && ask.open) ask.close()
-    if (!state) return
-    if (asking) {
-      id('record-who').textContent = t('{name} wants to save the meeting mix and separate microphone tracks on their device.', { name: state.name })
-      showDialogue('record-consent')
+    bar.hidden = !state
+    if (!state) {
+      hideNotice()
+      if (announced && getRun() && !getRun().exiting) notify('Audio recording stopped.')
+      announced = null
       return
     }
-    const waiting = state.phase === 'waiting'
+    const starting = state.phase === 'starting'
     bar.dataset.phase = state.phase
-    id('record-time').hidden = state.role !== 'owner' || (waiting && !state.elapsed)
-    id('record-time').textContent = time(state.elapsed)
-    id('record-status').textContent = waiting ? t('Waiting for consent') :
+    id('record-excluded').hidden = !state.excluded
+    id('record-time').hidden = state.role !== 'owner' || starting
+    if (state.role === 'owner') id('record-time').textContent = time(state.elapsed)
+    const label = starting ? t('Starting recording…') :
       state.role === 'owner' ? t('Recording audio') : t('{name} is recording audio', { name: state.name })
-    id('record-stop').textContent = t(waiting && !state.elapsed ? 'Cancel' : 'Stop recording')
+    id('record-status').textContent = label
+    id('record-stop').textContent = t(starting ? 'Cancel' : 'Stop recording')
+    if (state.role === 'guest') {
+      id('record-who').textContent = label
+      if (announced !== state.id) {
+        announced = state.id
+        presented = !document.hidden
+        announce()
+      }
+    }
   }
 
   function bind(run, room) {
-    const channel = room.makeAction('meeting-rec-v1')
+    const channel = room.makeAction('meeting-rec-v2')
     const current = peer => getRun() === run && !run.exiting && run.callRoom === room &&
       run.session.activeCall.room === room && run.session.activeCall.canShare(peer)
     const bound = createRecordingSession({
@@ -204,9 +263,7 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
     } catch { /* A busy audio device can fail even after a successful format check. */ }
     notify('Could not record audio on this device.')
   }
-  id('record-allow').onclick = () => session?.allow()
-  id('record-decline').onclick = id('record-stop').onclick = () => session?.stop()
-  ask.addEventListener('cancel', () => session?.stop())
+  id('record-stop').onclick = () => session?.stop()
   id('entry-recordings').onclick = id('more-recordings').onclick = () => {
     id('more-dialog').close()
     showDialogue('recordings-dialog')
@@ -220,6 +277,12 @@ export function setupRecordings({ getRun, getState, getMedia, showDialogue, noti
       id('record-open').hidden = !startAllowed(state) || Boolean(session.status())
     },
     hasAudio: () => Boolean(takes.length || finalizing),
-    clear() { generation++; takes.length = 0; refreshList(); protect() }
+    clear() {
+      generation++
+      for (const take of takes) transcripts.discard(take)
+      takes.length = 0
+      refreshList()
+      protect()
+    }
   }
 }

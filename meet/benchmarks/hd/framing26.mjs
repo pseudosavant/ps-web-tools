@@ -41,10 +41,10 @@ try {
           const result = run(pixels,w,h)
           if(self.check) self.check.push(JSON.stringify(result))
           return result
-        }`).replace("postMessage({ type: 'view', view: sample(data.frame, data.at, data.reset) })", `
+        }`).replace(/postMessage\(\{ type: 'view', view: (?:await )?sample\(data.frame, data.at, data.reset\) \}\)/, `
           self.check = data.check && []
           const t = performance.now()
-          sample(data.frame, data.at, data.reset)
+          await sample(data.frame, data.at, data.reset)
           postMessage({type:'view', ms: performance.now()-t, digest:self.check})`)]
   }))
   await page.route('**/*', route => {

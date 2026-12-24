@@ -78,7 +78,18 @@ async function check(width, height) {
       video.src = URL.createObjectURL(await (await fetch('clip.mp4')).blob())
       video.loop = video.muted = video.playsInline = true
       await video.play()
-      stream = video.captureStream()
+      // Clip 14's eyes are at roughly 60% of source width, now inside the
+      // quiet area. Start centered, then cross the right edge after idle.
+      const canvas = document.createElement('canvas')
+      canvas.width = 960
+      canvas.height = 540
+      const ctx = canvas.getContext('2d')
+      fixture.shift = -.10
+      setInterval(() => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height)
+        ctx.drawImage(video, fixture.shift * canvas.width, 0, canvas.width, canvas.height)
+      }, 65)
+      stream = canvas.captureStream(15)
     } else {
       const canvas = document.createElement('canvas')
       canvas.width = 640
@@ -112,9 +123,15 @@ async function check(width, height) {
   assert.equal(await page.evaluate(() => fixture.restarted), .5)
   assert.ok(requests.includes('vendor/framing/yunet.wasm') && requests.includes('vendor/framing/yunet.bin'))
   await page.evaluate(() => fixture.redraw())
-  if (clip) await page.waitForFunction(() => Math.abs(parseFloat(fixture.video.style.objectPosition) - 50) > 3,
-    undefined, { timeout: 8000 })
-  else assert.equal(await page.evaluate(() => fixture.video.style.objectPosition), '')
+  if (clip) {
+    await page.waitForFunction(() => fixture.samples >= 11, undefined, { timeout: 12000 })
+    assert.equal(await page.evaluate(() => fixture.video.style.objectPosition), '')
+    await page.evaluate(() => { fixture.shift = .2; fixture.moved = performance.now() })
+    await page.waitForFunction(() => parseFloat(fixture.video.style.objectPosition) > 53,
+      undefined, { timeout: 5000 })
+    console.log('Time to pan 3% of available travel from idle (ms)', await page.evaluate(() =>
+      Math.round(performance.now() - fixture.moved)))
+  } else assert.equal(await page.evaluate(() => fixture.video.style.objectPosition), '')
   await page.evaluate(() => document.querySelector('.tile-fit').click())
   assert.equal(await page.evaluate(() => !fixture.workers && fixture.alive() && !fixture.video.style.objectPosition &&
     getComputedStyle(fixture.video).objectFit === 'contain'), true)

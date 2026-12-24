@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.11.0">
+  <meta name="room-to-meet-version" content="0.12.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
   <meta name="format-detection" content="telephone=no">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss:; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: https://api.openai.com/v1/audio/transcriptions https://api.openai.com/v1/responses https://openrouter.ai/api/v1/audio/transcriptions https://openrouter.ai/api/v1/chat/completions; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="Free private video calls. No ads, subscriptions, or apps to install.">
   <title translate="no">Room to Meet</title>
@@ -137,7 +137,9 @@
 
     <section id="call" class="call" aria-labelledby="call-title" hidden>
       <div id="record-bar" hidden>
-        <span id="record-status" role="status"></span>
+        <div><span id="record-status" role="status"></span>
+          <small id="record-excluded" role="alert" hidden>Some microphones are excluded. Everyone needs an up-to-date version.</small>
+        </div>
         <span id="record-time" role="timer" dir="ltr"></span>
         <button id="record-stop" class="button" type="button">Stop recording</button>
       </div>
@@ -343,28 +345,93 @@ line two
 
   <dialog id="record-dialog" aria-labelledby="record-title" aria-describedby="record-info record-privacy">
     <div class="dialog-header"><h2 id="record-title">Record meeting audio?</h2></div>
-    <p id="record-info">Everyone must agree. Anyone can stop the recording.</p>
-    <p id="record-privacy">Save a mix and separate microphone tracks in this tab. No video, shared screen audio or uploads.</p>
+    <p id="record-info">Everyone will see a recording notice. Recording starts without asking each person to approve.</p>
+    <p id="record-privacy">Save a mix and separate microphone tracks in this tab. Video and shared screen audio are excluded.</p>
+    <p class="ai-disclosure">Check that you have permission to record and share this audio.</p>
     <div class="dialog-actions">
       <button class="button button-secondary" type="button" data-close="record-dialog">Cancel</button>
       <button class="button button-primary" type="button" id="record-start">Start recording</button>
     </div>
   </dialog>
 
-  <dialog id="record-consent" aria-labelledby="record-question" aria-describedby="record-who record-terms">
-    <div class="dialog-header"><h2 id="record-question">Allow audio recording?</h2></div>
-    <p id="record-who"></p>
-    <p id="record-terms">Only shared microphones are included. Anyone can stop the recording.</p>
-    <div class="dialog-actions">
-      <button class="button button-secondary" id="record-decline" type="button" autofocus>Decline</button>
-      <button class="button button-primary" id="record-allow" type="button">Allow recording</button>
+  <aside id="record-notice" role="alert" popover="manual" hidden>
+    <div class="dialog-header">
+      <strong>Audio recording is on</strong>
+      <button id="record-dismiss" type="button" class="icon-button" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button>
     </div>
+    <p id="record-who" dir="auto"></p>
+    <p>Shared microphones are saved as a mix and separate tracks. The recorder can use a cloud service for transcripts and summaries.</p>
+    <p>Leave if you do not want to be recorded.</p>
+    <button id="record-leave" type="button" class="button button-secondary" aria-haspopup="dialog">Leave</button>
+  </aside>
+
+  <dialog id="services-dialog" aria-labelledby="services-title">
+    <div class="dialog-header"><h2 id="services-title">AI services</h2><button class="icon-button" type="button" data-close="services-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <label class="field"><span>Provider</span><select id="ai-provider" dir="ltr">
+      <option value="openai" translate="no">OpenAI</option>
+      <option value="openrouter" translate="no">OpenRouter</option>
+    </select></label>
+    <label class="field"><span>API key</span>
+      <input id="ai-key" type="password" dir="ltr" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="ai-key-status ai-storage">
+    </label>
+    <div class="ai-key-row">
+      <p id="ai-key-status" class="hint" role="status"></p>
+      <button type="button" class="help-link" id="ai-forget" hidden>Remove key</button>
+    </div>
+    <p>Use an API key with billing enabled. A chat subscription alone may not cover API use.</p>
+    <p class="ai-disclosure" id="ai-storage">Keys are stored unencrypted in this browser. Other apps on this site and anyone using this profile can read them.</p>
+    <p id="ai-key-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="button button-secondary" data-close="services-dialog">Cancel</button>
+      <button type="button" class="button button-primary" id="ai-save">Save key</button>
+    </div>
+  </dialog>
+
+  <dialog id="transcript-dialog" aria-labelledby="transcript-title">
+    <div class="dialog-header"><h2 id="transcript-title">Transcript and summary</h2><button class="icon-button" type="button" data-close="transcript-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <p id="transcript-take" class="hint"></p>
+    <div class="ai-service-row"><strong id="transcript-provider" dir="ltr"></strong>
+      <button type="button" class="help-link" id="transcript-settings" aria-haspopup="dialog">Change provider or key</button>
+    </div>
+    <div id="transcript-start" class="ai-request">
+      <p id="transcript-disclosure"></p>
+      <p class="hint">Only send audio you have permission to share.</p>
+      <button type="button" class="button button-primary" id="transcribe" aria-describedby="transcript-disclosure"></button>
+    </div>
+    <div id="transcript-working" hidden>
+      <progress id="transcript-progress" aria-labelledby="transcript-status"></progress>
+      <button type="button" class="button button-secondary" id="transcript-stop">Stop processing</button>
+    </div>
+    <p id="transcript-status" role="status" tabindex="-1"></p>
+    <p id="transcript-error" role="alert"></p>
+    <section id="transcript-output" hidden>
+      <h3 id="transcript-heading">Transcript</h3>
+      <p id="transcript-partial" class="hint" hidden>Some speakers may be missing from this partial transcript.</p>
+      <div class="ai-output" role="region" tabindex="0" aria-labelledby="transcript-heading" id="transcript-cues"></div>
+      <div class="ai-exports">
+        <button type="button" class="button button-secondary" id="transcript-srt">Download SRT</button>
+        <button type="button" class="button button-secondary" id="transcript-vtt">Download WebVTT</button>
+        <button type="button" class="button button-secondary" id="transcript-text">Download text</button>
+      </div>
+    </section>
+    <div id="summary-start" class="ai-request" hidden>
+      <p id="summary-disclosure"></p>
+      <button type="button" class="button button-primary" id="summarize" aria-describedby="summary-disclosure"></button>
+    </div>
+    <section id="summary-output" hidden>
+      <h3 id="summary-heading">Summary</h3>
+      <div class="ai-output" role="region" tabindex="0" aria-labelledby="summary-heading" id="summary-text" dir="auto"></div>
+      <button type="button" class="button button-secondary" id="summary-download">Download summary</button>
+    </section>
+    <p class="hint">Check the transcript and summary for mistakes.</p>
+    <div class="dialog-actions"><button type="button" class="button button-primary" data-close="transcript-dialog">Done</button></div>
   </dialog>
 
   <dialog id="recordings-dialog" aria-labelledby="recordings-title">
     <div class="dialog-header"><h2 id="recordings-title">Audio recordings</h2><button class="icon-button" type="button" data-close="recordings-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
     <p>Download before closing or reloading this tab. The ZIP includes the mix, individual microphones and timing information.</p>
     <div id="recordings-list"></div>
+    <p class="hint">Audio and generated text are kept in this tab until you delete them or reload.</p>
     <p id="record-error" role="alert"></p>
     <div class="dialog-actions"><button class="button button-primary" type="button" data-close="recordings-dialog">Done</button></div>
   </dialog>
@@ -582,6 +649,7 @@ line two
           <p data-save-status class="hint" role="status" hidden></p>
         </div>
         <div class="settings-links">
+          <button id="settings-ai" class="button button-secondary" type="button" aria-haspopup="dialog">AI services</button>
           <button id="settings-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
           <button id="keyboard-shortcuts-button" class="button button-secondary" type="button" aria-haspopup="dialog">Keyboard shortcuts</button>
         </div>
@@ -615,6 +683,11 @@ line two
       <details>
         <summary>What stays private?</summary>
         <p>Calls, chat and files travel over encrypted connections between browsers. People in the call can save or record what you share.</p>
+        <details><summary>Record audio</summary>
+          <p>Everyone will see a recording notice. Recording starts without asking each person to approve.</p>
+          <p>Shared microphones are saved as a mix and separate tracks. The recorder can use a cloud service for transcripts and summaries.</p>
+          <p>Leave if you do not want to be recorded.</p>
+        </details>
         <p>Public services help browsers find each other. They can see your IP address and connection times. Other invite holders may see your IP address even before admission.</p>
         <p>There are no ads or app analytics. This browser remembers your name, preferences and chosen background. This tab also keeps a temporary identity for rejoining.</p>
         <p>If you save meetings, anyone using this browser profile can use their start links. Forgetting a meeting does not disable its links.</p>
@@ -641,9 +714,10 @@ line two
     <div class="dialog-actions"><span class="version" data-version dir="ltr" translate="no"></span><button class="button button-primary" type="button" data-close="help-dialog">Done</button></div>
   </dialog>
 
-  <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description clear-recordings">
+  <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description clear-recordings clear-keys">
     <h2 id="clear-title">Clear saved data?</h2>
     <p id="clear-description">This clears saved meetings, your name, preferences, background and this tab’s rejoin data. Browser history and downloaded files stay on your device.</p>
+    <p id="clear-keys" hidden>This also removes saved API keys.</p>
     <p id="clear-recordings" hidden>Audio recordings in this tab will also be deleted.</p>
     <p id="clear-error" role="alert" hidden>Some data could not be cleared. Close other meeting tabs and try again.</p>
     <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="clear-dialog" autofocus>Cancel</button><button class="button button-danger" type="button" id="confirm-clear">Clear saved data</button></div>

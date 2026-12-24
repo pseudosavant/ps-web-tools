@@ -123,6 +123,18 @@ test('WebKit presents a live screen from the tap even in viewport mode, then ret
   assert.equal(call.getAttribute('aria-pressed'), 'false')
 })
 
+test('a recording notice returns from a system video player that cannot overlay the indicator', t => {
+  const { view, video, click } = fullscreenFixture(t)
+  let exits = 0
+  video.webkitEnterFullscreen = () => {}
+  video.webkitExitFullscreen = () => { exits++ }
+  click()
+  assert.equal(view.fullscreenTile, 'remote/screen')
+  view.revealRecordingNotice()
+  assert.equal(view.fullscreenTile, null)
+  assert.equal(exits, 1)
+})
+
 test('WebKit camera presentation ends on native dismissal or lost media and detaches its listeners', async t => {
   const { click, video, view, remote, render, tile } = fullscreenFixture(t, 'camera')
   const modes = []

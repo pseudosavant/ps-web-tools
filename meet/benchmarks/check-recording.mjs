@@ -33,8 +33,10 @@ async function start(host, guest) {
   await host.click('#more-button')
   await host.click('#record-open')
   await host.click('#record-start')
-  await guest.waitForSelector('#record-consent')
-  await host.waitForSelector('#record-bar[data-phase=waiting]')
+  await guest.waitForSelector('#record-notice')
+  assert.match(await guest.innerText('#record-who'), /Alex is recording audio/)
+  assert.equal(await guest.locator('#record-consent').count(), 0)
+  await host.waitForSelector('#record-bar[data-phase=live]')
 }
 
 export async function record(host, guest, joinLate) {
@@ -51,12 +53,6 @@ export async function record(host, guest, joinLate) {
   assert.equal(await guest.isVisible('#record-open'), false)
   await guest.keyboard.press('Escape')
   await start(host, guest)
-  await guest.click('#record-decline')
-  await host.waitForSelector('#record-bar', { state: 'hidden' })
-  assert.deepEqual(await host.evaluate(() => window.recorded), [])
-  await host.waitForTimeout(2700)
-  await start(host, guest)
-  await guest.click('#record-allow')
   for (const page of [host, guest]) {
     await page.waitForSelector('#record-bar[data-phase=live]')
     assert.ok(await page.locator('#record-bar').evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
@@ -107,7 +103,7 @@ export async function record(host, guest, joinLate) {
   await host.keyboard.press('Escape')
   await host.click('#mic-button')
   await start(host, guest)
-  await guest.click('#record-allow')
+  await guest.click('#record-dismiss')
   await host.waitForSelector('#record-bar[data-phase=live]')
   const remote = guest.locator('.tile:not(.tile-self, .tile-screen)')
   await remote.locator('.tile-fullscreen').click()
@@ -115,11 +111,10 @@ export async function record(host, guest, joinLate) {
   await remote.locator('.tile-fullscreen').evaluate(el => el.click())
   await guest.waitForSelector('body.meeting-fullscreen-active', { state: 'detached' })
   const late = await joinLate()
-  await late.waitForSelector('#record-consent')
-  await host.waitForSelector('#record-bar[data-phase=waiting]')
-  await guest.waitForSelector('#record-bar[data-phase=waiting]')
+  await late.waitForSelector('#record-notice')
+  assert.match(await late.innerText('#record-who'), /Alex is recording audio/)
+  assert.equal(await late.isVisible('#record-leave'), true)
   await late.waitForTimeout(750)
-  await late.click('#record-allow')
   for (const page of [host, guest, late]) await page.waitForSelector('#record-bar[data-phase=live]')
   await host.waitForTimeout(1600)
 }
@@ -133,15 +128,121 @@ export async function afterRecording(host) {
   const files = unzip(await save(host, 'zip'))
   const timing = JSON.parse(files.get('timing.json'))
   assert.equal(files.size, 5)
-  assert.equal(timing.gaps.length, 1)
-  const [gap] = timing.gaps
-  assert.ok(gap.endMs - gap.startMs >= 650)
-  assert.ok(timing.files.find(file => file.name.includes('Late arrival')).offsetMs >= gap.endMs)
-  console.log('Fullscreen stop, third participant consent, pause and timing passed.')
+  assert.deepEqual(timing.gaps, [])
+  assert.ok(timing.files.find(file => file.name.includes('Late arrival')).offsetMs > 0)
+  console.log('Fullscreen stop, third participant notice and uninterrupted timing passed.')
+  await checkServices(host)
   for (let n = 2; n; n--) {
     await host.locator('[data-record=delete]').first().click()
     await host.click('[data-record=confirm]')
   }
   await host.waitForSelector('#entry-recordings', { state: 'hidden' })
-  console.log('Recording consent, mono tracks, mute, ZIP, meeting end and cleanup passed.')
+  console.log('Recording notices, mono tracks, mute, ZIP, meeting end and cleanup passed.')
+}
+
+// The surrounding harness aborts every non-local request. Stub both cloud
+// providers here so these tests never spend credits or send audio off-device.
+async function checkServices(page) {
+  const calls = []
+  const fake = { openai: 'sk-' + 'a'.repeat(24), openrouter: 'sk-or-v1-' + 'b'.repeat(24) }
+  let rejected = false
+  await page.route(/^https:\/\/(api\.openai\.com|openrouter\.ai)\//, async route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const provider = url.hostname === 'api.openai.com' ? 'openai' : 'openrouter'
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type' }
+    if (req.method() === 'OPTIONS') return route.fulfill({ headers, status: 204 })
+    const audio = url.pathname.endsWith('/audio/transcriptions')
+    const data = req.postDataBuffer()
+    calls.push({ provider, audio, path: url.pathname, key: req.headers().authorization, data })
+    let json, status = 200
+    if (audio) {
+      if (!rejected && calls.length === 2) {
+        status = 401
+        rejected = true
+        json = { error: { message: 'Do not reveal this error or API key.' } }
+      } else {
+        json = provider === 'openai' ? { text: 'First <b>sample</b> & review.' } :
+          { text: 'A second sample.', segments: [{ start: 0.1, end: 0.9, text: 'A second sample.' }] }
+      }
+    } else {
+      json = provider === 'openai' ?
+        { output: [{ type: 'message', content: [{ type: 'output_text', text: 'OpenAI notes' }] }] } :
+        { choices: [{ message: { content: 'OpenRouter notes' } }] }
+    }
+    return route.fulfill({ headers, status, json })
+  })
+
+  async function exported(selector) {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click(selector)])
+    return readFile(await download.path(), 'utf8')
+  }
+
+  const open = page.locator('[data-record=notes]')
+  await open.last().click()
+  assert.equal(await page.isEnabled('#transcribe'), false)
+  await page.click('#transcript-settings')
+  assert.equal(await page.inputValue('#ai-provider'), 'openai')
+  await page.fill('#ai-key', fake.openrouter)
+  await page.click('#ai-save')
+  assert.match(await page.innerText('#ai-key-error'), /valid API key/)
+  await page.fill('#ai-key', fake.openai)
+  await page.click('#ai-save')
+  await page.waitForSelector('#transcribe:enabled')
+  assert.equal(calls.length, 0)
+  await page.click('#transcribe')
+  await page.waitForSelector('#transcript-error:not(:empty)')
+  assert.match(await page.innerText('#transcript-error'), /Check your API key/)
+  assert.equal(await page.isVisible('#transcript-partial'), true)
+  assert.equal(await page.locator('#transcript-cues b').count(), 0)
+  assert.equal(await page.innerText('#transcribe'), 'Resume transcription')
+  await page.click('#transcribe')
+  await page.waitForSelector('#summarize:enabled')
+  assert.equal(await page.isVisible('#transcript-partial'), false)
+  const srt = await exported('#transcript-srt')
+  assert.match(srt, /^1\r\n00:00:00,\d{3} --> /)
+  assert.match(srt, /Guest: First &lt;b&gt;sample/)
+  assert.match(srt, /Alex: First/)
+  assert.ok(srt.indexOf('Guest:') < srt.indexOf('Alex:'))
+  assert.match(await exported('#transcript-vtt'), /^WEBVTT\n\n00:00:00\.\d{3} --> /)
+  const text = await exported('#transcript-text')
+  assert.match(text, /Guest: First <b>sample/)
+  assert.ok(calls.every(call => call.audio && call.data.includes('gpt-transcribe') &&
+    call.data.includes('RIFF') && !call.data.includes('Alex') && !call.data.includes('Guest')))
+  assert.equal(calls.length, await page.locator('#transcript-cues p').count() + 1)
+  await page.click('#summarize')
+  await page.waitForSelector('#summary-download')
+  assert.equal(await exported('#summary-download'), 'OpenAI notes')
+  assert.equal(JSON.parse(calls.at(-1).data).input, text)
+  assert.equal(calls.at(-1).path, '/v1/responses')
+  await page.keyboard.press('Escape')
+
+  await open.first().click()
+  await page.click('#transcript-settings')
+  assert.equal(await page.inputValue('#ai-key'), '')
+  assert.ok(await page.isVisible('#ai-forget'))
+  await page.selectOption('#ai-provider', 'openrouter')
+  await page.fill('#ai-key', fake.openrouter)
+  await page.click('#ai-save')
+  await page.waitForFunction(() => document.querySelector('#transcribe').textContent.includes('OpenRouter'))
+  await page.click('#transcribe')
+  await page.waitForSelector('#summarize:visible')
+  assert.equal(await page.isVisible('#summarize'), true)
+  assert.match(await page.innerText('#transcript-cues'), /second sample/)
+  const payload = JSON.parse(calls.at(-1).data)
+  assert.equal(payload.input_audio.format, 'wav')
+  assert.equal(Buffer.from(payload.input_audio.data, 'base64').toString('ascii', 0, 4), 'RIFF')
+  await page.click('#summarize')
+  await page.waitForSelector('#summary-download')
+  assert.equal(await exported('#summary-download'), 'OpenRouter notes')
+  assert.equal(calls.at(-1).path, '/api/v1/chat/completions')
+  for (const call of calls) assert.equal(call.key, 'Bearer ' + fake[call.provider])
+  await page.click('#transcript-settings')
+  await page.click('#ai-forget')
+  await page.selectOption('#ai-provider', 'openai')
+  await page.click('#ai-forget')
+  assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.startsWith('sk-'))), false)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  console.log('Verified both service adapters, retry, speaker order, captions, summaries and key removal with mock responses.')
 }

@@ -276,6 +276,12 @@ export class CallView {
   get panel() { return this.#panel }
   get pinned() { return this.#pinned }
   get focused() { return this.#pinned ?? this.#speaker }
+  // Native iPhone video covers even the top layer. Return to the call so
+  // a new recording notice is visible. DOM fullscreen keeps its controls.
+  revealRecordingNotice() {
+    if (this.#fullscreen.at(-1)?.exitPlayer) this.#leaveFullscreen()
+  }
+
   get fullscreenTile() { return this.#fullscreen.at(-1)?.key ?? null }
   get reconnecting() {
     for (const entry of this.#network.values()) if (entry.status === 'Reconnecting') return true
@@ -438,7 +444,7 @@ export class CallView {
     const outside = new Set()
     for (let branch = top?.key ? top.target : null; branch && branch !== document.body; branch = branch.parentElement) {
       for (const sibling of branch.parentElement?.children ?? []) {
-        if (sibling !== branch && !sibling.matches('dialog')) outside.add(sibling)
+        if (sibling !== branch && !sibling.matches('dialog, #record-notice')) outside.add(sibling)
       }
     }
     for (const element of this.#fullscreenInert) {

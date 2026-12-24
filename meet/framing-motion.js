@@ -42,18 +42,31 @@ export function schedule(width, initial = .5) {
   const edge = width / 2
   const bound = x => clamp(x, edge, 1 - edge)
   const css = x => clamp((x - width / 2) / (1 - width), 0, 1)
-  const deadBand = Math.max(.04, width * .065)
-  // A small drift close to the physical edge can clip a cheek even when
-  // the usual eye-position dead band would keep the crop stationary.
-  const clipped = face => face.l < center - width / 2 + .012 || face.r > center + width / 2 - .012
-  const outside = face => face.r < center - edge || face.l > center + edge
-  const slack = .012
-  const maxTravel = Math.max(.18, 1 - width)
   const samples = []
   let center = bound(width / 2 + initial * (1 - width))
-  let pan, available = maxTravel, holdUntil = -Infinity
+  let pan, holdUntil = -Infinity
   let prior, last, began, lastSeen = -Infinity, direction = 0
   let confirmed = false, latest = -Infinity, wasGroup = -Infinity, idleSince
+
+  // Center the eyes when possible. A close or asymmetric face may instead
+  // need the crop shifted slightly to make room for both cheeks.
+  function target(face) {
+    const room = Math.min(.06 * width, (width - (face.r - face.l)) / 2)
+    return bound(clamp(face.x, face.r - edge + room, face.l + edge - room))
+  }
+
+  // Compare with the visible crop BEFORE limiting travel to the source.
+  // A wide tile can need a very small correction for a badly clipped face.
+  function urgency(face, now) {
+    if (!face || Math.abs(target(face) - center) < .004) return -1
+    const offset = Math.abs(face.x - center) / width
+    const margin = Math.min(face.l - center + edge, center + edge - face.r) / width
+    // The middle 46% is quiet unless a cheek is at risk. Resist repeating
+    // a small adjustment after settling, but never hold a clipped view.
+    if ((offset <= .23 && margin >= .06) || (now < holdUntil && margin >= 0)) return -1
+    const t = clamp(Math.max((offset - .23) / .27, (.06 - margin) / .08), 0, 1)
+    return t * t * (3 - 2 * t)
+  }
 
   function stop(now) {
     if (pan) holdUntil = now + 1.6
@@ -72,7 +85,7 @@ export function schedule(width, initial = .5) {
     if (prior && (Math.abs(prior.x - face.x) > .12 ||
         Math.abs(Math.log((face.r - face.l) / (prior.r - prior.l))) > .5)) stop(now)
     prior = { x: face.x, l: face.l, r: face.r }
-    const dx = bound(face.x) - center
+    const dx = target(face) - center
     if (pan) {
       // Never chase a moving destination. Brake gently when the person
       // returns early, and stop immediately on conflicting observations.
@@ -90,35 +103,23 @@ export function schedule(width, initial = .5) {
       }
       return
     }
-    const needsRoom = clipped(face)
-    if ((now < holdUntil && !outside(face)) || Math.abs(dx) < (needsRoom ? .004 : deadBand)) return stop(now)
+    const priority = urgency(face, now)
+    if (priority < 0) return stop(now)
     const sign = Math.sign(dx)
     if (sign !== direction) {
       samples.length = 0
       began = now
       direction = sign
     }
-    samples.push(face.x)
+    samples.push(center + dx)
     if (samples.length > 15) samples.shift()
-    // Still ignore brief leans. When the whole face is out of view, start
-    // after three stable observations instead of waiting out a second hold.
-    const delay = outside(face) ? .8 : 1.2
+    // Even at the edge, ignore a momentary lean or a single bad detection.
+    const delay = 1.2 - .8 * priority
     if (now - began < delay - epsilon || samples.length < 3) return
     const sorted = [...samples].sort((a, b) => a - b)
-    const eye = (sorted[sorted.length >> 1] + sorted[(sorted.length - 1) >> 1]) * .5
-    const requested = sign * (bound(eye - sign * (needsRoom ? 0 : slack)) - center)
-    // Never stop partway across on a confirmed move to the opposite side.
-    const amount = needsRoom ? requested : Math.min(available, requested)
-    if (amount < (needsRoom ? .004 : deadBand - slack) - epsilon) {
-      holdUntil = now + Math.max(0, (deadBand - slack - available) * 20 / maxTravel)
-      return stop(now)
-    }
-    const target = bound(center + sign * amount)
-    // Let distance set the velocity. A small nudge takes just over a second
-    // and even a full crossing takes at most 1.65 s, with zero speed and
-    // acceleration at each end of the quintic curve.
-    const duration = 1.15 + .5 * Math.min(1, amount / .4375)
-    pan = { sign, start: center, target, elapsed: 0, duration, braking: false }
+    const median = (sorted[sorted.length >> 1] + sorted[(sorted.length - 1) >> 1]) * .5
+    const duration = 1.6 - .65 * priority
+    pan = { sign, start: center, target: median, elapsed: 0, duration, braking: false }
     direction = 0
     samples.length = 0
   }
@@ -126,14 +127,10 @@ export function schedule(width, initial = .5) {
   function advance(now) {
     const dt = now - (last ?? now)
     last = now
-    // Allow one complete crossing, then limit repeated reversals.
-    available = Math.min(maxTravel, available + maxTravel * dt / 20)
     if (!pan) return
     pan.elapsed += Math.min(dt, .08)
     const t = Math.min(1, pan.elapsed / pan.duration)
-    const next = pan.start + (pan.target - pan.start) * ease(t, pan.braking)
-    available = Math.max(0, available - Math.abs(next - center))
-    center = next
+    center = pan.start + (pan.target - pan.start) * ease(t, pan.braking)
     if (t === 1) stop(now)
   }
 
@@ -149,11 +146,13 @@ export function schedule(width, initial = .5) {
     advance(now)
 
     // Confirm with a larger image before starting and throughout each move.
-    const checking = !!pan
-    const faces = checking ? verify() : probe()
+    const small = pan ? null : probe()
+    // A missed small detection during confirmation is common near an edge.
+    // Require a fresh, larger detection to keep the pending correction.
+    const checking = !small || (direction !== 0 && !small.length)
+    const faces = checking ? verify() : small
     let face = singleFace(faces, width)
-    const far = face && Math.abs(bound(face.x) - center) >= (clipped(face) ? .004 : deadBand) &&
-      (now >= holdUntil || outside(face))
+    const far = urgency(face, now) >= 0
     if (faces.length > 1) wasGroup = now
     if (checking) {
       latest = now
@@ -173,9 +172,8 @@ export function schedule(width, initial = .5) {
     const busy = direction !== 0 || !!pan
     if (busy || far || now < holdUntil) idleSince = undefined
     else idleSince ??= now
-    // Check a fast crossing more often so a reversal or a second face can
-    // stop it promptly. The resting detector cadence stays unchanged.
-    const fast = pan && Math.abs(pan.target - pan.start) > .18
+    // Confirm urgent shifts promptly and check for reversals while moving.
+    const fast = pan ? pan.duration <= 1.3 : direction !== 0 && urgency(face, now) > .01
     const next = fast ? .2 : busy ? .4 : now - idleSince >= 2.4 - epsilon ? 1.6 : .8
     const motion = pan && { from: css(pan.start), to: css(pan.target), elapsed: pan.elapsed,
       duration: pan.duration, braking: pan.braking }

@@ -14,6 +14,9 @@ const preferences = [
   'ps-web-tools-meeting-video-metrics',
   'ps-web-tools-meeting-keyboard-shortcuts',
   'ps-web-tools-meeting-compact-toolbar',
+  'ps-web-tools-meeting-ai-openai',
+  'ps-web-tools-meeting-ai-openrouter',
+  'ps-web-tools-meeting-ai-provider',
   savePreference,
 ]
 const storageTimeout = 3000

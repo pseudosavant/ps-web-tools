@@ -20,7 +20,7 @@ Open **People → Connections → Startup timing** to see how long it took to fi
 
 Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
 
-Run `npm run test:recording` with the same setup for a longer call with a third participant. It checks consent, pause and resume, fullscreen controls, muted intervals, mono playback, ZIP contents, saving after leaving and deletion. All media devices and discovery relays are simulated.
+Run `npm run test:recording` with the same setup for a longer call with a third participant. It checks recording notices, continuous capture, fullscreen controls, muted intervals, mono playback, ZIP contents, saving after leaving and deletion. It also exercises provider selection, transcription, subtitles, summaries and error recovery. The test simulates media devices, discovery relays and both provider APIs.
 
 Run `npm run test:framing` to check local face detection, manual full frame and cleanup in wide and narrow layouts using simulated video. The test can also use the off-center sample described in the [framing study](benchmarks/hd/framing21.md) if `FRAMING_CLIP` is set.
 
@@ -217,11 +217,22 @@ With three or more viewers, Room to Meet counts every outgoing camera and screen
 
 Hold **Space** during a call to temporarily turn on an off microphone. Release it to turn the microphone off again. A soft outline appears around a participant's tile when their microphone audio comes through above the speaking threshold.
 
-In the **More options** menu, choose **Record audio** and then **Start recording**. The organizer can request this in a controlled meeting. In an open meeting anyone can request it. Everyone must agree each time. Anyone can stop it. If another person joins, microphone capture pauses while they decide. A decline or timeout ends the recording and leaves the meeting running.
+In **More options**, choose **Record audio** and then **Start recording**. Organizers can start recordings in controlled meetings. Anyone can start one in an open room. Current participants and late arrivals get a prominent notice and a persistent recording indicator. Anyone can stop the recording. New arrivals never pause it. Each browser automatically reports when it displays the notice. The recording excludes remote microphones without that confirmation. Use the same current release on all devices.
 
-The person who started recording can choose **Download mix** or **Download ZIP**. The ZIP includes the same mix, one mono file per participant and a `timing.json` file with start offsets and pauses in milliseconds. Only shared microphones are included. Video and screen audio stay out of the recording. Audio quality reflects what reached the recording browser.
+Check permission to record and share audio. The notice does not collect individual agreement. The recorder can choose **Download mix** or **Download ZIP**. The ZIP includes that same mix, one mono file per included participant and a `timing.json` file with start offsets in milliseconds. The recording browser encodes every track in the same format, independently of each connection's WebRTC codec. Only shared microphones are included. Video and screen audio stay out of the recording.
 
-**Download before closing or reloading the tab.** The **Audio recordings** button stays available after leaving. Closing the tab, reloading, clearing saved data or a browser crash can lose the recordings. The app does not upload them. See [recording tests and local transcription research](benchmarks/recording.md) for file sizes, formats and limitations.
+**Download before closing or reloading the tab.** The **Audio recordings** button stays available after leaving. Closing the tab, reloading, clearing saved data or a browser crash can lose the recordings, transcripts and summaries.
+
+### Optional cloud transcription
+
+1. Open **Settings → More → AI services** or choose **Transcript and summary** on a saved take. Select OpenAI or OpenRouter and save that provider's API key. API billing may be required. Keys are saved in plain text in this browser profile. Other pages on this origin can read them. Use **Remove key** per provider or **Clear saved data** to remove both.
+2. Choose **Transcribe** for the selected provider. Only this action sends individual microphone clips to the provider. Quiet stretches are skipped locally. Background noise can be included. Stopping and resuming keeps completed clips in the tab. A provider may bill an interrupted request.
+3. Check the result and download SRT, WebVTT or plain text. Labels come from participant names on microphone tracks. Two people at one microphone share a label. Timing within a turn can be approximate. Overlapping speakers retain overlapping cues.
+4. **Summarize** sends the transcript and speaker names to the selected provider as a separate request. Review the result before sharing it. Download the summary as text.
+
+See [recording tests and transcription research](benchmarks/recording.md) for measurements, models and limitations.
+
+### Camera background and image adjustments
 
 In **Settings → Camera → Camera background**, choose **Blur** or **Image**. Choose a [built-in scene](benchmarks/backgrounds/README.md), the blue gradient or your own JPG, PNG or WebP file. Selecting a scene keeps your last upload available. Click the filename to use it again. Your image and preferences stay in this browser. Room to Meet waits for a processed frame before sharing video. If no renderer works, the camera turns off. Check Settings for the reason and use **Retry camera** when available.
 
@@ -246,7 +257,7 @@ Version 0.3.0 reuses GPU buffers and packs the camera and opacity data more tigh
 Find **Keep people in frame** under **Display → Video tiles**. On the Camera tab, expand **Video quality** to adjust encoding or outgoing limits. This section starts closed each time you open Settings. Both preferences stay in this browser. **Clear saved data** resets them. The footer shows the installed version outside a call. In a call, look in Settings.
 
 - **Prefer hardware encoding** starts on. Room to Meet asks the browser which negotiated camera format it expects to encode smoothly and efficiently at the current size and frame rate. Turn it off to prefer software. Your browser and driver make the final choice. This leaves screen sharing and the other participant's encoder alone. If the browser cannot make this choice, video can still use its usual format.
-- **Keep people in frame** starts off. Turn it on to gently shift the visible part of one cropped remote camera at a time. On-device face detection checks where the eyes are after a sustained movement. After confirmation, the view eases into a pan and slows to a stop over roughly 1.2 to 1.65 seconds. It travels faster for longer moves and pauses for ambiguous faces. It respects reduced motion and leaves self view, full-frame video and screen shares alone. No face locations or crop hints leave your device. It never changes the outgoing picture.
+- **Keep people in frame** starts off. Turn it on to gently shift the visible part of one cropped remote camera at a time. The middle 46% of the visible tile stays still unless a cheek is near the edge. A lightweight motion check can wake the detector early. A sustained shift takes 0.4 to 1.2 seconds to confirm. The view eases into a pan and slows to a stop over roughly 0.95 to 1.6 seconds. Longer moves and clipping risks trigger a faster response. Ambiguous faces pause framing. It respects reduced motion and leaves self view, full-frame video and screen shares alone. No face locations or crop hints leave your device. It never changes the outgoing picture.
 
 In **People → Connections**, each active camera direction shows its frame size, frame rate, bitrate and average processing time when the browser reports them. The chart covers up to one minute. The target is the browser's current request. A still scene often needs much less. These samples stay in memory and are excluded from the diagnostics file.
 

@@ -180,8 +180,8 @@
   background: #351a26; color: #ffe9ed; font-size: .85rem; font-weight: 650;
 }
 #record-bar::before { content: ''; width: 10px; height: 10px; flex: none; background: #ff6074; border-radius: 50%; }
-#record-bar[data-phase=waiting] { border-color: #ffc963; color: #ffdfa7; background: #392c1c; }
-#record-bar[data-phase=waiting]::before { background: #ffc963; }
+#record-bar[data-phase=starting] { border-color: #ffc963; color: #ffdfa7; background: #392c1c; }
+#record-bar[data-phase=starting]::before { background: #ffc963; }
 #record-status { overflow-wrap: anywhere; unicode-bidi: plaintext; }
 #record-time { font-variant-numeric: tabular-nums; }
 #record-stop { min-height: 36px; font-size: .83rem; background: #fff; color: #852333; padding: 5px 10px; }
@@ -190,7 +190,7 @@
   max-width: calc(100% - 16px); inset-block-start: max(57px, calc(env(safe-area-inset-top) + 45px)); }
 .tile:dir(rtl) #record-bar { translate: 50% 0; }
 #entry-recordings { margin-top: 12px; width: 100%; }
-#record-dialog, #record-consent, #recordings-dialog { width: min(480px, 100%); overflow-wrap: anywhere; line-height: 1.45; }
+#record-dialog, #recordings-dialog { width: min(480px, 100%); overflow-wrap: anywhere; line-height: 1.45; }
 #recordings-list { display: grid; gap: 10px; }
 #recordings-list section {
   display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; padding: 13px;
@@ -198,6 +198,7 @@
 }
 #recordings-list section > :is(h3, p) { flex-basis: 100%; }
 #recordings-list p { color: var(--muted); font-size: .87rem; margin-bottom: 5px; }
+#recordings-list [data-progress] { color: var(--ink); font-weight: 650; }
 #recordings-list .button { font-size: .84rem; padding-inline: 10px; flex-grow: 1; }
 #recordings-list [data-record=delete] { color: var(--leave-icon); border-color: transparent; flex-grow: 0; }
 #record-error:not(:empty) { margin-top: 10px; color: var(--leave-icon); }
@@ -205,4 +206,56 @@
   #record-bar { gap: 6px; font-size: .8rem; }
   #record-stop { padding-inline: 7px; min-height: 42px; }
   #recordings-list .button { flex-basis: 100%; }
+}
+
+#record-excluded { display: block; color: #ffdfa7; overflow-wrap: anywhere; }
+#record-notice {
+  position: fixed; z-index: 40; inset: max(100px, 15dvh) 0 auto; margin-inline: auto;
+  width: min(410px, calc(100vw - 28px)); max-height: 65dvh; overflow: auto;
+  background: var(--card); color: var(--ink); border: 1px solid var(--line); border-block-start: 5px solid #e33957;
+  box-shadow: 0 14px 48px #080e2159; border-radius: 16px; padding: 17px 19px;
+  font-size: .93rem; line-height: 1.45; overflow-wrap: anywhere;
+}
+#record-notice .dialog-header { margin-bottom: 3px; font-size: 1.08rem; }
+#record-notice .dialog-header strong::before {
+  display: inline-block; content: ''; width: 10px; height: 10px; background: #e33957;
+  box-shadow: 0 0 0 4px #e3395726; border-radius: 50%; margin-inline: 5px 11px;
+}
+#record-notice p { margin-bottom: 8px; color: var(--muted); }
+#record-who { font-weight: 650; }
+#recordings-list [data-record=notes] { flex-basis: 100%; order: 2; }
+#recordings-list [data-record=delete] { border-color: var(--field-line); }
+#recordings-list + p { margin: 12px 0 0; font-size: .84rem; }
+#services-dialog, #transcript-dialog { width: min(520px, 100%); overflow-wrap: anywhere; line-height: 1.45; }
+#services-dialog .field + .field { margin-top: 12px; }
+#services-dialog .ai-key-row, .ai-service-row, #transcript-working {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  margin-bottom: 14px;
+}
+#services-dialog .ai-key-row { margin-top: 6px; }
+.ai-key-row p { flex: 1; min-width: 120px; }
+#services-dialog .help-link, .ai-service-row .help-link { min-height: 32px; padding: 3px; margin: 0; }
+.ai-disclosure, .ai-request {
+  padding: 13px; border: 1px solid var(--line); background: var(--surface-raised); border-radius: 12px;
+}
+#transcript-dialog h3, #transcript-dialog > p { margin-bottom: 8px; }
+#transcript-dialog .hint { font-size: .84rem; }
+.ai-request { display: grid; gap: 8px; font-size: .92rem; margin-block: 12px; }
+#transcript-progress { flex: 1; min-width: 85px; accent-color: var(--accent); }
+#transcript-error:empty, #ai-key-error:empty, #transcript-status:empty { display: none; }
+#transcript-dialog #transcript-error, #services-dialog #ai-key-error { color: var(--leave-icon); font-weight: 650; }
+.ai-output {
+  margin-block: 8px; padding: 11px; border-radius: 10px; background: var(--surface-raised);
+  border: 1px solid var(--line); font-size: .9rem; white-space: pre-wrap; max-height: 32dvh;
+  overflow: auto; overscroll-behavior: contain;
+}
+.ai-output p + p { margin-top: 9px; }
+.ai-output p > span:first-child { font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--muted); }
+.ai-output bdi { font-weight: 700; margin-inline: 3px; }
+.ai-exports { display: flex; flex-wrap: wrap; gap: 7px; }
+.ai-exports .button { flex: 1 1 120px; padding-inline: 7px; font-size: .84rem; }
+#summary-output, #transcript-output { margin-block: 14px; }
+@media (max-width: 500px) {
+  #recordings-list [data-record=delete] { order: 3; }
+  #services-dialog, #transcript-dialog { padding: 16px; }
 }

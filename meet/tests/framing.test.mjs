@@ -19,9 +19,26 @@ test('framing requires a substantial horizontal crop of a large enough landscape
   }
 })
 
-test('longer pans accelerate more, ease at both ends and finish within two seconds', () => {
+test('a wider center stays quiet at any crop width and after a pan', () => {
+  for (const width of [.45, .5625, .75, .88]) for (const initial of [0, .5, 1]) {
+    const follow = schedule(width, initial)
+    const center = width / 2 + (1 - width) * initial
+    let checks = 0
+    for (let t = 0; t < 16;) {
+      const target = solo(center + .229 * width * Math.cos(t))
+      const plan = follow(t, target, () => { checks++; return target() })
+      assert.equal(plan.motion, null)
+      assert.ok(Math.abs(plan.position - initial) < 1e-6)
+      t += plan.next
+    }
+    assert.equal(checks, 0)
+  }
+})
+
+test('larger offsets shorten both confirmation and travel, easing at both ends', () => {
   let speed = 0
-  for (const [initial, x] of [[.5, .57], [.5, .75], [0, .91]]) {
+  for (const [initial, x, wait, glide] of [[.5, .64, 1.2, 1.59], [.5, .68, 1, 1.43],
+    [.5, .75, .4, .95], [0, .91, .4, .95]]) {
     const follow = schedule(.5625, initial)
     const target = solo(x)
     let now = 0, plan, began
@@ -33,8 +50,8 @@ test('longer pans accelerate more, ease at both ends and finish within two secon
     }
     began = now
     const { from, to, duration } = plan.motion
-    assert.ok(duration >= 1 && duration <= 1.66)
-    assert.ok(Math.abs(began - (initial === 0 ? .8 : 1.2)) < 1e-6)
+    assert.ok(Math.abs(duration - glide) < .01)
+    assert.ok(Math.abs(began - wait) < 1e-6)
     const positions = [from]
     for (let i = 1; i <= 10; i++) {
       const at = began + i * duration / 10
@@ -66,15 +83,47 @@ test('a sustained face at either edge becomes fully visible without overshoot or
       for (let step = 0; step < plan.next - 1e-5; step += .025) {
         const x = positionAt(plan, now + step)
         assert.ok(x >= 0 && x <= 1)
-        if (now + step < .8) assert.equal(x, .5)
+        if (now + step < .4) assert.equal(x, .5)
         assert.ok((x - previous) * (side ? 1 : -1) >= -1e-6)
-        assert.ok(Math.abs(x - previous) * (1 - width) < .009)
+        // The longest centered-to-edge move covers 27.5% of the source
+        // over 950 ms. The quintic's peak velocity is 1.875 times the mean.
+        assert.ok(Math.abs(x - previous) * (1 - width) < .014)
         previous = x
       }
       now += plan.next
     }
     assert.ok(Math.abs(previous - side) < .001)
   }
+})
+
+test('a cheek near the edge takes priority even with centered eyes', () => {
+  const follow = schedule(.5625)
+  const close = () => [{ x: .6, l: .36, r: .795, score: .94 }]
+  let final
+  for (let t = 0; t < 5;) {
+    final = follow(t, close, close)
+    t += final.next
+  }
+  const center = .28125 + .4375 * final.position
+  assert.ok(center + .28125 >= .795 && center - .28125 <= .36)
+  assert.equal(final.motion, null)
+})
+
+test('edge flashes, reversals and uncertain detections cannot launch a crossing', () => {
+  const follow = schedule(.5625)
+  for (const [index, x] of [.8, .8, .5, .2, .2, .8, .8, .5].entries()) {
+    const plan = follow(index * .2, solo(x), solo(x))
+    assert.equal(plan.position, .5)
+    assert.equal(plan.motion, null)
+  }
+  const shifting = schedule(.5625)
+  for (let i = 0; i < 4; i++) shifting(i * .2, solo(.9), solo(.9))
+  const end = shifting(.8, solo(.1), solo(.1))
+  assert.equal(end.motion, null)
+  assert.ok(end.position > .5 && end.position < 1)
+  const again = shifting(1, solo(.1), solo(.1))
+  assert.equal(again.position, end.position)
+  assert.ok(shifting(1.2, solo(.1), solo(.1)).motion.to < .001)
 })
 
 test('framing reaches both sides after a crossing and clears a clipped cheek within the dead band', () => {

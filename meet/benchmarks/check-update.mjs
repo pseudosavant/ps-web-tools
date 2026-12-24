@@ -9,7 +9,7 @@ const version = JSON.parse(readFileSync('package.json')).version
 const next = '9.9.9'
 const requests = []
 let release, snapshots
-const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c', '0.10.0': '6c5ac0d' }
+const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c', '0.10.0': '6c5ac0d', '0.11.0': 'ed230ad' }
 function previous(tag) {
   const id = versions[tag]
   const names = execFileSync('git', ['-c','core.safecrlf=false','diff','--diff-filter=M','--name-only','--relative',id, '--', '.'], { encoding:'utf8' })
@@ -74,7 +74,7 @@ try {
         const keys = await caches.keys()
         return reg?.active?.state === 'activated' && !reg.waiting && !reg.installing &&
           keys.includes('ps-web-tools-meet-' + v) && !keys.includes('ps-web-tools-meet-50') && !keys.includes('ps-web-tools-meet-0.8.0') &&
-          !keys.includes('ps-web-tools-meet-0.9.0') && !keys.includes('ps-web-tools-meet-0.10.0')
+          !keys.includes('ps-web-tools-meet-0.9.0') && !keys.includes('ps-web-tools-meet-0.10.0') && !keys.includes('ps-web-tools-meet-0.11.0')
       }, value)) {
         assert.ok(Date.now() < timeout, 'The new worker did not activate')
         await new Promise(resolve => setTimeout(resolve, 100))

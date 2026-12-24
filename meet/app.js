@@ -1,6 +1,7 @@
 import { inviteLinks, isToken, newToken, readInvite } from './invite.js'
 import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
 import { setupInvitations } from './invitations.js'
+import { configured } from './ai-services.js'
 import { setupRecordings } from './recordings.js'
 import { setupInCall, setupParticipantMenu } from './in-call.js'
 import { createSession } from './session.js'
@@ -22,7 +23,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.11.0'
+const version = '0.12.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -89,7 +90,7 @@ const view = new CallView({
   onPersonAction: performPersonAction,
   onFileAction: performFileAction,
 })
-const recordings = setupRecordings({ getRun: () => active, getState: () => callState(active?.session),
+const recordings = setupRecordings({ view, getRun: () => active, getState: () => callState(active?.session),
   getMedia: () => media.getState(), showDialogue, notify })
 const inCall = setupInCall({ view, getRun: () => active, showDialogue, notify, onRename: rememberName })
 const participantMenu = setupParticipantMenu({
@@ -1286,6 +1287,7 @@ for (const button of document.querySelectorAll('[data-diagnostics]')) {
 id('clear-data').addEventListener('click', () => {
   if (active || closing || clearing) return
   id('clear-error').hidden = true
+  id('clear-keys').hidden = !configured('openai') && !configured('openrouter')
   id('clear-recordings').hidden = !recordings.hasAudio()
   showDialogue('clear-dialog')
 })

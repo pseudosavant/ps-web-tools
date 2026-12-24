@@ -17,8 +17,7 @@ export function createAudioRecording(onFailure) {
   const context = new AudioContext()
   const tracks = []
   const channels = new Map()
-  const gaps = []
-  let mix, limiter, clock, start, gap, closed = false, bytes = 0, failed = false
+  let mix, limiter, clock, start, closed = false, bytes = 0, failed = false
   const elapsed = () => start === undefined ? 0 : Math.round((context.currentTime - start) * 1000)
   function fail() {
     if (failed) return
@@ -26,8 +25,7 @@ export function createAudioRecording(onFailure) {
     if (!closed) onFailure()
   }
 
-  // Unlock Web Audio in the organizer's click, before asking for consent.
-  // No recorder or source node is created until everyone agrees.
+  // Unlock Web Audio in the click that starts the take.
   const ready = context.resume()
   ready.catch(fail)
   context.onstatechange = () => {
@@ -90,10 +88,6 @@ export function createAudioRecording(onFailure) {
       limiter.release.value = .15
       limiter.connect(mix.destination)
     }
-    if (gap) {
-      gap.endMs = elapsed()
-      gap = null
-    }
     const present = new Set()
     for (const person of people) {
       present.add(person.userId)
@@ -111,19 +105,10 @@ export function createAudioRecording(onFailure) {
     for (const [key, row] of channels) if (!present.has(key)) setInput(row, null)
   }
 
-  // Leave silence on the common timeline while waiting for a new arrival.
-  function silence() {
-    if (!mix || gap || closed) return
-    for (const row of channels.values()) setInput(row, null)
-    gap = { startMs: elapsed() }
-    gaps.push(gap)
-  }
-
   async function finish() {
     if (closed) return
     closed = true
     const durationMs = elapsed()
-    if (gap) gap.endMs = durationMs
     context.onstatechange = null
     for (const row of channels.values()) setInput(row, null)
     for (const { recorder } of tracks) {
@@ -142,7 +127,7 @@ export function createAudioRecording(onFailure) {
         const blob = await withDuration(raw, durationMs - offsetMs).catch(() => raw)
         return { label, offsetMs, blob }
       }))
-      const files = recordingFiles(rows, durationMs, gaps)
+      const files = recordingFiles(rows, durationMs, [])
       return { files, failed: failed || !files }
     } finally {
       clock?.stop()
@@ -151,5 +136,5 @@ export function createAudioRecording(onFailure) {
     }
   }
 
-  return { ready, update, elapsed, silence, finish }
+  return { ready, update, elapsed, finish }
 }
