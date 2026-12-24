@@ -81,11 +81,11 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
     }
   }
 
-  function begin() {
+  function begin(options) {
     const state = getState()
     if (closed || owner || guest || state?.phase !== 'active' || !eligible(state)) return false
     const current = { sessionId: state.sessionId, peers: new Map(), ready: false, excluded: false }
-    current.audio = create(() => { if (owner === current) stop('error') })
+    current.audio = create(() => { if (owner === current) stop('error') }, options)
     owner = current
     changed()
     current.audio.ready.then(() => {

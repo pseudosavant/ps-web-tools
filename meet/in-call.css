@@ -218,6 +218,9 @@
 #record-dialog, #recordings-dialog { width: min(480px, 100%); overflow-wrap: anywhere; line-height: 1.45; }
 #recordings-dialog .dialog-header .icon-button, #record-details .dialog-header .icon-button,
 #transcript-dialog .dialog-header .icon-button, #record-notice .dialog-header .icon-button { margin-inline: 0; }
+#recovery-option { margin-block: 12px; }
+#record-dialog #recovery-hint { font-size: .84rem; margin: 6px 0 0; }
+#recovery-option:not(:has(:checked)) #recovery-hint { display: none; }
 #recordings-list { display: grid; gap: 12px; }
 #recordings-list section {
   display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); padding: 13px;
@@ -238,8 +241,8 @@
 #recordings-list [data-record=delete], #recordings-list [role=alert], #recordings-list .take-warning,
 #record-error:not(:empty) { color: var(--leave-icon); }
 #record-unsaved, #record-silent { color: var(--ink); border-inline-start: 3px solid var(--accent); padding-inline-start: 10px; }
-#record-error:not(:empty), #record-retention { margin-block: 12px 0; }
-#record-retention { font-size: .84rem; }
+#record-error:not(:empty), #record-retention, #recovery-retention { margin-block: 12px 0; }
+#record-retention, #recovery-retention { font-size: .84rem; }
 #recordings-dialog progress { width: 100%; accent-color: var(--accent); }
 .record-import { margin-block-start: 12px; }
 #record-import-progress { flex: 1; min-width: 70px; }
@@ -277,6 +280,11 @@
 }
 #transcript-dialog h3, #transcript-dialog > p { margin-bottom: 8px; }
 #transcript-dialog .hint { font-size: .84rem; }
+#transcript-estimate, #estimate-result {
+  padding-block: 8px; border-block: 1px solid var(--line); font-variant-numeric: tabular-nums;
+}
+#transcript-estimate .help-link { margin: 0; min-height: 32px; padding: 0; }
+#transcript-dialog #estimate-hint, #transcript-dialog #estimate-details { margin: 0; }
 .ai-request { display: grid; gap: 8px; font-size: .92rem; margin-block: 12px; }
 #transcript-percent { font-size: .84rem; font-variant-numeric: tabular-nums; }
 #transcript-progress { flex: 1; min-width: 85px; accent-color: var(--accent); }

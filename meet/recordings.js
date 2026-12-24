@@ -1,3 +1,4 @@
+import { supportsRecovery } from './recording-recovery.js'
 import { setupRecordingLibrary, recordingTime as time } from './recording-library.js'
 import { t } from './i18n.js'
 import { canRecord, recordingInput } from './recording-audio.js'
@@ -149,12 +150,17 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     id('more-dialog').close()
     if (!canRecord()) return notify('Could not record audio on this device.')
     checkInputs()
+    id('recovery-option').hidden = !supportsRecovery()
+    id('record-recovery').checked = false
     showDialogue('record-dialog')
   }
   id('record-start').onclick = () => {
     id('record-dialog').close()
     try {
-      if (session?.begin()) return
+      if (session?.begin({
+        recovery: id('record-recovery').checked && supportsRecovery(),
+        onRecoveryError: () => notify('Could not save the recovery copy. Recording continues in this tab.'),
+      })) return
     } catch { /* A busy audio device can fail even after a successful format check. */ }
     notify('Could not record audio on this device.')
   }

@@ -1,4 +1,5 @@
 import { recordingFiles, withDuration } from './recording-files.js'
+import { startRecovery } from './recording-recovery.js'
 
 function format() {
   if (!globalThis.AudioContext || !globalThis.MediaRecorder?.isTypeSupported) return null
@@ -19,13 +20,13 @@ export function recordingInput(person, data) {
 // Use a single clock and one stable mono destination per microphone.
 // A stream can disappear entirely on mute, so swap the source node only.
 // Never connect to the speakers, capture an extra device or stop a call track.
-export function createAudioRecording(onFailure) {
+export function createAudioRecording(onFailure, { recovery = false, onRecoveryError } = {}) {
   const mimeType = format()
   if (!mimeType) throw Error('No audio recorder')
   const context = new AudioContext()
   const tracks = []
   const channels = new Map()
-  let mix, limiter, clock, start, closed = false, bytes = 0, failed = false, shared = false
+  let mix, limiter, clock, start, checkpoint, closed = false, bytes = 0, failed = false, shared = false
   const elapsed = () => start === undefined ? 0 : Math.round((context.currentTime - start) * 1000)
   function fail() {
     if (failed) return
@@ -46,12 +47,14 @@ export function createAudioRecording(onFailure) {
     clock.connect(destination)
     const recorder = new MediaRecorder(destination.stream, { mimeType, audioBitsPerSecond })
     const parts = []
+    const index = tracks.length
     const row = { destination, recorder, label, parts, offsetMs: elapsed() }
     row.done = new Promise(resolve => {
       recorder.ondataavailable = event => {
         if (!event.data.size) return
         parts.push(event.data)
         bytes += event.data.size
+        checkpoint?.append(index, label, row.offsetMs, event.data.type || mimeType, elapsed(), event.data)
         // Leave headroom below the classic ZIP size limit for final chunks.
         if (bytes > 3 * 1024 ** 3) fail()
       }
@@ -96,6 +99,7 @@ export function createAudioRecording(onFailure) {
       limiter.attack.value = .003
       limiter.release.value = .15
       limiter.connect(mix.destination)
+      if (recovery) checkpoint = startRecovery(onRecoveryError)
     }
     const present = new Set()
     for (const person of people) {
@@ -115,11 +119,11 @@ export function createAudioRecording(onFailure) {
     closed = true
     const durationMs = elapsed()
     context.onstatechange = null
-    for (const row of channels.values()) setInput(row, null)
-    for (const { recorder } of tracks) {
-      if (recorder.state !== 'inactive') recorder.stop()
-    }
     try {
+      for (const row of channels.values()) setInput(row, null)
+      for (const { recorder } of tracks) {
+        if (recorder.state !== 'inactive') recorder.stop()
+      }
       if (!tracks.length) return { files: null, failed }
       // The last dataavailable event precedes stop, even on a short take.
       let deadline
@@ -133,8 +137,11 @@ export function createAudioRecording(onFailure) {
         return { label, offsetMs, blob }
       }))
       const files = recordingFiles(rows, durationMs, [])
-      return { files, shared, failed: failed || !files }
+      const recoveryId = await checkpoint?.finish(durationMs, failed || !files) ?? null
+      checkpoint = null
+      return { files, shared, failed: failed || !files, recoveryId }
     } finally {
+      checkpoint?.finish(durationMs, true)
       clock?.stop()
       for (const row of tracks) for (const track of row.destination.stream.getTracks()) track.stop()
       await context.close().catch(() => {})

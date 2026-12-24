@@ -1,13 +1,13 @@
 # Meeting audio and transcription tests
 
-## Recording in 0.13.0
+## Recording in 0.14.0
 
 1. The organizer selects **More options → Record audio → Start recording**. In an open meeting any participant can start a recording. The recorder starts immediately. Other participants see an initial notice naming the recorder, then a red button in the existing header. Select it to see the details and stop recording. A fullscreen call or tile keeps that same button in view.
 2. The [recording session](../recording-session.js) checks the sender against the admitted call. Each remote browser confirms notice delivery automatically. A new arrival joins the recording once their app displays the notice. Other tracks continue throughout. An outdated client or expired receipt excludes only that mic. The notice cannot verify personal consent. When a guest loses contact with the recorder, their app waits for a new notice. A missed heartbeat no longer requests a stop for the whole room. Closing or replacing the recorder's call connection finalizes the take.
 3. The [audio graph](../recording-audio.js) uses the microphones already shared in the call. It excludes video, screen audio and speaker output. Each microphone feeds a mono destination and a shared compressor for the mix. A zero-valued input preserves the timeline through mutes. Switching microphones replaces only the input. One recorder per destination handles encoding independently of the WebRTC codec and network bitrate. The format preference is WebM with Opus, MP4 audio, then Ogg with Opus. [Recording destinations](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/createMediaStreamDestination) · [MediaStream Recording specification](https://www.w3.org/TR/mediastream-recording/)
 4. On stop, download the mix alone or a [ZIP with stored entries](../recording-files.js). The ZIP includes that same mix and indexed, sanitized microphone filenames. Align the files using the offsets in `timing.json`. Offsets are in milliseconds on the recording device's clock. Recording a remote microphone preserves network dropouts. Two people at the same microphone will share a track. The archive contains participant display names and voices. It omits room links, user IDs, IP addresses and chat.
 
-**Download before closing or reloading.** Takes are temporary Blobs in the recording tab. You can download them after leaving or explicitly delete them. A crash or reload can lose them. The app requests chunks every three seconds and stops above 3 GiB to leave room for final chunks and the classic ZIP directory. The device can run out of resources sooner. Mobile backgrounding can interrupt recording. [MediaRecorder timing](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder/dataavailable_event)
+**Download before closing or reloading.** By default takes are temporary Blobs in the recording tab. You can download them after leaving or explicitly delete them. A crash or reload can lose them. The app requests chunks every three seconds and stops above 3 GiB to leave room for final chunks and the classic ZIP directory. The device can run out of resources sooner. Mobile backgrounding can interrupt recording. [MediaRecorder timing](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder/dataavailable_event)
 
 ## Size and playback
 
@@ -44,7 +44,7 @@ A second call on the release candidate lasted 82 minutes 2 seconds. The guest re
 
 For backwards compatibility, the five-input test started on the previous recorder and ran for 135 minutes while the call checks were running. It switched inputs 89 times and wrote 138,834,850 bytes. The recording clock finished 1.09 seconds behind wall time. All six WebM files decoded without errors. Adjusted for start offsets, their endpoints were within 52 ms of that clock. Each of the 54 silent intervals lasting at least three seconds in the mix matched a planned disconnect of the only active microphone. The new reader reopened this archive in 1.39 seconds. A late seek took about 524 ms. Edge verified the archive and extracted 1,596 clips locally in 126.5 seconds.
 
-These were local tests in Edge 159 using simulated inputs. For the decoding checks, Python's ZIP reader verified the checksums and FFmpeg counted samples at 48 kHz with `-fflags +noparse+nofillin`. Endpoint agreement measures timing, not speech intelligibility or the accuracy of words in a transcript. A physical phone, device changes on real hardware and real provider responses still need field testing.
+These were local tests in Edge 159 using simulated inputs. For the decoding checks, Python's ZIP reader verified the checksums and FFmpeg counted samples at 48 kHz with `-fflags +noparse+nofillin`. Endpoint agreement measures timing, not speech intelligibility or the accuracy of words in a transcript. A physical phone and device changes on real hardware still need field testing.
 
 ### Archive responsiveness
 
@@ -52,9 +52,9 @@ Edge 159 processed 106,649,100 bytes of repeated test audio. All 18 checksum run
 
 A separate test packaged and reopened 106.65 MB in six tracks while sampling animation frames. Main thread processing took 492 ms to package and 495 ms to reopen at the median. The largest interval between frames on repeat runs reached 98 ms. A dedicated worker took 531 ms and 540 ms respectively, with a maximum frame interval of 17 ms across three trials. The app uses a worker from 4 MiB up when supported. These timings exclude writing a downloaded file to disk.
 
-## Hosted processing in 0.13.0
+## Hosted processing in 0.14.0
 
-Set a provider and key in **Settings → More → AI services** or open **Transcript and summary** on a recording. OpenAI is the default. Nothing is sent to an AI service just by recording, downloading, configuring keys or opening the dialog. Check permission to share the meeting before processing it. Saving a key writes it in plain text to this origin's local storage. See [key handling and recording privacy](../SECURITY.md#local-recordings-and-cloud-exports).
+Set a provider and key in **Settings → More → AI services** or open **Transcript and summary** on a recording. OpenAI is the default. Nothing is sent to an AI service just by recording, downloading, configuring keys or opening the dialog. Check permission to share the meeting before processing it. Saving a key writes it in plain text to this origin's local storage. **Use only in this tab** keeps a new key in memory until reload. See [key handling and recording privacy](../SECURITY.md#local-recordings-and-cloud-exports).
 
 1. On **Transcribe**, the [clip extractor](../speech-audio.js) decodes one microphone at a time. It detects sustained energy in 20 ms windows, bridges short gaps and keeps about 240 ms of padding. It prefers a quiet split before 25 seconds. This conservative gate can include background noise. It can also miss very quiet speech.
 2. A mono 16 kHz WAV clip goes to the selected provider. The request carries no participant label. [OpenAI speech to text](https://developers.openai.com/api/docs/guides/speech-to-text) uses multipart uploads with `gpt-transcribe`. [OpenRouter transcription](https://openrouter.ai/blog/tutorials/transcription-on-openrouter/) uses base64 JSON with `mistralai/voxtral-mini-transcribe-3-1` and requests segment timestamps. The app checks off each completed clip in this tab. A manual retry skips completed clips. An interrupted request may still incur charges.
@@ -67,7 +67,61 @@ Edge extracted 64.7 seconds of audio from the five turn-taking tracks above, inc
 
 The bounded WebM decoder uses a preceding cluster as preroll. The largest individual decode in the hour-long test was 21.36 seconds. Other formats use native whole-file decoding. Fragmented MP4 and Ogg smoke tests passed in Edge. A physical iPhone and longer non-WebM files still need testing.
 
-The browser test uses real locally recorded fake microphones and intercepted provider responses. It checks key selection and removal, rejection and resumption, both request formats, caption timing, escaping, names and summary downloads. A separate preflight check found POST and authorization headers allowed at all four endpoints. No authenticated requests or paid benchmarks were performed.
+The browser test uses real locally recorded fake microphones and intercepted provider responses. It checks key selection and removal, rejection and resumption, both request formats, caption timing, escaping, names and summary downloads. A separate preflight check found POST and authorization headers allowed at all four endpoints. That earlier run did not use credentials. The following live test used a separate budget.
+
+## Live OpenAI check in 0.14.0
+
+In an isolated Edge 159 profile the app opened a 96.415-second ZIP made from nine English [LibriSpeech test passages](https://huggingface.co/datasets/hf-internal-testing/librispeech_asr_dummy). These were clean read speech arranged in nine successive turns with three artificial microphone labels. The test used no meeting data. A test harness supplied authorization only at the two fixed OpenAI endpoints. No real credential was put in the page or its storage.
+
+- All ten transcription requests returned HTTP 200. The browser received 211 words in 12.17 seconds. Against 211 reference words there were three word edits, a 1.42% word error rate after normalizing case, punctuation and the title Mr. This single sample cannot predict accuracy with overlapping voices or noise.
+- All 19 caption starts matched a microphone and turn, allowing 300 ms of leading padding. SRT and WebVTT exports each contained 19 cues. The speaker came from the track. Timing within a longer text result remains approximate.
+- A separate Responses request completed in 2.53 seconds and returned 892 characters including timestamps. It used 521 input and 225 output tokens. This checks the flow. Read speech cannot establish the accuracy of meeting decisions or action items.
+- The local estimate counted 95.10 seconds in 10 clips. Rounding each request up to a second gave 101 seconds, matching the sum of the reported usage. At the [gpt-transcribe rate](https://developers.openai.com/api/docs/models/gpt-transcribe) of $0.0045 per minute and [GPT-5.4 mini rates](https://developers.openai.com/api/docs/models/gpt-5.4-mini) of $0.75 and $4.50 per million input and output tokens, the estimated combined charge was $0.009. This is an estimate, not an invoice. The UI shows a transcription estimate only. OpenRouter uses a different model and displays the clip duration without a dollar quote.
+
+## Local processing in 0.14.0
+
+Set `RECORDING_ARCHIVE` to a test ZIP and use `npm run bench:transcription`. The harness blocks external traffic, opens the archive, runs a local estimate and then prepares the WAVs. It checks every clip boundary. It never calls the provider. Running the optional estimate and then transcribing requires two passes. Estimates keep energy levels for unfinished turns without retaining their audio. The estimate does not certify the archive or check speech quality.
+
+For Chromium's streaming WebM layout the scanner retains up to seven cluster offsets and starts decoding before reaching the end of the file. A bounded queue processes up to four windows in order. The common mono Opus case counts 60 ms packets for preroll and checks the total sample count against the native decoder. An unfamiliar layout or a count mismatch takes the measured overlap path. Other containers and unrecognized WebM layouts still use whole-file native decoding. Long files on those devices can require significant memory.
+
+| Test archive | Previous WAV pass | New WAV pass | New estimate |
+| --- | ---: | ---: | ---: |
+| 135 minutes, 5 mics | 163.16 s | 46.90 s | 46.39 s |
+| 82 minutes, 3 mics | 75.12 s | 26.54 s | 16.42 s |
+
+These separate Edge 159 comparisons on a 12-thread laptop included hashing the WAV output. All 2,169 clip times and WAV hashes matched exactly. Native decoder calls dropped from 6,048 to 3,028. The combined elapsed time improved by a factor of 3.24 under load. Browser CPU time changed little, from 256.6 to 252.8 CPU seconds. These timings measure local preparation, not network latency or battery life. On the 135-minute archive the median time to the first clip per microphone fell from 300 to 73 ms. JS heap samples rose from 26 to 36 MB during extraction and reached 25 MB during preview. They exclude native decoder memory.
+
+## Recovery in 0.14.0
+
+Use `RECORDING_RECOVERY=1` with `npm run bench:recording` to close the recording tab abruptly and restore the latest checkpoint in another tab. With `npm run bench:recording-call` the same option tests a normal stop, export, reload, restore, second export and deletion. Recovery is optional for each recording. [Storage and retention](../SECURITY.md#local-recordings-and-cloud-exports) explain its limits.
+
+In four 20-minute Edge runs with five microphone inputs, the recovery tests ran in the middle. Capture used 183.16 and 184.35 CPU seconds without checkpoints. It used 193.21 and 193.68 CPU seconds with checkpoints. The mean difference was about 0.81 percentage points of a single logical core. The harness samples the CPU time of the same test browser processes before and after capture, excluding restoration and export. Set `RECORDING_PROFILE=1` to repeat. The largest observed interval between three-second chunks stayed under 3.07 seconds on all four runs.
+
+A separate restart test closed an isolated Edge profile during a short recording. Reopening the profile restored 8.95 seconds of a 10.34-second take. Both files decoded. Advancing only the page clock by 25 hours triggered deletion. A further restart found no copies. Clearing a second tab removed a finished recording and left an active writer alone.
+
+### Extended checks
+
+A 3.5-hour call on one laptop used three isolated Edge profiles, test devices and local relays with a 35 ms delay. The third participant joined late in a 375 px window. A guest reloaded and rejoined after 78 minutes. The host alternated mute and camera state. No sample showed a microphone excluded by the notice protocol.
+
+The original and restored archives were identical at 207,613,918 bytes. The initial ZIP export took 2.53 seconds and restoration took 3.03 seconds. The mix and all three microphone files decoded without errors. Adjusted endpoints were within 52 ms of the recording clock. No silence in the mix lasted three seconds or more. The restored ZIP opened in 1.45 seconds. The local estimate took 37.87 seconds and agreed with all 1,467 prepared clips. Concurrent active microphones totaled 8.74 hours of padded audio. No audio was sent.
+
+In a separate four-hour recovery test, five simulated microphones played public test speech. One arrived late. The test rotated active microphones, disconnected a source every 75 seconds and swapped inputs 159 times. Closing the writer tab without calling finish left 28,396 chunks. Restoring them took 3.66 seconds. Exporting a 244,088,775-byte archive took another 1.00 second. The test used the initial checkpoint writer and the updated reader. The normal three-client test above used the updated writer.
+
+All six WebM files decoded without errors. The mix retained 3 hours, 59 minutes and 57.06 seconds. Individual tracks ended between 2.83 and 3.85 seconds before tab closure after correcting for offsets. Each of the 96 silent intervals of at least three seconds in the mix began during a planned disconnect. Checkpoints are best effort. Other devices and interruptions can lose more. The recovered ZIP reopened in 1.24 seconds. Local estimation took 62.43 seconds and matched all 2,822 prepared clips. WAV preparation took 68.61 seconds. Edge reported no main thread tasks of 50 ms or more in either pass.
+
+An Edge host on 0.14.0 also passed the recording suite with a 0.13.0 Chrome guest. A separate startup check alternated versions in four groups of three calls with a fresh Chrome guest each time. All 12 calls connected. Median time from Join to guest playback was 2.71 seconds on 0.13.0 and 2.78 seconds on 0.14.0. These small samples overlapped. They do not show an improvement to startup time.
+
+### Browser checks
+
+Each browser recorded the same public test speech on a loop for 15 minutes. Each recovery ZIP matched its original byte for byte. The estimate found 41 clips each time. The measurements cover mono WebM with Opus in these Windows test builds.
+
+| Browser | Local estimate | Largest native decode | Decoder calls |
+| --- | ---: | ---: | ---: |
+| Edge 159 | 1.15 s | 21.24 s | 50 |
+| Chrome 159 | 1.22 s | 21.36 s | 50 |
+| Firefox 159 | 2.96 s | 6.99 s | 299 |
+
+The Windows Playwright WebKit 27.2 build exposed neither MediaRecorder nor Web Audio. This does not establish support on Safari. Physical iPhone testing should include screen lock, a long take, an interruption and a recovered download.
 
 ## Earlier local Whisper benchmark
 

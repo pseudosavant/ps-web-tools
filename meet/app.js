@@ -1,7 +1,7 @@
 import { inviteLinks, isToken, newToken, readInvite } from './invite.js'
 import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
 import { setupInvitations } from './invitations.js'
-import { configured } from './ai-services.js'
+import { clearTemporaryKeys, configured } from './ai-services.js'
 import { setupRecordings } from './recordings.js'
 import { setupInCall, setupParticipantMenu } from './in-call.js'
 import { createSession } from './session.js'
@@ -23,7 +23,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.13.0'
+const version = '0.14.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -1301,10 +1301,12 @@ id('confirm-clear').addEventListener('click', async () => {
   media.releaseCapture()
   discardPreviewKeys?.()
   discardPreviewKeys = null
-  if (await clearMeetingData(backgroundImageSaves)) {
+  clearTemporaryKeys()
+  // One unavailable storage API must not prevent clearing the others.
+  const cleared = await Promise.all([clearMeetingData(backgroundImageSaves), recordings.clear()])
+  if (cleared.every(Boolean)) {
     // A fragment-only navigation would leave the previous tab's in-memory data intact.
     history.replaceState({ cleared: true }, '', new URL('./', location.href))
-    recordings.clear()
     location.reload()
     return
   }

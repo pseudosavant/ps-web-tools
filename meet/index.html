@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.13.0">
+  <meta name="room-to-meet-version" content="0.14.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -349,6 +349,10 @@ line two
     <p id="record-info">Everyone will see a recording notice. Recording starts without asking each person to approve.</p>
     <p id="record-silent" role="status" hidden>All microphones are off. Recording will be silent until someone unmutes.</p>
     <p id="record-privacy">Save a mix and separate microphone tracks in this tab. Video and shared screen audio are excluded.</p>
+    <div id="recovery-option" hidden>
+      <label class="check"><input type="checkbox" id="record-recovery" autocomplete="off" aria-describedby="recovery-hint"> Keep a recovery copy on this device</label>
+      <p id="recovery-hint" class="hint">Audio and speaker names are saved in this browser. Other apps on this site can read them. Copies expire after 24 hours and are removed when you next open the app.</p>
+    </div>
     <p class="ai-disclosure">Check that you have permission to record and share this audio.</p>
     <div class="dialog-actions">
       <button class="button button-secondary" type="button" data-close="record-dialog">Cancel</button>
@@ -394,8 +398,10 @@ line two
       <p id="ai-key-status" class="hint" role="status"></p>
       <button type="button" class="help-link" id="ai-forget" hidden>Remove key</button>
     </div>
+    <label class="check" id="ai-temporary-option"><input type="checkbox" id="ai-temporary" autocomplete="off"> Use only in this tab</label>
     <p>Use an API key with billing enabled. A chat subscription alone may not cover API use.</p>
     <p class="ai-disclosure" id="ai-storage">Keys are stored unencrypted in this browser. Other apps on this site and anyone using this profile can read them.</p>
+    <p class="ai-disclosure" id="ai-temporary-hint" hidden>This key will be forgotten when you close or reload the tab.</p>
     <p id="ai-key-error" role="alert"></p>
     <div class="dialog-actions">
       <button type="button" class="button button-secondary" data-close="services-dialog">Cancel</button>
@@ -412,7 +418,16 @@ line two
     <div id="transcript-start" class="ai-request">
       <p id="transcript-disclosure"></p>
       <p class="hint">Only send audio you have permission to share.</p>
-      <button type="button" class="button button-primary" id="transcribe" aria-describedby="transcript-disclosure"></button>
+      <div id="transcript-estimate">
+        <button type="button" class="help-link" id="estimate" aria-describedby="estimate-hint">Estimate before sending</button>
+        <p class="hint" id="estimate-hint">Check speech on this device. No audio is uploaded.</p>
+      </div>
+      <div id="estimate-result" hidden>
+        <strong id="estimate-duration"></strong>
+        <p id="estimate-cost"></p>
+        <p id="estimate-details" class="hint"></p>
+      </div>
+      <button type="button" class="button button-primary" id="transcribe" aria-describedby="transcript-disclosure estimate-result"></button>
     </div>
     <div id="transcript-working" hidden>
       <progress id="transcript-progress" aria-labelledby="transcript-status"></progress>
@@ -460,6 +475,7 @@ line two
     <p id="record-empty">Open a Room to Meet ZIP to listen or create a transcript. Opening it keeps the audio on this device.</p>
     <div id="recordings-list"></div>
     <p id="record-retention" class="hint" hidden>Audio and generated text are kept in this tab until you delete them or reload.</p>
+    <p id="recovery-retention" class="hint" hidden>Text and unsaved changes stay in this tab. Recovery copies contain only audio and speaker names.</p>
     <p id="record-error" role="alert"></p>
     <input id="record-file" type="file" accept=".zip,application/zip" hidden>
     <div class="record-import" id="record-checking" hidden>
@@ -756,7 +772,7 @@ line two
     <h2 id="clear-title">Clear saved data?</h2>
     <p id="clear-description">This clears saved meetings, your name, preferences, background and this tab’s rejoin data. Browser history and downloaded files stay on your device.</p>
     <p id="clear-keys" hidden>This also removes saved API keys.</p>
-    <p id="clear-recordings" hidden>Audio recordings in this tab will also be deleted.</p>
+    <p id="clear-recordings" hidden>Audio in this tab and recovery copies on this device will also be deleted. Active recordings in other tabs are excluded.</p>
     <p id="clear-error" role="alert" hidden>Some data could not be cleared. Close other meeting tabs and try again.</p>
     <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="clear-dialog" autofocus>Cancel</button><button class="button button-danger" type="button" id="confirm-clear">Clear saved data</button></div>
   </dialog>

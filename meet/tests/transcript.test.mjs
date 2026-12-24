@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { configured, removeKey, saveService, selectedService, ServiceError, transcribeClip, summarize } from '../ai-services.js'
-import { captions, newTranscript, timedCues, transcribe } from '../transcript.js'
+import { clearTemporaryKeys, temporaryKey, configured, removeKey, saveService, selectedService, ServiceError, transcribeClip, summarize } from '../ai-services.js'
+import { estimateSpeech, estimatedPrice, captions, newTranscript, timedCues, transcribe } from '../transcript.js'
 
 const signal = new AbortController().signal
 
@@ -261,4 +261,71 @@ test('resume reports completed work immediately and never moves backwards on ski
     return { text: blob }
   })
   assert.deepEqual(progress, [.6, .68, .8])
+})
+
+test('a trial key works with storage denied and is never silently saved', t => {
+  const data = store(t)
+  const provider = 'openrouter'
+  const key = 'sk-or-v1-' + 'x'.repeat(24)
+  const deny = t.mock.method(localStorage, 'setItem', () => { throw Error('unavailable') })
+  saveService(provider, key, true)
+  assert.ok(temporaryKey(provider))
+  assert.equal(selectedService(), provider)
+  assert.ok(configured(provider))
+  saveService(provider, '')
+  assert.equal(deny.mock.callCount(), 0)
+  assert.equal(data.size, 0)
+  removeKey(provider)
+  assert.equal(configured(provider), false)
+  assert.equal(selectedService(), 'openai')
+})
+
+test('estimating speech is local, accounts for per-request rounding and follows resumable uploads', async () => {
+  const files = { durationMs: 7000, microphones: [{ label: 'One', offsetMs: 0 }, { label: 'Two', offsetMs: 1000 }] }
+  async function* clips() {
+    yield { startMs: 40, endMs: 990 }
+    yield { startMs: 3000, endMs: 4060 }
+  }
+  const notes = newTranscript()
+  const original = structuredClone(notes)
+  const progress = () => {}
+  const plan = await estimateSpeech(files, notes, signal, progress, clips)
+  assert.deepEqual(notes, original)
+  assert.deepEqual(plan, { count: 4, ms: 4020, seconds: 6 })
+  assert.equal(estimatedPrice('openrouter', plan), null)
+  assert.ok(Math.abs(estimatedPrice('openai', plan) - .00045) < 1e-10)
+  notes.estimate = plan
+  let calls = 0
+  await assert.rejects(transcribe(files, notes, 'openai', signal, progress, clips, async () => {
+    if (++calls === 2) throw Error('interrupted')
+    return { text: 'one' }
+  }), /interrupted/)
+  assert.deepEqual(notes.estimate, { count: 3, ms: 3070, seconds: 5 })
+  assert.deepEqual(await estimateSpeech(files, notes, signal, progress, clips), notes.estimate)
+  await transcribe(files, notes, 'openai', signal, progress, clips, async () => ({ text: 'two' }))
+  assert.deepEqual(plan, { count: 0, ms: 0, seconds: 0 })
+})
+
+test('a stopped estimate never modifies the upload checkpoint', async () => {
+  const files = { durationMs: 3000, microphones: [{ label: 'Mic', offsetMs: 0 }] }
+  const controller = new AbortController()
+  const notes = newTranscript()
+  async function* clips() {
+    yield { startMs: 0, endMs: 1000 }
+    controller.abort()
+  }
+  await assert.rejects(estimateSpeech(files, notes, controller.signal, () => {}, clips), { name: 'AbortError' })
+  assert.deepEqual(notes, newTranscript())
+})
+
+test('removing a tab-only credential leaves a different saved key intact', t => {
+  const storeData = store(t)
+  saveService('openai', 'sk-' + 'x'.repeat(24))
+  assert.throws(() => saveService('openai', '', true), /valid API key/)
+  saveService('openrouter', 'sk-or-v1-' + 'y'.repeat(24), true)
+  clearTemporaryKeys()
+  assert.equal(configured('openrouter'), false)
+  assert.ok(configured('openai'))
+  assert.equal(selectedService(), 'openai')
+  assert.equal(storeData.size, 2)
 })

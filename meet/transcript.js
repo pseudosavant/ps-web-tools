@@ -1,4 +1,4 @@
-import { speechClips } from './speech-audio.js'
+import { speechClips, speechRanges } from './speech-audio.js'
 import { transcribeClip } from './ai-services.js'
 
 function clean(text) {
@@ -68,56 +68,83 @@ export function newTranscript() {
   return { cues: [], track: 0, clips: 0, checkpoint: 0, complete: false, summary: '', busy: false, unsaved: false }
 }
 
-// Checkpoint only after a successful response. A retry decodes the interrupted
-// track again but skips every completed clip. Keep the audio local
-// until the user explicitly starts or resumes with the displayed provider.
-export async function transcribe(files, notes, provider, signal, progress, clips = speechClips, recognize = transcribeClip) {
+// Scan and upload walk exactly the same intervals. A scan gets a private
+// cursor. Only an accepted response advances the real retry checkpoint.
+async function walk(files, cursor, signal, progress, clips, visit) {
   const names = speakers(files.microphones)
-  try {
-    while (notes.track < names.length) {
-      signal.throwIfAborted()
-      const track = files.microphones[notes.track]
-      const speaker = names[notes.track]
-      let index = 0
-      const duration = Math.max(1, files.durationMs - track.offsetMs)
-      let processed = -1
-      function scanned(ms) {
-        const value = Math.min(1, Math.max(0, ms / duration))
-        if (value <= processed) return
-        processed = value
-        progress(notes.track + 1, names.length, value)
-      }
-      scanned(notes.checkpoint - track.offsetMs)
-      for await (const clip of clips(track.blob, signal, scanned)) {
-        signal.throwIfAborted()
-        const start = track.offsetMs + clip.startMs
-        const end = Math.min(files.durationMs, track.offsetMs + clip.endMs)
-        if (start >= files.durationMs) break // Ignore trailing encoder padding.
-        if (!(end > start)) throw new DOMException('Invalid microphone timing.', 'EncodingError')
-        index++
-        if (index <= notes.clips) {
-          if (index === notes.clips && end !== notes.checkpoint) {
-            throw new DOMException('Microphone timing changed.', 'EncodingError')
-          }
-          continue
-        }
-        const result = await recognize(provider, clip.blob, signal)
-        const cues = timedCues(speaker, start, end, result)
-        notes.cues.push(...cues)
-        if (cues.length) notes.unsaved = true
-        notes.clips++
-        notes.checkpoint = end
-        // A successful response may arrive just as the user stops. Keep it
-        // before honoring cancellation so a manual resume won't post it twice.
-        signal.throwIfAborted()
-        scanned(end - track.offsetMs)
-      }
-      signal.throwIfAborted()
-      if (index < notes.clips) throw new DOMException('Incomplete microphone track.', 'EncodingError')
-      notes.track++
-      notes.clips = 0
-      notes.checkpoint = 0
+  while (cursor.track < names.length) {
+    signal.throwIfAborted()
+    const track = files.microphones[cursor.track]
+    let index = 0
+    const duration = Math.max(1, files.durationMs - track.offsetMs)
+    let processed = -1
+    function scanned(ms) {
+      const value = Math.min(1, Math.max(0, ms / duration))
+      if (value <= processed) return
+      processed = value
+      progress(cursor.track + 1, names.length, value)
     }
+    scanned(cursor.checkpoint - track.offsetMs)
+    for await (const clip of clips(track.blob, signal, scanned)) {
+      signal.throwIfAborted()
+      const start = track.offsetMs + clip.startMs
+      const end = Math.min(files.durationMs, track.offsetMs + clip.endMs)
+      if (start >= files.durationMs) break // Ignore trailing encoder padding.
+      if (!(end > start)) throw new DOMException('Invalid microphone timing.', 'EncodingError')
+      index++
+      if (index <= cursor.clips) {
+        if (index === cursor.clips && end !== cursor.checkpoint) {
+          throw new DOMException('Microphone timing changed.', 'EncodingError')
+        }
+        continue
+      }
+      await visit(clip, names[cursor.track], start, end)
+      cursor.clips++
+      cursor.checkpoint = end
+      // A successful response may arrive just as the user stops. Keep it
+      // before honoring cancellation so a manual resume won't post it twice.
+      signal.throwIfAborted()
+      scanned(end - track.offsetMs)
+    }
+    signal.throwIfAborted()
+    if (index < cursor.clips) throw new DOMException('Incomplete microphone track.', 'EncodingError')
+    cursor.track++
+    cursor.clips = 0
+    cursor.checkpoint = 0
+  }
+}
+
+// The OpenAI usage reports for our WAV clips round each request up to
+// whole seconds. This is guidance, not a quote or a spending limit.
+function account(estimate, clip, delta) {
+  const ms = clip.endMs - clip.startMs
+  estimate.count += delta
+  estimate.ms += delta * ms
+  estimate.seconds += delta * Math.ceil(ms / 1000)
+}
+
+export function estimatedPrice(provider, estimate) {
+  // https://developers.openai.com/api/docs/models/gpt-transcribe
+  return provider === 'openai' ? estimate.seconds * 0.0045 / 60 : null
+}
+
+export async function estimateSpeech(files, notes, signal, progress, ranges = speechRanges) {
+  const { track, clips, checkpoint } = notes
+  const estimate = { count: 0, ms: 0, seconds: 0 }
+  await walk(files, { track, clips, checkpoint }, signal, progress, ranges, clip => account(estimate, clip, 1))
+  signal.throwIfAborted()
+  return estimate
+}
+
+export async function transcribe(files, notes, provider, signal, progress, clips = speechClips, recognize = transcribeClip) {
+  try {
+    await walk(files, notes, signal, progress, clips, async (clip, speaker, start, end) => {
+      const result = await recognize(provider, clip.blob, signal)
+      const cues = timedCues(speaker, start, end, result)
+      notes.cues.push(...cues)
+      if (cues.length) notes.unsaved = true
+      if (notes.estimate) account(notes.estimate, clip, -1)
+    })
     notes.complete = true
   } finally {
     notes.cues.sort((a, b) => a.start - b.start || a.end - b.end)

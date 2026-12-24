@@ -9,7 +9,18 @@ const failure = 'The provider could not process this request. Try again later.'
 
 export class ServiceError extends Error {}
 
+// A trial key never touches Web Storage, including sessionStorage.
+const temporary = new Map()
+let localProvider
+export function temporaryKey(provider) { return temporary.has(provider) }
+
+export function clearTemporaryKeys() {
+  temporary.clear()
+  localProvider = undefined
+}
+
 export function selectedService() {
+  if (localProvider) return localProvider
   try { if (localStorage.getItem(selection) === 'openrouter') return 'openrouter' } catch {}
   return 'openai'
 }
@@ -26,6 +37,7 @@ function valid(provider, key) {
 
 function keyFor(provider) {
   if (!known(provider)) return ''
+  if (temporary.has(provider)) return temporary.get(provider)
   try {
     const key = localStorage.getItem(prefix + provider)
     if (key && valid(provider, key)) return key
@@ -35,9 +47,15 @@ function keyFor(provider) {
 
 export function configured(provider) { return Boolean(keyFor(provider)) }
 
-export function saveService(provider, value) {
+export function saveService(provider, value, tabOnly = false) {
   const key = value.trim()
   if (!(key ? valid(provider, key) : configured(provider))) throw new ServiceError(invalid)
+  if (tabOnly && !key && !temporary.has(provider)) throw new ServiceError(invalid)
+  if (tabOnly || (!key && temporary.has(provider))) {
+    if (key) temporary.set(provider, key)
+    localProvider = provider
+    return
+  }
   try {
     // Write the secret last. A failed save must not leave a new key behind.
     const previous = localStorage.getItem(selection)
@@ -50,11 +68,17 @@ export function saveService(provider, value) {
         throw error
       }
     }
+    temporary.delete(provider)
+    localProvider = undefined
   } catch { throw new ServiceError(storageError) }
 }
 
 export function removeKey(provider) {
   if (!known(provider)) throw new ServiceError(invalid)
+  if (temporary.delete(provider)) {
+    if (localProvider === provider) localProvider = undefined
+    return
+  }
   try { localStorage.removeItem(prefix + provider) }
   catch { throw new ServiceError(storageError) }
 }

@@ -15,6 +15,8 @@ export async function checkRecordingCall(host, guest, joinLate) {
   await unmute(guest)
   await host.click('#more-button')
   await host.click('#record-open')
+  const recover = process.env.RECORDING_RECOVERY === '1'
+  if (recover) await host.check('#record-recovery')
   await host.click('#record-start')
   await guest.waitForSelector('#record-notice')
   const start = Date.now()
@@ -70,4 +72,24 @@ export async function checkRecordingCall(host, guest, joinLate) {
   await host.click('#leave-button')
   await host.click('#end-meeting')
   for (const page of [guest, late]) await page.waitForSelector('#call', { state: 'hidden' })
+  if (recover) {
+    await host.reload()
+    await host.click('#entry-recordings')
+    await host.waitForSelector('[data-record=restore]')
+    assert.equal(await host.locator('#recordings-list audio').count(), 0)
+    const startRestore = Date.now()
+    await host.click('[data-record=restore]')
+    await host.waitForSelector('#recordings-list audio', { timeout: 60000 })
+    const restoreMs = Date.now() - startRestore
+    const [recovered] = await Promise.all([host.waitForEvent('download', { timeout: 60000 }), host.click('[data-record=zip]')])
+    assert.equal(await recovered.failure(), null)
+    if (process.env.RECORDING_ARCHIVE) await recovered.saveAs(process.env.RECORDING_ARCHIVE + '.recovered.zip')
+    await host.click('[data-record=delete]')
+    await host.click('[data-record=confirm]')
+    await host.waitForSelector('#recordings-dialog', { state: 'hidden' })
+    await host.reload()
+    await host.waitForSelector('[data-version]:not(:empty)')
+    assert.equal(await host.evaluate(async () => (await (await import('./recording-recovery.js')).listRecoveries()).length), 0)
+    console.log(JSON.stringify({ restoreMs, cleanup: true }))
+  }
 }

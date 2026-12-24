@@ -1,0 +1,205 @@
+import { recordingFiles, withDuration } from './recording-files.js'
+
+const name = 'ps-web-tools-meet-audio'
+const lifetime = 24 * 60 * 60 * 1000
+const stores = ['takes', 'chunks']
+
+export function supportsRecovery() {
+  try { return Boolean(globalThis.indexedDB && navigator.locks?.request && crypto.randomUUID) }
+  catch { return false }
+}
+
+// The browser releases the lock even if the recording tab crashes. Never rely
+// on a heartbeat to distinguish a background or suspended tab from a crash.
+function locked(id, action, run) {
+  const key = name + ':' + id
+  const mode = action === 'write' ? 'exclusive' : 'shared'
+  return navigator.locks.request(key, { mode, ifAvailable: true }, lock => {
+    if (!lock) {
+      if (action === 'list' || action === 'clear') return
+      throw Error('Recording in use')
+    }
+    if (action === 'write') return run()
+    // Restoring a large take spans many transactions. Clearing waits briefly
+    // for that read to finish, but always skips an active recording.
+    const options = action === 'list' ? { ifAvailable: true } : { signal: AbortSignal.timeout(2500) }
+    return navigator.locks.request(key + ':access', options, access => access ? run() : undefined)
+  })
+}
+
+async function withDatabase(run) {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 1)
+    let failed = false
+    function fail() {
+      failed = true
+      clearTimeout(timer)
+      reject(Error('Could not open recording storage'))
+    }
+    const timer = setTimeout(fail, 5000)
+    request.onerror = request.onblocked = fail
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('takes', { keyPath: 'id' })
+      request.result.createObjectStore('chunks')
+    }
+    request.onsuccess = () => {
+      clearTimeout(timer)
+      if (failed) return request.result.close()
+      request.result.onversionchange = () => request.result.close()
+      resolve(request.result)
+    }
+  })
+  try { return await run(db) }
+  finally { db.close() }
+}
+
+function transact(db, mode, run) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(stores, mode)
+    let request
+    const timer = setTimeout(() => {
+      try { tx.abort() } catch {}
+      reject(Error('Recording storage timeout'))
+    }, 5000)
+    tx.oncomplete = () => { clearTimeout(timer); resolve(request?.result) }
+    tx.onabort = () => { clearTimeout(timer); reject(tx.error || Error('Recording storage failed')) }
+    try { request = run(tx.objectStore('takes'), tx.objectStore('chunks')) }
+    catch (error) { tx.abort(); reject(error) }
+  })
+}
+
+const range = (id, first = 0, last = Number.MAX_SAFE_INTEGER) => IDBKeyRange.bound([id, first], [id, last])
+const remove = (db, id) => transact(db, 'readwrite', (takes, chunks) => {
+  takes.delete(id)
+  chunks.delete(range(id))
+})
+
+async function readTake(db, id) {
+  const take = await transact(db, 'readonly', takes => takes.get(id))
+  if (!take) return
+  if (take.updated + lifetime <= Date.now() || !take.tracks[0]) {
+    await remove(db, id)
+    return
+  }
+  return take
+}
+
+async function visit(db, clear = false) {
+  const ids = await transact(db, 'readonly', takes => takes.getAllKeys())
+  const results = []
+  await Promise.all(ids.map(id => locked(id, clear ? 'clear' : 'list', async () => {
+    if (clear) return remove(db, id)
+    const take = await readTake(db, id)
+    if (!take) return
+    const { started, durationMs, tracks, bytes, interrupted } = take
+    results.push({ id, date: new Date(started), durationMs, count: tracks.filter(Boolean).length - 1, bytes, interrupted })
+  })))
+  return results.sort((a, b) => b.date - a.date)
+}
+
+async function visitExisting(clear) {
+  if (!supportsRecovery()) return []
+  // Don't create a database on browsers that can check for an existing one.
+  if (indexedDB.databases && !(await indexedDB.databases()).some(db => db.name === name)) return []
+  return withDatabase(db => visit(db, clear))
+}
+
+export function listRecoveries() { return visitExisting(false) }
+export async function clearRecoveries() { await visitExisting(true) }
+export async function deleteRecovery(id) { await locked(id, 'delete', () => withDatabase(db => remove(db, id))) }
+
+// Keep the writer independent of MediaRecorder. A failed write leaves the
+// previous atomic checkpoint available and never interrupts live capture.
+export function startRecovery(onError) {
+  let failed = false, pending = [], wake, final, savedId = null
+  function fail() {
+    failed = true
+    pending = []
+    try { onError?.() } catch {}
+    // Discarding the live take must also discard any partial snapshot.
+    return savedId
+  }
+  if (!supportsRecovery()) return fail()
+  let task
+  try {
+    const id = crypto.randomUUID()
+    const take = { id, started: Date.now(), tracks: [], bytes: 0, chunks: 0, durationMs: 0, interrupted: true }
+    task = locked(id, 'write', () => withDatabase(async db => {
+      await visit(db)
+      for (;;) {
+        if (!pending.length && !final) await new Promise(resolve => { wake = resolve })
+        const batch = pending, ending = final
+        pending = []
+        // Small binary values avoid one filesystem-backed Blob per track
+        // every three seconds. Convert before opening the transaction.
+        const buffers = await Promise.all(batch.map(item => item.blob.arrayBuffer()))
+        for (const { index, label, offsetMs, type, endMs, blob } of batch) {
+          if (!take.tracks[index]) {
+            const safe = String(label ?? '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '').trim()
+            const name = index ? Array.from(safe).slice(0, 40).join('') || 'mic' : ''
+            take.tracks[index] = { label: name, offsetMs, type }
+          }
+          take.tracks[index].endMs = endMs
+          take.durationMs = Math.max(take.durationMs, endMs)
+          take.bytes += blob.size
+        }
+        if (ending) {
+          if (!take.tracks[0]) { await remove(db, id); return null }
+          take.durationMs = ending.durationMs
+          take.interrupted = ending.interrupted
+        }
+        take.updated = Date.now()
+        await transact(db, 'readwrite', (takes, chunks) => {
+          batch.forEach(({ index }, i) => chunks.add({ index, data: buffers[i] }, [id, take.chunks++]))
+          takes.put(take)
+        })
+        if (take.tracks[0]) savedId = id
+        if (ending) return savedId
+      }
+    })).catch(fail)
+  } catch { return fail() }
+  return {
+    append(index, label, offsetMs, type, endMs, blob) {
+      if (final || failed) return
+      pending.push({ index, label, offsetMs, type, endMs, blob })
+      wake?.()
+    },
+    finish(durationMs, interrupted) {
+      final = { durationMs, interrupted }
+      wake?.()
+      return task
+    }
+  }
+}
+
+export async function recoverRecording(id) {
+  return locked(id, 'read', () => withDatabase(async db => {
+    const take = await readTake(db, id)
+    if (!take) throw Error('Recovery unavailable')
+    // Bound JS memory when restoring long meetings. Preserve arrival order
+    // within each track even if several microphones started at different times.
+    const parts = take.tracks.map(() => [])
+    for (let first = 0; first < take.chunks; first += 128) {
+      const last = Math.min(take.chunks, first + 128) - 1
+      const batch = await transact(db, 'readonly', (_, chunks) => chunks.getAll(range(id, first, last)))
+      if (batch.length !== last - first + 1) throw Error('Missing audio chunks')
+      // One Blob per track per page avoids thousands of tiny Blob handles.
+      const buffers = []
+      for (const { index, data } of batch) (buffers[index] ??= []).push(data)
+      buffers.forEach((page, index) => parts[index].push(new Blob(page)))
+    }
+    const { durationMs, interrupted } = take
+    const rows = await Promise.all(take.tracks.map(async (track, i) => {
+      const { label, offsetMs, type, endMs } = track
+      const raw = new Blob(parts[i], { type })
+      // An interrupted microphone may trail the last mix checkpoint. A
+      // final dataavailable event can also arrive after the stop time.
+      const end = interrupted ? Math.min(endMs, durationMs) : durationMs
+      const blob = await withDuration(raw, end - offsetMs).catch(() => raw)
+      return { label, offsetMs, blob }
+    }))
+    const files = recordingFiles(rows.filter(Boolean), durationMs, [])
+    if (!files) throw Error('Missing recording')
+    return { files, date: new Date(take.started), recoveryId: id, interrupted }
+  }))
+}

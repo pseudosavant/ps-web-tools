@@ -1,3 +1,4 @@
+import { listRecoveries, recoverRecording, deleteRecovery, clearRecoveries } from './recording-recovery.js'
 import { t } from './i18n.js'
 import { setupTranscripts } from './transcript-view.js'
 import { openRecording, recordingDate } from './recording-import.js'
@@ -35,6 +36,8 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
   const list = id('recordings-list')
   const takes = []
   const previews = new Map()
+  let snapshots = [], refreshId = 0
+  const hasAudio = () => Boolean(takes.length || snapshots.length || finalizing)
   let finalizing = 0, generation = 0, checking
   const transcripts = setupTranscripts({ showDialogue, download, protect, notify, onProgress: showProgress })
 
@@ -122,11 +125,14 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     transcripts.discard(take)
     previews.get(take)?.player.clear()
     previews.delete(take)
-    takes.splice(takes.indexOf(take), 1)
+    const data = take.snapshot ? snapshots : takes
+    const index = data.indexOf(take)
+    if (index >= 0) data.splice(index, 1)
   }
 
   function renderTake(take) {
-    const { files, imported } = take
+    const { files, imported, recoveryId, snapshot } = take
+    let player
     const row = element('section')
     const heading = element('div')
     heading.className = 'take-heading'
@@ -139,6 +145,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     label.append(title, info)
     heading.append(label)
     row.append(heading)
+    if (recoveryId && !take.copyMissing) label.append(element('small', 'Recovery copy'))
     if (imported) label.append(element('small', 'Opened from ZIP'))
     if (take.warning) {
       const warning = element('p', take.warning)
@@ -157,27 +164,67 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     }
 
     const remove = button(heading, 'delete', imported ? 'Remove from list' : 'Delete', () => {
-      player.pause()
+      player?.pause()
+      if (restore) restore.disabled = true
       remove.hidden = true
       const confirmActions = element('div')
       confirmActions.className = 'take-confirm'
+      if (recoveryId && !snapshot && !take.copyMissing) confirmActions.append(element('p', 'This also deletes the recovery copy on this device.'))
       if (imported) confirmActions.append(element('p', 'Your original ZIP will stay on your device.'))
       const cancel = button(confirmActions, 'cancel', 'Cancel', () => {
         confirmActions.remove()
+        if (restore) restore.disabled = false
         remove.hidden = false
         remove.focus()
       })
-      button(confirmActions, 'confirm', imported ? 'Remove recording?' : 'Delete recording?', () => {
+      const confirm = button(confirmActions, 'confirm', imported ? 'Remove recording?' : 'Delete recording?', async () => {
+        if (recoveryId) {
+          confirm.disabled = cancel.disabled = true
+          try { await deleteRecovery(recoveryId) }
+          catch {
+            id('record-error').textContent = t('Could not delete the recovery copy. Try again.')
+            confirm.disabled = cancel.disabled = false
+            return
+          }
+        }
         discard(take)
-        row.remove()
+        if (dialog.open && !row.isConnected) display()
+        else row.remove()
         refreshControls()
-        if (!takes.length && !checking) dialog.close()
+        if (!hasAudio() && !checking) dialog.close()
         else dialog.querySelector('[data-close]').focus()
       }, 'button button-danger')
       heading.after(confirmActions)
       cancel.focus()
     }, 'help-link')
 
+    let restore
+    if (snapshot) {
+      restore = button(row, 'restore', 'Restore audio', async () => {
+        restore.disabled = remove.disabled = true
+        restore.textContent = t('Restoring audio…')
+        id('record-error').textContent = ''
+        try {
+          const result = await recoverRecording(recoveryId)
+          // The dialog may have closed or changed language during this read.
+          if (!snapshots.includes(take) || !dialog.open) return
+          discard(take)
+          const loaded = { ...result, warning: take.warning }
+          takes.unshift(loaded)
+          if (row.isConnected) {
+            const replacement = renderTake(loaded)
+            row.replaceWith(replacement)
+            replacement.querySelector('select').focus()
+          } else display()
+          refreshControls()
+        } catch {
+          id('record-error').textContent = t('Could not restore audio. The copy may have expired or been deleted.')
+          restore.disabled = remove.disabled = false
+          restore.textContent = t('Restore audio')
+        }
+      })
+      return row
+    }
     const select = element('select')
     select.setAttribute('aria-label', t('Audio track'))
     select.append(new Option(t('Meeting mix'), '0'))
@@ -189,7 +236,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     const audio = element('audio')
     const playbackError = element('p')
     playbackError.setAttribute('role', 'alert')
-    const player = createPreview(audio, message => { playbackError.textContent = message })
+    player = createPreview(audio, message => { playbackError.textContent = message })
     select.onchange = () => {
       playbackError.textContent = ''
       const index = select.selectedIndex
@@ -202,12 +249,13 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     actions.className = 'take-actions'
     button(actions, 'mix', 'Download mix', () => save(take, files.mix.name, files.mix.blob), 'button button-primary')
     const zip = button(actions, 'zip', 'Download ZIP', () => exportAll(take))
-    zip.hidden = imported
+    zip.hidden = Boolean(imported || !files.count)
     zip.title = t('The ZIP includes the mix, individual microphones and timing information.')
     const notes = button(actions, 'notes', 'Transcript and summary', () => {
       for (const ui of previews.values()) ui.player.pause()
       transcripts.open(take)
     })
+    notes.hidden = !files.count
     notes.setAttribute('aria-haspopup', 'dialog')
     const meter = element('progress')
     meter.setAttribute('aria-label', t('Preparing ZIP…'))
@@ -219,14 +267,18 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     previews.set(take, { player, feedback, status, meter, zip, progress })
     updateExport(take)
     showProgress(take, take.notes?.busy ? (take.notes.progress ?
-      t('Transcribing microphone {current} of {total}', take.notes.progress) : t(take.notes.message)) : '')
+      t(take.notes.estimating ? 'Checking microphone {current} of {total} on this device' :
+        'Transcribing microphone {current} of {total}', take.notes.progress) : t(take.notes.message)) : '')
     return row
   }
 
   function refreshControls() {
-    id('entry-recordings').hidden = id('more-recordings').hidden = !takes.length
-    id('record-empty').hidden = Boolean(takes.length)
-    id('record-retention').hidden = !takes.length
+    const available = Boolean(takes.length || snapshots.length)
+    id('entry-recordings').hidden = id('more-recordings').hidden = !available
+    id('record-empty').hidden = available
+    const recovery = snapshots.length > 0 || takes.some(take => take.recoveryId && !take.copyMissing)
+    id('record-retention').hidden = !available || recovery
+    id('recovery-retention').hidden = !recovery
     id('record-import').hidden = Boolean(checking)
     id('record-checking').hidden = !checking
     protect()
@@ -240,8 +292,40 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
 
   function display() {
     releasePlayers()
-    for (const take of takes) list.append(renderTake(take))
+    for (const take of [...takes, ...snapshots]) list.append(renderTake(take))
     refreshControls()
+  }
+
+  // Read only the index on entry. Fetch microphone data only on request.
+  async function refreshSnapshots() {
+    const revision = ++refreshId
+    try {
+      const entries = await listRecoveries()
+      if (revision !== refreshId) return
+      // A copy can expire or be removed by another tab. Never discard the
+      // live take, its notes or a user's download just because the copy left.
+      const saved = new Set(entries.map(entry => entry.id))
+      let changed = false
+      for (const take of takes) {
+        if (!take.recoveryId) continue
+        const missing = !saved.has(take.recoveryId)
+        if (missing !== Boolean(take.copyMissing)) changed = true
+        take.copyMissing = missing
+      }
+      const known = new Set(takes.map(take => take.recoveryId))
+      const next = entries.filter(entry => !known.has(entry.id)).map(entry => ({
+        snapshot: true, recoveryId: entry.id, date: entry.date, files: entry,
+        warning: entry.interrupted ? 'Recording interrupted. Some audio may be missing.' : '',
+      }))
+      if (!changed && next.length === snapshots.length && next.every((item, i) => item.recoveryId === snapshots[i].recoveryId)) return
+      snapshots = next
+      if (dialog.open) display()
+      else refreshControls()
+    } catch {
+      if (dialog.open && revision === refreshId) {
+        id('record-error').textContent = t('Could not check this browser for recovery copies.')
+      }
+    }
   }
 
   function open() {
@@ -249,6 +333,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     id('record-error').textContent = ''
     display()
     showDialogue('recordings-dialog')
+    void refreshSnapshots()
     dialog.scrollTop = 0
   }
 
@@ -267,8 +352,11 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     const date = new Date()
     finalizing++
     protect()
-    void result.then(({ files, failed, shared }) => {
-      if (previous !== generation) return
+    void result.then(({ files, failed, shared, recoveryId }) => {
+      if (previous !== generation) {
+        if (recoveryId) return deleteRecovery(recoveryId)
+        return
+      }
       if (!files) {
         if (failed || reason === 'error') notify('Could not record audio on this device.')
         return
@@ -276,7 +364,11 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       date.setTime(date.getTime() - files.durationMs)
       const warning = failed || reason === 'error' ? 'Recording interrupted. Some audio may be missing.' :
         shared === false ? 'No microphone was shared during this recording.' : ''
-      add({ files, date, warning })
+      if (recoveryId && snapshots.some(entry => entry.recoveryId === recoveryId)) {
+        snapshots = snapshots.filter(entry => entry.recoveryId !== recoveryId)
+        if (dialog.open) display()
+      }
+      add({ files, date, warning, recoveryId })
     }).catch(() => notify('Could not record audio on this device.')).finally(() => {
       finalizing--
       protect()
@@ -324,15 +416,24 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
   window.addEventListener('meeting-languagechange', () => { if (dialog.open) display() })
   window.addEventListener('pagehide', releasePlayers)
   refreshControls()
+  void refreshSnapshots()
   return {
-    protect, finished,
-    hasAudio: () => Boolean(takes.length || finalizing),
-    clear() {
+    protect, finished, hasAudio,
+    async clear() {
       generation++
+      refreshId++
+      snapshots = []
       checking?.abort()
       for (const take of [...takes]) discard(take)
       releasePlayers()
       refreshControls()
+      try {
+        await clearRecoveries()
+        return true
+      } catch {
+        void refreshSnapshots()
+        return false
+      }
     },
   }
 }
