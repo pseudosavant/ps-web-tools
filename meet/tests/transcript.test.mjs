@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { configured, removeKey, saveService, selectedService, transcribeClip, summarize } from '../ai-services.js'
+import { configured, removeKey, saveService, selectedService, ServiceError, transcribeClip, summarize } from '../ai-services.js'
 import { captions, newTranscript, timedCues, transcribe } from '../transcript.js'
 
 const signal = new AbortController().signal
@@ -42,6 +42,23 @@ test('keys are bound to a known provider and never reused for the other service'
   assert.equal(configured('openai'), false)
 })
 
+test('a failed provider or key write leaves the prior selection and credentials intact', t => {
+  const data = store(t)
+  saveService('openai', 'sk-' + 'a'.repeat(24))
+  const before = [...data]
+  const key = 'sk-or-v1-' + 'r'.repeat(24)
+  for (const blocked of ['provider', 'openrouter']) {
+    const write = localStorage.setItem
+    const mock = t.mock.method(localStorage, 'setItem', (name, value) => {
+      if (name.endsWith(blocked)) throw Error('storage full')
+      write(name, value)
+    })
+    assert.throws(() => saveService('openrouter', key), /Could not save/)
+    assert.deepEqual([...data], before)
+    mock.mock.restore()
+  }
+})
+
 test('errors are redacted and requests avoid redirects, referrers, caching and cookies', async t => {
   store(t)
   const key = 'sk-' + 'k'.repeat(24)
@@ -62,6 +79,68 @@ test('errors are redacted and requests avoid redirects, referrers, caching and c
   await assert.rejects(summarize('openrouter', 'unshared', signal), /valid API key/)
   await assert.rejects(summarize('custom', 'unshared', signal), /valid API key/)
   assert.equal(requests, 1)
+})
+
+test('successful HTTP status cannot mask an interrupted or refused summary', async t => {
+  store(t)
+  saveService('openai', 'sk-' + 'a'.repeat(24))
+  saveService('openrouter', 'sk-or-v1-' + 'r'.repeat(24))
+  let response, calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++
+    return Response.json(response)
+  })
+  const message = { type: 'message', content: [{ type: 'output_text', text: 'notes' }] }
+  const choice = { message: { content: 'notes' } }
+  async function reject(provider, data) {
+    response = data
+    const before = calls
+    await assert.rejects(summarize(provider, 'input', signal),
+      error => error instanceof ServiceError && error.message === 'The provider returned an unreadable response.')
+    assert.equal(calls, before + 1)
+  }
+  for (const status of ['incomplete', 'in_progress', 'failed', 'cancelled']) {
+    await reject('openai', { status, output: [message] })
+    await reject('openai', { output: [{ ...message, status }] })
+  }
+  await reject('openai', { incomplete_details: { reason: 'limit' }, output: [message] })
+  await reject('openai', { output: [message, { type: 'message', content: [{ type: 'refusal' }] }] })
+  await reject('openai', { output: [message, { type: 'message', content: [null] }] })
+  for (const finish_reason of [null, 'length', 'error', 'content_filter', 'tool_calls']) {
+    await reject('openrouter', { choices: [{ ...choice, finish_reason }] })
+  }
+  await reject('openrouter', { choices: [{ ...choice, error: { message: 'private' } }] })
+  response = { status: 'completed', output: [{ type: 'reasoning' }, { ...message, status: 'completed' }] }
+  assert.equal(await summarize('openai', 'input', signal), 'notes')
+  response = { choices: [{ ...choice, finish_reason: 'stop' }] }
+  assert.equal(await summarize('openrouter', 'input', signal), 'notes')
+})
+
+test('malformed speech results do not advance the paid clip checkpoint or trigger a retry', async t => {
+  store(t)
+  saveService('openai', 'sk-' + 'a'.repeat(24))
+  const notes = newTranscript()
+  const file = new Blob(['sample'])
+  const files = { durationMs: 5000, microphones: [{ label: 'Alex', offsetMs: 0, blob: file }] }
+  async function* clips(blob) { yield { startMs: 1000, endMs: 3000, blob } }
+  const start = () => transcribe(files, notes, 'openai', signal, () => {}, clips)
+  let response, calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++
+    return Response.json(response)
+  })
+  for (response of [{ status: 'failed', text: 'partial' }, { segments: [null] }, { segments: [] }, { text: '', segments: [{}] }]) {
+    const before = calls
+    await assert.rejects(start(), ServiceError)
+    assert.equal(calls, before + 1)
+    assert.equal(notes.complete, false)
+    assert.equal(notes.clips, 0)
+    assert.equal(notes.cues.length, 0)
+  }
+  response = { text: '', segments: [] }
+  await start()
+  assert.equal(notes.complete, true)
+  assert.equal(notes.cues.length, 0)
 })
 
 test('subtitles merge different microphones by their offset and retain overlapping turns', async () => {
@@ -96,6 +175,53 @@ test('timestamp fields stay within the source, text-only captions split and mark
   assert.deepEqual(timedCues('Sam', 0, 1000, { text: ' ' }), [])
 })
 
+test('incomplete or malformed timestamps fall back to the full turn without silently dropping words', () => {
+  const text = 'Meet on Friday.'
+  const first = { start: 0, end: .3, text: 'Meet on' }
+  const last = { start: .5, end: 1, text: 'Friday.' }
+  for (const segments of [[first], [first, { ...last, end: .50001 }], [first, { ...last, start: 1.2, end: 1.5 }],
+    [{ ...first, start: .65, end: .8 }, last]]) {
+    assert.deepEqual(timedCues('Alex', 4000, 5000, { text, segments }),
+      [{ speaker: 'Alex', start: 4000, end: 5000, text }])
+  }
+  assert.deepEqual(timedCues('Alex', 4000, 5000, { text, segments: [first, last] }).map(c => [c.start, c.end]),
+    [[4000, 4300], [4500, 5000]])
+  const only = { segments: [first, { ...last, start: .99999 }] }
+  assert.equal(timedCues('Alex', 4000, 5000, only)[0].text, text)
+})
+
+test('stopping as a response arrives keeps the completed clip and checks timing before resuming', async () => {
+  const notes = newTranscript()
+  const files = { durationMs: 7000, microphones: [{ label: 'A', offsetMs: 1000, blob: 'local' }] }
+  const calls = []
+  const controller = new AbortController()
+  let earlyEnd = 500
+  async function* clips() {
+    if (!earlyEnd) return
+    yield { startMs: 0, endMs: earlyEnd, blob: 'a' }
+    yield { startMs: 1000, endMs: 3000, blob: 'b' }
+    yield { startMs: 6000, endMs: 6020, blob: 'encoder padding' }
+  }
+  const start = signal => transcribe(files, notes, 'openai', signal, () => {}, clips, async (_, blob) => {
+    calls.push(blob)
+    if (calls.length === 1) controller.abort()
+    return { text: blob }
+  })
+  await assert.rejects(start(controller.signal), { name: 'AbortError' })
+  assert.equal(notes.clips, 1)
+  assert.equal(notes.complete, false)
+  for (earlyEnd of [400, 0]) {
+    await assert.rejects(start(signal), { name: 'EncodingError' })
+    assert.deepEqual(calls, ['a'])
+    assert.equal(notes.complete, false)
+  }
+  earlyEnd = 500
+  await start(signal)
+  assert.deepEqual(calls, ['a', 'b'])
+  assert.deepEqual(notes.cues.map(c => [c.start, c.end, c.text]), [[1000, 1500, 'a'], [2000, 4000, 'b']])
+  assert.equal(notes.complete, true)
+})
+
 test('after a failure only unfinished clips are retried, and cancellation prevents network calls', async () => {
   const notes = newTranscript()
   const files = { durationMs: 2000, microphones: [{ label: 'A', offsetMs: 0, blob: 'local' }] }
@@ -118,4 +244,21 @@ test('after a failure only unfinished clips are retried, and cancellation preven
   await start(signal)
   assert.deepEqual(calls, ['a', 'b', 'b'])
   assert.equal(notes.cues.length, 2)
+})
+
+test('resume reports completed work immediately and never moves backwards on skipped audio', async () => {
+  const notes = { ...newTranscript(), clips: 1, checkpoint: 7000 }
+  const files = { durationMs: 11000, microphones: [{ label: 'A', offsetMs: 1000, blob: 'local' }] }
+  const progress = []
+  async function* clips(blob, signal, scanned) {
+    scanned(200)
+    yield { startMs: 5100, endMs: 6000, blob: 'completed' }
+    scanned(6800)
+    yield { startMs: 7000, endMs: 8000, blob: 'remaining' }
+  }
+  await transcribe(files, notes, 'openai', signal, (mic, total, value) => progress.push(value), clips, async (_, blob) => {
+    assert.equal(blob, 'remaining')
+    return { text: blob }
+  })
+  assert.deepEqual(progress, [.6, .68, .8])
 })

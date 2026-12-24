@@ -44,6 +44,14 @@ const automaticQuality = () => ({ height: null, frameRate: null, bitrate: null }
 const currentTracks = stream => stream?.getTracks().filter(track => track.readyState === 'live') ?? []
 const mainTracks = (stream, kind) => (kind === 'audio' ? stream?.getAudioTracks() : stream?.getVideoTracks()) ?? []
 const microphoneOn = stream => mainTracks(stream, 'audio').some(track => track.readyState === 'live' && track.enabled && !track.muted)
+// Edge can leave a receiver track marked muted after renegotiation while
+// audio samples are still arriving. Use the current sender's explicit state.
+// For older profiles fall back to the receiver flag. Always respect a stopped
+// or disabled track and never apply this exception to a local microphone.
+function receivingMic(record, track) {
+  return track?.readyState === 'live' && track.enabled && (record.active?.microphoneOn ?? !track.muted)
+}
+
 const stopTracks = stream => stream?.getTracks().forEach(track => track.stop())
 const serialId = value => typeof value === 'string' && value.length > 0 && value.length <= 128
 const number = value => Number.isFinite(value) ? value : null
@@ -296,6 +304,7 @@ export class MeetingMedia extends EventTarget {
   #hiddenCameras = new Set()
   #hiddenSession = null
   #local = { audio: null, camera: null, screen: null }
+  #captureEvents = {}
   #cameraInput = null
   #cameraError = null
   #inputDevices = { audio: '', camera: '' }
@@ -355,7 +364,7 @@ export class MeetingMedia extends EventTarget {
       }
       streams.handRaised = record.active?.handRaised === true
       streams.microphoneOn = Boolean(record.active?.audio && record.active.microphoneOn !== false &&
-        (!record.incoming.audio?.has(record.active.audio) || streams.audio))
+        (!record.incoming.audio?.has(record.active.audio) || receivingMic(record, streams.audio?.stream.getAudioTracks()[0])))
       if (this.#isSpeaking(record, now)) speaking.add(peerId)
       remote.set(peerId, streams)
       const { connectionState: state, iceConnectionState: iceState } = record.connection
@@ -632,14 +641,31 @@ export class MeetingMedia extends EventTarget {
       incoming.get(stream.id)?.events.abort()
       const events = new AbortController()
       incoming.set(stream.id, { stream, events })
-      // Keep the tile current even if a track ends before its profile update arrives.
-      const ended = () => {
+      const updated = () => {
         if (record.active?.[kind] !== stream.id || !this.#canShare(record)) return
         if (kind === 'audio') this.#refreshSpeakers()
         this.#change()
       }
-      for (const track of tracks) track.addEventListener('ended', ended, { once: true, signal: events.signal })
-      stream.addEventListener('removetrack', ended, { signal: events.signal })
+      // A renegotiation may change the tracks on the same MediaStream.
+      // Detach old listeners immediately, even before a new profile arrives.
+      let trackEvents
+      const watchTracks = () => {
+        trackEvents?.abort()
+        trackEvents = new AbortController()
+        const { signal } = trackEvents
+        for (const track of stream.getTracks()) {
+          track.addEventListener('ended', updated, { once: true, signal })
+          if (kind === 'audio') {
+            track.addEventListener('mute', updated, { signal })
+            track.addEventListener('unmute', updated, { signal })
+          }
+        }
+      }
+      const membership = () => { watchTracks(); updated() }
+      watchTracks()
+      events.signal.addEventListener('abort', () => trackEvents.abort(), { once: true })
+      stream.addEventListener('removetrack', membership, { signal: events.signal })
+      stream.addEventListener('addtrack', membership, { signal: events.signal })
     }
     // The profile and the native track event can arrive in either order. Keep the selected source while a new one arrives.
     for (const source of incoming.keys()) {
@@ -703,6 +729,9 @@ export class MeetingMedia extends EventTarget {
       }
     } finally {
       record.applying = false
+      // A handoff can finish between losing permission and the next peer
+      // notification. Revoke every sender now so a later rejoin starts clean.
+      if (this.#records.get(record.peerId) === record && !this.#canShare(record)) this.syncPeers()
     }
   }
 
@@ -793,6 +822,7 @@ export class MeetingMedia extends EventTarget {
         for (const track of clones) track.enabled = true
         published.ready = true
       } else {
+        if (record.sent[kind] === published) delete record.sent[kind]
         this.#removePublication(record, published)
       }
     } catch {
@@ -1082,9 +1112,11 @@ export class MeetingMedia extends EventTarget {
         stopTracks(stream)
         return false
       }
+      // A picker can resolve after the user has already ended the share.
+      // Never retain or publish its audio without a live screen track.
+      const track = mainTracks(stream, kind)[0]
+      if (track?.readyState !== 'live') throw new Error('No live input track')
       if (kind !== 'screen') {
-        const track = mainTracks(stream, kind)[0]
-        if (track?.readyState !== 'live') throw new Error('No live input track')
         const requested = replacement ?? this.#inputDevices[kind]
         const actual = track.getSettings().deviceId
         if (requested && actual && requested !== actual && !['default', 'communications'].includes(requested)) {
@@ -1098,7 +1130,9 @@ export class MeetingMedia extends EventTarget {
       }
       if (kind === 'camera') this.#cameraInput = stream
       else this.#local[kind] = stream
-      if (kind === 'screen') prepare(stream)
+      const events = this.#captureEvents[kind] = new AbortController()
+      const { signal } = events
+      if (kind === 'screen') prepare(stream, signal)
       for (const track of mainTracks(stream, kind)) {
         const updated = () => {
           if (this.#captured(kind) !== stream) return
@@ -1107,24 +1141,33 @@ export class MeetingMedia extends EventTarget {
           }
           this.#change()
         }
-        track.addEventListener('mute', updated)
-        track.addEventListener('unmute', updated)
-        track.addEventListener('ended', () => {
+        track.addEventListener('mute', updated, { signal })
+        track.addEventListener('unmute', updated, { signal })
+        const ended = () => {
           if (this.#captured(kind) !== stream) return
-          this.#release([kind])
+          // An old input can disappear while its replacement is opening.
+          // An explicit mute, key release or leave still cancels that request.
+          const switching = this.#pending.has(kind) && this.#pending.get(kind) !== token
+          this.#release([kind], switching)
+          if (switching) return
           const label = captureLabels[kind]
           this.#notice(kind === 'screen' ? 'Screen sharing stopped.' : t('The {source} stopped. You can turn it on again when the device is available.', { source: t(label) }))
-        }, { once: true })
+        }
+        track.addEventListener('ended', ended, { once: true, signal })
+        stream.addEventListener('removetrack', () => {
+          // Removing a live track need not end it. It is no longer included
+          // in the stream's getTracks() when the other tracks are released.
+          if (stream.getTracks().includes(track)) return
+          track.stop()
+          ended()
+        }, { signal })
       }
       if (kind === 'camera') void this.#refreshCamera()
       else this.#updateAudience({ sourceChanged: true })
       return true
     } catch (error) {
-      stopTracks(stream)
-      if (this.#captured(kind) === stream) {
-        if (kind === 'camera') this.#cameraInput = null
-        else this.#local[kind] = null
-      }
+      if (stream && this.#captured(kind) === stream) this.#retireCapture(kind)
+      else stopTracks(stream)
       if (this.#pending.get(kind) === token) {
         const label = captureLabels[kind]
         const denied = ['NotAllowedError', 'PermissionDeniedError'].includes(error.name)
@@ -1140,6 +1183,7 @@ export class MeetingMedia extends EventTarget {
     } finally {
       if (this.#pending.get(kind) === token) {
         this.#pending.delete(kind)
+        if (kind === 'audio' && !this.#local.audio) this.#pushToTalk = null
         if (kind === 'camera' && replacement !== undefined && !this.#cameraInput) this.#hideCamera()
       }
       this.#change()
@@ -1148,6 +1192,8 @@ export class MeetingMedia extends EventTarget {
 
   #retireCapture(kind, replacing = false) {
     const stream = this.#captured(kind)
+    this.#captureEvents[kind]?.abort()
+    delete this.#captureEvents[kind]
     this.#local[kind] = null
     if (kind === 'camera') {
       this.#cameraInput = null
@@ -1165,10 +1211,12 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  #release(captures) {
+  #release(captures, keepRequest = false) {
     for (const kind of captures) {
-      if (kind === 'audio') this.#pushToTalk = null
-      this.#pending.delete(kind)
+      if (!keepRequest) {
+        if (kind === 'audio') this.#pushToTalk = null
+        this.#pending.delete(kind)
+      }
       this.#retireCapture(kind)
     }
     for (const record of this.#records.values()) this.#publishProfile(record)
@@ -1220,10 +1268,7 @@ export class MeetingMedia extends EventTarget {
       return
     }
     this.#hideCamera()
-    this.#stopBackground()
-    const source = this.#cameraInput
-    this.#cameraInput = null
-    stopTracks(source)
+    this.#retireCapture('camera')
     this.#backgroundStatus = { status: 'error', backend: null, error: reason }
     this.#change()
     this.#notice('Camera processing failed. Camera off.')
@@ -1295,7 +1340,7 @@ export class MeetingMedia extends EventTarget {
         rememberRenderer(settings.mode, work.renderer)
         this.#background.renderer = work.renderer
       }
-      effect.track.addEventListener('ended', settings.onError, { once: true })
+      effect.track.addEventListener('ended', settings.onError, { once: true, signal: work.controller.signal })
       this.#local.camera = new MediaStream([effect.track])
       this.#backgroundStatus = { status: 'active', backend: effect.backend }
       if (settings.mode !== 'off' && isXL(settings.detail)) this.#backgroundStatus.maskWidth = effect.maskWidth
@@ -1366,7 +1411,7 @@ export class MeetingMedia extends EventTarget {
 
   toggleScreen({ audio = false } = {}) {
     const devices = globalThis.navigator?.mediaDevices
-    if (typeof devices?.getDisplayMedia !== 'function') {
+    if (typeof devices?.getDisplayMedia !== 'function' && !this.#local.screen && !this.#pending.has('screen')) {
       this.#notice('Screen sharing is unavailable in this browser. You can still use the camera, microphone, chat and files.')
       return Promise.resolve(false)
     }
@@ -1380,14 +1425,14 @@ export class MeetingMedia extends EventTarget {
         systemAudio: audio && ownAudioRestriction ? 'include' : 'exclude',
         windowAudio: audio && ownAudioRestriction ? 'system' : 'exclude'
       })
-    }, stream => {
+    }, (stream, signal) => {
       const video = stream.getVideoTracks()[0]
       if ('contentHint' in video) video.contentHint = 'detail'
       const removeAudio = (tracks, notify) => {
         if (this.#local.screen !== stream) return
         for (const track of tracks) {
           track.stop()
-          stream.removeTrack(track)
+          if (stream.getAudioTracks().includes(track)) stream.removeTrack(track)
         }
         if (tracks.length) {
           for (const record of this.#records.values()) {
@@ -1399,10 +1444,13 @@ export class MeetingMedia extends EventTarget {
         }
       }
       const verifyAudio = () => removeAudio(stream.getAudioTracks().filter(track => !audio || !canUseScreenAudio(video, track, this.#ownCaptureKnown)), audio)
-      video.addEventListener('capturehandlechange', verifyAudio)
+      video.addEventListener('capturehandlechange', verifyAudio, { signal })
       for (const track of stream.getAudioTracks()) {
-        track.addEventListener('configurationchange', verifyAudio)
-        track.addEventListener('ended', () => removeAudio([track], false), { once: true })
+        track.addEventListener('configurationchange', verifyAudio, { signal })
+        track.addEventListener('ended', () => removeAudio([track], false), { once: true, signal })
+        stream.addEventListener('removetrack', () => {
+          if (track.readyState === 'live' && !stream.getAudioTracks().includes(track)) removeAudio([track], false)
+        }, { signal })
       }
       verifyAudio()
     })
@@ -1525,7 +1573,7 @@ export class MeetingMedia extends EventTarget {
   #isSpeaking(record, now) {
     const speaker = record.speaker
     return speaker?.until > now && speaker.track === this.#speakerTrack(record) &&
-      speaker.track.enabled && !speaker.track.muted
+      receivingMic(record, speaker.track)
   }
 
   #speakingChanged() {
@@ -1542,11 +1590,12 @@ export class MeetingMedia extends EventTarget {
     for (const record of this.#records.values()) {
       const track = this.#speakerTrack(record)
       observe ||= Boolean(track || (record.active?.audio && record.connection.connectionState === 'disconnected'))
-      if (record.speaker && (track !== record.speaker.track || track.muted || !track.enabled)) {
+      const receiving = receivingMic(record, track)
+      if (record.speaker && (track !== record.speaker.track || !receiving)) {
         changed ||= Boolean(record.speaker.until)
         record.speaker = null
       }
-      if (!track || track.muted || !track.enabled) continue
+      if (!receiving) continue
       const first = !record.speaker
       const speaker = record.speaker ??= { track, report: null, until: 0, pending: false }
       if (speaker.until && speaker.until <= now) {
@@ -1585,7 +1634,7 @@ export class MeetingMedia extends EventTarget {
 
     const now = Date.now()
     if (now - requestedAt > speakerHold || record.speaker !== speaker || speaker.track !== this.#speakerTrack(record) ||
-        speaker.track.muted || !speaker.track.enabled) return
+        !receivingMic(record, speaker.track)) return
     const level = receivedMicLevel(speaker.report, report)
     speaker.report = report
     if (updateSpeaking(speaker, level, now)) this.#speakingChanged()

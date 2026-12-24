@@ -9,11 +9,12 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH 
 const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
 const home = 'http://127.0.0.1:4173/meet/'
 const checks = process.argv.includes('--check-call') ? await import('./check-call.mjs') : null
-const count = checks ? 1 : Number(process.env.RUNS || 5)
+const recordingSoak = process.argv.includes('--record-call')
+const count = checks || recordingSoak ? 1 : Number(process.env.RUNS || 5)
 const delay = Number(process.env.RELAY_MS || 0)
 const preview = Number(process.env.PREVIEW_MS ?? 500)
 assert.ok(Number.isSafeInteger(count) && count > 0 && delay >= 0 && preview >= 0)
-const modes = checks ? ['automatic'] : (process.env.MODES || 'open,automatic').split(',')
+const modes = checks || recordingSoak ? ['automatic'] : (process.env.MODES || 'open,automatic').split(',')
 assert.ok(modes.every(mode => ['open', 'automatic', 'organizer'].includes(mode)))
 assert.ok(!process.env.LOBBY_ONLY || !process.env.RELAY_ONLY, 'Choose one discovery failure to simulate')
 const coldGuest = process.env.COLD_GUEST === '1'
@@ -211,14 +212,16 @@ async function run(mode, guestClient) {
     if (process.env.RELAY_ONLY) assert.ok(relays.size > 7, 'The public fallback did not start')
     assert.equal(result.connected, 2)
     assert.ok(result.callVerified >= result.lobbyVerified && result.playback >= result.callVerified)
-    if (checks) await checks.inCall(host, guest, async () => {
+    const joinLate = async () => {
       late = await makePage(root)
       await load(late, link)
       await late.fill('#display-name', 'Late arrival')
       joined.add(late)
       await late.click('#join-button')
       return late
-    })
+    }
+    if (checks) await checks.inCall(host, guest, joinLate)
+    if (recordingSoak) await (await import('./recording-call.mjs')).checkRecordingCall(host, guest, joinLate)
     assert.deepEqual(errors, [])
     const phases = {}
     if (Number.isFinite(result.lobbyConstructed)) {
@@ -243,7 +246,7 @@ try {
       if (coldGuest && n === 0 && mode === modes[0]) console.log(JSON.stringify({ guestBrowser: guestClient.version() }))
       try { result = await run(mode, guestClient) }
       catch (err) {
-        if (checks || err.name !== 'TimeoutError') throw err
+        if (checks || recordingSoak || err.name !== 'TimeoutError') throw err
         process.exitCode = 1
         console.log(JSON.stringify({ mode, timeout: true }))
         continue

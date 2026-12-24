@@ -39,8 +39,17 @@ export function saveService(provider, value) {
   const key = value.trim()
   if (!(key ? valid(provider, key) : configured(provider))) throw new ServiceError(invalid)
   try {
-    if (key) localStorage.setItem(prefix + provider, key)
+    // Write the secret last. A failed save must not leave a new key behind.
+    const previous = localStorage.getItem(selection)
     localStorage.setItem(selection, provider)
+    if (key) {
+      try { localStorage.setItem(prefix + provider, key) }
+      catch (error) {
+        if (previous === null) localStorage.removeItem(selection)
+        else localStorage.setItem(selection, previous)
+        throw error
+      }
+    }
   } catch { throw new ServiceError(storageError) }
 }
 
@@ -48,6 +57,16 @@ export function removeKey(provider) {
   if (!known(provider)) throw new ServiceError(invalid)
   try { localStorage.removeItem(prefix + provider) }
   catch { throw new ServiceError(storageError) }
+}
+
+// Even a 200 can contain a failed or truncated result. Some non-streaming
+// responses omit status fields, so check every completion marker provided.
+function checkResult(value) {
+  if (!value || value.error || value.incomplete_details ||
+      (value.status !== undefined && value.status !== 'completed') ||
+      (value.finish_reason !== undefined && value.finish_reason !== 'stop')) {
+    throw new ServiceError(unreadable)
+  }
 }
 
 // A provider's raw errors can include sensitive data. Only surface known messages.
@@ -78,7 +97,7 @@ async function request(provider, audio, payload, signal) {
     if ([402, 429].includes(result.status)) throw new ServiceError('Check your API credits or rate limit and try again later.')
     if (!result.ok) throw new ServiceError(failure)
     const data = await result.json().catch(() => null)
-    if (!data || data.error || data.status === 'incomplete') throw new ServiceError(unreadable)
+    checkResult(data)
     return data
   } catch (error) {
     signal.throwIfAborted()
@@ -91,6 +110,7 @@ async function request(provider, audio, payload, signal) {
 }
 
 export async function transcribeClip(provider, blob, signal) {
+  signal.throwIfAborted()
   let body
   if (provider === 'openai') {
     body = new FormData()
@@ -107,8 +127,34 @@ export async function transcribeClip(provider, blob, signal) {
     }
   }
   const data = await request(provider, true, body, signal)
-  if (typeof data.text !== 'string' && !Array.isArray(data.segments)) throw new ServiceError(unreadable)
+  // An explicit empty transcript is valid for a clip with no recognizable
+  // words. A missing transcript needs usable segment text before advancing.
+  const hasText = typeof data.text === 'string'
+  if (hasText && (data.text.trim() || data.segments == null)) return data
+  if (!Array.isArray(data.segments) || (!hasText && !data.segments.length) ||
+      data.segments.some(part => typeof part?.text !== 'string')) throw new ServiceError(unreadable)
   return data
+}
+
+function summaryText(provider, data) {
+  if (provider === 'openrouter') {
+    const choice = data.choices?.[0]
+    checkResult(choice)
+    if (choice.message?.refusal) throw new ServiceError(unreadable)
+    return choice.message?.content
+  }
+  if (!Array.isArray(data.output)) throw new ServiceError(unreadable)
+  const parts = []
+  for (const item of data.output) {
+    if (item?.type !== 'message') continue
+    checkResult(item)
+    if (!Array.isArray(item.content) || !item.content.length) throw new ServiceError(unreadable)
+    for (const part of item.content) {
+      if (part?.type !== 'output_text' || typeof part.text !== 'string') throw new ServiceError(unreadable)
+      parts.push(part.text)
+    }
+  }
+  return parts.join('\n')
 }
 
 export async function summarize(provider, transcript, signal) {
@@ -121,10 +167,7 @@ export async function summarize(provider, transcript, signal) {
       { role: 'system', content: instructions }, { role: 'user', content: transcript },
     ],
   }, signal)
-  const result = provider === 'openai'
-    ? data.output?.filter(item => item.type === 'message').flatMap(item => item.content || [])
-      .filter(item => item.type === 'output_text').map(item => item.text).join('\n')
-    : data.choices?.[0]?.message?.content
-  if (typeof result !== 'string' || !result.trim() || data.choices?.[0]?.finish_reason === 'length') throw new ServiceError(unreadable)
+  const result = summaryText(provider, data)
+  if (typeof result !== 'string' || !result.trim()) throw new ServiceError(unreadable)
   return result.trim()
 }

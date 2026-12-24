@@ -70,10 +70,14 @@ test('stereo decoding averages both channels and clips samples to signed 16-bit 
   assert.equal(wav.readInt16LE(48), 0)
 })
 
-test('bounded WebM decode keeps speech continuous across windows and splits on a natural pause', async t => {
+function webm(count) {
   const marker = [31, 67, 182, 117, 1, 255, 255, 255, 255, 255, 255, 255, 231]
-  const mic = new Blob(['head', ...Array.from({ length: 20 }, (_, i) => Uint8Array.of(...marker, i))],
+  return new Blob(['head', ...Array.from({ length: count }, (_, i) => Uint8Array.of(...marker, i))],
     { type: 'audio/webm;codecs=opus' })
+}
+
+test('bounded WebM decode keeps speech continuous across windows and splits on a natural pause', async t => {
+  const mic = webm(20)
   const pcm = frames(60000).fill(.06)
   pcm.fill(0, 21000 * 16, 21300 * 16)
   const calls = []
@@ -96,6 +100,21 @@ test('bounded WebM decode keeps speech continuous across windows and splits on a
     elapsed = endMs
   }
   assert.equal(elapsed, 60000)
+})
+
+test('a short pause ending on a WebM window edge stays within one turn', async t => {
+  const pcm = frames(24000).fill(.04, 14000 * 16, 17000 * 16).fill(.04, 17980 * 16, 19000 * 16)
+  decoder(t, data => [pcm.slice(data[17] * 48000, (data.at(-1) + 1) * 48000)])
+  const clips = await collect(speechClips(webm(8)))
+  assert.deepEqual(clips.map(c => [c.startMs, c.endMs]), [[13760, 19240]])
+})
+
+test('a broken decode is not mistaken for a silent track', async t => {
+  let data = frames(0)
+  decoder(t, () => [data])
+  await assert.rejects(collect(speechClips(file)), { name: 'EncodingError' })
+  data = frames(500).fill(NaN)
+  await assert.rejects(collect(speechClips(file)), { name: 'EncodingError' })
 })
 
 test('speech ending just beyond the cutoff leaves enough context in its final clip', async t => {
@@ -128,4 +147,14 @@ test('abort before, during or between decodes never appears as missing speech', 
 test('unreadable microphone reports an encoding error rather than an empty transcript', async t => {
   decoder(t, () => { throw Error('unsupported container') })
   await assert.rejects(collect(speechClips(file)), { name: 'EncodingError' })
+})
+
+test('silent WebM tracks advance progress between windows without sending empty requests', async t => {
+  decoder(t, data => [frames((data.at(-1) - data[17] + 1) * 3000)])
+  const scanned = []
+  const clips = await collect(speechClips(webm(20), undefined, ms => scanned.push(ms)))
+  assert.deepEqual(clips, [])
+  assert.equal(scanned.length, 4)
+  assert.ok(scanned.every((ms, i) => ms > (scanned[i - 1] ?? 0)))
+  assert.ok(scanned.at(-1) > 59000 && scanned.at(-1) <= 60000)
 })

@@ -43,21 +43,33 @@ function cuesForText(speaker, start, end, text) {
 }
 
 export function timedCues(speaker, start, end, result) {
-  const segments = Array.isArray(result.segments) ? result.segments.filter(seg => clean(seg?.text)) : []
-  if (segments.length && segments.every(seg => Number.isFinite(seg.start) && Number.isFinite(seg.end) &&
-      seg.end > seg.start && seg.start >= 0 && seg.start * 1000 < end - start)) {
-    return segments.flatMap(seg => cuesForText(speaker, start + Math.round(seg.start * 1000),
-      Math.min(end, start + Math.round(seg.end * 1000)), clean(seg.text)))
+  const text = clean(result.text)
+  const segments = []
+  for (const part of Array.isArray(result.segments) ? result.segments : []) {
+    const line = clean(part?.text)
+    if (!line) continue
+    segments.push({
+      text: line,
+      start: Number.isFinite(part.start) && part.start >= 0 ? start + Math.round(part.start * 1000) : NaN,
+      end: Number.isFinite(part.end) ? Math.min(end, start + Math.round(part.end * 1000)) : NaN,
+    })
   }
-  return cuesForText(speaker, start, end, clean(result.text) || segments.map(seg => clean(seg.text)).join(' '))
+  // Partial segment lists and timestamps that collapse when rounded to ms can
+  // otherwise silently drop words. Fall back to timing the complete clip text.
+  const joined = segments.map(seg => seg.text).join(' ')
+  const matches = !text || text.replace(/\s/g, '') === joined.replace(/\s/g, '')
+  if (matches && segments.every((seg, i) => seg.end > seg.start && (!i || seg.start >= segments[i - 1].start))) {
+    return segments.flatMap(seg => cuesForText(speaker, seg.start, seg.end, seg.text))
+  }
+  return cuesForText(speaker, start, end, text || joined)
 }
 
 export function newTranscript() {
-  return { cues: [], track: 0, clips: 0, complete: false, summary: '', busy: false, unsaved: false }
+  return { cues: [], track: 0, clips: 0, checkpoint: 0, complete: false, summary: '', busy: false, unsaved: false }
 }
 
 // Checkpoint only after a successful response. A retry decodes the interrupted
-// track again but skips every clip already paid for. Keep the audio local
+// track again but skips every completed clip. Keep the audio local
 // until the user explicitly starts or resumes with the displayed provider.
 export async function transcribe(files, notes, provider, signal, progress, clips = speechClips, recognize = transcribeClip) {
   const names = speakers(files.microphones)
@@ -67,22 +79,44 @@ export async function transcribe(files, notes, provider, signal, progress, clips
       const track = files.microphones[notes.track]
       const speaker = names[notes.track]
       let index = 0
-      progress(notes.track + 1, names.length)
-      for await (const clip of clips(track.blob, signal)) {
-        if (index++ < notes.clips) continue
-        signal.throwIfAborted()
-        const result = await recognize(provider, clip.blob, signal)
+      const duration = Math.max(1, files.durationMs - track.offsetMs)
+      let processed = -1
+      function scanned(ms) {
+        const value = Math.min(1, Math.max(0, ms / duration))
+        if (value <= processed) return
+        processed = value
+        progress(notes.track + 1, names.length, value)
+      }
+      scanned(notes.checkpoint - track.offsetMs)
+      for await (const clip of clips(track.blob, signal, scanned)) {
         signal.throwIfAborted()
         const start = track.offsetMs + clip.startMs
         const end = Math.min(files.durationMs, track.offsetMs + clip.endMs)
+        if (start >= files.durationMs) break // Ignore trailing encoder padding.
+        if (!(end > start)) throw new DOMException('Invalid microphone timing.', 'EncodingError')
+        index++
+        if (index <= notes.clips) {
+          if (index === notes.clips && end !== notes.checkpoint) {
+            throw new DOMException('Microphone timing changed.', 'EncodingError')
+          }
+          continue
+        }
+        const result = await recognize(provider, clip.blob, signal)
         const cues = timedCues(speaker, start, end, result)
         notes.cues.push(...cues)
         if (cues.length) notes.unsaved = true
         notes.clips++
-        progress(notes.track + 1, names.length, clip.endMs / Math.max(1, files.durationMs - track.offsetMs))
+        notes.checkpoint = end
+        // A successful response may arrive just as the user stops. Keep it
+        // before honoring cancellation so a manual resume won't post it twice.
+        signal.throwIfAborted()
+        scanned(end - track.offsetMs)
       }
+      signal.throwIfAborted()
+      if (index < notes.clips) throw new DOMException('Incomplete microphone track.', 'EncodingError')
       notes.track++
       notes.clips = 0
+      notes.checkpoint = 0
     }
     notes.complete = true
   } finally {

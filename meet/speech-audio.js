@@ -46,6 +46,7 @@ function turns(pcm, final) {
     const end = Math.min(pcm.length, (i + 1) * frame)
     let sum = 0
     for (let j = i * frame; j < end; j++) sum += pcm[j] * pcm[j]
+    if (!Number.isFinite(sum)) throw Error('Invalid microphone samples')
     energy[i] = sum / frame
   }
   // This conservative gate skips muted tracks, including Opus comfort noise.
@@ -63,6 +64,9 @@ function turns(pcm, final) {
         start = cut
       }
     }
+    // The first active frame after a pause might be the last frame of the
+    // decode window. Wait for its neighbor before deciding if the turn ended.
+    if (!final && i === energy.length - 1 && active(i)) break
     if (start !== undefined && (i - last >= pause || (final && i === energy.length - 1))) {
       previous = Math.min(start + limit, last + 1 + padding)
       ranges.push([start * frame, Math.min(previous * frame, pcm.length)])
@@ -103,6 +107,7 @@ async function* decoded(blob, signal) {
     const audio = await context.decodeAudioData(bytes)
     signal?.throwIfAborted()
     const pcm = audio.getChannelData(0)
+    if (!pcm.length || audio.numberOfChannels > 2) throw Error('Invalid microphone track')
     if (audio.numberOfChannels === 2) {
       const right = audio.getChannelData(1)
       for (let i = 0; i < pcm.length; i++) pcm[i] = (pcm[i] + right[i]) * .5
@@ -129,7 +134,7 @@ async function* decoded(blob, signal) {
 
 // Times are relative to this mic file. The caller adds its meeting offset.
 // A silent track yields no clips. A decoding failure must remain distinguishable.
-export async function* speechClips(blob, signal) {
+export async function* speechClips(blob, signal, scanned) {
   signal?.throwIfAborted()
   let tail = new Float32Array(), offset = 0
   try {
@@ -148,6 +153,9 @@ export async function* speechClips(blob, signal) {
         signal?.throwIfAborted()
       }
       offset += keep
+      // Even a completely silent microphone can span hours. Report only
+      // samples we have finished, excluding any turn held for the next window.
+      scanned?.(Math.round(offset * 1000 / rate))
       tail = buffer.slice(keep)
     }
   } catch {

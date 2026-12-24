@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.12.0">
+  <meta name="room-to-meet-version" content="0.13.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -43,12 +43,20 @@
     <div class="topbar-options">
       <button id="entry-settings" class="icon-button" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog"><span class="icon icon-settings" aria-hidden="true"></span></button>
       <div id="call-actions" class="top-actions" hidden>
+        <button id="record-bar" type="button" aria-haspopup="dialog" aria-controls="record-details" hidden>
+          <span class="record-light" aria-hidden="true"></span>
+          <span class="record-label">Recording</span>
+          <span class="record-abbr" translate="no" aria-hidden="true">REC</span>
+          <span id="record-time" dir="ltr" aria-hidden="true"></span>
+          <span id="record-warning" aria-hidden="true" hidden>!</span>
+        </button>
         <button id="header-people" class="icon-button" type="button" aria-label="People" title="People" aria-controls="panel-people" aria-expanded="false"><span class="icon icon-people" aria-hidden="true"></span><span id="header-count"></span></button>
         <span id="call-time" role="timer" aria-label="Time in call" title="Time in call"></span>
         <button id="more-button" class="icon-button" type="button" aria-label="More options" title="More options" aria-haspopup="dialog"><span aria-hidden="true">•••</span></button>
       </div>
     </div>
   </header>
+  <div id="record-status" class="visually-hidden" role="status"></div>
   <div id="network-notice" role="status"></div>
 
   <main id="main">
@@ -136,13 +144,6 @@
     </section>
 
     <section id="call" class="call" aria-labelledby="call-title" hidden>
-      <div id="record-bar" hidden>
-        <div><span id="record-status" role="status"></span>
-          <small id="record-excluded" role="alert" hidden>Some microphones are excluded. Everyone needs an up-to-date version.</small>
-        </div>
-        <span id="record-time" role="timer" dir="ltr"></span>
-        <button id="record-stop" class="button" type="button">Stop recording</button>
-      </div>
       <div class="call-layout">
         <div id="stage" class="stage" role="region" aria-label="Meeting tiles">
           <div id="focus-tile" class="focus-tile" hidden></div>
@@ -346,11 +347,26 @@ line two
   <dialog id="record-dialog" aria-labelledby="record-title" aria-describedby="record-info record-privacy">
     <div class="dialog-header"><h2 id="record-title">Record meeting audio?</h2></div>
     <p id="record-info">Everyone will see a recording notice. Recording starts without asking each person to approve.</p>
+    <p id="record-silent" role="status" hidden>All microphones are off. Recording will be silent until someone unmutes.</p>
     <p id="record-privacy">Save a mix and separate microphone tracks in this tab. Video and shared screen audio are excluded.</p>
     <p class="ai-disclosure">Check that you have permission to record and share this audio.</p>
     <div class="dialog-actions">
       <button class="button button-secondary" type="button" data-close="record-dialog">Cancel</button>
       <button class="button button-primary" type="button" id="record-start">Start recording</button>
+    </div>
+  </dialog>
+
+  <dialog id="record-details" aria-labelledby="record-details-title" aria-describedby="record-description">
+    <div class="dialog-header">
+      <h2 id="record-details-title">Audio recording is on</h2>
+      <button class="icon-button" type="button" data-close="record-details" aria-label="Close" autofocus><span class="icon icon-close" aria-hidden="true"></span></button>
+    </div>
+    <p id="record-detail-time" role="timer" dir="ltr"></p>
+    <p id="record-description">Shared microphones are saved as a mix and separate tracks. The recorder can use a cloud service for transcripts and summaries.</p>
+    <p id="record-excluded" hidden>Some microphones are excluded. Everyone needs an up-to-date version.</p>
+    <div class="dialog-actions">
+      <button type="button" class="button button-secondary" data-close="record-details">Done</button>
+      <button id="record-stop" class="button button-danger" type="button">Stop recording</button>
     </div>
   </dialog>
 
@@ -400,12 +416,20 @@ line two
     </div>
     <div id="transcript-working" hidden>
       <progress id="transcript-progress" aria-labelledby="transcript-status"></progress>
+      <span id="transcript-percent" aria-hidden="true" hidden></span>
       <button type="button" class="button button-secondary" id="transcript-stop">Stop processing</button>
     </div>
+    <p class="hint" id="transcript-background" hidden>Processing continues if you close this dialog. Keep the tab open.</p>
     <p id="transcript-status" role="status" tabindex="-1"></p>
     <p id="transcript-error" role="alert"></p>
     <section id="transcript-output" hidden>
-      <h3 id="transcript-heading">Transcript</h3>
+      <div class="ai-output-header"><h3 id="transcript-heading">Transcript</h3>
+        <button type="button" class="help-link" id="transcript-copy">Copy transcript</button>
+      </div>
+      <audio controls preload="metadata" id="transcript-audio" aria-label="Meeting mix"></audio>
+      <p class="hint" id="transcript-listen">Select a timestamp to listen to the mix.</p>
+      <input id="transcript-search" type="search" placeholder="Search transcript" aria-label="Search transcript" aria-controls="transcript-cues" autocomplete="off">
+      <p class="hint" id="transcript-no-match" role="status" hidden>No matching lines</p>
       <p id="transcript-partial" class="hint" hidden>Some speakers may be missing from this partial transcript.</p>
       <div class="ai-output" role="region" tabindex="0" aria-labelledby="transcript-heading" id="transcript-cues"></div>
       <div class="ai-exports">
@@ -419,21 +443,34 @@ line two
       <button type="button" class="button button-primary" id="summarize" aria-describedby="summary-disclosure"></button>
     </div>
     <section id="summary-output" hidden>
-      <h3 id="summary-heading">Summary</h3>
+      <div class="ai-output-header"><h3 id="summary-heading">Summary</h3>
+        <button type="button" class="help-link" id="summary-copy">Copy summary</button>
+      </div>
       <div class="ai-output" role="region" tabindex="0" aria-labelledby="summary-heading" id="summary-text" dir="auto"></div>
       <button type="button" class="button button-secondary" id="summary-download">Download summary</button>
     </section>
+    <p id="transcript-feedback" role="status"></p>
     <p class="hint">Check the transcript and summary for mistakes.</p>
     <div class="dialog-actions"><button type="button" class="button button-primary" data-close="transcript-dialog">Done</button></div>
   </dialog>
 
   <dialog id="recordings-dialog" aria-labelledby="recordings-title">
     <div class="dialog-header"><h2 id="recordings-title">Audio recordings</h2><button class="icon-button" type="button" data-close="recordings-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
-    <p>Download before closing or reloading this tab. The ZIP includes the mix, individual microphones and timing information.</p>
+    <p id="record-unsaved" hidden>Your audio is still in this tab. Download it before closing or reloading.</p>
+    <p id="record-empty">Open a Room to Meet ZIP to listen or create a transcript. Opening it keeps the audio on this device.</p>
     <div id="recordings-list"></div>
-    <p class="hint">Audio and generated text are kept in this tab until you delete them or reload.</p>
+    <p id="record-retention" class="hint" hidden>Audio and generated text are kept in this tab until you delete them or reload.</p>
     <p id="record-error" role="alert"></p>
-    <div class="dialog-actions"><button class="button button-primary" type="button" data-close="recordings-dialog">Done</button></div>
+    <input id="record-file" type="file" accept=".zip,application/zip" hidden>
+    <div class="record-import" id="record-checking" hidden>
+      <span id="record-checking-title" role="status">Checking ZIP…</span>
+      <progress id="record-import-progress" aria-labelledby="record-checking-title"></progress>
+      <button class="button button-secondary" type="button" id="record-import-cancel">Cancel</button>
+    </div>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" id="record-import">Open recording ZIP</button>
+      <button class="button button-primary" type="button" data-close="recordings-dialog">Done</button>
+    </div>
   </dialog>
 
   <dialog id="links-dialog" aria-labelledby="links-title">
@@ -649,6 +686,7 @@ line two
           <p data-save-status class="hint" role="status" hidden></p>
         </div>
         <div class="settings-links">
+          <button id="settings-recordings" class="button button-secondary" type="button" aria-haspopup="dialog">Audio recordings</button>
           <button id="settings-ai" class="button button-secondary" type="button" aria-haspopup="dialog">AI services</button>
           <button id="settings-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
           <button id="keyboard-shortcuts-button" class="button button-secondary" type="button" aria-haspopup="dialog">Keyboard shortcuts</button>

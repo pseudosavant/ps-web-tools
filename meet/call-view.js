@@ -428,11 +428,13 @@ export class CallView {
     this.#fullscreenLabel(byId('fullscreen-call'), expanded ? t('Exit fullscreen') : t('Fullscreen meeting'), expanded)
     document.body.classList.toggle('meeting-fullscreen-active', this.#fullscreen.length > 0)
     const top = this.#fullscreen.at(-1)
-    // A native fullscreen tile hides the rest of the call, including its controls.
-    if (top?.key) top.target.append(this.#recordingBar)
-    else {
-      const call = byId('call')
-      if (call.firstElementChild !== this.#recordingBar) call.insertBefore(this.#recordingBar, call.firstElementChild)
+    // A native fullscreen tile hides the header. Keep the same button and
+    // keyboard focus target as we switch between a tile, the call and normal view.
+    if (top?.key) {
+      if (this.#recordingBar.parentElement !== top.target) top.target.append(this.#recordingBar)
+    } else {
+      const parent = byId(top ? 'call' : 'call-actions')
+      if (parent.firstElementChild !== this.#recordingBar) parent.insertBefore(this.#recordingBar, parent.firstElementChild)
     }
     this.#scopeFullscreenTile()
     this.#scheduleLayout()

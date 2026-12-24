@@ -172,43 +172,83 @@
 #participant-menu button:is(:hover, :focus-visible):enabled { background: var(--call-hover); }
 #participant-menu button:focus-visible { outline: 2px solid var(--call-selected); outline-offset: -2px; }
 
-/* Recording stays visible even when the meeting header is hidden. */
+/* One header row at every width. Fullscreen keeps just the recording button. */
 #record-bar {
-  display: flex; align-items: center; align-self: center; gap: 10px; min-width: 0; max-width: 100%;
-  position: sticky; inset-block-start: max(4px, env(safe-area-inset-top)); z-index: 6; flex-shrink: 0;
-  border: 1px solid #ef7e90; border-radius: 12px; padding: 3px; padding-inline-start: 12px;
-  background: #351a26; color: #ffe9ed; font-size: .85rem; font-weight: 650;
+  display: inline-flex; align-items: center; gap: 7px; flex: none; max-width: 34vw;
+  height: 36px; padding: 0 11px; border-radius: 10px; border: 1px solid #ed7180;
+  background: #531e2c; color: #fff1f3; font-weight: 680; font-size: .84rem; white-space: nowrap;
 }
-#record-bar::before { content: ''; width: 10px; height: 10px; flex: none; background: #ff6074; border-radius: 50%; }
+#record-bar:hover, #record-bar:focus-visible { background: #762539; }
+#record-bar::after {
+  content: ''; width: 6px; height: 6px; transform: translateY(-2px) rotate(45deg);
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; flex: none; margin-inline-start: 2px;
+}
+.record-light { width: 9px; height: 9px; background: #ff6677; border-radius: 50%; flex: none; }
+.record-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.record-abbr { display: none; letter-spacing: .045em; font-size: .76rem; }
 #record-bar[data-phase=starting] { border-color: #ffc963; color: #ffdfa7; background: #392c1c; }
-#record-bar[data-phase=starting]::before { background: #ffc963; }
-#record-status { overflow-wrap: anywhere; unicode-bidi: plaintext; }
-#record-time { font-variant-numeric: tabular-nums; }
-#record-stop { min-height: 36px; font-size: .83rem; background: #fff; color: #852333; padding: 5px 10px; }
-#record-stop:hover { background: #ffe9ed; }
-.tile #record-bar { position: absolute; inset-inline-start: 50%; translate: -50% 0; width: max-content;
-  max-width: calc(100% - 16px); inset-block-start: max(57px, calc(env(safe-area-inset-top) + 45px)); }
-.tile:dir(rtl) #record-bar { translate: 50% 0; }
+#record-bar[data-phase=starting] .record-light { background: #ffc963; }
+#record-warning { color: #ffd183; font-weight: 800; }
+#record-time, #record-detail-time { font-variant-numeric: tabular-nums; }
+#record-time { font-size: .8rem; font-weight: 500; }
+#record-detail-time { font-size: 1.5rem; font-weight: 680; color: var(--ink); }
+#record-details { width: min(420px, 100%); overflow-wrap: anywhere; }
+#record-details h2::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-inline-end: 9px; background: #e33957; border-radius: 50%; }
+#record-excluded { color: var(--leave-icon); font-weight: 600; }
+#call > #record-bar, .tile #record-bar {
+  position: fixed; inset-inline-start: max(12px, env(safe-area-inset-left)); inset-block-start: max(12px, env(safe-area-inset-top));
+  z-index: 8; max-width: min(34vw, 190px); box-shadow: 0 1px 6px #0004;
+}
+.tile #record-bar { position: absolute; }
+@media (max-width: 620px) {
+  #record-bar { max-width: none; padding-inline: 9px; gap: 6px; }
+  .record-label, #record-time { display: none; }
+  .record-abbr { display: inline; }
+}
+@media (max-width: 420px) {
+  .topbar:has(#record-bar:not([hidden])) #call-time { display: none; }
+}
+@media (max-width: 370px) {
+  .tile #record-bar { inset-block-start: max(60px, calc(env(safe-area-inset-top) + 54px)); }
+}
+@media (forced-colors: active) {
+  .record-light { forced-color-adjust: none; }
+}
 #entry-recordings { margin-top: 12px; width: 100%; }
 #record-dialog, #recordings-dialog { width: min(480px, 100%); overflow-wrap: anywhere; line-height: 1.45; }
-#recordings-list { display: grid; gap: 10px; }
+#recordings-dialog .dialog-header .icon-button, #record-details .dialog-header .icon-button,
+#transcript-dialog .dialog-header .icon-button, #record-notice .dialog-header .icon-button { margin-inline: 0; }
+#recordings-list { display: grid; gap: 12px; }
 #recordings-list section {
-  display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; padding: 13px;
+  display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); padding: 13px;
   border-radius: 12px; border: 1px solid var(--line); background: var(--surface-raised);
 }
-#recordings-list section > :is(h3, p) { flex-basis: 100%; }
-#recordings-list p { color: var(--muted); font-size: .87rem; margin-bottom: 5px; }
-#recordings-list [data-progress] { color: var(--ink); font-weight: 650; }
-#recordings-list .button { font-size: .84rem; padding-inline: 10px; flex-grow: 1; }
-#recordings-list [data-record=delete] { color: var(--leave-icon); border-color: transparent; flex-grow: 0; }
-#record-error:not(:empty) { margin-top: 10px; color: var(--leave-icon); }
+.take-heading, .ai-output-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
+}
+.take-heading .help-link, .ai-output-header .help-link { margin: 0; min-height: 36px; padding: 5px 2px; }
+#recordings-list p, #recordings-list small { color: var(--muted); font-size: .85rem; margin: 0; }
+#recordings-list p:empty, #transcript-feedback:empty { display: none; }
+#recordings-list select, #transcript-search { width: 100%; text-overflow: ellipsis; }
+#recordings-list audio, #transcript-audio { display: block; width: 100%; height: 42px; min-width: 0; }
+.take-actions, .take-confirm, .record-import { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+.take-confirm p { flex-basis: 100%; }
+#recordings-list .button { font-size: .87rem; padding-inline: 10px; flex: 1 1 142px; }
+#recordings-list [data-record=notes] { flex-basis: 100%; }
+#recordings-list [data-record=delete], #recordings-list [role=alert], #recordings-list .take-warning,
+#record-error:not(:empty) { color: var(--leave-icon); }
+#record-unsaved, #record-silent { color: var(--ink); border-inline-start: 3px solid var(--accent); padding-inline-start: 10px; }
+#record-error:not(:empty), #record-retention { margin-block: 12px 0; }
+#record-retention { font-size: .84rem; }
+#recordings-dialog progress { width: 100%; accent-color: var(--accent); }
+.record-import { margin-block-start: 12px; }
+#record-import-progress { flex: 1; min-width: 70px; }
 @media (max-width: 500px) {
-  #record-bar { gap: 6px; font-size: .8rem; }
-  #record-stop { padding-inline: 7px; min-height: 42px; }
-  #recordings-list .button { flex-basis: 100%; }
+  #recordings-list select, #transcript-search { font-size: 1rem; }
+  #recordings-dialog { padding: 15px; }
+  #recordings-list section { padding: 10px; }
 }
 
-#record-excluded { display: block; color: #ffdfa7; overflow-wrap: anywhere; }
 #record-notice {
   position: fixed; z-index: 40; inset: max(100px, 15dvh) 0 auto; margin-inline: auto;
   width: min(410px, calc(100vw - 28px)); max-height: 65dvh; overflow: auto;
@@ -223,9 +263,6 @@
 }
 #record-notice p { margin-bottom: 8px; color: var(--muted); }
 #record-who { font-weight: 650; }
-#recordings-list [data-record=notes] { flex-basis: 100%; order: 2; }
-#recordings-list [data-record=delete] { border-color: var(--field-line); }
-#recordings-list + p { margin: 12px 0 0; font-size: .84rem; }
 #services-dialog, #transcript-dialog { width: min(520px, 100%); overflow-wrap: anywhere; line-height: 1.45; }
 #services-dialog .field + .field { margin-top: 12px; }
 #services-dialog .ai-key-row, .ai-service-row, #transcript-working {
@@ -241,6 +278,7 @@
 #transcript-dialog h3, #transcript-dialog > p { margin-bottom: 8px; }
 #transcript-dialog .hint { font-size: .84rem; }
 .ai-request { display: grid; gap: 8px; font-size: .92rem; margin-block: 12px; }
+#transcript-percent { font-size: .84rem; font-variant-numeric: tabular-nums; }
 #transcript-progress { flex: 1; min-width: 85px; accent-color: var(--accent); }
 #transcript-error:empty, #ai-key-error:empty, #transcript-status:empty { display: none; }
 #transcript-dialog #transcript-error, #services-dialog #ai-key-error { color: var(--leave-icon); font-weight: 650; }
@@ -250,12 +288,22 @@
   overflow: auto; overscroll-behavior: contain;
 }
 .ai-output p + p { margin-top: 9px; }
-.ai-output p > span:first-child { font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--muted); }
+.ai-output [data-cue] {
+  min-height: 32px; padding: 3px 6px; font-size: .83rem; font-variant-numeric: tabular-nums;
+  border: 1px solid var(--line); border-radius: 6px; color: var(--accent-strong); background: var(--card);
+}
+.ai-output [data-cue]:hover { border-color: currentColor; }
+#transcript-dialog .ai-output-header h3 { margin: 0; }
+.ai-output-header, #transcript-audio { margin-bottom: 8px; }
+#transcript-no-match, #transcript-partial { margin-block: 8px; }
+#transcript-feedback:not(:empty) {
+  position: sticky; bottom: 0; padding: 8px; color: var(--ink);
+  background: var(--card); border: 1px solid var(--accent); border-radius: 8px;
+}
 .ai-output bdi { font-weight: 700; margin-inline: 3px; }
 .ai-exports { display: flex; flex-wrap: wrap; gap: 7px; }
 .ai-exports .button { flex: 1 1 120px; padding-inline: 7px; font-size: .84rem; }
 #summary-output, #transcript-output { margin-block: 14px; }
 @media (max-width: 500px) {
-  #recordings-list [data-record=delete] { order: 3; }
   #services-dialog, #transcript-dialog { padding: 16px; }
 }

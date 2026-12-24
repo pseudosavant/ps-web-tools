@@ -1,19 +1,42 @@
-// Stored ZIP entries keep the compressed audio as Blobs. Only a small window
-// of each entry needs to be in JS memory to calculate its ZIP checksum.
-const table = Uint32Array.from({ length: 256 }, (_, index) => {
-  let n = index
-  for (let i = 0; i < 8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0)
-  return n
-})
+// CRC-32, slicing by four. Streaming keeps long recordings out of the JS heap
+// and avoids building and reading a new Blob at every megabyte.
+const table = new Uint32Array(4 * 256)
+for (let i = 0; i < 256; i++) {
+  let n = i
+  for (let bit = 0; bit < 8; bit++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0)
+  table[i] = n
+}
+for (let i = 256; i < table.length; i++) {
+  const n = table[i - 256]
+  table[i] = (n >>> 8) ^ table[n & 255]
+}
 
-async function checksum(blob) {
-  let n = 0xffffffff
-  const size = 1024 * 1024
-  for (let offset = 0; offset < blob.size; offset += size) {
-    const bytes = new Uint8Array(await blob.slice(offset, offset + size).arrayBuffer())
-    for (let i = 0; i < bytes.length; i++) n = table[(n ^ bytes[i]) & 255] ^ (n >>> 8)
+export async function checksum(blob, signal, advanced) {
+  signal?.throwIfAborted()
+  const reader = blob.stream().getReader()
+  let n = -1
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      signal?.throwIfAborted()
+      if (done) break
+      const view = new DataView(value.buffer, value.byteOffset, value.byteLength)
+      let i = 0
+      for (; i + 4 <= value.length; i += 4) {
+        const word = n ^ view.getUint32(i, true)
+        n = table[768 + (word & 255)] ^ table[512 + ((word >>> 8) & 255)] ^
+          table[256 + ((word >>> 16) & 255)] ^ table[word >>> 24]
+      }
+      for (; i < value.length; i++) n = table[(n ^ value[i]) & 255] ^ (n >>> 8)
+      advanced?.(value.length)
+    }
+    return ~n >>> 0
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    throw error
+  } finally {
+    reader.releaseLock()
   }
-  return ~n >>> 0
 }
 
 function fields(length) {
@@ -25,7 +48,49 @@ function fields(length) {
   }
 }
 
-export async function storedZip(entries) {
+// Start a short-lived worker only for large jobs. Pass immutable Blobs, not
+// copies of their bytes. Cancellation terminates any in-progress checksum.
+export function archiveWorker(input, bytes, { signal, progress }) {
+  if (bytes < 4 * 1024 ** 2 || typeof document === 'undefined' || typeof Worker === 'undefined') return null
+  signal?.throwIfAborted()
+  let worker
+  try { worker = new Worker(new URL('./recording-worker.js', import.meta.url), { type: 'module' }) }
+  catch { return null }
+  let cancel
+  return new Promise((resolve, reject) => {
+    cancel = () => reject(signal.reason)
+    signal?.addEventListener('abort', cancel, { once: true })
+    // Older offline installs might lack the worker. Only fall back on a
+    // worker load failure, never retry a rejected or canceled archive.
+    worker.onerror = event => {
+      event.preventDefault()
+      resolve(null)
+    }
+    worker.onmessageerror = () => reject(new Error('Could not read recording'))
+    worker.onmessage = ({ data }) => {
+      if (data.failed) reject(new Error('Could not process recording'))
+      else if (data.result) resolve(data.result)
+      else progress?.(data.progress)
+    }
+    worker.postMessage(input)
+  }).finally(() => {
+    signal?.removeEventListener('abort', cancel)
+    worker.terminate()
+  })
+}
+
+export async function storedZip(entries, { signal, progress } = {}) {
+  let checked = 0
+  const total = entries.reduce((sum, entry) => sum + entry.blob.size, 0)
+  const pending = archiveWorker(entries, total, { signal, progress })
+  if (pending) {
+    const result = await pending
+    if (result) return result
+  }
+  const advanced = size => {
+    checked += size
+    if (total) progress?.(checked / total)
+  }
   const parts = [], directory = []
   let offset = 0, directorySize = 0
   if (entries.length >= 65535) throw RangeError('Too many tracks')
@@ -36,7 +101,7 @@ export async function storedZip(entries) {
         offset + 30 + filename.length + blob.size + directorySize + 22 >= 0xffffffff) {
       throw RangeError('Invalid ZIP entry')
     }
-    const crc = await checksum(blob)
+    const crc = await checksum(blob, signal, advanced)
     const local = fields(30)
     local.u32(0, 0x04034b50)
     local.u16(4, 20)
@@ -82,7 +147,7 @@ export function recordingFiles(tracks, durationMs, gaps) {
     mix: entries[0], durationMs, count: files.length - 1,
     microphones: tracks.slice(1).filter(row => row.blob.size).map(({ label, offsetMs, blob }) => ({ label, offsetMs, blob })),
     bytes: entries.reduce((n, entry) => n + entry.blob.size, 0),
-    archive: () => storedZip(entries),
+    archive: options => storedZip(entries, options),
   }
 }
 

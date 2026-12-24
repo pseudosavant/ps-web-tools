@@ -32,11 +32,16 @@ async function save(page, kind) {
 async function start(host, guest) {
   await host.click('#more-button')
   await host.click('#record-open')
+  const dimensions = page => page.evaluate(() => ['.topbar', '#stage'].map(sel =>
+    document.querySelector(sel).getBoundingClientRect().height))
+  const before = await dimensions(host)
   await host.click('#record-start')
   await guest.waitForSelector('#record-notice')
   assert.match(await guest.innerText('#record-who'), /Alex is recording audio/)
   assert.equal(await guest.locator('#record-consent').count(), 0)
-  await host.waitForSelector('#record-bar[data-phase=live]')
+  await host.waitForSelector('.topbar #record-bar[data-phase=live]')
+  assert.deepEqual(await dimensions(host), before)
+  assert.equal(await guest.isVisible('.topbar #record-bar'), true)
 }
 
 export async function record(host, guest, joinLate) {
@@ -64,10 +69,24 @@ export async function record(host, guest, joinLate) {
   await host.waitForTimeout(2800)
   await guest.click('#mic-button')
   await host.waitForTimeout(1500)
+  await guest.click('#record-bar')
+  await guest.waitForSelector('#record-details')
+  assert.match(await guest.innerText('#record-details-title'), /Alex is recording audio/)
   await guest.click('#record-stop')
   await host.waitForSelector('#recordings-dialog')
   assert.deepEqual(await host.evaluate(() => window.recorded), [[['audio'],48000],[['audio'],32000],[['audio'],32000]])
+  assert.equal(await host.isVisible('#record-unsaved'), true)
+  const preview = host.locator('#recordings-list audio').first()
+  assert.equal(await preview.evaluate(el => el.paused), true)
+  const previous = await preview.getAttribute('src')
+  await host.selectOption('#recordings-list select', '2')
+  assert.notEqual(await preview.getAttribute('src'), previous)
+  assert.match(await preview.getAttribute('aria-label'), /Guest/)
+  await preview.evaluate(async el => { el.muted = true; await el.play() })
+  await host.selectOption('#recordings-list select', '0')
+  assert.equal(await preview.evaluate(el => el.paused), true)
   const mix = await save(host, 'mix')
+  assert.equal(await host.isVisible('#record-unsaved'), false)
   const files = unzip(await save(host, 'zip'))
   assert.equal(files.size, 4)
   assert.deepEqual(files.get('mix.webm'), mix)
@@ -100,16 +119,28 @@ export async function record(host, guest, joinLate) {
   assert.ok(decoded[0].early > .001 && decoded[0].middle > .001)
   assert.ok(decoded[1].early < .001 && decoded[1].middle > .001)
   assert.ok(decoded[2].early > .001 && decoded[2].middle < .001)
+  await preview.evaluate(async el => { window.preview = el; el.muted = true; await el.play() })
   await host.keyboard.press('Escape')
+  await host.waitForFunction(() => window.preview.paused && !window.preview.hasAttribute('src'))
   await host.click('#mic-button')
   await start(host, guest)
   await guest.click('#record-dismiss')
   await host.waitForSelector('#record-bar[data-phase=live]')
   const remote = guest.locator('.tile:not(.tile-self, .tile-screen)')
   await remote.locator('.tile-fullscreen').click()
-  await remote.locator('#record-stop').waitFor()
+  await remote.locator('#record-bar').click()
+  await guest.waitForSelector('#record-stop')
+  assert.equal(await guest.getAttribute('#record-details', 'aria-describedby'), 'record-description')
+  await guest.click('#record-details .button-secondary')
   await remote.locator('.tile-fullscreen').evaluate(el => el.click())
   await guest.waitForSelector('body.meeting-fullscreen-active', { state: 'detached' })
+  await guest.waitForSelector('.topbar #record-bar')
+  await host.click('#fullscreen-call')
+  await host.waitForSelector('#call > #record-bar')
+  assert.equal(await host.isVisible('.topbar'), false)
+  assert.equal(await host.locator('#record-bar').evaluate(el => getComputedStyle(el).position), 'fixed')
+  await host.click('#fullscreen-call')
+  await host.waitForSelector('.topbar #record-bar')
   const late = await joinLate()
   await late.waitForSelector('#record-notice')
   assert.match(await late.innerText('#record-who'), /Alex is recording audio/)
@@ -125,7 +156,8 @@ export async function afterRecording(host) {
   if (!await host.isVisible('#recordings-dialog')) await host.click('#entry-recordings')
   await host.waitForSelector('#recordings-list section:nth-child(2)')
   assert.ok((await save(host, 'mix')).length > 1000)
-  const files = unzip(await save(host, 'zip'))
+  const zip = await save(host, 'zip')
+  const files = unzip(zip)
   const timing = JSON.parse(files.get('timing.json'))
   assert.equal(files.size, 5)
   assert.deepEqual(timing.gaps, [])
@@ -137,7 +169,67 @@ export async function afterRecording(host) {
     await host.click('[data-record=confirm]')
   }
   await host.waitForSelector('#entry-recordings', { state: 'hidden' })
+  await checkImport(host, zip)
+  await checkArchiveWorker(host)
   console.log('Recording notices, mono tracks, mute, ZIP, meeting end and cleanup passed.')
+}
+
+async function checkArchiveWorker(host) {
+  const verified = await host.evaluate(async () => {
+    const { recordingFiles } = await import('./recording-files.js')
+    const { openRecording } = await import('./recording-import.js')
+    const blob = new Blob([Uint8Array.of(26, 69, 223, 163), new Uint8Array(3 * 1024 ** 2)], { type: 'audio/webm' })
+    const take = recordingFiles([{ blob, offsetMs: 0 }, { blob, offsetMs: 50, label: 'Mic' }], 7000, [])
+    const results = []
+    const Native = window.Worker
+    let closed = 0
+    window.Worker = class extends Native {
+      terminate() { super.terminate(); closed++ }
+    }
+    try {
+      const zip = await take.archive()
+      const opened = await openRecording(zip)
+      if (opened.mix.blob.size !== blob.size || opened.microphones[0].offsetMs !== 50) throw Error('Incorrect archive')
+      for (const action of [opt => take.archive(opt), opt => openRecording(zip, opt)]) {
+        const stop = new AbortController()
+        try { await action({ signal: stop.signal, progress: () => stop.abort() }) }
+        catch (error) { results.push(error.name) }
+      }
+      // A platform without dedicated workers still supports ZIP downloads.
+      window.Worker = undefined
+      if ((await take.archive()).size !== zip.size) throw Error('Missing fallback')
+    } finally { window.Worker = Native }
+    return { closed, results }
+  })
+  assert.deepEqual(verified, { closed: 4, results: ['AbortError', 'AbortError'] })
+  console.log('Large ZIP worker, cancellation, termination and fallback passed.')
+}
+
+async function checkImport(host, zip) {
+  await host.click('#entry-settings')
+  await host.click('#additional-settings-tab')
+  await host.click('#settings-recordings')
+  assert.equal(await host.isVisible('#record-empty'), true)
+  const file = { name: 'room-to-meet-2026-12-22T15-36-48-tracks.zip', mimeType: 'application/zip', buffer: zip }
+  const broken = Buffer.from(zip)
+  broken[100] ^= 1
+  await host.setInputFiles('#record-file', { ...file, buffer: broken })
+  await host.waitForSelector('#record-error:not(:empty)')
+  assert.equal(await host.locator('#recordings-list section').count(), 0)
+  await host.setInputFiles('#record-file', file)
+  await host.waitForSelector('#recordings-list audio')
+  assert.equal(await host.isVisible('#record-unsaved'), false)
+  assert.equal(await host.isVisible('[data-record=zip]'), false)
+  assert.equal(await host.locator('#recordings-list select option').count(), 4)
+  assert.match(await host.innerText('#recordings-list select'), /Late arrival/)
+  assert.deepEqual(await save(host, 'mix'), unzip(zip).get('mix.webm'))
+  await host.click('[data-record=delete]')
+  await host.click('[data-record=cancel]')
+  await host.click('[data-record=delete]')
+  await host.click('[data-record=confirm]')
+  await host.waitForSelector('#recordings-dialog', { state: 'hidden' })
+  await host.keyboard.press('Escape')
+  console.log('Verified local ZIP playback, damage detection, mix extraction and removal.')
 }
 
 // The surrounding harness aborts every non-local request. Stub both cloud
@@ -145,7 +237,8 @@ export async function afterRecording(host) {
 async function checkServices(page) {
   const calls = []
   const fake = { openai: 'sk-' + 'a'.repeat(24), openrouter: 'sk-or-v1-' + 'b'.repeat(24) }
-  let rejected = false
+  let rejected = false, release
+  const pending = new Promise(resolve => { release = resolve })
   await page.route(/^https:\/\/(api\.openai\.com|openrouter\.ai)\//, async route => {
     const req = route.request()
     const url = new URL(req.url())
@@ -160,6 +253,7 @@ async function checkServices(page) {
       if (!rejected && calls.length === 2) {
         status = 401
         rejected = true
+        await pending
         json = { error: { message: 'Do not reveal this error or API key.' } }
       } else {
         json = provider === 'openai' ? { text: 'First <b>sample</b> & review.' } :
@@ -191,6 +285,13 @@ async function checkServices(page) {
   await page.waitForSelector('#transcribe:enabled')
   assert.equal(calls.length, 0)
   await page.click('#transcribe')
+  await page.waitForFunction(() => document.querySelector('#transcript-progress').value > 0)
+  assert.equal(await page.isVisible('#transcript-background'), true)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#recordings-list progress:visible')
+  await open.last().click()
+  await page.waitForSelector('#transcript-stop')
+  release()
   await page.waitForSelector('#transcript-error:not(:empty)')
   assert.match(await page.innerText('#transcript-error'), /Check your API key/)
   assert.equal(await page.isVisible('#transcript-partial'), true)
@@ -199,6 +300,17 @@ async function checkServices(page) {
   await page.click('#transcribe')
   await page.waitForSelector('#summarize:enabled')
   assert.equal(await page.isVisible('#transcript-partial'), false)
+  await page.fill('#transcript-search', 'no match here')
+  await page.waitForSelector('#transcript-no-match')
+  await page.fill('#transcript-search', 'aLeX')
+  assert.equal(await page.locator('#transcript-cues p:visible').count(), 1)
+  await page.locator('#transcript-audio').evaluate(el => { el.muted = true })
+  await page.click('#transcript-cues [data-cue]:visible')
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('#transcript-audio')
+    const stamp = Number(document.querySelector('#transcript-cues p:not([hidden]) button').dataset.cue)
+    return !audio.paused && stamp > 1000 && audio.currentTime >= stamp / 1000
+  })
   const srt = await exported('#transcript-srt')
   assert.match(srt, /^1\r\n00:00:00,\d{3} --> /)
   assert.match(srt, /Guest: First &lt;b&gt;sample/)
@@ -207,17 +319,23 @@ async function checkServices(page) {
   assert.match(await exported('#transcript-vtt'), /^WEBVTT\n\n00:00:00\.\d{3} --> /)
   const text = await exported('#transcript-text')
   assert.match(text, /Guest: First <b>sample/)
+  await page.click('#transcript-copy')
+  await page.waitForFunction(text => window.copied === text, text)
   assert.ok(calls.every(call => call.audio && call.data.includes('gpt-transcribe') &&
     call.data.includes('RIFF') && !call.data.includes('Alex') && !call.data.includes('Guest')))
   assert.equal(calls.length, await page.locator('#transcript-cues p').count() + 1)
   await page.click('#summarize')
   await page.waitForSelector('#summary-download')
   assert.equal(await exported('#summary-download'), 'OpenAI notes')
+  await page.click('#summary-copy')
+  await page.waitForFunction(() => window.copied === 'OpenAI notes')
   assert.equal(JSON.parse(calls.at(-1).data).input, text)
   assert.equal(calls.at(-1).path, '/v1/responses')
   await page.keyboard.press('Escape')
 
+  await page.waitForFunction(() => !document.querySelector('#transcript-audio').hasAttribute('src'))
   await open.first().click()
+  assert.equal(await page.inputValue('#transcript-search'), '')
   await page.click('#transcript-settings')
   assert.equal(await page.inputValue('#ai-key'), '')
   assert.ok(await page.isVisible('#ai-forget'))

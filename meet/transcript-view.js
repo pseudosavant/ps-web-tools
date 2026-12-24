@@ -1,3 +1,4 @@
+import { createPreview } from './recording-player.js'
 import { t } from './i18n.js'
 import { configured, selectedService, serviceName, saveService, removeKey, ServiceError, summarize } from './ai-services.js'
 import { captions, stamp, newTranscript, transcribe } from './transcript.js'
@@ -9,7 +10,17 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   const picker = id('ai-provider')
   const input = id('ai-key')
   const dialog = id('transcript-dialog')
-  let selected, job
+  const search = id('transcript-search')
+  const cuesList = id('transcript-cues')
+  const feedback = id('transcript-feedback')
+  const preview = createPreview(id('transcript-audio'), flash)
+  let clearFeedback
+  function flash(text) {
+    clearTimeout(clearFeedback)
+    feedback.textContent = text
+    if (text) clearFeedback = setTimeout(() => { feedback.textContent = '' }, 5000)
+  }
+  let selected, job, renderedCount = 0
 
   function keyLabel() {
     id('ai-save').textContent = t(input.value.trim() || !configured(picker.value) ? 'Save key' : 'Use this provider')
@@ -23,6 +34,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     keyLabel()
   }
   function configure() {
+    preview.pause()
     picker.value = selectedService()
     resetKey()
     showDialogue('services-dialog')
@@ -57,11 +69,34 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     render()
   })
 
+  function filterCues() {
+    const query = search.value.trim().toLocaleLowerCase(document.documentElement.lang)
+    let count = 0
+    for (const row of cuesList.children) {
+      row.hidden = query !== '' && !row.textContent.toLocaleLowerCase(document.documentElement.lang).includes(query)
+      if (!row.hidden) count++
+    }
+    cuesList.scrollTop = 0
+    cuesList.hidden = !count
+    id('transcript-no-match').hidden = count > 0
+  }
+  search.oninput = filterCues
+  cuesList.onclick = event => {
+    const button = event.target.closest('[data-cue]')
+    if (button) void preview.playAt(Number(button.dataset.cue))
+  }
+
   function showCues(cues) {
+    preview.select(selected.files.mix)
+    if (renderedCount === cues.length) return
+    renderedCount = cues.length
     const content = document.createDocumentFragment()
     for (const cue of cues) {
       const row = document.createElement('p')
-      const time = document.createElement('span')
+      const time = document.createElement('button')
+      time.type = 'button'
+      time.dataset.cue = cue.start
+      time.setAttribute('aria-label', t('Play from {time}', { time: stamp(cue.start) }))
       time.dir = 'ltr'
       time.textContent = stamp(cue.start)
       const speaker = document.createElement('bdi')
@@ -72,7 +107,19 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       row.append(time, ' ', speaker, ' ', text)
       content.append(row)
     }
-    id('transcript-cues').replaceChildren(content)
+    cuesList.replaceChildren(content)
+    filterCues()
+  }
+
+  function showProgress(progress) {
+    const meter = id('transcript-progress')
+    const percent = id('transcript-percent')
+    percent.hidden = !progress
+    if (progress) {
+      meter.value = progress.fraction
+      const value = Math.min(99, Math.floor(progress.fraction * 100))
+      percent.textContent = (value / 100).toLocaleString(document.documentElement.lang, { style: 'percent' })
+    } else meter.removeAttribute('value')
   }
 
   function render() {
@@ -90,12 +137,11 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     id('transcript-disclosure').textContent = t('Send speech clips from each microphone to {provider} for transcription. Charges may apply.', { provider: name })
     id('transcribe').textContent = notes.clips || notes.track ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name })
     id('transcribe').disabled = !ready || Boolean(job)
-    id('transcript-working').hidden = !busy
-    if (busy && progress) id('transcript-progress').value = progress.fraction
-    else id('transcript-progress').removeAttribute('value')
+    id('transcript-working').hidden = id('transcript-background').hidden = !busy
+    showProgress(busy && progress)
     id('transcript-status').textContent = busy && progress ?
       t('Transcribing microphone {current} of {total}', progress) :
-      t(message || (complete && !cues.length ? 'No speech detected.' : ''))
+      t(message || (complete && !error ? (cues.length ? 'Processing complete' : 'No speech detected.') : ''))
     id('transcript-error').textContent = t(error || (!busy && job ? 'A recording is already being processed.' : ''))
     id('transcript-output').hidden = !cues.length || busy && !complete
     id('transcript-partial').hidden = complete
@@ -120,6 +166,8 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     const controller = new AbortController()
     const { signal } = controller
     job = { take, provider, controller }
+    preview.pause()
+    flash('')
     notes.busy = true
     notes.error = ''
     notes.message = isSummary ? 'Creating summary…' : ''
@@ -131,7 +179,6 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     try {
       if (isSummary) {
         const result = await summarize(provider, captions(notes.cues, 'txt'), signal)
-        signal.throwIfAborted()
         notes.summary = result
         notes.unsaved = true
       } else {
@@ -140,8 +187,9 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
           notes.progress = { fraction, current, total }
           onProgress(take, t('Transcribing microphone {current} of {total}', notes.progress))
           if (selected === take && dialog.open) {
-            id('transcript-progress').value = fraction
-            id('transcript-status').textContent = t('Transcribing microphone {current} of {total}', notes.progress)
+            showProgress(notes.progress)
+            const status = t('Transcribing microphone {current} of {total}', notes.progress)
+            if (id('transcript-status').textContent !== status) id('transcript-status').textContent = status
           }
         })
       }
@@ -152,19 +200,33 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       else if (error.name === 'EncodingError') notes.error = 'This browser could not read a microphone track. You can still download the audio.'
       else notes.error = error instanceof ServiceError ? error.message : 'The provider returned an unreadable response.'
     } finally {
+      const refocus = document.activeElement === id('transcript-stop')
       notes.busy = false
       job = null
       onProgress(take, '')
       if (!signal.aborted && (!dialog.open || selected !== take)) {
-        notify(notes.error || (isSummary ? 'Summary' : notes.cues.length ? 'Transcript' : 'No speech detected.'))
+        notify(notes.error || (isSummary ? 'Summary ready' : notes.cues.length ? 'Transcript ready' : 'No speech detected.'))
       }
       render()
       protect()
-      if (dialog.open && selected === take && !services.open && document.activeElement === document.body) {
-        id('transcript-status').focus()
+      if (dialog.open && selected === take && !services.open && (refocus || document.activeElement === document.body)) {
+        id(notes.error ? 'transcript-settings' : 'transcript-status').focus({ preventScroll: true })
       }
     }
   }
+
+  async function copyText(summary) {
+    const take = selected
+    flash('')
+    try {
+      await navigator.clipboard.writeText(summary ? take.notes.summary : captions(take.notes.cues, 'txt'))
+      if (take === selected) flash(t('Copied'))
+    } catch {
+      if (take === selected) flash(t('Could not copy. Download the text instead.'))
+    }
+  }
+  id('transcript-copy').onclick = () => copyText(false)
+  id('summary-copy').onclick = () => copyText(true)
 
   function exportText(extension, summary = false) {
     const { notes, date } = selected
@@ -185,17 +247,22 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   id('summarize').onclick = () => process(selected, true)
   id('transcript-stop').onclick = () => job?.controller.abort()
   dialog.addEventListener('close', () => {
+    if (dialog.open) return
     selected = null
-    id('transcript-cues').replaceChildren()
+    preview.clear()
+    search.value = ''
+    flash('')
+    renderedCount = 0
+    cuesList.replaceChildren()
     id('summary-text').textContent = ''
   })
-  window.addEventListener('meeting-languagechange', render)
+  window.addEventListener('meeting-languagechange', () => { renderedCount = 0; render() })
   window.addEventListener('storage', event => {
     if (event.key && !event.key.startsWith('ps-web-tools-meeting-ai-')) return
     if (job && (!event.key || event.key === 'ps-web-tools-meeting-ai-' + job.provider)) job.controller.abort()
     render()
   })
-  window.addEventListener('pagehide', () => job?.controller.abort())
+  window.addEventListener('pagehide', () => { job?.controller.abort(); preview.clear() })
   return {
     open(take) {
       selected = take

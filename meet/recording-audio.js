@@ -8,6 +8,14 @@ function format() {
 
 export function canRecord() { return Boolean(format()) }
 
+export function recordingInput(person, data) {
+  const remote = data.remote.get(person.peerId)
+  const live = person.isSelf ? data.localMicrophoneOn : remote?.microphoneOn
+  const stream = person.isSelf ? data.local.audio : remote?.audio?.stream
+  const input = live && !person.muted && stream?.getAudioTracks().find(track => track.readyState === 'live')
+  return input || null
+}
+
 // Use a single clock and one stable mono destination per microphone.
 // A stream can disappear entirely on mute, so swap the source node only.
 // Never connect to the speakers, capture an extra device or stop a call track.
@@ -17,7 +25,7 @@ export function createAudioRecording(onFailure) {
   const context = new AudioContext()
   const tracks = []
   const channels = new Map()
-  let mix, limiter, clock, start, closed = false, bytes = 0, failed = false
+  let mix, limiter, clock, start, closed = false, bytes = 0, failed = false, shared = false
   const elapsed = () => start === undefined ? 0 : Math.round((context.currentTime - start) * 1000)
   function fail() {
     if (failed) return
@@ -67,6 +75,7 @@ export function createAudioRecording(onFailure) {
     row.source = context.createMediaStreamSource(new MediaStream([track]))
     row.source.connect(row.destination)
     row.source.connect(limiter)
+    shared = true
   }
 
   function update(people, data) {
@@ -96,11 +105,7 @@ export function createAudioRecording(onFailure) {
         row = addTrack(person.name, 32000)
         channels.set(person.userId, row)
       }
-      const remote = data.remote.get(person.peerId)
-      const live = person.isSelf ? data.localMicrophoneOn : remote?.microphoneOn
-      const stream = person.isSelf ? data.local.audio : remote?.audio?.stream
-      const input = live && !person.muted && stream?.getAudioTracks().find(track => track.readyState === 'live')
-      setInput(row, input || null)
+      setInput(row, recordingInput(person, data))
     }
     for (const [key, row] of channels) if (!present.has(key)) setInput(row, null)
   }
@@ -128,7 +133,7 @@ export function createAudioRecording(onFailure) {
         return { label, offsetMs, blob }
       }))
       const files = recordingFiles(rows, durationMs, [])
-      return { files, failed: failed || !files }
+      return { files, shared, failed: failed || !files }
     } finally {
       clock?.stop()
       for (const row of tracks) for (const track of row.destination.stream.getTracks()) track.stop()

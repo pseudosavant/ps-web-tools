@@ -119,3 +119,39 @@ test('ZIP entries are stored with safe, distinct names and the timing file uses 
   await assert.rejects(storedZip([{ name: '../x', blob }]))
   assert.equal(recordingFiles([], 0, []), null)
 })
+
+test('a missed recorder heartbeat cannot send a stop command on behalf of a guest', () => {
+  const { other, session, sent, advance } = setup({ organizer: false })
+  other.isOrganizer = true
+  const id = newToken()
+  const announce = () => session.receive({ type: 'live', id }, 'peer')
+  announce()
+  advance(21000)
+  assert.equal(session.status(), null)
+  assert.deepEqual(sent.map(item => item.type), ['shown'])
+  announce()
+  assert.equal(session.status().id, id)
+  other.connected = false
+  session.sync()
+  assert.equal(session.status(), null)
+  assert.deepEqual(sent.map(item => item.type), ['shown', 'shown'])
+  other.connected = true
+  announce()
+  session.close()
+  assert.ok(sent.every(item => item.type === 'shown'))
+})
+
+test('a replacement notice from the same admitted recorder survives a lost end message', () => {
+  const { other, session, sent } = setup({ organizer: false })
+  other.isOrganizer = true
+  const first = newToken(), next = newToken()
+  session.receive({ type: 'live', id: first }, 'peer')
+  other.peerId = 'reconnected'
+  session.receive({ type: 'live', id: next }, 'reconnected')
+  assert.equal(session.status().id, next)
+  assert.equal(sent.at(-1).type, 'shown')
+  session.receive({ type: 'end', id: first }, 'peer')
+  assert.equal(session.status().id, next)
+  session.stop()
+  assert.deepEqual(sent.at(-1), { type: 'stop', id: next, peer: 'reconnected' })
+})

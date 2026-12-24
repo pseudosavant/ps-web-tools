@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import test from 'node:test'
 import { MeetingMedia } from '../media.js'
 import { preferredRenderer, rememberRenderer } from '../longpipe-selection.js'
@@ -833,6 +834,68 @@ test('screen audio stays off if the browser cannot exclude the meeting', async t
   assert.match(notices[0], /could not exclude the call/)
 })
 
+test('an already-ended picker result never starts or leaves screen audio running alone', async t => {
+  const { media, peers, profile } = environment(t)
+  profile('alice', 1, { camera: 'off', screen: 'normal' })
+  const video = new Track('video')
+  const audio = new Track('audio', { restrictOwnAudio: true })
+  video.stop()
+  navigator.mediaDevices.getDisplayMedia = async () => new Stream([video, audio])
+  assert.equal(await media.toggleScreen({ audio: true }), false)
+  await untilIdle()
+  assert.equal(audio.readyState, 'ended')
+  assert.equal(media.getState().local.screen, null)
+  assert.equal(peers.alice.sent.has('screen'), false)
+})
+
+test('a running share can always stop and releases listeners on all its tracks', async t => {
+  const { media, peers, profile } = environment(t, { screenAudioSafe: true })
+  profile('alice', 1, { camera: 'off', screen: 'normal' })
+  await media.toggleScreen({ audio: true })
+  await untilIdle()
+  const stream = media.getState().local.screen
+  const tracks = [...stream.getTracks(), ...peers.alice.sent.get('screen').stream.getTracks()]
+  delete navigator.mediaDevices.getDisplayMedia
+  await media.toggleScreen()
+  assert.equal(media.getState().local.screen, null)
+  assert.ok(tracks.every(track => track.readyState === 'ended'))
+  for (const track of tracks) for (const event of ['capturehandlechange', 'configurationchange', 'ended', 'mute', 'unmute']) {
+    assert.equal(getEventListeners(track, event).length, 0, event)
+  }
+})
+
+test('removing the captured screen track without an ended event revokes its audio and peer clones', async t => {
+  const { media, peers, profile } = environment(t, { screenAudioSafe: true })
+  profile('alice', 1, { camera: 'off', screen: 'normal' })
+  await media.toggleScreen({ audio: true })
+  await untilIdle()
+  const stream = media.getState().local.screen
+  const copies = peers.alice.sent.get('screen').stream.getTracks()
+  const original = stream.getTracks()
+  stream.removeTrack(stream.getVideoTracks()[0])
+  assert.equal(media.getState().local.screen, null)
+  assert.ok([...original, ...copies].every(track => track.readyState === 'ended'))
+  assert.equal(peers.alice.sent.has('screen'), false)
+})
+
+test('detaching only screen audio immediately stops it and keeps sharing the display', async t => {
+  const { media, peers, profile } = environment(t, { screenAudioSafe: true })
+  profile('alice', 1, { camera: 'off', screen: 'normal' })
+  await media.toggleScreen({ audio: true })
+  await untilIdle()
+  const stream = media.getState().local.screen
+  const audio = stream.getAudioTracks()[0]
+  const copy = peers.alice.sent.get('screen').stream.getAudioTracks()[0]
+  stream.removeTrack(audio)
+  assert.equal(audio.readyState, 'ended')
+  assert.equal(copy.readyState, 'ended')
+  await untilIdle()
+  assert.equal(media.getState().local.screen, stream)
+  const outgoing = peers.alice.sent.get('screen').stream
+  assert.equal(outgoing.getAudioTracks().length, 0)
+  assert.equal(outgoing.getVideoTracks()[0].readyState, 'live')
+})
+
 test('the user can see only active authenticated streams and controls their own mic', async t => {
   const { media, peers, admitted, profile, receiveStream, session } = environment(t)
   const stream = new Stream([new Track('video')])
@@ -1032,6 +1095,57 @@ test('a delayed microphone replacement cannot undo a mute or a later microphone 
   assert.equal(peers.alice.sent.get('audio'), current)
 })
 
+for (const kind of ['audio', 'camera']) {
+  test('unplugging the old ' + kind + ' during an explicit switch keeps only the requested replacement', async t => {
+    const device = kind === 'audio' ? 'audio' : 'video'
+    const previous = new Track(device, { deviceId: 'first' })
+    const next = new Track(device, { deviceId: 'second' })
+    const gate = Promise.withResolvers()
+    const { media, peers, profile } = environment(t, { getUserMedia: async options =>
+      options[device].deviceId ? gate.promise : new Stream([previous])
+    })
+    profile('alice', 1, { camera: 'normal', screen: 'off' })
+    if (kind === 'audio') await media.toggleMicrophone()
+    else await media.toggleCamera()
+    await untilIdle()
+    const clone = peers.alice.sent.get(kind).senders[0].track
+    const change = media.setInputDevice(kind, 'second')
+    previous.endFromDevice()
+    assert.equal(clone.readyState, 'ended')
+    assert.equal(media.getState().local[kind], null)
+    assert.ok(media.getState().pending.has(kind))
+    gate.resolve(new Stream([next]))
+    assert.ok(await change)
+    await untilIdle()
+    const sent = peers.alice.sent.get(kind).senders[0].track
+    assert.ok(sent.enabled && sent.readyState === 'live')
+    assert.equal(sent.getSettings().deviceId, 'second')
+    for (const event of ['mute', 'unmute', 'ended']) assert.equal(getEventListeners(previous, event).length, 0)
+    media.releaseCapture()
+    assert.ok([next, sent].every(track => track.readyState === 'ended'))
+    for (const event of ['mute', 'unmute', 'ended']) assert.equal(getEventListeners(next, event).length, 0)
+  })
+}
+
+test('releasing push-to-talk after unplugging a mic cancels even an explicit pending switch', async t => {
+  const gate = Promise.withResolvers()
+  const first = new Track('audio')
+  const second = new Track('audio', { deviceId: 'second' })
+  const { media, peers } = environment(t, { getUserMedia: async ({ audio }) =>
+    audio.deviceId ? gate.promise : new Stream([first])
+  })
+  await media.startPushToTalk()
+  const change = media.setInputDevice('audio', 'second')
+  first.endFromDevice()
+  assert.ok(media.getState().pushToTalkActive)
+  media.stopPushToTalk()
+  gate.resolve(new Stream([second]))
+  assert.equal(await change, false)
+  assert.equal(second.readyState, 'ended')
+  assert.equal(media.getState().pushToTalkActive, false)
+  assert.equal(peers.alice.sent.has('audio'), false)
+})
+
 test('push-to-talk leaves the regular microphone toggle in control of its own capture', async t => {
   const { media } = environment(t)
   const opening = media.toggleMicrophone()
@@ -1191,6 +1305,51 @@ test('a connected peer can receive new preferences after local admission is rest
   assert.ok(after > before, 'the remote peer still holds the previous sequence watermark')
 })
 
+test('losing admission during negotiation cannot strand a stopped sender on readmission', async t => {
+  const gate = Promise.withResolvers()
+  const { media, peers, admitted, statusMessages } = environment(t, {
+    beforePublish: target => target === 'alice' ? gate.promise : undefined
+  })
+  await media.toggleMicrophone()
+  await untilIdle()
+  const abandoned = peers.alice.sent.get('audio').senders[0].track
+  const stable = peers.bob.sent.get('audio')
+  admitted.delete('alice')
+  gate.resolve()
+  await untilIdle()
+  assert.equal(abandoned.readyState, 'ended')
+  // Transport and membership events may be batched into one later sync.
+  admitted.add('alice')
+  media.syncPeers()
+  await untilIdle()
+  const restored = peers.alice.sent.get('audio')
+  assert.ok(restored?.senders[0].track.enabled)
+  assert.equal(restored.senders[0].track.readyState, 'live')
+  assert.equal(statusMessages.findLast(({ target }) => target === 'alice').data.sources.audio, restored.stream.id)
+  assert.equal(peers.bob.sent.get('audio'), stable)
+})
+
+test('a pending device handoff revokes all other media when admission expires', async t => {
+  const gate = Promise.withResolvers()
+  const { media, peers, admitted, profile } = environment(t, {
+    beforeReplace: target => target === 'alice' ? gate.promise : undefined
+  })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await media.toggleMicrophone()
+  await untilIdle()
+  const camera = peers.alice.sent.get('camera').senders[0].track
+  await media.setInputDevice('audio', 'second')
+  await untilIdle()
+  const mic = peers.alice.sent.get('audio').stream.getAudioTracks()[0]
+  admitted.delete('alice')
+  gate.resolve()
+  await untilIdle()
+  assert.ok([mic, camera].every(track => track.readyState === 'ended'))
+  assert.equal(peers.alice.sent.size, 0)
+  assert.equal(peers.bob.sent.get('audio').senders[0].track.readyState, 'live')
+})
+
 test('a late camera stream event cannot replace the currently advertised camera', async t => {
   const { media, session, profile, receiveStream } = environment(t)
   const previous = new Stream([new Track('video')])
@@ -1253,6 +1412,33 @@ test('remote track removal and end refresh active tiles without relying on stati
   media.syncPeers()
   video.endFromDevice()
   assert.equal(updates.length, 3, 'retired streams no longer drive the display')
+})
+
+test('a remote mic follows receiver mute, resumed tracks and removal from the call', t => {
+  const { media, admitted, profile, receiveStream, session } = environment(t)
+  const first = new Track('audio')
+  const second = new Track('audio')
+  const stream = new Stream([first])
+  receiveStream(stream, { peerId: 'alice', metadata: { kind: 'audio', sessionId: session.id, source: stream.id } })
+  profile('alice', 1, { camera: 'off', screen: 'off' }, { audio: stream.id, camera: null, screen: null })
+  const updates = []
+  media.addEventListener('change', () => updates.push(media.getState().remote.get('alice')?.microphoneOn))
+  first.mute(true)
+  first.mute(false)
+  stream.removeTrack(first)
+  stream.addTrack(second)
+  stream.dispatchEvent(new Event('addtrack'))
+  first.endFromDevice()
+  second.mute(true)
+  second.mute(false)
+  assert.deepEqual(updates, [false, true, false, true, false, true])
+  admitted.delete('alice')
+  media.syncPeers()
+  second.endFromDevice()
+  assert.equal(updates.length, 7)
+  for (const track of [first, second]) for (const event of ['mute', 'unmute', 'ended']) {
+    assert.equal(getEventListeners(track, event).length, 0)
+  }
 })
 
 test('a rejected sender replacement republishes only for that viewer', async t => {
@@ -2568,4 +2754,38 @@ test('old receiver measurements cannot cross a room change', async t => {
   resolveMeasurement(report)
   await untilIdle()
   assert.equal(media.getState().speaking.size, 0)
+})
+
+test('a stale receiver mute after renegotiation cannot silence a live, explicitly shared microphone', async t => {
+  const { recordingInput } = await import('../recording-audio.js')
+  const { media, peers, profile, session, receiveStream } = environment(t)
+  const track = new Track('audio')
+  const stream = new Stream([track])
+  const person = { peerId: 'alice', muted: false }
+  peers.alice.connection.getReceivers = () => [{
+    track, getSynchronizationSources: () => [{ timestamp: Date.now(), audioLevel: .12 }],
+  }]
+  receiveStream(stream, { peerId: 'alice', metadata: { kind: 'audio', sessionId: session.id, source: stream.id } })
+  const send = (sequence, on) => profile('alice', sequence, { camera: 'off', screen: 'off' },
+    { audio: stream.id, camera: null, screen: null }, session.id, on)
+  track.mute(true)
+  send(1, true)
+  const remote = () => media.getState().remote.get('alice')
+  assert.equal(remote().microphoneOn, true)
+  assert.ok(media.getState().speaking.has('alice'))
+  assert.equal(recordingInput(person, media.getState()), track)
+  assert.equal(recordingInput({ ...person, muted: true }, media.getState()), null)
+  send(2, false)
+  assert.equal(remote().microphoneOn, false)
+  assert.equal(media.getState().speaking.has('alice'), false)
+  assert.equal(recordingInput(person, media.getState()), null)
+  track.mute(false)
+  assert.equal(recordingInput(person, media.getState()), null)
+  track.enabled = false
+  send(3, true)
+  assert.equal(remote().microphoneOn, false)
+  assert.equal(recordingInput(person, media.getState()), null)
+  track.enabled = true
+  track.endFromDevice()
+  assert.equal(recordingInput(person, media.getState()), null)
 })

@@ -1,9 +1,9 @@
 # Meeting audio and transcription tests
 
-## Recording in 0.12.0
+## Recording in 0.13.0
 
-1. The organizer selects **More options → Record audio → Start recording**. In an open meeting any participant can start a recording. The recorder starts immediately. Other participants see a prominent notice and a persistent status bar naming the recorder. Anyone can stop.
-2. The [recording session](../recording-session.js) checks the sender against the admitted call. Each remote browser confirms notice delivery automatically. A new arrival joins the recording once their app displays the notice. Other tracks continue throughout. An outdated client or expired receipt excludes only that mic. The notice cannot verify personal consent. Closing or replacing the recording connection finalizes the take.
+1. The organizer selects **More options → Record audio → Start recording**. In an open meeting any participant can start a recording. The recorder starts immediately. Other participants see an initial notice naming the recorder, then a red button in the existing header. Select it to see the details and stop recording. A fullscreen call or tile keeps that same button in view.
+2. The [recording session](../recording-session.js) checks the sender against the admitted call. Each remote browser confirms notice delivery automatically. A new arrival joins the recording once their app displays the notice. Other tracks continue throughout. An outdated client or expired receipt excludes only that mic. The notice cannot verify personal consent. When a guest loses contact with the recorder, their app waits for a new notice. A missed heartbeat no longer requests a stop for the whole room. Closing or replacing the recorder's call connection finalizes the take.
 3. The [audio graph](../recording-audio.js) uses the microphones already shared in the call. It excludes video, screen audio and speaker output. Each microphone feeds a mono destination and a shared compressor for the mix. A zero-valued input preserves the timeline through mutes. Switching microphones replaces only the input. One recorder per destination handles encoding independently of the WebRTC codec and network bitrate. The format preference is WebM with Opus, MP4 audio, then Ogg with Opus. [Recording destinations](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/createMediaStreamDestination) · [MediaStream Recording specification](https://www.w3.org/TR/mediastream-recording/)
 4. On stop, download the mix alone or a [ZIP with stored entries](../recording-files.js). The ZIP includes that same mix and indexed, sanitized microphone filenames. Align the files using the offsets in `timing.json`. Offsets are in milliseconds on the recording device's clock. Recording a remote microphone preserves network dropouts. Two people at the same microphone will share a track. The archive contains participant display names and voices. It omits room links, user IDs, IP addresses and chat.
 
@@ -24,7 +24,35 @@ The .NET ZIP reader confirmed stored entries. Chromium originally omitted the du
 
 Run `npm run test:recording` with the [browser harness](../README.md#run-locally). The call starts in two isolated browser contexts, verifies notices, changes which microphone is muted, and checks guest stop, checksums and decoded audio. A second take checks fullscreen controls, late arrivals without a pause, offsets, meeting end, export and deletion. The test uses fake devices and local relays.
 
-## Hosted processing in 0.12.0
+## Reviewing longer recordings
+
+Use `npm run bench:recording` with the browser harness. Set `RECORDING_SAMPLE` to a short local speech sample that you have permission to use. The test repeats it across five microphone inputs without playing it through the speakers. Set `RECORDING_SECONDS` for the wall clock duration. The default is 90 seconds. Set `RECORDING_ARCHIVE` to an unused local ZIP path to inspect the result. The fifth participant joins late. The second disconnects and returns. A source changes every 90 seconds. The test runs without a meeting server, physical devices or API calls.
+
+For a call with three isolated browser profiles, use `npm run bench:recording-call` instead. The join harness uses simulated cameras, microphones and relays with real local WebRTC connections. It needs no sample file. Use the same duration and archive variables. A third participant joins on a phone-sized layout. A guest reloads and rejoins. The recorder toggles the microphone every 95 seconds and the camera every 450 seconds. The result must contain a mix and exactly three microphone tracks.
+
+### Mute and rejoin regression
+
+After room mute, rapid unmute and screen sharing, Edge sometimes marked a receiver track as muted even as its received audio energy increased. Trusting that flag alone produced a silent microphone file. The fix follows the sender's explicit microphone state, the admitted participant's room mute and the live track. Local device mutes still take priority. Older peers without the explicit flag still use receiver mute. In eight repeat calls the guest had audible speech during the expected intervals and silence in the muted interval. One of those successful calls had the stale receiver flag.
+
+### Sustained tests on the Windows laptop
+
+The first three-profile call lasted 61 minutes 31 seconds. It produced a 60,733,681-byte ZIP. The guest reloaded and rejoined at 22:47. The late microphone started at 01:03.424. All three individual tracks and the mix decoded in FFmpeg with zero errors. After applying the offsets, the last decoded samples fell within 65 ms of the recording clock. The mix had no silence of three seconds or longer. Local reopening through the app took 873 ms. Seeking to eight seconds before the end took about 153 ms.
+
+A separate local mock returned HTTP 429 after 100 successful clips from that ZIP. Resume produced the expected 432 captions with 433 attempts total. Processing continued after closing the dialog. The WebVTT file included all three names even when the view was filtered. Selecting a late timestamp played the corresponding part of the mix. These checks cover request handling and timing. They do not measure recognition accuracy, provider latency or actual charges.
+
+A second call on the release candidate lasted 82 minutes 2 seconds. The guest rejoined at 30:22. The final ZIP took 1.46 seconds to download locally and measured 80,898,048 bytes. Reopening it took 868 ms. Seeking near the end took about 215 ms. All four tracks decoded without errors. The endpoints were within 61 ms of the recording clock. The organizer track contained all 26 expected mute intervals. Neither guest track nor the mix had a silent stretch of three seconds or longer. Local extraction across three microphones produced 573 clips. Verification and extraction took 45.3 seconds without making any API requests.
+
+For backwards compatibility, the five-input test started on the previous recorder and ran for 135 minutes while the call checks were running. It switched inputs 89 times and wrote 138,834,850 bytes. The recording clock finished 1.09 seconds behind wall time. All six WebM files decoded without errors. Adjusted for start offsets, their endpoints were within 52 ms of that clock. Each of the 54 silent intervals lasting at least three seconds in the mix matched a planned disconnect of the only active microphone. The new reader reopened this archive in 1.39 seconds. A late seek took about 524 ms. Edge verified the archive and extracted 1,596 clips locally in 126.5 seconds.
+
+These were local tests in Edge 159 using simulated inputs. For the decoding checks, Python's ZIP reader verified the checksums and FFmpeg counted samples at 48 kHz with `-fflags +noparse+nofillin`. Endpoint agreement measures timing, not speech intelligibility or the accuracy of words in a transcript. A physical phone, device changes on real hardware and real provider responses still need field testing.
+
+### Archive responsiveness
+
+Edge 159 processed 106,649,100 bytes of repeated test audio. All 18 checksum runs agreed. The median of three runs dropped from 602 ms with the previous 1 MiB slices and byte loop to 184 ms with streaming and four-byte lookups. Eight-byte lookups took 376 ms.
+
+A separate test packaged and reopened 106.65 MB in six tracks while sampling animation frames. Main thread processing took 492 ms to package and 495 ms to reopen at the median. The largest interval between frames on repeat runs reached 98 ms. A dedicated worker took 531 ms and 540 ms respectively, with a maximum frame interval of 17 ms across three trials. The app uses a worker from 4 MiB up when supported. These timings exclude writing a downloaded file to disk.
+
+## Hosted processing in 0.13.0
 
 Set a provider and key in **Settings → More → AI services** or open **Transcript and summary** on a recording. OpenAI is the default. Nothing is sent to an AI service just by recording, downloading, configuring keys or opening the dialog. Check permission to share the meeting before processing it. Saving a key writes it in plain text to this origin's local storage. See [key handling and recording privacy](../SECURITY.md#local-recordings-and-cloud-exports).
 

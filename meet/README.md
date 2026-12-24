@@ -20,7 +20,7 @@ Open **People → Connections → Startup timing** to see how long it took to fi
 
 Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
 
-Run `npm run test:recording` with the same setup for a longer call with a third participant. It checks recording notices, continuous capture, fullscreen controls, muted intervals, mono playback, ZIP contents, saving after leaving and deletion. It also exercises provider selection, transcription, subtitles, summaries and error recovery. The test simulates media devices, discovery relays and both provider APIs.
+Run `npm run test:recording` with the same setup for a longer call with a third participant. It checks recording notices, continuous capture, fullscreen controls, muted intervals, mono playback, ZIP contents, cancellation, reopening a recording, saving after leaving and deletion. It also exercises provider selection, transcription, subtitles, summaries and error recovery. The test simulates media devices, discovery relays and both provider APIs.
 
 Run `npm run test:framing` to check local face detection, manual full frame and cleanup in wide and narrow layouts using simulated video. The test can also use the off-center sample described in the [framing study](benchmarks/hd/framing21.md) if `FRAMING_CLIP` is set.
 
@@ -217,18 +217,20 @@ With three or more viewers, Room to Meet counts every outgoing camera and screen
 
 Hold **Space** during a call to temporarily turn on an off microphone. Release it to turn the microphone off again. A soft outline appears around a participant's tile when their microphone audio comes through above the speaking threshold.
 
-In **More options**, choose **Record audio** and then **Start recording**. Organizers can start recordings in controlled meetings. Anyone can start one in an open room. Current participants and late arrivals get a prominent notice and a persistent recording indicator. Anyone can stop the recording. New arrivals never pause it. Each browser automatically reports when it displays the notice. The recording excludes remote microphones without that confirmation. Use the same current release on all devices.
+In **More options**, choose **Record audio** and then **Start recording**. Organizers can start recordings in controlled meetings. Anyone can start one in an open room. Current participants and late arrivals get a prominent notice. A red **Recording** button stays in the header. Narrow screens show **REC**. In fullscreen the button appears over the call or the selected tile. Select it to see who is recording. Anyone can choose **Stop recording** there. New arrivals never pause it. Each browser automatically reports when it displays the notice. The recording excludes remote microphones without that confirmation. Use the same current release on all devices.
 
 Check permission to record and share audio. The notice does not collect individual agreement. The recorder can choose **Download mix** or **Download ZIP**. The ZIP includes that same mix, one mono file per included participant and a `timing.json` file with start offsets in milliseconds. The recording browser encodes every track in the same format, independently of each connection's WebRTC codec. Only shared microphones are included. Video and screen audio stay out of the recording.
 
-**Download before closing or reloading the tab.** The **Audio recordings** button stays available after leaving. Closing the tab, reloading, clearing saved data or a browser crash can lose the recordings, transcripts and summaries.
+**Download before closing or reloading the tab.** The **Audio recordings** button stays available after leaving. Listen to **Meeting mix** or pick a microphone to check it. Preview playback stops when you close the dialog. A browser can block a download, so check your downloads before closing the tab. Closing the tab, reloading, clearing saved data or a browser crash can lose the recordings, transcripts and summaries.
+
+To review a download later, open **Settings → More → Audio recordings → Open recording ZIP**. Choose an original Room to Meet archive. The browser verifies the files locally. Reopened microphones use the names in the archive. A mix alone has no separate speaker tracks. Removing the recording from the list leaves the downloaded file intact.
 
 ### Optional cloud transcription
 
 1. Open **Settings → More → AI services** or choose **Transcript and summary** on a saved take. Select OpenAI or OpenRouter and save that provider's API key. API billing may be required. Keys are saved in plain text in this browser profile. Other pages on this origin can read them. Use **Remove key** per provider or **Clear saved data** to remove both.
-2. Choose **Transcribe** for the selected provider. Only this action sends individual microphone clips to the provider. Quiet stretches are skipped locally. Background noise can be included. Stopping and resuming keeps completed clips in the tab. A provider may bill an interrupted request.
-3. Check the result and download SRT, WebVTT or plain text. Labels come from participant names on microphone tracks. Two people at one microphone share a label. Timing within a turn can be approximate. Overlapping speakers retain overlapping cues.
-4. **Summarize** sends the transcript and speaker names to the selected provider as a separate request. Review the result before sharing it. Download the summary as text.
+2. Choose **Transcribe** for the selected provider. Only this action sends individual microphone clips to the provider. Quiet stretches are skipped locally. Background noise can be included. Closing the dialog lets processing continue. Keep the tab open. After **Stop processing** or an error, **Resume transcription** skips completed clips in this tab. A provider may bill an interrupted request. Reopening a ZIP in a new tab starts a fresh job.
+3. Search by name, time or words. Choose a timestamp to play the mix there. Copy the full transcript or download SRT, WebVTT or plain text. Search never filters the export. Labels come from participant names on microphone tracks. Two people at one microphone share a label. Timing within a turn can be approximate. Overlapping speakers retain overlapping cues.
+4. **Summarize** sends the transcript and speaker names to the selected provider as a separate request. Review the result before sharing it. Copy the summary or download it as text.
 
 See [recording tests and transcription research](benchmarks/recording.md) for measurements, models and limitations.
 

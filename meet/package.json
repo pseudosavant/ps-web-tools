@@ -1,6 +1,6 @@
 {
   "name": "ps-web-tools-meet",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,8 @@
     "test:framing": "node benchmarks/check-framing.mjs",
     "test:grain": "node benchmarks/hd/grain27.mjs --verify",
     "test:shaders": "node benchmarks/check-shaders.mjs",
+    "bench:recording": "node benchmarks/recording-soak.mjs",
+    "bench:recording-call": "node benchmarks/join.mjs --record-call",
     "bench:join": "node benchmarks/join.mjs",
     "bench:video": "node benchmarks/video.mjs",
     "bench:effects": "node benchmarks/background-effects.mjs",

@@ -25,8 +25,10 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
       for (const [peer, receipt] of current.peers) tell(peer, 'end', receipt.id)
       finished(result, reason)
     } else if (guest) {
-      ended.set(guest.user, guest.id)
-      if (reason !== 'ended') tell(guest.peer, 'stop', guest.id)
+      // Losing the recorder's heartbeat only expires our receipt. Sending a
+      // stop here would end everyone else's recording on a one-way dropout.
+      if (reason !== 'expired') ended.set(guest.user, guest.id)
+      if (!reason) tell(guest.peer, 'stop', guest.id)
       guest = null
     }
     changed()
@@ -34,12 +36,12 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
 
   function sync(state = getState(), media) {
     if (closed || (!owner && !guest)) return
-    if (state?.phase !== 'active' || state.sessionId !== (owner ?? guest).sessionId) return stop()
+    if (state?.phase !== 'active' || state.sessionId !== (owner ?? guest).sessionId) return stop('closed')
     const time = now()
     const people = state.participants
     if (guest) {
       const person = people.find(p => !p.isSelf && p.connected && p.peerId === guest.peer && p.userId === guest.user)
-      if (!eligible(person) || time - guest.seen > 20000) stop()
+      if (!eligible(person) || time - guest.seen > 20000) stop('expired')
       return
     }
 
@@ -125,11 +127,15 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
       return
     }
     if (type !== 'live') return
-    if (guest || owner || ended.get(person.userId) === id) return tell(peerId, 'stop', id)
+    if (ended.get(person.userId) === id) return tell(peerId, 'stop', id)
+    // A reconnected recorder issues a fresh receipt. An old end packet may
+    // have been lost. Show the notice again before acknowledging the new one.
+    if (guest?.user === person.userId) ended.set(guest.user, guest.id)
+    else if (guest || owner) return tell(peerId, 'stop', id)
     guest = { id, peer: peerId, user: person.userId, sessionId: state.sessionId, name: person.name, seen: now() }
     changed()
     tell(peerId, 'shown', id)
   }
 
-  return { status, begin, stop, sync, receive, close() { closed = true; stop() } }
+  return { status, begin, stop, sync, receive, close() { closed = true; stop('closed') } }
 }
