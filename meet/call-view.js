@@ -188,6 +188,7 @@ export class CallView {
   #visibleShares = new Set()
   #automaticPins = []
   #pinBeforeShares = null
+  #recordingBar = byId('record-bar')
   #fullscreen = []
   #fullscreenRequest = null
   #fullscreenInert = new Set()
@@ -238,7 +239,7 @@ export class CallView {
     window.addEventListener('resize', () => this.#scheduleLayout())
     if (typeof ResizeObserver === 'function') {
       const observer = new ResizeObserver(() => this.#scheduleLayout())
-      for (const element of [byId('stage'), byId('side-panel'), byId('sharing-bar'), byId('network-notice'), byId('first-invite'),
+      for (const element of [byId('stage'), byId('side-panel'), byId('sharing-bar'), this.#recordingBar, byId('network-notice'), byId('first-invite'),
         document.querySelector('.topbar'), byId('call').querySelector('.dock')]) {
         observer.observe(element)
       }
@@ -420,6 +421,13 @@ export class CallView {
     const expanded = this.#fullscreen.some(item => !item.key)
     this.#fullscreenLabel(byId('fullscreen-call'), expanded ? t('Exit fullscreen') : t('Fullscreen meeting'), expanded)
     document.body.classList.toggle('meeting-fullscreen-active', this.#fullscreen.length > 0)
+    const top = this.#fullscreen.at(-1)
+    // A native fullscreen tile hides the rest of the call, including its controls.
+    if (top?.key) top.target.append(this.#recordingBar)
+    else {
+      const call = byId('call')
+      if (call.firstElementChild !== this.#recordingBar) call.insertBefore(this.#recordingBar, call.firstElementChild)
+    }
     this.#scopeFullscreenTile()
     this.#scheduleLayout()
   }

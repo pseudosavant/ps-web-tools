@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.10.0">
+  <meta name="room-to-meet-version" content="0.11.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -130,11 +130,17 @@
           <button id="exit-waiting" class="button button-secondary" type="button">Go back</button>
           <button id="waiting-help" type="button" class="help-link" aria-haspopup="dialog">Having trouble connecting?</button>
         </div>
+        <button id="entry-recordings" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Audio recordings</button>
         <p id="entry-feedback" class="entry-feedback" role="status"></p>
       </div>
     </section>
 
     <section id="call" class="call" aria-labelledby="call-title" hidden>
+      <div id="record-bar" hidden>
+        <span id="record-status" role="status"></span>
+        <span id="record-time" role="timer" dir="ltr"></span>
+        <button id="record-stop" class="button" type="button">Stop recording</button>
+      </div>
       <div class="call-layout">
         <div id="stage" class="stage" role="region" aria-label="Meeting tiles">
           <div id="focus-tile" class="focus-tile" hidden></div>
@@ -327,10 +333,40 @@ line two
     <div class="dialog-header"><h2 id="more-title">More options</h2><button class="icon-button" type="button" data-close="more-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
     <div class="entry-actions">
       <button id="organizer-links" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Organizer links</button>
+      <button id="record-open" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Record audio</button>
+      <button id="more-recordings" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Audio recordings</button>
       <button id="more-settings" class="button button-secondary" type="button" aria-haspopup="dialog">Settings</button>
       <button id="more-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
       <button id="install-button" class="button button-secondary" type="button" hidden>Install app</button>
     </div>
+  </dialog>
+
+  <dialog id="record-dialog" aria-labelledby="record-title" aria-describedby="record-info record-privacy">
+    <div class="dialog-header"><h2 id="record-title">Record meeting audio?</h2></div>
+    <p id="record-info">Everyone must agree. Anyone can stop the recording.</p>
+    <p id="record-privacy">Save a mix and separate microphone tracks in this tab. No video, shared screen audio or uploads.</p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" data-close="record-dialog">Cancel</button>
+      <button class="button button-primary" type="button" id="record-start">Start recording</button>
+    </div>
+  </dialog>
+
+  <dialog id="record-consent" aria-labelledby="record-question" aria-describedby="record-who record-terms">
+    <div class="dialog-header"><h2 id="record-question">Allow audio recording?</h2></div>
+    <p id="record-who"></p>
+    <p id="record-terms">Only shared microphones are included. Anyone can stop the recording.</p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" id="record-decline" type="button" autofocus>Decline</button>
+      <button class="button button-primary" id="record-allow" type="button">Allow recording</button>
+    </div>
+  </dialog>
+
+  <dialog id="recordings-dialog" aria-labelledby="recordings-title">
+    <div class="dialog-header"><h2 id="recordings-title">Audio recordings</h2><button class="icon-button" type="button" data-close="recordings-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <p>Download before closing or reloading this tab. The ZIP includes the mix, individual microphones and timing information.</p>
+    <div id="recordings-list"></div>
+    <p id="record-error" role="alert"></p>
+    <div class="dialog-actions"><button class="button button-primary" type="button" data-close="recordings-dialog">Done</button></div>
   </dialog>
 
   <dialog id="links-dialog" aria-labelledby="links-title">
@@ -605,9 +641,10 @@ line two
     <div class="dialog-actions"><span class="version" data-version dir="ltr" translate="no"></span><button class="button button-primary" type="button" data-close="help-dialog">Done</button></div>
   </dialog>
 
-  <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
+  <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description clear-recordings">
     <h2 id="clear-title">Clear saved data?</h2>
     <p id="clear-description">This clears saved meetings, your name, preferences, background and this tab’s rejoin data. Browser history and downloaded files stay on your device.</p>
+    <p id="clear-recordings" hidden>Audio recordings in this tab will also be deleted.</p>
     <p id="clear-error" role="alert" hidden>Some data could not be cleared. Close other meeting tabs and try again.</p>
     <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="clear-dialog" autofocus>Cancel</button><button class="button button-danger" type="button" id="confirm-clear">Clear saved data</button></div>
   </dialog>

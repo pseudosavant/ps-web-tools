@@ -208,7 +208,7 @@ async function checkAdjustments(host, guest) {
   await guest.click('#dock-people')
 }
 
-export async function inCall(host, guest) {
+export async function inCall(host, guest, joinLate) {
   for (const page of [host, guest]) assert.equal(await page.locator('#entry-footer').isVisible(), false)
   assert.equal(await host.evaluate(() => window.held), 1)
   // Opposite first tracks used to cause a loop of failed call negotiations.
@@ -324,11 +324,13 @@ export async function inCall(host, guest) {
   await guest.waitForFunction(() => document.querySelector('#tiles').textContent.includes('Alex'))
   await host.click('#view-speaker')
   await host.click('#view-gallery')
+  if (process.argv.includes('--record-audio')) await (await import('./check-recording.mjs')).record(host, guest, joinLate)
   await host.click('#leave-button')
   await host.click('#end-meeting')
   await guest.waitForSelector('#call', { state: 'hidden' })
   assert.equal(await guest.textContent('#call-time'), '')
   await guest.waitForSelector('#entry-footer')
+  if (process.argv.includes('--record-audio')) await (await import('./check-recording.mjs')).afterRecording(host)
   await guest.waitForSelector('#post-call')
   await guest.click('#post-home')
   await guest.waitForSelector('#open-create')

@@ -150,6 +150,7 @@ async function load(page, url) {
 
 async function run(mode, guestClient) {
   offline = false
+  let late
   const [host, guest] = await Promise.all([makePage(root), makePage(resolve(process.env.GUEST_ROOT || root), guestClient)])
   try {
     if (checks) await checks.prepare(host, guest)
@@ -210,7 +211,14 @@ async function run(mode, guestClient) {
     if (process.env.RELAY_ONLY) assert.ok(relays.size > 7, 'The public fallback did not start')
     assert.equal(result.connected, 2)
     assert.ok(result.callVerified >= result.lobbyVerified && result.playback >= result.callVerified)
-    if (checks) await checks.inCall(host, guest)
+    if (checks) await checks.inCall(host, guest, async () => {
+      late = await makePage(root)
+      await load(late, link)
+      await late.fill('#display-name', 'Late arrival')
+      joined.add(late)
+      await late.click('#join-button')
+      return late
+    })
     assert.deepEqual(errors, [])
     const phases = {}
     if (Number.isFinite(result.lobbyConstructed)) {
@@ -219,7 +227,7 @@ async function run(mode, guestClient) {
     }
     return { mode, created, ...result, ...phases, relayHosts: relays.size }
   } finally {
-    await Promise.all([host.context().close(), guest.context().close()])
+    await Promise.all([host.context().close(), guest.context().close(), late?.context().close()])
     relays.clear()
   }
 }

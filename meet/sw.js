@@ -1,5 +1,5 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const version = '0.10.0'
+const version = '0.11.0'
 const cacheName = cachePrefix + version
 let superseded = false
 const shell = './index.html'
@@ -17,6 +17,7 @@ const assets = [
   './invite-qr.js', './invite-qr.css',
   './invitations.js', './meeting-entry.css', './calendar.js', './calendar.css',
   './saved-meetings.js', './saved-meetings.css', './in-call.js', './in-call.css', './camera-playback.js',
+  './recordings.js', './recording-session.js', './recording-audio.js', './recording-files.js',
   './call-lifetime.js', './audio-check.js', './audio-check.css', './connection-quality.js', './connection-quality.css',
   './file-offers.js', './file-offers.css',
   './vendor/trystero-0.27.0.js', './vendor/qrcode-generator-2.0.4.js',

@@ -171,3 +171,38 @@
 #participant-menu small { display: block; color: var(--call-muted); margin-top: 2px; font-size: .8rem; }
 #participant-menu button:is(:hover, :focus-visible):enabled { background: var(--call-hover); }
 #participant-menu button:focus-visible { outline: 2px solid var(--call-selected); outline-offset: -2px; }
+
+/* Recording stays visible even when the meeting header is hidden. */
+#record-bar {
+  display: flex; align-items: center; align-self: center; gap: 10px; min-width: 0; max-width: 100%;
+  position: sticky; inset-block-start: max(4px, env(safe-area-inset-top)); z-index: 6; flex-shrink: 0;
+  border: 1px solid #ef7e90; border-radius: 12px; padding: 3px; padding-inline-start: 12px;
+  background: #351a26; color: #ffe9ed; font-size: .85rem; font-weight: 650;
+}
+#record-bar::before { content: ''; width: 10px; height: 10px; flex: none; background: #ff6074; border-radius: 50%; }
+#record-bar[data-phase=waiting] { border-color: #ffc963; color: #ffdfa7; background: #392c1c; }
+#record-bar[data-phase=waiting]::before { background: #ffc963; }
+#record-status { overflow-wrap: anywhere; unicode-bidi: plaintext; }
+#record-time { font-variant-numeric: tabular-nums; }
+#record-stop { min-height: 36px; font-size: .83rem; background: #fff; color: #852333; padding: 5px 10px; }
+#record-stop:hover { background: #ffe9ed; }
+.tile #record-bar { position: absolute; inset-inline-start: 50%; translate: -50% 0; width: max-content;
+  max-width: calc(100% - 16px); inset-block-start: max(57px, calc(env(safe-area-inset-top) + 45px)); }
+.tile:dir(rtl) #record-bar { translate: 50% 0; }
+#entry-recordings { margin-top: 12px; width: 100%; }
+#record-dialog, #record-consent, #recordings-dialog { width: min(480px, 100%); overflow-wrap: anywhere; line-height: 1.45; }
+#recordings-list { display: grid; gap: 10px; }
+#recordings-list section {
+  display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; padding: 13px;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--surface-raised);
+}
+#recordings-list section > :is(h3, p) { flex-basis: 100%; }
+#recordings-list p { color: var(--muted); font-size: .87rem; margin-bottom: 5px; }
+#recordings-list .button { font-size: .84rem; padding-inline: 10px; flex-grow: 1; }
+#recordings-list [data-record=delete] { color: var(--leave-icon); border-color: transparent; flex-grow: 0; }
+#record-error:not(:empty) { margin-top: 10px; color: var(--leave-icon); }
+@media (max-width: 500px) {
+  #record-bar { gap: 6px; font-size: .8rem; }
+  #record-stop { padding-inline: 7px; min-height: 42px; }
+  #recordings-list .button { flex-basis: 100%; }
+}

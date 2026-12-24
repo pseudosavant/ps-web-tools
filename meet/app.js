@@ -1,6 +1,7 @@
 import { inviteLinks, isToken, newToken, readInvite } from './invite.js'
 import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
 import { setupInvitations } from './invitations.js'
+import { setupRecordings } from './recordings.js'
 import { setupInCall, setupParticipantMenu } from './in-call.js'
 import { createSession } from './session.js'
 import { connectMeeting, clearMeetingIdentity, prepareLobby, prepareVideoEncoder, relayStatus } from './transport.js'
@@ -21,7 +22,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.10.0'
+const version = '0.11.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -88,6 +89,8 @@ const view = new CallView({
   onPersonAction: performPersonAction,
   onFileAction: performFileAction,
 })
+const recordings = setupRecordings({ getRun: () => active, getState: () => callState(active?.session),
+  getMedia: () => media.getState(), showDialogue, notify })
 const inCall = setupInCall({ view, getRun: () => active, showDialogue, notify, onRename: rememberName })
 const participantMenu = setupParticipantMenu({
   showDialogue, getState: () => callState(active?.session), getMedia: () => media,
@@ -500,6 +503,7 @@ function syncCallTransport(run, room) {
     const chat = room.makeAction('meeting-chat-v1')
     run.chat = chat
     inCall.bind(run, room)
+    recordings.bind(run, room)
     run.callUnsubscribers.push(
       room.onError(error => reportRoomError(run, error)),
       chat.onReceive(({ peerId, byteLength }) => byteLength <= 10_000 &&
@@ -866,6 +870,7 @@ function renderMedia() {
   for (const note of id('notices').querySelectorAll('[data-raised]')) {
     if (!data.remote.get(note.dataset.raised)?.handRaised) note.remove()
   }
+  recordings.sync(state, data)
   if (state.participants.length > 1) active.dismissed = true
   id('first-invite').hidden = Boolean(active.dismissed || sharing || state.locked || !links ||
     (!state.isOrganizer && active.invite.mode !== 'open'))
@@ -1281,6 +1286,7 @@ for (const button of document.querySelectorAll('[data-diagnostics]')) {
 id('clear-data').addEventListener('click', () => {
   if (active || closing || clearing) return
   id('clear-error').hidden = true
+  id('clear-recordings').hidden = !recordings.hasAudio()
   showDialogue('clear-dialog')
 })
 id('clear-dialog').addEventListener('cancel', event => { if (clearing) event.preventDefault() })
@@ -1296,6 +1302,7 @@ id('confirm-clear').addEventListener('click', async () => {
   if (await clearMeetingData(backgroundImageSaves)) {
     // A fragment-only navigation would leave the previous tab's in-memory data intact.
     history.replaceState({ cleared: true }, '', new URL('./', location.href))
+    recordings.clear()
     location.reload()
     return
   }

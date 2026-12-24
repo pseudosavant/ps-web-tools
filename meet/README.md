@@ -20,6 +20,8 @@ Open **People → Connections → Startup timing** to see how long it took to fi
 
 Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
 
+Run `npm run test:recording` with the same setup for a longer call with a third participant. It checks consent, pause and resume, fullscreen controls, muted intervals, mono playback, ZIP contents, saving after leaving and deletion. All media devices and discovery relays are simulated.
+
 Run `npm run test:framing` to check local face detection, manual full frame and cleanup in wide and narrow layouts using simulated video. The test can also use the off-center sample described in the [framing study](benchmarks/hd/framing21.md) if `FRAMING_CLIP` is set.
 
 Run `npm run test:background` with the same browser setup and a working GPU. It opens a guest preview with a generated video feed. It checks automatic renderer selection, live blur changes, rotation, image replacement, unavailable GPU support and camera release. A simulated model outage checks that the camera stays private. The mobile run emulates a Pixel 7 on the host GPU.
@@ -214,6 +216,12 @@ Camera limits use the shorter edge so portrait and landscape get the same resolu
 With three or more viewers, Room to Meet counts every outgoing camera and screen copy. With three to five copies, a normal desktop camera targets up to 720p at 24 fps and 1.2 Mbps per viewer. Six or more copies use smaller budgets. Pinned tiles get priority. Screen sharing reduces motion first to preserve text detail. Each connection can step down independently under sustained strain and recover after five healthy readings. The app checks every 1.5 seconds even when tile metrics are hidden.
 
 Hold **Space** during a call to temporarily turn on an off microphone. Release it to turn the microphone off again. A soft outline appears around a participant's tile when their microphone audio comes through above the speaking threshold.
+
+In the **More options** menu, choose **Record audio** and then **Start recording**. The organizer can request this in a controlled meeting. In an open meeting anyone can request it. Everyone must agree each time. Anyone can stop it. If another person joins, microphone capture pauses while they decide. A decline or timeout ends the recording and leaves the meeting running.
+
+The person who started recording can choose **Download mix** or **Download ZIP**. The ZIP includes the same mix, one mono file per participant and a `timing.json` file with start offsets and pauses in milliseconds. Only shared microphones are included. Video and screen audio stay out of the recording. Audio quality reflects what reached the recording browser.
+
+**Download before closing or reloading the tab.** The **Audio recordings** button stays available after leaving. Closing the tab, reloading, clearing saved data or a browser crash can lose the recordings. The app does not upload them. See [recording tests and local transcription research](benchmarks/recording.md) for file sizes, formats and limitations.
 
 In **Settings → Camera → Camera background**, choose **Blur** or **Image**. Choose a [built-in scene](benchmarks/backgrounds/README.md), the blue gradient or your own JPG, PNG or WebP file. Selecting a scene keeps your last upload available. Click the filename to use it again. Your image and preferences stay in this browser. Room to Meet waits for a processed frame before sharing video. If no renderer works, the camera turns off. Check Settings for the reason and use **Retry camera** when available.
 
