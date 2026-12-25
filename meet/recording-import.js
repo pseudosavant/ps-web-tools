@@ -86,8 +86,19 @@ export async function openRecording(file, { signal, progress } = {}) {
   const entries = await readDirectory(file, signal)
   const manifest = entries.pop()
   check(await checksum(manifest.blob, signal) === manifest.crc)
-  const { durationMs, files } = JSON.parse(await manifest.blob.text())
+  const { durationMs, files, gaps = [] } = JSON.parse(await manifest.blob.text())
   check(Number.isSafeInteger(durationMs) && durationMs > 0 && Array.isArray(files) && files.length === entries.length)
+  // A gap is a position in the encoded audio plus skipped wall time. Old
+  // archives could have empty gaps or no field at all.
+  check(Array.isArray(gaps))
+  const interruptions = gaps.map(({ atMs, durationMs: missing, startMs, endMs }) => {
+    // 0.11 recorded a silent interval while waiting for a participant.
+    if (Number.isSafeInteger(startMs) && startMs >= 0 && Number.isSafeInteger(endMs) &&
+        endMs >= startMs && endMs <= durationMs) return { startMs, endMs }
+    check(Number.isSafeInteger(atMs) && atMs >= 0 && atMs <= durationMs &&
+      Number.isSafeInteger(missing) && missing >= 0)
+    return { atMs, durationMs: missing }
+  })
   const total = entries.reduce((sum, entry) => sum + entry.blob.size, 0)
   let verified = 0
   for (const [index, entry] of entries.entries()) {
@@ -102,7 +113,7 @@ export async function openRecording(file, { signal, progress } = {}) {
     check(crc === entry.crc)
   }
   const [mix, ...microphones] = entries
-  return { mix, microphones, count: microphones.length, durationMs, bytes: total + manifest.blob.size }
+  return { mix, microphones, count: microphones.length, durationMs, gaps: interruptions, bytes: total + manifest.blob.size }
 }
 
 // A renamed archive may no longer include a recording time. In that case

@@ -95,13 +95,17 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
       return
     }
     const starting = state.phase === 'starting'
-    bar.dataset.phase = state.phase
+    const paused = Boolean(state.interrupted)
+    bar.dataset.phase = paused ? 'paused' : state.phase
+    bar.querySelector('.record-label').textContent = t(paused ? 'Recording paused' : 'Recording')
+    id('record-paused').hidden = id('record-resume').hidden = !paused
     if (state.excluded && id('record-warning').hidden) notify('Some microphones are excluded. Everyone needs an up-to-date version.')
     id('record-excluded').hidden = id('record-warning').hidden = !state.excluded
-    details.setAttribute('aria-describedby', state.excluded ? 'record-description record-excluded' : 'record-description')
+    details.setAttribute('aria-describedby', [paused && 'record-paused', 'record-description',
+      state.excluded && 'record-excluded'].filter(Boolean).join(' '))
     id('record-time').hidden = state.role !== 'owner' || starting
     if (state.role === 'owner') id('record-time').textContent = time(state.elapsed)
-    const label = starting ? t('Starting recording…') :
+    const label = paused ? t('Recording paused') : starting ? t('Starting recording…') :
       state.role === 'owner' ? t('Recording audio') : t('{name} is recording audio', { name: state.name })
     id('record-status').textContent = label
     id('record-detail-time').hidden = id('record-time').hidden
@@ -170,6 +174,10 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     hideNotice()
     if (state.role === 'owner') id('record-detail-time').textContent = time(state.elapsed)
     showDialogue('record-details')
+  }
+  id('record-resume').onclick = () => {
+    session?.resume()
+    details.querySelector('[data-close]').focus()
   }
   id('record-stop').onclick = () => session?.stop()
   window.addEventListener('meeting-languagechange', render)

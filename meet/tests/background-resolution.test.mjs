@@ -77,6 +77,37 @@ test('desktop ignores short spikes and waits for sustained recovery after overlo
   assert.equal(sample(resolution, 1, 10), 448)
 })
 
+test('an active packed mask avoids the slower floating-point fallback under load', () => {
+  const resolution = matteResolution(false)
+  const probes = (count, ms, packed = true) => {
+    for (let i = 0; i < count; i++) resolution.sample(ms, 1920, 1080, 1000 / 30, 512, packed)
+    return resolution.size.w
+  }
+  assert.equal(probes(12, 8), 512)
+  assert.equal(probes(6, 48), 448)
+  assert.equal(probes(120, 48), 448)
+  // A failed graph or driver fallback can still use the smaller mask.
+  assert.equal(probes(6, 48, false), 384)
+})
+
+test('a smaller source still takes priority over the packed camera grid', () => {
+  const resolution = matteResolution(false)
+  resolution.sample(12, 224, 396, 1000 / 30, 512, true)
+  assert.equal(resolution.size.w, 384)
+})
+
+test('a temporary output reduction preserves the selected ceiling for mask decisions', () => {
+  const output = effectResolution(720, 1080)
+  output.samplePressure(1, 20)
+  output.samplePressure(1, 40)
+  assert.equal(output.height, 720)
+  assert.equal(output.targetHeight, 1080)
+  assert.equal(matteLimit(false, 'webgpu', output.targetHeight, 'auto', true), 512)
+  output.setHeight(720)
+  assert.equal(output.targetHeight, 720)
+  assert.equal(matteLimit(false, 'webgpu', output.targetHeight, 'auto', true), 640)
+})
+
 test('mobile starts small and needs twice as much sustained headroom for each upgrade', () => {
   const resolution = matteResolution(true)
   assert.equal(sample(resolution, 23, 4), 384)

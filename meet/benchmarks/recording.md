@@ -1,5 +1,89 @@
 # Meeting audio and transcription tests
 
+## Conversation and concurrency in 0.15.0
+
+**Keep the microphones separate.** A participant label identifies the source track. It cannot tell two people at the same microphone apart. Echo or loudspeakers can put the same voice on multiple tracks. The app flags similar phrases on nearby turns from different tracks. It preserves both turns. In the transcript, check **Play only the speaker’s mic at each timestamp** to review an attribution. Recap timestamps always play the mix.
+
+### Live test
+
+I used 22 public English turns from ES2011a in the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/download/) from the AMI Consortium, [CC BY 4.0](https://groups.inf.ed.ac.uk/ami/corpus/license.shtml). The [individual headset utterances](https://huggingface.co/datasets/edinburghcstr/ami) starting at 724.8 to just before 766.6 seconds were placed at the original offsets in a 43.5-second window starting at 724.5 seconds. Each channel was peak-normalized with limited gain and encoded as 32 kb/s mono Opus. The gaps between selected utterances were silent. This is a reconstructed conversation with real turn timing. It is easier than continuously open microphones.
+
+Edge on Windows ran the app's WAV extractor and [OpenAI transcription](https://developers.openai.com/api/docs/models/gpt-transcribe) adapter. Every speed run sent the same 14 verified WAVs. The timer included local decoding and API responses. The first upload always finished on its own before the others started. The run order was 1, 2, 3, 4, 3, 2, 1. Individual times vary with network and service load.
+
+| Maximum in flight | First pass | Return pass | Mean | Speedup over serial mean |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 13.29 s | 7.45 s | 10.37 s | 1.00× |
+| 2 | 7.21 s | 4.46 s | 5.83 s | 1.78× |
+| 3 | 4.33 s | 3.52 s | 3.93 s | 2.64× |
+| 4 | 3.52 s | Only one run | 3.52 s | 2.94× |
+
+The return pass alone gave a 2.12× speedup at three. Four had only one observation, essentially tied with the faster three-request run. Three limits exposure to simultaneous charges, cancellation and rate limits. OpenRouter stays serial. These short runs cannot predict throughput on every account or on an hour of speech.
+
+I normalized English words to lowercase alphanumeric tokens, removing apostrophes. I aligned the 181 human reference words to each mic’s transcript by minimum edit distance. An overlap word had its annotated midpoint inside another selected speaker’s turn. A match requires the right word on the right mic in aligned order. Word error rate also counts insertions, deletions and substitutions.
+
+| Condition | Matched in overlap (73) | Matched solo (108) | Insertions | Word error rate |
+| --- | ---: | ---: | ---: | ---: |
+| Separate headsets, seven passes | 65–66 | 96–97 | 1–2 | 10.5–11.6% |
+| Simulated leakage | 62 | 97 | 306 | 181.2% |
+| Simulated background conversation | 56 | 93 | 240 | 150.3% |
+
+Each headset track corresponded to one speaker. In the leakage test, each mic also picked up the other voices 24 dB lower with 40–70 ms of delay. The noise test added other speech from the same public meeting at a nominal 12 dB signal-to-noise ratio. Extra words can take error above 100%. In the leakage test, 265 of 477 output tokens belonged to exact four-word sequences from another microphone’s human reference within 4.5 seconds of the relevant cues. No tokens met that test on any clean pass. That comparison detects duplicate phrases. It does not independently identify voices. The repeated-phrase check warned on leakage, stayed quiet on all seven headset passes and missed the unrelated background voices. It cannot verify identity or guarantee clean audio.
+
+With one shared mix, 144 of 181 reference tokens appeared, counting each occurrence at most once and ignoring order and speaker. Separate tracks recovered 162–163 by this looser measure. There is no per-person score for the mix. Sound on a shared mic carries a single label.
+
+For the clean tracks, about 94% of matched word midpoints landed inside the displayed cue. About 98% were inside or within half a second of it. The worst miss was 0.92 seconds. This measures coverage by a subtitle interval. It does not establish word-level precision. One [GPT-5.4 mini recap](https://developers.openai.com/api/docs/models/gpt-5.4-mini) took 1.90 seconds. All seven timestamp references corresponded to actual transcript times. Matching a time does not establish the truth of the statement next to it.
+
+The live test used 119 transcription requests with 894 rounded audio seconds and one summary with 523 input and 226 output tokens. The estimated cost at the tested rates was about $0.069. The test used only public speech. Credentials, audio and returned transcripts are excluded from the repository.
+
+### Why the app keeps quiet overlaps
+
+A local prototype compared the shape of each microphone's short-term volume with louder mics over nearby delays. It marked likely echoes before applying pause detection and padding. For the simulated leakage above, a correlation threshold of 0.85 reduced the candidate audio from 169.6 to 80.8 seconds. It kept all measured speech frames. On a different 97-second excerpt from the same meeting it reduced 355.4 to 150.0 seconds, but kept only 96.3% of the active frames during overlap. With simulated reflections and drift, that fell to 95.2%. Even on the second clean sample, some low-level overlap was lost.
+
+These are offline 10 ms frame measurements against pre-mix audio above −70 dBFS. They measure coverage before speech recognition. The prototype used a simplified gate and no additional cloud requests. The shipped extractor keeps its conservative threshold. A global volume cutoff also lost quiet frames.
+
+### Playback, failure and interruption checks
+
+The full replay used 11,200 logical clips across five microphones per run. Its timers repeated the individual latencies from the faster sequential API run. Every case produced identical sorted cues. These timings isolate scheduling. They exclude waveform decoding and network effects such as throttling.
+
+| Request slots | Time in minutes | Attempts | Successful results |
+| --- | ---: | ---: | ---: |
+| 1 | 95.70 | 11,200 | 11,200 |
+| 2 | 47.84 | 11,200 | 11,200 |
+| 3 | 31.88 | 11,200 | 11,200 |
+| 4 | 23.91 | 11,200 | 11,200 |
+| 3 with interruptions | 34.42 | 11,562 | 11,200 |
+
+The last case forced 126 failures and 236 canceled requests. The harness simulated 204 manual restarts at the original width. The app itself requires a click to resume. Before posting a clip it reserves its duration against an existing local estimate, including other outstanding requests in the current attempt. Completed replies arriving out of order count immediately. A later resume checks their microphone timings and skips them.
+
+A separate randomized local run completed 2,500 jobs with 69,197 unique clips, 4,385 stops and 6,428 failures. After every stop the remaining estimate matched a fresh scan. No successful request was repeated. This cannot guarantee a provider did not process an aborted upload.
+
+Opening 2,400 simulated cues with 128 citations took a median 165 ms in a four-run local Edge comparison, down from 403 ms with flat rendering. Grouping the rows lets the browser skip layout of distant text. Search with text caching and grouped visibility took 24 ms per update, down from 180 ms. Timings include forced layout and exclude paint. Desktop English, 320 px German and 375 px Arabic checks verified section navigation, search, keyboard skip, copy, timestamps and plain text and Markdown downloads.
+
+A separate 375 px test used a real three-participant test archive and intercepted API responses in Edge, Chrome and Firefox. One speaker joined at 12.64 seconds. Selecting the 56.86-second cue with individual mic playback enabled reached 44.22 seconds on that file. The same recap citation returned to 56.86 seconds on the mix. All three browsers reached both player positions within 14 ms. This measures player seek positions. Recognition accuracy is a separate question.
+
+In each browser a separate 20-minute WebM recording restored byte for byte and yielded 56 speech clips after reload. Real Web Audio suspension and simulated page freezes exercised the interruption handler. All three browsers resumed twice, reconnected after an IndexedDB closure and stored both gaps. The decoded duration error was under 60 ms. Edge also passed the AAC/MP4 test. In Windows WebKit the required audio APIs were absent. The unsupported message and mix download remained available. The tests do not establish behavior on a locked phone or under physical iOS or Android interruptions.
+
+### Extended recovery and compatibility
+
+An Edge host and a late 375 px Edge participant used 0.15.0. A separate Chrome guest used 0.14.0, reloaded and rejoined. The local relay harness added 35 ms of delay. In a 2 h 45 min call, the harness suspended the host's Web Audio context 21 times. It observed the recording notices on resumption. No sample showed an excluded microphone. The archive marked 21.50 seconds of skipped wall time. ZIP export took 2.43 seconds. All four tracks decoded without errors. Endpoints differed from the recording clock by up to 164 ms. There was no silence lasting three seconds or longer in the mix.
+
+Opening the 162,601,980-byte ZIP in Edge took 1.45 seconds. The local estimate took 32.57 seconds. Preparing WAVs took 40.61 seconds. All 1,146 clip boundaries agreed, with 6.84 hours of combined audio across the three mics. Neither pass reported a browser long task. No clips were uploaded.
+
+The long call timed out clicking Leave after export, so the original recovery comparison did not run. Replaying that exported ZIP into a fresh recovery store, reloading and restoring reproduced every byte. A second replay doubled the input and used 39,647 chunks totaling about 325 MB. It also restored byte for byte. Both replays used completed audio files. They do not establish how much tail audio a crashed tab preserves.
+
+One separate run timed out after 15 seconds waiting for a late arrival's recording notice. The test now checks joining separately, brings the host tab forward and explicitly closes the recordings dialog before leaving. Four subsequent mixed-version calls passed, including a 14-minute call with 12 interruptions. All four restored archives matched their originals byte for byte. The 14-minute run saved 12.26 seconds of gaps and all decoded endpoints were within 36 ms. The cause of the earlier timeouts remains unconfirmed.
+
+A separate 5½-hour five-mic crash test was **inconclusive**. Its last confirmed sample at 5 h 25 min 10 s showed 332 MB, 38,870 chunks and 216 input swaps. The test did not return a recovered ZIP. I stopped its isolated browser after more than ten minutes without a result past the scheduled end. The log could not distinguish a browser or harness stall from an application issue. The benchmark now opens a fresh recovery tab, logs each phase and limits the wait.
+
+Two shorter forced tab closures recovered all five microphone files and the mix. One ran for 416 seconds with 31 pauses and the other ran for 265 seconds with 21 pauses. Both marked every skipped interval. All twelve tracks decoded without errors and their ending positions were within 93 ms of the recording clock. All 83 estimated clips in the first archive matched the prepared WAVs. The shorter tests and separate large replay do not validate a 5½-hour crash recovery. Save a ZIP before closing the tab.
+
+### Reproducing the local checks
+
+- `npm run bench:parallel` replays fixed service delays with five logical microphones, verifies identical sorted results and checks estimates, retries, cancellation and bounded parallelism. Use `BENCH_CLIPS=11200` and `BENCH_SPEED=1` for a full-speed replay. These are simulated requests. The benchmark has no network or API key dependency.
+- `npm run test:recap` opens two simulated hours of transcript with 2,400 cues and 128 citations. It checks navigation, text and Markdown downloads, keyboard access, search, timestamp targets and narrow layouts.
+- `npm run bench:interruption` uses `RECORDING_SAMPLE` pointing at a short WAV. It exercises audio suspension, simulated page events, an expired recording notice and an IndexedDB connection loss. Use `RECORDING_BROWSER=firefox` or a Chromium executable in `CHROME_PATH`. Use `RECORDING_CONTAINER=mp4` on a supporting browser for AAC.
+- `npm run bench:recording` accepts `RECORDING_INTERRUPT_INTERVAL` in seconds. Set `RECORDING_RECOVERY=1` and `RECORDING_ARCHIVE` to a local output path for restoration and export checks.
+
 ## Recording in 0.14.0
 
 1. The organizer selects **More options → Record audio → Start recording**. In an open meeting any participant can start a recording. The recorder starts immediately. Other participants see an initial notice naming the recorder, then a red button in the existing header. Select it to see the details and stop recording. A fullscreen call or tile keeps that same button in view.

@@ -411,9 +411,10 @@ function decoder(gpu, low, high, layer) {
         ${name}1 += ${dot('t'+(i+1))};
       }`)}
     }`
-  // For the largest XL mask, flatten the row pairs into one dispatch.
-  // This avoids mostly-empty workgroups on the 20 by 12 feature map.
-  const flat = gpu.xl?.flat
+  // Each invocation handles two adjacent pixels. Schedule Small as a
+  // linear list of pairs only where it saves whole 64-thread workgroups.
+  // Preserve the two XL layouts and all channel accumulation orders.
+  const flat = gpu.xl ? gpu.xl.flat : Math.ceil(w * h / 128) < Math.ceil(w / 16) * Math.ceil(h / 8)
   const run = kernel(gpu, `
     @group(0) @binding(0) var<storage,read> src:array<vec2u>;
     @group(0) @binding(1) var<storage,read> weights:array<vec4u>;

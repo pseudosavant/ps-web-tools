@@ -246,13 +246,17 @@ export async function createBackgroundEffect(sourceTrack, {
 
   function limit() {
     const selected = detail === 'xl-webgpu' && !packedXL ? 'auto' : detail
-    return Math.min(supportedWidth, matteLimit(limits.mobile, engine, output.height, selected, support.packedXL))
+    // A temporary drop from 1080p to 720p needs headroom to recover.
+    // Avoid compiling a more expensive 640 mask during that interval.
+    // Choosing 720p directly still enables the larger mask.
+    const height = engine === 'webgpu' && selected === 'auto' ? output.targetHeight : output.height
+    return Math.min(supportedWidth, matteLimit(limits.mobile, engine, height, selected, support.packedXL))
   }
 
   async function considerResize(ms, frameInterval) {
     if (fixed || warming || standby || document.hidden) return
     const { width, height } = frames.canvas
-    resolution.sample(ms, width, height, frameInterval, limit())
+    resolution.sample(ms, width, height, frameInterval, limit(), worker.packed)
     const next = resolution.size
     if (next === activeSize) return
     if (packedXL && engine === 'webgpu' && activeSize.w === 1024 && next.w < 1024 &&

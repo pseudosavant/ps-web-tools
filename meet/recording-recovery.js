@@ -27,8 +27,8 @@ function locked(id, action, run) {
   })
 }
 
-async function withDatabase(run) {
-  const db = await new Promise((resolve, reject) => {
+function openDatabase() {
+  return new Promise((resolve, reject) => {
     const request = indexedDB.open(name, 1)
     let failed = false
     function fail() {
@@ -49,7 +49,16 @@ async function withDatabase(run) {
       resolve(request.result)
     }
   })
-  try { return await run(db) }
+}
+
+async function withDatabase(run) {
+  let db = await openDatabase()
+  async function reopen() {
+    db.close()
+    db = await openDatabase()
+    return db
+  }
+  try { return await run(db, reopen) }
   finally { db.close() }
 }
 
@@ -110,7 +119,7 @@ export async function deleteRecovery(id) { await locked(id, 'delete', () => with
 
 // Keep the writer independent of MediaRecorder. A failed write leaves the
 // previous atomic checkpoint available and never interrupts live capture.
-export function startRecovery(onError) {
+export function startRecovery(onError, gaps = []) {
   let failed = false, pending = [], wake, final, savedId = null
   function fail() {
     failed = true
@@ -123,8 +132,8 @@ export function startRecovery(onError) {
   let task
   try {
     const id = crypto.randomUUID()
-    const take = { id, started: Date.now(), tracks: [], bytes: 0, chunks: 0, durationMs: 0, interrupted: true }
-    task = locked(id, 'write', () => withDatabase(async db => {
+    const take = { id, started: Date.now(), tracks: [], bytes: 0, chunks: 0, durationMs: 0, interrupted: true, gaps }
+    task = locked(id, 'write', () => withDatabase(async (db, reopen) => {
       await visit(db)
       for (;;) {
         if (!pending.length && !final) await new Promise(resolve => { wake = resolve })
@@ -149,10 +158,27 @@ export function startRecovery(onError) {
           take.interrupted = ending.interrupted
         }
         take.updated = Date.now()
-        await transact(db, 'readwrite', (takes, chunks) => {
-          batch.forEach(({ index }, i) => chunks.add({ index, data: buffers[i] }, [id, take.chunks++]))
+        const first = take.chunks
+        take.chunks += batch.length
+        const save = () => transact(db, 'readwrite', (takes, chunks) => {
+          batch.forEach(({ index }, i) => chunks.add({ index, data: buffers[i] }, [id, first + i]))
           takes.put(take)
         })
+        try { await save() }
+        catch (error) {
+          // A browser can close an idle connection during page suspension.
+          // Reopen once under the writer lock. Never recreate a cleared take.
+          if (error.name !== 'InvalidStateError') throw error
+          db = await reopen()
+          if (first) {
+            const saved = await transact(db, 'readonly', takes => takes.get(id))
+            if (saved?.chunks !== first) {
+              if (!saved) savedId = null
+              throw Error('Recording storage changed')
+            }
+          }
+          await save()
+        }
         if (take.tracks[0]) savedId = id
         if (ending) return savedId
       }
@@ -198,7 +224,8 @@ export async function recoverRecording(id) {
       const blob = await withDuration(raw, end - offsetMs).catch(() => raw)
       return { label, offsetMs, blob }
     }))
-    const files = recordingFiles(rows.filter(Boolean), durationMs, [])
+    // Closing a gap can race a pending write of an earlier checkpoint.
+    const files = recordingFiles(rows.filter(Boolean), durationMs, take.gaps?.filter(gap => gap.atMs <= durationMs))
     if (!files) throw Error('Missing recording')
     return { files, date: new Date(take.started), recoveryId: id, interrupted }
   }))

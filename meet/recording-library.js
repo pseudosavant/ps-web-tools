@@ -147,7 +147,15 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     row.append(heading)
     if (recoveryId && !take.copyMissing) label.append(element('small', 'Recovery copy'))
     if (imported) label.append(element('small', 'Opened from ZIP'))
-    if (take.warning) {
+    if (files.gaps?.length) {
+      const warning = element('p')
+      warning.className = 'take-warning'
+      const omittedMs = files.gaps.reduce((total, gap) => total + (gap.durationMs || 0), 0)
+      warning.textContent = omittedMs ? t('Recording paused. Missing audio · {time}', {
+        time: recordingTime(Math.ceil(omittedMs / 1000) * 1000),
+      }) : t('Recording interrupted. Some audio may be missing.')
+      row.append(warning)
+    } else if (take.warning) {
       const warning = element('p', take.warning)
       warning.className = 'take-warning'
       row.append(warning)
@@ -352,7 +360,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     const date = new Date()
     finalizing++
     protect()
-    void result.then(({ files, failed, shared, recoveryId }) => {
+    void result.then(({ files, failed, shared, recoveryId, interrupted }) => {
       if (previous !== generation) {
         if (recoveryId) return deleteRecovery(recoveryId)
         return
@@ -361,8 +369,9 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
         if (failed || reason === 'error') notify('Could not record audio on this device.')
         return
       }
-      date.setTime(date.getTime() - files.durationMs)
-      const warning = failed || reason === 'error' ? 'Recording interrupted. Some audio may be missing.' :
+      const skipped = files.gaps?.reduce((total, gap) => total + (gap.durationMs || 0), 0) || 0
+      date.setTime(date.getTime() - files.durationMs - skipped)
+      const warning = failed || interrupted || reason === 'error' ? 'Recording interrupted. Some audio may be missing.' :
         shared === false ? 'No microphone was shared during this recording.' : ''
       if (recoveryId && snapshots.some(entry => entry.recoveryId === recoveryId)) {
         snapshots = snapshots.filter(entry => entry.recoveryId !== recoveryId)

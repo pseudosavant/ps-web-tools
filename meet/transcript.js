@@ -6,7 +6,7 @@ function clean(text) {
     .replace(/\s+/g, ' ').replaceAll('-->', '→').trim() : ''
 }
 
-function speakers(tracks) {
+export function speakers(tracks) {
   const used = new Set()
   return tracks.map(({ label }, index) => {
     const name = clean(label) || '#' + (index + 1)
@@ -70,7 +70,8 @@ export function newTranscript() {
 
 // Scan and upload walk exactly the same intervals. A scan gets a private
 // cursor. Only an accepted response advances the real retry checkpoint.
-async function walk(files, cursor, signal, progress, clips, visit) {
+async function walk(files, cursor, signal, progress, clips, visit, finishTrack) {
+  const remaining = new Set(cursor.receipts?.keys())
   const names = speakers(files.microphones)
   while (cursor.track < names.length) {
     signal.throwIfAborted()
@@ -98,7 +99,13 @@ async function walk(files, cursor, signal, progress, clips, visit) {
         }
         continue
       }
-      await visit(clip, names[cursor.track], start, end)
+      const key = cursor.track + '/' + index
+      const receipt = cursor.receipts?.get(key)
+      if (receipt && (receipt.start !== start || receipt.end !== end)) {
+        throw new DOMException('Microphone timing changed.', 'EncodingError')
+      }
+      remaining.delete(key)
+      await visit(clip, names[cursor.track], start, end, key, index, Boolean(receipt))
       cursor.clips++
       cursor.checkpoint = end
       // A successful response may arrive just as the user stops. Keep it
@@ -107,7 +114,10 @@ async function walk(files, cursor, signal, progress, clips, visit) {
       scanned(end - track.offsetMs)
     }
     signal.throwIfAborted()
-    if (index < cursor.clips) throw new DOMException('Incomplete microphone track.', 'EncodingError')
+    if (index < cursor.clips || [...remaining].some(key => key.startsWith(cursor.track + '/'))) {
+      throw new DOMException('Incomplete microphone track.', 'EncodingError')
+    }
+    if (finishTrack) await finishTrack(cursor.track)
     cursor.track++
     cursor.clips = 0
     cursor.checkpoint = 0
@@ -129,26 +139,141 @@ export function estimatedPrice(provider, estimate) {
 }
 
 export async function estimateSpeech(files, notes, signal, progress, ranges = speechRanges) {
-  const { track, clips, checkpoint } = notes
+  const { track, clips, checkpoint, receipts } = notes
   const estimate = { count: 0, ms: 0, seconds: 0 }
-  await walk(files, { track, clips, checkpoint }, signal, progress, ranges, clip => account(estimate, clip, 1))
+  await walk(files, { track, clips, checkpoint, receipts }, signal, progress, ranges,
+    (clip, speaker, start, end, key, index, accepted) => {
+      if (!accepted) account(estimate, clip, 1)
+    })
   signal.throwIfAborted()
   return estimate
 }
 
-export async function transcribe(files, notes, provider, signal, progress, clips = speechClips, recognize = transcribeClip) {
-  try {
-    await walk(files, notes, signal, progress, clips, async (clip, speaker, start, end) => {
+export const parallelClips = 3
+
+// Keep successful responses even when an earlier clip is still in flight.
+// Only the contiguous prefix advances the retry cursor. The sparse receipts
+// cover later successes if an earlier upload fails or the user stops.
+export async function transcribe(files, notes, provider, signal, progress,
+  clips = speechClips, recognize = transcribeClip, concurrency = provider === 'openai' && notes.parallel !== false ? parallelClips : 1) {
+  const width = Number.isInteger(concurrency) ? Math.min(4, Math.max(1, concurrency)) : 1
+  // Reserve before posting, including pending jobs. A decoder that changes
+  // its output must never silently overrun a local estimate in this pass.
+  const allowance = notes.estimate && { ...notes.estimate }
+  const waiting = [], active = new Set()
+  const receipts = notes.receipts ??= new Map()
+  let failure
+  function check() {
+    signal.throwIfAborted()
+    if (failure) throw failure
+  }
+  function advance() {
+    while (waiting[0]?.ready) waiting.shift().commit()
+  }
+  function defer(commit) {
+    waiting.push({ ready: true, commit })
+    advance()
+  }
+  async function waitForRoom(limit) {
+    while (active.size && (active.size >= limit || waiting.length > width * 6)) {
+      await Promise.race(active)
+      check()
+    }
+  }
+  async function finishTrack(track) {
+    check()
+    defer(() => {
+      notes.track = track + 1
+      notes.clips = 0
+      notes.checkpoint = 0
+    })
+    await waitForRoom(width)
+  }
+  function report(track, total, fraction) {
+    check()
+    // Report completed uploads, never how far ahead the decoder ran.
+    const last = waiting.at(-1)
+    if (last?.progress === track) last.commit = () => progress(track, total, fraction)
+    else if (last) waiting.push({ ready: true, progress: track, commit: () => progress(track, total, fraction) })
+    else progress(track, total, fraction)
+  }
+
+  async function send(clip, speaker, start, end, key, index, accepted) {
+    check()
+    const slot = {
+      ready: accepted,
+      commit() {
+        notes.clips = index
+        notes.checkpoint = end
+        receipts.delete(key)
+      },
+    }
+    waiting.push(slot)
+    if (accepted) {
+      advance()
+      return waitForRoom(width)
+    }
+    if (allowance) {
+      account(allowance, clip, -1)
+      if (allowance.count < 0 || allowance.seconds < 0 || allowance.ms < 0) {
+        throw new DOMException('Microphone timing changed.', 'EncodingError')
+      }
+    }
+    const task = (async () => {
       const result = await recognize(provider, clip.blob, signal)
       const cues = timedCues(speaker, start, end, result)
       notes.cues.push(...cues)
       if (cues.length) notes.unsaved = true
       if (notes.estimate) account(notes.estimate, clip, -1)
-    })
-    notes.complete = true
-  } finally {
-    notes.cues.sort((a, b) => a.start - b.start || a.end - b.end)
+      receipts.set(key, { start, end })
+      slot.ready = true
+      advance()
+    })().catch(error => {
+      failure ??= error || Error('Transcription failed')
+      if (!signal.aborted && width > 1) notes.parallel = false
+    }).finally(() => active.delete(task))
+    active.add(task)
+    // Bound both outstanding requests and work behind a stalled first clip.
+    // Validate the first request before sending more to a new provider.
+    await waitForRoom(confirmed ? width : 1)
+    confirmed = true
   }
+
+  let confirmed = false
+  try {
+    await walk(files, { ...notes }, signal, report, clips, send, finishTrack)
+  } catch (error) {
+    // The decoder may wrap a progress callback error as an encoding error.
+    failure ??= error
+  } finally {
+    // On a provider error, do not launch more work. Collect valid replies
+    // already on their way. User cancellation aborts every request via signal.
+    await Promise.all(active)
+    const order = new Map(speakers(files.microphones).map((name, index) => [name, index]))
+    notes.cues.sort((a, b) => a.start - b.start || a.end - b.end || order.get(a.speaker) - order.get(b.speaker))
+  }
+  check()
+  notes.complete = true
+}
+
+// Look for long phrases heard almost simultaneously on different mics.
+// This is a reason to check the attribution, never to delete either turn.
+export function possibleCrosstalk(cues) {
+  const recent = new Map()
+  for (const cue of cues) {
+    const text = cue.text.slice(0, 512).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    if (text.length < 22) continue
+    for (const [speaker, previous] of recent) {
+      if (previous.end + 2000 < cue.start) recent.delete(speaker)
+      else if (speaker !== cue.speaker) {
+        for (let i = 0; i <= text.length - 22; i += 2) {
+          if (previous.text.includes(text.slice(i, i + 22))) return true
+        }
+      }
+    }
+    recent.set(cue.speaker, { text, end: cue.end })
+  }
+  return false
 }
 
 export function stamp(ms, format = 'txt') {

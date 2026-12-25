@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.14.0">
+  <meta name="room-to-meet-version" content="0.15.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -367,9 +367,11 @@ line two
     </div>
     <p id="record-detail-time" role="timer" dir="ltr"></p>
     <p id="record-description">Shared microphones are saved as a mix and separate tracks. The recorder can use a cloud service for transcripts and summaries.</p>
+    <p id="record-paused" class="take-warning" hidden>Audio capture stopped. Try resuming or stop to save the audio recorded so far.</p>
     <p id="record-excluded" hidden>Some microphones are excluded. Everyone needs an up-to-date version.</p>
     <div class="dialog-actions">
       <button type="button" class="button button-secondary" data-close="record-details">Done</button>
+      <button id="record-resume" class="button button-primary" type="button" hidden>Resume recording</button>
       <button id="record-stop" class="button button-danger" type="button">Stop recording</button>
     </div>
   </dialog>
@@ -427,6 +429,7 @@ line two
         <p id="estimate-cost"></p>
         <p id="estimate-details" class="hint"></p>
       </div>
+      <label class="check" id="parallel-option"><input id="parallel-clips" type="checkbox" checked><span id="parallel-label"></span></label>
       <button type="button" class="button button-primary" id="transcribe" aria-describedby="transcript-disclosure estimate-result"></button>
     </div>
     <div id="transcript-working" hidden>
@@ -435,6 +438,7 @@ line two
       <button type="button" class="button button-secondary" id="transcript-stop">Stop processing</button>
     </div>
     <p class="hint" id="transcript-background" hidden>Processing continues if you close this dialog. Keep the tab open.</p>
+    <p class="hint" id="transcript-sent" hidden>You may still be charged for clips sent before you stop.</p>
     <p id="transcript-status" role="status" tabindex="-1"></p>
     <p id="transcript-error" role="alert"></p>
     <section id="transcript-output" hidden>
@@ -443,9 +447,12 @@ line two
       </div>
       <audio controls preload="metadata" id="transcript-audio" aria-label="Meeting mix"></audio>
       <p class="hint" id="transcript-listen">Select a timestamp to listen to the mix.</p>
+      <p class="take-warning" id="transcript-bleed" hidden>Similar speech appears on several mics. Check the speaker names.</p>
+      <label class="check" id="mic-only-option" hidden><input type="checkbox" id="mic-only" autocomplete="off"> Play only the speaker’s mic at each timestamp</label>
       <input id="transcript-search" type="search" placeholder="Search transcript" aria-label="Search transcript" aria-controls="transcript-cues" autocomplete="off">
       <p class="hint" id="transcript-no-match" role="status" hidden>No matching lines</p>
       <p id="transcript-partial" class="hint" hidden>Some speakers may be missing from this partial transcript.</p>
+      <button type="button" id="transcript-skip" class="help-link">Skip transcript</button>
       <div class="ai-output" role="region" tabindex="0" aria-labelledby="transcript-heading" id="transcript-cues"></div>
       <div class="ai-exports">
         <button type="button" class="button button-secondary" id="transcript-srt">Download SRT</button>
@@ -457,12 +464,19 @@ line two
       <p id="summary-disclosure"></p>
       <button type="button" class="button button-primary" id="summarize" aria-describedby="summary-disclosure"></button>
     </div>
-    <section id="summary-output" hidden>
-      <div class="ai-output-header"><h3 id="summary-heading">Summary</h3>
+    <section id="summary-output" aria-labelledby="summary-heading" hidden>
+      <div class="ai-output-header"><h3 id="summary-heading" tabindex="-1">Summary</h3>
         <button type="button" class="help-link" id="summary-copy">Copy summary</button>
       </div>
+      <div id="summary-tools" hidden>
+        <select id="summary-jump" aria-label="Jump to section" aria-controls="summary-text"></select>
+        <button type="button" class="help-link" id="summary-pause" aria-controls="transcript-audio" disabled>Pause playback</button>
+      </div>
       <div class="ai-output" role="region" tabindex="0" aria-labelledby="summary-heading" id="summary-text" dir="auto"></div>
-      <button type="button" class="button button-secondary" id="summary-download">Download summary</button>
+      <div class="ai-exports">
+        <button type="button" class="button button-secondary" id="summary-download" aria-describedby="summary-heading">Download summary</button>
+        <button type="button" class="button button-secondary" id="summary-markdown">Download Markdown</button>
+      </div>
     </section>
     <p id="transcript-feedback" role="status"></p>
     <p class="hint">Check the transcript and summary for mistakes.</p>

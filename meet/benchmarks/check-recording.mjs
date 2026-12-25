@@ -52,6 +52,13 @@ async function start(host, guest, recovery = false) {
 export async function record(host, guest, joinLate) {
   await host.evaluate(() => {
     window.recorded = []
+    window.OriginalAudioContext = window.AudioContext
+    window.AudioContext = class extends AudioContext {
+      constructor(...options) {
+        super(...options)
+        window.captureContext = this
+      }
+    }
     window.MediaRecorder = class extends MediaRecorder {
       start(...args) {
         window.recorded.push([this.stream.getTracks().map(track => track.kind), this.audioBitsPerSecond])
@@ -63,6 +70,7 @@ export async function record(host, guest, joinLate) {
   assert.equal(await guest.isVisible('#record-open'), false)
   await guest.keyboard.press('Escape')
   await start(host, guest)
+  await host.evaluate(() => { window.AudioContext = window.OriginalAudioContext })
   for (const page of [host, guest]) {
     await page.waitForSelector('#record-bar[data-phase=live]')
     assert.ok(await page.locator('#record-bar').evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
@@ -74,6 +82,25 @@ export async function record(host, guest, joinLate) {
   await host.waitForTimeout(2800)
   await guest.click('#mic-button')
   await host.waitForTimeout(1500)
+  // Suspend a real Web Audio context and require a gesture for resumption.
+  await host.evaluate(async () => {
+    const ctx = window.captureContext
+    ctx.resume = () => navigator.userActivation.isActive && window.expectGesture ?
+      window.OriginalAudioContext.prototype.resume.call(ctx) : Promise.reject(Error('Gesture needed'))
+    await ctx.suspend()
+  })
+  await host.waitForSelector('#record-bar[data-phase=paused]')
+  await host.click('#record-bar')
+  await host.waitForSelector('#record-resume')
+  const frozenTime = await host.innerText('#record-detail-time')
+  await host.waitForTimeout(1300)
+  assert.equal(await host.innerText('#record-detail-time'), frozenTime)
+  assert.equal(await guest.isVisible('#record-bar[data-phase=live]'), true)
+  await host.evaluate(() => { window.expectGesture = true })
+  await host.click('#record-resume')
+  await host.waitForSelector('#record-bar[data-phase=live]')
+  await host.keyboard.press('Escape')
+  await host.waitForTimeout(450)
   await guest.click('#record-bar')
   await guest.waitForSelector('#record-details')
   assert.match(await guest.innerText('#record-details-title'), /Alex is recording audio/)
@@ -97,6 +124,9 @@ export async function record(host, guest, joinLate) {
   assert.deepEqual(files.get('mix.webm'), mix)
   const timing = JSON.parse(files.get('timing.json'))
   assert.equal(timing.files.length, 3)
+  assert.equal(timing.gaps.length, 1)
+  assert.ok(timing.gaps[0].durationMs >= 1200)
+  assert.match(await host.innerText('.take-warning:visible'), /Missing audio/)
   assert.ok(timing.durationMs > 5800)
   const decoded = []
   for (const { name } of timing.files) {
@@ -302,6 +332,7 @@ async function checkServices(page) {
   await page.click('#transcribe')
   await page.waitForFunction(() => document.querySelector('#transcript-progress').value > 0)
   assert.equal(await page.isVisible('#transcript-background'), true)
+  assert.equal(await page.isVisible('#transcript-sent'), true)
   await page.keyboard.press('Escape')
   await page.waitForSelector('#recordings-list progress:visible')
   await open.last().click()
@@ -310,6 +341,7 @@ async function checkServices(page) {
   await page.waitForSelector('#transcript-error:not(:empty)')
   assert.match(await page.innerText('#transcript-error'), /Check your API key/)
   assert.equal(await page.isVisible('#transcript-partial'), true)
+  assert.equal(await page.isChecked('#parallel-clips'), false)
   assert.equal(await page.locator('#transcript-cues b').count(), 0)
   assert.equal(await page.innerText('#transcribe'), 'Resume transcription')
   assert.notEqual(await page.innerText('#estimate-duration'), estimate)
@@ -327,6 +359,14 @@ async function checkServices(page) {
     const stamp = Number(document.querySelector('#transcript-cues p:not([hidden]) button').dataset.cue)
     return !audio.paused && stamp > 1000 && audio.currentTime >= stamp / 1000
   })
+  const mixUrl = await page.getAttribute('#transcript-audio', 'src')
+  await page.check('#mic-only')
+  await page.click('#transcript-cues [data-cue]:visible')
+  await page.waitForFunction(() => !document.querySelector('#transcript-audio').paused)
+  assert.notEqual(await page.getAttribute('#transcript-audio', 'src'), mixUrl)
+  assert.match(await page.innerText('#transcript-listen'), /Alex/)
+  await page.uncheck('#mic-only')
+  assert.equal(await page.getAttribute('#transcript-audio', 'aria-label'), 'Meeting mix')
   const srt = await exported('#transcript-srt')
   assert.match(srt, /^1\r\n00:00:00,\d{3} --> /)
   assert.match(srt, /Guest: First &lt;b&gt;sample/)

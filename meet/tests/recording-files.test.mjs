@@ -70,6 +70,22 @@ test('canceling export or verification never completes a partial download or imp
   }
 })
 
+test('import preserves interruption timing and old silence ranges without unrelated metadata', async () => {
+  async function open(gaps) {
+    const files = recordingFiles(['', 'Ari'].map(label => ({ label, blob: audio(), offsetMs: 0 })), 3000, gaps)
+    return openRecording(await files.archive())
+  }
+  const gap = { atMs: 1000, durationMs: 9000 }
+  const restored = await open([{ ...gap, reason: 'private' }])
+  assert.deepEqual(restored.gaps, [gap])
+  const legacy = { startMs: 1400, endMs: 2600 }
+  assert.deepEqual((await open([legacy])).gaps, [legacy])
+  for (const gaps of [null, 'gap', [null], [{ ...gap, atMs: -1 }], [{ ...gap, atMs: 3001 }],
+    [{ ...gap, durationMs: -1 }], [{ ...gap, durationMs: '9000' }], [{ ...legacy, endMs: 1200 }]]) {
+    await assert.rejects(open(gaps))
+  }
+})
+
 test('import rejects truncation, corrupt audio and mismatched headers', async () => {
   const zip = await example().archive()
   const bytes = Buffer.from(await zip.arrayBuffer())

@@ -20,26 +20,111 @@ export function recordingInput(person, data) {
 // Use a single clock and one stable mono destination per microphone.
 // A stream can disappear entirely on mute, so swap the source node only.
 // Never connect to the speakers, capture an extra device or stop a call track.
-export function createAudioRecording(onFailure, { recovery = false, onRecoveryError } = {}) {
+export function createAudioRecording(onFailure, { recovery = false, onRecoveryError, onInterruption } = {}) {
   const mimeType = format()
   if (!mimeType) throw Error('No audio recorder')
   const context = new AudioContext()
   const tracks = []
   const channels = new Map()
+  const gaps = []
+  const page = globalThis.document
   let mix, limiter, clock, start, checkpoint, closed = false, bytes = 0, failed = false, shared = false
-  const elapsed = () => start === undefined ? 0 : Math.round((context.currentTime - start) * 1000)
+  let pause, frozen = false, startup, deadline, automatic, lastFlush = -Infinity
+  const elapsed = () => start === undefined ? 0 : pause?.atMs ?? Math.round((context.currentTime - start) * 1000)
   function fail() {
     if (failed) return
     failed = true
     if (!closed) onFailure()
   }
 
-  // Unlock Web Audio in the click that starts the take.
-  const ready = context.resume()
+  // Unlock Web Audio in the click that starts the take. An OS interruption
+  // during that click can leave the native promise pending indefinitely.
+  const ready = new Promise((resolve, reject) => {
+    startup = setTimeout(() => reject(Error('Audio context did not start')), 10000)
+    context.resume().then(resolve, reject)
+  }).finally(() => clearTimeout(startup))
   ready.catch(fail)
-  context.onstatechange = () => {
-    if (!closed && mix && context.state !== 'running') fail()
+
+  // Request the tail of the current three-second interval before background
+  // suspension. This is best effort. A browser may freeze before delivery.
+  function flush() {
+    // Hidden, freeze and audio state events can arrive back to back.
+    if (!checkpoint || performance.now() - lastFlush < 200) return
+    lastFlush = performance.now()
+    for (const { recorder } of tracks) {
+      try { if (recorder.state === 'recording') recorder.requestData() } catch {}
+    }
   }
+
+  function scheduleResume() {
+    clearTimeout(deadline)
+    clearTimeout(automatic)
+    if (!pause || frozen || page?.hidden) return
+    automatic = setTimeout(resume, 1000)
+    deadline = setTimeout(fail, 20000)
+  }
+
+  function interrupt() {
+    if (closed || failed || !mix || pause) return
+    pause = { atMs: elapsed(), time: context.currentTime, wall: Date.now() }
+    flush()
+    try {
+      for (const row of channels.values()) setInput(row, null)
+      // Pause all encoders too. Otherwise WebM timestamps jump across the
+      // missing wall time even though there are no decoded samples for it.
+      for (const { recorder } of tracks) recorder.pause()
+    } catch { return fail() }
+    scheduleResume()
+    onInterruption?.(true)
+  }
+
+  function closeGap() {
+    const gap = { atMs: pause.atMs, durationMs: Math.max(0, Date.now() - pause.wall) }
+    gaps.push(gap)
+    start += context.currentTime - pause.time
+    pause = null
+    clearTimeout(automatic)
+    clearTimeout(deadline)
+  }
+
+  function checkState() {
+    if (closed || failed || !mix) return
+    if (context.state === 'closed') return fail()
+    if (context.state !== 'running') return interrupt()
+    if (!pause || frozen || page?.hidden) return
+    try { for (const { recorder } of tracks) recorder.resume() }
+    catch { return fail() }
+    closeGap()
+    onInterruption?.(false)
+  }
+  context.onstatechange = checkState
+
+  // A pending automatic resume must not block a retry from a user gesture.
+  // Failure to resume within the foreground window finalizes the partial take.
+  function resume() {
+    if (!pause || closed || failed || frozen || page?.hidden) return
+    if (context.state === 'running' || context.state === 'closed') return checkState()
+    try { void context.resume().then(checkState, () => {}) } catch {}
+  }
+
+  function visibility() {
+    if (closed) return
+    if (page.hidden) flush()
+    else {
+      frozen = false
+      checkState()
+    }
+    scheduleResume()
+  }
+
+  function freeze() {
+    frozen = true
+    interrupt()
+    scheduleResume()
+  }
+  page?.addEventListener('visibilitychange', visibility)
+  page?.addEventListener('freeze', freeze)
+  page?.addEventListener('resume', visibility)
 
   function addTrack(label, audioBitsPerSecond) {
     const destination = context.createMediaStreamDestination()
@@ -50,6 +135,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
     const index = tracks.length
     const row = { destination, recorder, label, parts, offsetMs: elapsed() }
     row.done = new Promise(resolve => {
+      row.settle = resolve
       recorder.ondataavailable = event => {
         if (!event.data.size) return
         parts.push(event.data)
@@ -69,20 +155,38 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
     return row
   }
 
-  function setInput(row, track) {
-    if (row.track === track) return
-    row.source?.disconnect()
-    row.track = track
-    row.source = null
-    if (!track) return
-    row.source = context.createMediaStreamSource(new MediaStream([track]))
-    row.source.connect(row.destination)
-    row.source.connect(limiter)
-    shared = true
+  function setInput(row, track, expires) {
+    if (row.track !== track) {
+      row.source?.disconnect()
+      row.gate?.disconnect()
+      row.track = track
+      row.source = row.gate = row.expires = null
+      if (!track) return
+      row.source = context.createMediaStreamSource(new MediaStream([track]))
+      if (expires !== undefined) {
+        row.gate = context.createGain()
+        row.gate.gain.value = 0
+        row.source.connect(row.gate)
+      }
+      const input = row.gate ?? row.source
+      input.connect(row.destination)
+      input.connect(limiter)
+      shared = true
+    }
+    if (row.gate && row.expires !== expires) {
+      // Expire on the audio thread even if the browser throttles JS timers
+      // and fresh recording notices can no longer be delivered.
+      const now = context.currentTime
+      const remaining = (expires - performance.now()) / 1000
+      row.gate.gain.cancelScheduledValues(now)
+      row.gate.gain.setValueAtTime(remaining > 0 ? 1 : 0, now)
+      if (remaining > 0) row.gate.gain.setValueAtTime(0, now + remaining)
+      row.expires = expires
+    }
   }
 
-  function update(people, data) {
-    if (closed) return
+  function update(people, data, leases) {
+    if (closed || failed || pause || frozen) return
     if (!mix) {
       if (context.state !== 'running') throw Error('Audio context not ready')
       // A destination with no connected input can drop muted intervals,
@@ -99,7 +203,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
       limiter.attack.value = .003
       limiter.release.value = .15
       limiter.connect(mix.destination)
-      if (recovery) checkpoint = startRecovery(onRecoveryError)
+      if (recovery) checkpoint = startRecovery(onRecoveryError, gaps)
     }
     const present = new Set()
     for (const person of people) {
@@ -109,7 +213,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
         row = addTrack(person.name, 32000)
         channels.set(person.userId, row)
       }
-      setInput(row, recordingInput(person, data))
+      setInput(row, recordingInput(person, data), person.isSelf ? undefined : leases?.get(person.peerId))
     }
     for (const [key, row] of channels) if (!present.has(key)) setInput(row, null)
   }
@@ -118,11 +222,19 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
     if (closed) return
     closed = true
     const durationMs = elapsed()
+    clearTimeout(startup)
+    if (pause) closeGap()
     context.onstatechange = null
+    page?.removeEventListener('visibilitychange', visibility)
+    page?.removeEventListener('freeze', freeze)
+    page?.removeEventListener('resume', visibility)
     try {
-      for (const row of channels.values()) setInput(row, null)
-      for (const { recorder } of tracks) {
-        if (recorder.state !== 'inactive') recorder.stop()
+      for (const row of channels.values()) {
+        try { setInput(row, null) } catch { failed = true }
+      }
+      for (const { recorder, settle } of tracks) {
+        try { if (recorder.state !== 'inactive') recorder.stop() }
+        catch { failed = true; settle() }
       }
       if (!tracks.length) return { files: null, failed }
       // The last dataavailable event precedes stop, even on a short take.
@@ -136,17 +248,21 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
         const blob = await withDuration(raw, durationMs - offsetMs).catch(() => raw)
         return { label, offsetMs, blob }
       }))
-      const files = recordingFiles(rows, durationMs, [])
-      const recoveryId = await checkpoint?.finish(durationMs, failed || !files) ?? null
+      const files = recordingFiles(rows, durationMs, gaps)
+      const interrupted = gaps.length > 0
+      const recoveryId = await checkpoint?.finish(durationMs, failed || !files || interrupted) ?? null
       checkpoint = null
-      return { files, shared, failed: failed || !files, recoveryId }
+      return { files, shared, failed: failed || !files, recoveryId, interrupted }
     } finally {
       checkpoint?.finish(durationMs, true)
-      clock?.stop()
-      for (const row of tracks) for (const track of row.destination.stream.getTracks()) track.stop()
-      await context.close().catch(() => {})
+      try { clock?.stop() } catch {}
+      for (const row of tracks) for (const track of row.destination.stream.getTracks()) {
+        try { track.stop() } catch {}
+      }
+      // A suspended device may defer the close promise until foregrounded.
+      try { void context.close().catch(() => {}) } catch {}
     }
   }
 
-  return { ready, update, elapsed, finish }
+  return { ready, update, elapsed, resume, finish }
 }

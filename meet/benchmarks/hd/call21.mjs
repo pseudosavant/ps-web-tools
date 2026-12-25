@@ -102,11 +102,19 @@ const extra=flags.delete('dynamic')
 const denoise=flags.delete('noise')
 const color=flags.delete('color24')
 const imageOnly=flags.delete('image25')
+const replace33=flags.delete('replace33')
 const control25=flags.delete('before25')
 const control26=flags.delete('before26')
 const native720=flags.delete('native720')
 const files=current ? new Map() : trial21([...flags].join('+')||'stock')
 if(current){
+  if(flags.delete('before33')){
+    const { execFileSync } = await import('node:child_process')
+    for(const file of ['background-effects.js','background-models.js','longpipe-effects.js','longpipe-worker.js',
+      'longpipe-webgpu.js','longpipe-integer.js']){
+      files.set(file,execFileSync('git',['show','f6e5c66:meet/'+file],{encoding:'utf8'}))
+    }
+  }
   // Pin the experimental history path for comparisons after the release
   // filter changes. The same revision contains the original resize trial.
   const lab27 = flags.delete('lab27') || flags.has('scale27') || flags.has('spatial27') ||
@@ -285,6 +293,10 @@ if(color){
 if (imageOnly) {
   assert.ok(current && (denoise || color))
   s=change(s,"mode:'blur',","mode:'off',")
+}
+if (replace33) {
+  assert.ok(current && !imageOnly && process.env.RECEIVER19!=='raw')
+  s=change(s,"mode:'blur',","mode:'replace',")
 }
 if(native720){
   assert.ok(current && process.env.HEIGHT19==='720')

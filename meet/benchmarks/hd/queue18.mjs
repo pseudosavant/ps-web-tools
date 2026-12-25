@@ -253,7 +253,7 @@ function worker18(src,{trace,gate,later,period,sync}) {
   swap('self.postMessage({ output,',(trace?'q18.posted=performance.timeOrigin+performance.now()\n    ':'')+
     'self.postMessage({ output, '+meta)
   if (gate) {
-    swap('gpuMs }, [output])',`gpuMs }, [output])
+    swap('}, [output])',`}, [output])
     if (${gateDue}) completion.then(value=>self.postMessage({done18:value!==null}))`)
   }
   return src

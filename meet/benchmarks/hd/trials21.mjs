@@ -18,7 +18,8 @@ import {trials23} from './trials23.mjs'
 import {trials22} from './trials22.mjs'
 import {fit27,readMasks27,search27} from './mask27.mjs'
 
-const base = 'b671fbf8d15fb011d8e19e71c3b28ec542d59d89'
+const base = process.env.STUDY33 === '1' ? 'f6e5c66f550df7275a05fa0d22f69b05d5628439' :
+  'b671fbf8d15fb011d8e19e71c3b28ec542d59d89'
 const root = fileURLToPath(new URL('../../',import.meta.url))
 const originals = new Map()
 export function pinned(name) {
@@ -114,15 +115,15 @@ export function trial21(variant,profile='') {
   if(profile) {
     const split=profile==='layers'
     render("requiredFeatures: half ? ['shader-f16'] : []","requiredFeatures: ['timestamp-query',...(half ? ['shader-f16'] : [])]")
-    render('const jobs = []', 'const meter = globalThis.meter21(device)\n  const jobs = []')
-    const input=trial.get('longpipe-webgpu.js').match(/const input = gpu\.tensor\(height, width, [^\n]+/)[0]
+    render('const jobs = []', 'const trace21 = globalThis.meter21(device)\n  const jobs = []')
+    const input=trial.get('longpipe-webgpu.js').match(/const input = gpu\??\.tensor\(height, width, [^\n]+/)[0]
     render(input,`
     gpu.mark21 = name => {
       const s = gpu.batchState
       if (s.pass && (! ${split} || gpu.stage21 === name)) return
       const encoder = gpu.batchEncoder()
       gpu.stage21 = name
-      s.pass = encoder.beginComputePass({timestampWrites:meter.pass(name)})
+      s.pass = encoder.beginComputePass({timestampWrites:trace21.pass(name)})
     }
     ${input}`)
     render('const pass = gpu.computePass()',`gpu.mark21('inference')
@@ -130,14 +131,15 @@ export function trial21(variant,profile='') {
     render('const pass = encoder.beginRenderPass({',`
       const name=program===refine?'history':program===finish?'composite':program===across?'horizontal':
         program===down || program===quiet?'vertical':'isolate'
-      const pass = encoder.beginRenderPass({timestampWrites:meter.pass(name),`)
-    render('async sync() {','async gauges() {return meter.collect()},\n      async sync() {')
+      const pass = encoder.beginRenderPass({timestampWrites:trace21.pass(name),`)
+    render('async sync() {','async gauges() {return trace21.collect()},\n      async sync() {')
     if (trial.get('longpipe-webgpu.js').includes('let imported')) {
-      render('let imported', "meter.begin('upload')\n        let imported")
+      render('let imported', "trace21.begin('upload')\n        let imported")
       render("const name=program===refine?", "const name=program===convert?'conversion':program===refine?")
-    } else render('device.queue.copyExternalImageToTexture({ source: frame }',"meter.begin('upload')\n        device.queue.copyExternalImageToTexture({ source: frame }")
-    render('gpu.batch(() => {',"meter.begin('submit')\n        gpu.batch(() => {")
-    render('const output = canvas.transferToImageBitmap()', "meter.begin('present')\n        const output = canvas.transferToImageBitmap()\n        meter.begin()")
+    } else render('device.queue.copyExternalImageToTexture({ source: frame }',"trace21.begin('upload')\n        device.queue.copyExternalImageToTexture({ source: frame }")
+    const submit=trial.get('longpipe-webgpu.js').includes('} else gpu.batch(') ? 'if (imageOnly) {\n          const encoder' : 'gpu.batch(() => {'
+    render(submit,"trace21.begin('submit')\n        "+submit)
+    render('const output = canvas.transferToImageBitmap()', "trace21.begin('present')\n        const output = canvas.transferToImageBitmap()\n        trace21.begin()")
     if(split) {
       // A new pass only at stage boundaries. Keep all resource bindings and
       // dispatches intact. Reacquire the pass after ending the last one.

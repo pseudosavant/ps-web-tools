@@ -101,8 +101,8 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
   }
 }
 
-function replyFrame(worker, frame, gpuMs) {
-  worker.reply(frame ? { output: { width: frame.width, height: frame.height, close() { this.closed = true } }, gpuMs } : { ready: true })
+function replyFrame(worker, frame, gpuMs, packed) {
+  worker.reply(frame ? { output: { width: frame.width, height: frame.height, close() { this.closed = true } }, gpuMs, packed } : { ready: true })
 }
 
 test('the camera clock only delays early frames in an uneven 30 fps stream', () => {
@@ -295,6 +295,29 @@ test('failure to load the optional XL model preserves the running effect and dow
   assert.equal(effect.maskWidth,512)
   assert.equal(effect.track.readyState,'live')
   assert.deepEqual(errors,[])
+})
+
+test('automatic WebGPU keeps a packed mask under pressure and distinguishes a requested 720p ceiling', async t => {
+  let ms = 60
+  const { effect, tick, workers, outputSize, errors } = await camera(t, {
+    mobile: false, renderer: 'webgpu', outputHeight: 1080,
+    full(worker, frame) { replyFrame(worker, frame, ms, true) }
+  })
+  const track = effect.track
+  for (let i = 0; i < 18; i++) await tick(i * 34)
+  assert.equal(effect.maskWidth, 448)
+  effect.samplePressure(1)
+  effect.samplePressure(1)
+  ms = 5
+  for (let i = 18; i < 36; i++) await tick(i * 34)
+  assert.deepEqual(outputSize(), [1280, 720])
+  assert.equal(effect.maskWidth, 512)
+  effect.setOutputHeight(720)
+  for (let i = 36; i < 54; i++) await tick(i * 34)
+  assert.equal(effect.maskWidth, 640)
+  assert.deepEqual(workers.map(worker => worker.shape[0]), [448, 512, 640])
+  assert.equal(effect.track, track)
+  assert.deepEqual(errors, [])
 })
 
 test('WebGPU XL starts protected and adjusts to HD, portrait and a small source on one track', async t => {

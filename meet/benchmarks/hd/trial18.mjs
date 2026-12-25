@@ -176,7 +176,9 @@ export async function override18(trial,opts,dir,settings) {
     s=change(s,'const started = settings.measure',`reference18.resetHistory()
     effect.resetHistory()
     const started = settings.measure`)
-    s=change(s,'self.postMessage({ output, width: settings.width, height: settings.height, gpuMs }, [output])',
+    const post = s.match(/self\.postMessage\(\{ output, width: settings\.width, height: settings\.height, gpuMs(?:,\s+packed: effect\.integer === true)? \}, \[output\]\)/)
+    assert.ok(post, 'Expected the rendered frame message')
+    s=change(s,post[0],
       `const expected=await reference18.render(source,data.strength,data.size)
     try {
       await reference18.sync()

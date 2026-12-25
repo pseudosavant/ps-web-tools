@@ -1,6 +1,18 @@
 import { isToken, newToken } from './invite.js'
 import { createAudioRecording } from './recording-audio.js'
 
+const receiptLifetime = 16000
+function expired({ sent, seen }, time) {
+  return Number.isFinite(sent) && time - (Number.isFinite(seen) ? seen : sent) >= receiptLifetime
+}
+
+function renew(receipt) {
+  // Keep accepting a stop in flight, but never a delayed delivery receipt.
+  receipt.previous = receipt.id
+  receipt.id = newToken()
+  receipt.sent = receipt.seen = -Infinity
+}
+
 // Start immediately. A delivery receipt is automatic and scoped to one admitted
 // connection. Never include a remote mic whose app cannot display the notice.
 export function createRecordingSession({ openRoom, getState, getMedia, send, changed, finished,
@@ -12,7 +24,7 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
 
   function status() {
     if (owner) return { role: 'owner', phase: owner.ready ? 'live' : 'starting',
-      elapsed: owner.audio.elapsed(), excluded: owner.excluded }
+      elapsed: owner.audio.elapsed(), excluded: owner.excluded, interrupted: owner.interrupted }
     if (guest) return { role: 'guest', phase: 'live', name: guest.name, id: guest.id }
     return null
   }
@@ -56,6 +68,7 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
       }
     }
     let excluded = false
+    const leases = new Map()
     const included = people.filter(person => {
       if (person.isSelf) return true
       if (!person.connected) return false
@@ -64,16 +77,18 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
       if (!receipt) {
         receipt = { user: person.userId, id: newToken(), since: time, sent: -Infinity, seen: -Infinity }
         peers.set(peer, receipt)
-      }
-      const delivered = time - receipt.seen <= 16000
+      } else if (!current.interrupted && expired(receipt, time)) renew(receipt)
+      const expires = receipt.seen + receiptLifetime
+      const delivered = expires > time
       if (time - receipt.sent >= (delivered ? 4000 : 2000)) {
         receipt.sent = time
         tell(peer, 'live', receipt.id)
       }
-      if (!delivered && time - receipt.since > 5000) excluded = true
+      if (delivered) leases.set(peer, expires)
+      else if (!current.interrupted && time - receipt.since > 5000) excluded = true
       return delivered
     })
-    try { audio.update(included, media ?? getMedia()) }
+    try { if (!current.interrupted) audio.update(included, media ?? getMedia(), leases) }
     catch { return stop('error') }
     if (current.excluded !== excluded) {
       current.excluded = excluded
@@ -84,8 +99,24 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
   function begin(options) {
     const state = getState()
     if (closed || owner || guest || state?.phase !== 'active' || !eligible(state)) return false
-    const current = { sessionId: state.sessionId, peers: new Map(), ready: false, excluded: false }
-    current.audio = create(() => { if (owner === current) stop('error') }, options)
+    const current = { sessionId: state.sessionId, peers: new Map(), ready: false, excluded: false, interrupted: false }
+    current.audio = create(() => { if (owner === current) stop('error') }, {
+      ...options,
+      onInterruption(interrupted) {
+        if (owner !== current || current.interrupted === interrupted) return
+        current.interrupted = interrupted
+        if (!interrupted) {
+          // Require a fresh notice before reconnecting remote audio. An old
+          // delivery receipt cannot unlock the new recording interval.
+          for (const receipt of current.peers.values()) {
+            renew(receipt)
+            receipt.since = now()
+          }
+        }
+        sync()
+        changed()
+      },
+    })
     owner = current
     changed()
     current.audio.ready.then(() => {
@@ -106,12 +137,13 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
     const { type, id } = packet
     if (owner && owner.sessionId === state.sessionId) {
       const receipt = owner.peers.get(peerId)
-      if (receipt?.id === id && receipt.user === person.userId) {
+      if (receipt && receipt.user === person.userId && (receipt.id === id || type === 'stop' && receipt.previous === id)) {
         if (type === 'stop') return stop('stopped')
-        if (type === 'shown') {
-          const first = now() - receipt.seen > 16000
-          receipt.seen = now()
-          if (first) sync()
+        if (type === 'shown' && receipt.seen < receipt.sent) {
+          // A delayed acknowledgment cannot extend the notice lifetime.
+          // Timers might not have run since the tab was backgrounded.
+          if (!expired(receipt, now())) receipt.seen = receipt.sent
+          if (!owner.interrupted) sync()
         }
         return
       }
@@ -137,5 +169,9 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
     tell(peerId, 'shown', id)
   }
 
-  return { status, begin, stop, sync, receive, close() { closed = true; stop('closed') } }
+  function resume() {
+    if (owner?.interrupted) owner.audio.resume()
+  }
+
+  return { status, begin, stop, sync, receive, resume, close() { closed = true; stop('closed') } }
 }

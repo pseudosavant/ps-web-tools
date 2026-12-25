@@ -180,6 +180,14 @@ const motion = `
     return clamp(moved + .83 * fade * (round(moved) - moved), 0., 1.);
   }`
 
+const replacementImage = `
+  fn backdrop(uv: vec2f, size: vec2f) -> vec3f {
+    let ratio = vec2f(textureDimensions(back)) / size;
+    let covered = (uv - .5) * min(ratio.x, ratio.y) / ratio + .5;
+    let layer = textureSampleLevel(back, linear, covered, 0.);
+    return mix(vec3f(49.,67.,94.)/255., layer.rgb, layer.a);
+  }`
+
 function composite(useBlur, adjustMotion, noise, meter, imageOnly) {
   const correct = value => meter ? `(${value}) * levels.rgb + levels.a` : value
   const original = 'textureLoad(camera, vec2u(p.xy), 0).rgb'
@@ -199,30 +207,28 @@ function composite(useBlur, adjustMotion, noise, meter, imageOnly) {
   // When all four values are the same endpoint, neither the camera guide
   // nor detail refinement can change the opacity. Center the gather on
   // exactly the same four texels as guided, even at fractional zoom levels.
-  const endpoints = useBlur || noise ? `
+  const endpoints = `
       let dim = vec2f(textureDimensions(mask));
       let center = (floor(uv * dim - .5) + 1.) / dim;
       let corners = textureGather(0, mask, linear, center);
-      ${useBlur ? `if (all(corners == vec4f(0.))) {
+      if (all(corners == vec4f(0.))) {
+        ${useBlur ? `
         let field = textureSampleLevel(back, linear, uv, 0.);
-        return vec4f(${correct('encodeSRGB(field.rgb / max(field.a, 0.0001))')}, 1.);
-      }` : ''}
+        return vec4f(${correct('encodeSRGB(field.rgb / max(field.a, 0.0001))')}, 1.);`
+        : 'return vec4f(backdrop(uv, size), 1.);'}
+      }
       if (all(corners == vec4f(1.))) {
         return vec4f(${correct(foreground)}, 1.);
-      }` : ''
+      }`
   const background = useBlur ? `
     let field = textureSampleLevel(back, linear, uv, 0.);
     let bg = field.rgb / max(field.a, 0.0001);
     return vec4f(${correct('encodeSRGB(mix(bg, decodeSRGB(color), a))')}, 1.);` : `
-    let ratio = vec2f(textureDimensions(back)) / size;
-    let covered = (uv - .5) * min(ratio.x, ratio.y) / ratio + .5;
-    let layer = textureSampleLevel(back, linear, covered, 0.);
-    let bg = mix(vec3f(49.,67.,94.)/255., layer.rgb, layer.a);
-    return vec4f(mix(bg, ${correct('color')}, a), 1.);`
+    return vec4f(mix(backdrop(uv, size), ${correct('color')}, a), 1.);`
   return `${input}
     @group(0) @binding(2) var mask: texture_2d<f32>;
     @group(0) @binding(3) var back: texture_2d<f32>;
-    ${useBlur ? transfer : ''}
+    ${useBlur ? transfer : replacementImage}
     ${detailWGSL}
     ${adjustMotion ? motion : ''}
     // Joint upsampling with the full camera picture as the color guide.

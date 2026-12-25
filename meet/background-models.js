@@ -36,6 +36,7 @@ export function effectResolution(defaultHeight, requested) {
   }
   return {
     get height() { return hd && !limited ? 1080 : defaultHeight },
+    get targetHeight() { return hd ? 1080 : defaultHeight },
     // Compiling a new camera graph can stall individual frames. Restart
     // the delivery sample without lifting encoder limits or retry backoff.
     restartDelivery() {
@@ -121,7 +122,7 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
         elapsedBudget = 0
       }
     },
-    sample(ms, width, height, frameInterval = 1000 / 30, cap = 512) {
+    sample(ms, width, height, frameInterval = 1000 / 30, cap = 512, integer = false) {
       // Source size can change without reopening the camera.
       const long = Math.max(width, height), short = Math.min(width, height)
       // Explicit packed XL has a different decoder. Step directly
@@ -176,7 +177,10 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
       } else fast = ms < 13 ? fast + 1 : 0
       if (recovery) recovery--
       const threshold = level === 3 && delivered < .70 ? 4 : 6
-      if (slow >= threshold && level > 0) {
+      // The 384 grid uses the larger floating-point graph. A working
+      // packed 448 graph is cheaper to keep. Smaller sources can still
+      // step down above, as can renderers that fell back to floating point.
+      if (slow >= threshold && level > (integer ? 1 : 0)) {
         if (level === 3 || (packed && level === 4)) retryHD = true
         level = packed && level === 4 ? 2 : level - 1
         // A camera or GPU under pressure needs a longer steady period

@@ -142,6 +142,20 @@ test('periodic GPU timings are exposed only on frames with a new sample', async 
   renderer.close()
 })
 
+test('the renderer reports the actual packed camera path after a worker fallback', async t => {
+  const f = fixture(t)
+  const renderer = await f.start({ measure: true, backend: 'webgpu' })
+  for (const packed of [true, false, true, undefined]) {
+    const pending = renderer.render(landscape, .15)
+    await flush()
+    f.worker.reply({ output: f.bitmap(landscape), packed, gpuMs: 42 })
+    const result = await pending
+    assert.equal(renderer.packed, packed === true)
+    result.close()
+  }
+  renderer.close()
+})
+
 test('benchmark mode requests a completion time for every frame on both GPU APIs', async t => {
   const f = fixture(t)
   for (const backend of ['webgl', 'webgpu']) {

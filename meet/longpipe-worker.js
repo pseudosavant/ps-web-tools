@@ -177,7 +177,10 @@ self.addEventListener('message', async ({ data }) => {
     } else if (!settings.benchmark && probe) {
       completion = effect.sync().then(() => settings.measure ? performance.now() - started : undefined, () => null)
     }
-    self.postMessage({ output, width: settings.width, height: settings.height, gpuMs }, [output])
+    // A driver may have fallen back after compilation or rotation. Report
+    // the graph that produced the frame, independent of advertised support.
+    self.postMessage({ output, width: settings.width, height: settings.height, gpuMs,
+      packed: effect.integer === true }, [output])
     // Specialize during steady playback, never during startup or a probe.
     if (!settings.benchmark && frames > 4 && !probe && effect.optimize) {
       try { if (!effect.optimize()) effect.optimize = undefined } catch { effect.optimize = undefined }

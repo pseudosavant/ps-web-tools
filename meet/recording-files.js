@@ -129,7 +129,7 @@ export async function storedZip(entries, { signal, progress } = {}) {
   return new Blob([...parts, ...directory, end.bytes], { type: 'application/zip' })
 }
 
-export function recordingFiles(tracks, durationMs, gaps) {
+export function recordingFiles(tracks, durationMs, gaps = []) {
   const entries = []
   const files = []
   for (const { label, blob, offsetMs } of tracks) {
@@ -144,7 +144,7 @@ export function recordingFiles(tracks, durationMs, gaps) {
   const manifest = JSON.stringify({ durationMs, files, gaps }, null, 2)
   entries.push({ name: 'timing.json', blob: new Blob([manifest], { type: 'application/json' }) })
   return {
-    mix: entries[0], durationMs, count: files.length - 1,
+    mix: entries[0], durationMs, gaps, count: files.length - 1,
     microphones: tracks.slice(1).filter(row => row.blob.size).map(({ label, offsetMs, blob }) => ({ label, offsetMs, blob })),
     bytes: entries.reduce((n, entry) => n + entry.blob.size, 0),
     archive: options => storedZip(entries, options),

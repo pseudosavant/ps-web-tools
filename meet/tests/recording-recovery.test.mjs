@@ -43,6 +43,10 @@ function storage(t) {
   const db = {
     close() {},
     transaction(_, mode) {
+      if (state.closed) {
+        state.closed = false
+        throw new DOMException('Lost connection', 'InvalidStateError')
+      }
       const actions = []
       const takes = {
         get: id => ({ result: structuredClone(state.takes.get(id)) }),
@@ -193,6 +197,7 @@ test('failed write exposes only the previous atomic checkpoint, marked interrupt
   const id = await writer.finish(8000, false)
   db.full = false
   assert.equal(errors, 1)
+  assert.equal(db.opens, 1)
   assert.equal(db.chunks.size, 2)
   const { files, interrupted } = await recoverRecording(id)
   assert.equal(interrupted, true)
@@ -201,6 +206,46 @@ test('failed write exposes only the previous atomic checkpoint, marked interrupt
   assert.equal(files.microphones[0].label, '山田 B')
   await deleteRecovery(id)
   assert.equal(db.chunks.size, 0)
+})
+
+test('suspended storage reopens once, without duplicating chunks or dropping interruptions', async t => {
+  const db = storage(t)
+  const gaps = []
+  let errors = 0
+  const writer = startRecovery(() => errors++, gaps)
+  append(writer)
+  append(writer, 1, 1)
+  await tick()
+  db.closed = true
+  gaps.push({ atMs: 3001, durationMs: 9500 })
+  append(writer, 2)
+  append(writer, 3, 1)
+  const id = await writer.finish(3500, true)
+  assert.equal(errors, 0)
+  assert.equal(db.opens, 2)
+  assert.equal(db.chunks.size, 4)
+  const { files, interrupted } = await recoverRecording(id)
+  assert.equal(interrupted, true)
+  assert.deepEqual(files.gaps, gaps)
+  assert.deepEqual([...new Uint8Array(await files.mix.blob.arrayBuffer())], [0, 2])
+  assert.deepEqual([...new Uint8Array(await files.microphones[0].blob.arrayBuffer())], [1, 3])
+})
+
+test('reconnecting to cleared storage never recreates an incomplete snapshot', async t => {
+  const db = storage(t)
+  let errors = 0
+  const writer = startRecovery(() => errors++)
+  append(writer)
+  await tick()
+  db.takes.clear()
+  db.chunks.clear()
+  db.closed = true
+  append(writer, 1)
+  assert.equal(await writer.finish(4000, false), null)
+  assert.equal(errors, 1)
+  assert.equal(db.opens, 2)
+  assert.equal(db.chunks.size, 0)
+  assert.equal(db.takes.size, 0)
 })
 
 test('opening, listing or recording purges expired audio and its metadata', async t => {

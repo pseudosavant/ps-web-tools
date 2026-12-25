@@ -1,12 +1,15 @@
 {
   "name": "ps-web-tools-meet",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test",
     "test:call": "node benchmarks/join.mjs --check-call",
     "test:recording": "node benchmarks/join.mjs --check-call --record-audio",
+    "test:recap": "node benchmarks/check-recap.mjs",
+    "bench:interruption": "node benchmarks/recording-interruption.mjs",
+    "bench:parallel": "node benchmarks/transcription-parallel.mjs",
     "test:update": "node benchmarks/check-update.mjs",
     "test:background": "node benchmarks/check-camera-menu.mjs && node benchmarks/check-background.mjs",
     "test:framing": "node benchmarks/check-framing.mjs",

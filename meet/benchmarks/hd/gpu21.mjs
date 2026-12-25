@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
-import {open} from 'node:fs/promises'
+import {open,readFile} from 'node:fs/promises'
 import {trial21} from './trials21.mjs'
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright')
 const [mode='compare',dims='1024',...cases]=process.argv.slice(2)
 const stages=['layers','profile'].includes(mode)
 assert.ok(stages||['compare','quality'].includes(mode))
 const options={
+  study33:process.env.STUDY33==='1',fallback33:process.env.FALLBACK33==='1',grain33:process.env.GRAIN33==='1',
   names:['stock',...cases],mode,stages,resample:cases.includes('resize'),
   rounds:Number(process.env.ROUNDS||16),
   batch:mode==='layers'?1:Number(process.env.BATCH||6),
@@ -22,9 +23,12 @@ const options={
 }
 assert.ok(options.scenes.every(n=>Number.isInteger(n)&&n>=1)&&options.frameCount>=1&&Number.isInteger(options.first)&&options.first>=0&&options.first+options.frameCount<=48)
 if(options.first)assert.ok(options.labels&&!options.yuv)
+if(options.fallback33)assert.ok(options.study33&&mode==='compare'&&dims==='448'&&!options.labels&&!options.gl)
+if(options.study33)assert.ok(!options.gl&&cases.every(name=>name==='release'))
 const shapes={384:224,448:256,512:288,640:384,1024:640,1280:768}
 const root='http://127.0.0.1:4173/meet/'
 const assets=new Map()
+if(options.grain33)assets.set('longpipe-noise.js',await readFile('longpipe-noise.js','utf8'))
 if(options.yuv){
   assert.ok(!options.portrait&&!options.labels&&options.screen===(options.resample?720:1080)&&options.scenes.length===1)
   if(options.resample)assert.deepEqual(cases,['resize'])
@@ -78,7 +82,7 @@ try {
   }
 }finally{await browser.close()}
 
-async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,frameCount,first,portrait,scenes,labels,gl,warm,video,yuv,resample}){
+async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,frameCount,first,portrait,scenes,labels,gl,warm,video,yuv,resample,study33,fallback33,grain33}){
   const {timestamp18}=await import('./benchmarks/hd/profile18.js')
   const lib=await import('./vendor/background-effects/longpipe/model.js')
   const {unpackWeights}=await import('./0/longpipe-packed.js')
@@ -128,6 +132,11 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
   }
   const background=level==='replace'?await createImageBitmap(input[0]):null
   const strength=blurStrength[level]??0
+  // Keep both renderers on the same non-neutral color correction. The
+  // separate loopback tests include actual automatic exposure sampling.
+  const meter=study33?{due:()=>false}:undefined
+  const levels=study33?new Float32Array([1.07,1.18,1.14,-.05]):undefined
+  const noise=grain33?(await import('./longpipe-noise.js')).noiseWGSL:undefined
   const allocations=[]
   globalThis.meter21=device=>{
     const meter=timestamp18(device)
@@ -153,8 +162,11 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
         alpha=()=>gpu.readback(this.output)
       }
     }
-    const effect=await renderer.createGpuEffect({width,height,learned:true,mode:background?'replace':'blur',background,weights,config,lib:{...lib,TierModel}})
-    if(!effect.integer&&(w!==384||names[id].includes('tiny')))throw Error('No integer model '+id)
+    const lower=fallback33&&id===0
+    const size=lower?{width:portrait?224:384,height:portrait?384:224}:{width,height}
+    const effect=await renderer.createGpuEffect({...size,meter,noise,learned:true,mode:background?'replace':'blur',background,weights,config,lib:{...lib,TierModel}})
+    if(lower&&effect.integer)throw Error('Expected floating point control')
+    if(!lower&&!effect.integer&&(w!==384||names[id].includes('tiny')))throw Error('No integer model '+id)
     if(resample){
       if(!yuv)throw Error('The resize comparison needs YUV21=1')
       const render=effect.render.bind(effect)
@@ -175,6 +187,7 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
   }
   const now=performance.now.bind(performance)
   const report={mode,width,height,W,H,name,level,rounds,batch,scenes,first,video,yuv,resample}
+  if(study33)Object.assign(report,{study33,grain33,fallback33})
   const test=await prepare(names.indexOf(name))
   let ref
   let clock=0
@@ -185,7 +198,7 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
     const start=now()
     for(let f=0;f<batch;f++) {
       clock+=1000/30
-      const out=await item.effect.render(input[(n*batch+f)%input.length],strength)
+      const out=await item.effect.render(input[(n*batch+f)%input.length],strength,undefined,levels)
       out.close()
     }
     await item.effect.sync()
@@ -193,11 +206,14 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
   }
   async function read({effect,alpha},frame) {
     clock+=1000/30
-    const out=await effect.render(frame,strength)
+    const out=await effect.render(frame,strength,undefined,levels)
     if(out.width!==W||out.height!==H)throw Error('Wrong output')
     ctx.drawImage(out,0,0)
     out.close()
     await effect.sync()
+    // Different grid sizes have no one-to-one raw pixels. masks33.mjs
+    // compares their final opacity at the same display resolution.
+    if(fallback33)return {rgb:ctx.getImageData(0,0,W,H).data}
     const data=await alpha()
     const step=data.length/(width*height)
     if(![1,4].includes(step))throw Error('Invalid mask dimensions')
@@ -257,7 +273,7 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
         }
         previous=truth[f]
       }
-      for(let i=0;i<w*h;i++){
+      if(!fallback33)for(let i=0;i<w*h;i++){
         const d=Math.abs(a.data[i*a.step]-b.data[i*b.step])
         if(!Number.isFinite(d))throw Error('Invalid mask')
         if(d)diff++
@@ -272,7 +288,8 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
         peak=Math.max(peak,delta)
       }
     }
-    const quality={diff,changed,max,peak,alpha:mae/(input.length*w*h),rgb:err/(input.length*W*H*3),outlier,frameCount}
+    const quality={changed,peak,rgb:err/(input.length*W*H*3),outlier,frameCount}
+    if(!fallback33)Object.assign(quality,{diff,max,alpha:mae/(input.length*w*h)})
     if(labels)quality.labels={errorA,errorB,motionA,motionB,motion,pixels:w*h*input.length,
       stored:!!ref.stored,edgeA,edgeB,edges,lostA,lostB,revealedA,revealedB,clips}
     if(mode==='quality')return {...report,...quality}

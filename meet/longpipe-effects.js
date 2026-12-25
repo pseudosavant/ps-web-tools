@@ -13,6 +13,7 @@ export async function startCompositeWorker({
   let pending
   let failure
   let gpuMs
+  let packed = false
   let busy = false
 
   function close(reason) {
@@ -41,6 +42,7 @@ export async function startCompositeWorker({
       return
     }
     if ((measure || benchmark) && Number.isFinite(data.gpuMs) && data.gpuMs >= 0) gpuMs = data.gpuMs
+    packed = data.packed === true
     pending.resolve(output)
     pending = null
   })
@@ -112,7 +114,8 @@ export async function startCompositeWorker({
     await exchange({ backend, mode, width, height, measure, benchmark, learned, denoise, autoContrast, whiteBalance },
       mode === 'replace' ? image : null, timeout)
     if (failure) throw failure
-    return { backend: 'longpipe-' + backend, render, close, get gpuMs() { return gpuMs } }
+    return { backend: 'longpipe-' + backend, render, close,
+      get gpuMs() { return gpuMs }, get packed() { return packed } }
   } catch (error) {
     close(error)
     throw error
