@@ -283,6 +283,15 @@
 }
 #transcript-dialog h3, #transcript-dialog > p { margin-bottom: 8px; }
 #transcript-dialog .hint { font-size: .84rem; }
+#transcript-inputs { min-width: 0; }
+#transcript-inputs summary {
+  font-weight: 650; cursor: pointer; padding-block: 8px; overflow-wrap: anywhere;
+}
+#transcript-inputs .check { cursor: pointer; min-height: 40px; }
+#transcript-inputs span { overflow-wrap: anywhere; flex: 1; }
+#transcript-inputs small { color: var(--muted); text-align: end; max-width: 50%; }
+#transcript-inputs > .check { font-weight: 650; }
+#transcript-inputs .check:not([hidden]) + div, #transcript-inputs .check + .check { border-top: 1px solid var(--line); }
 #transcript-estimate, #estimate-result {
   padding-block: 8px; border-block: 1px solid var(--line); font-variant-numeric: tabular-nums;
 }
@@ -304,6 +313,11 @@
   border: 1px solid var(--line); border-radius: 6px; color: var(--accent-strong); background: var(--card);
 }
 .ai-output [data-cue]:hover { border-color: currentColor; }
+.ai-output [data-cue][aria-current=time] {
+  color: var(--accent-text); background: var(--accent); border-color: var(--accent); text-decoration: underline;
+}
+#transcript-cues [aria-current=time] + bdi { color: var(--accent-strong); }
+#transcript-cues [data-cue] { scroll-margin-block: 8px; }
 #transcript-dialog .ai-output-header h3 { margin: 0; }
 .ai-output-header, #transcript-audio { margin-bottom: 8px; }
 #mic-only-option, #parallel-option { min-height: 32px; font-size: .87rem; }
@@ -324,7 +338,22 @@
   content-visibility: auto;
   contain-intrinsic-block-size: auto calc(var(--cue-count) * 2.6rem);
 }
-#transcript-cues > div:not([hidden]) ~ div { margin-block-start: 9px; }
+#transcript-cues > div + div { margin-block-start: 9px; }
+#transcript-filters, #transcript-nav {
+  display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 8px;
+}
+#transcript-speaker { flex: 1 1 145px; text-overflow: ellipsis; max-width: 100%; }
+#transcript-search { flex: 2 1 190px; }
+#transcript-current { margin: 0; margin-inline-start: auto; padding: 4px 0; min-height: 36px; font-size: .84rem; }
+#transcript-pages { display: flex; align-items: center; gap: 5px; max-width: 100%; }
+#transcript-page {
+  width: 10rem; min-height: 36px; padding: 4px 6px; font-size: .84rem; font-variant-numeric: tabular-nums;
+}
+#transcript-pages button {
+  width: 36px; min-height: 36px; color: var(--accent-strong); background: var(--card);
+  font-size: 1.35rem; border: 1px solid var(--field-line); border-radius: 9px;
+}
+#transcript-pages button:hover:not(:disabled) { border-color: currentColor; }
 #summary-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 #summary-jump { flex: 1 1 155px; min-width: 0; width: 100%; text-overflow: ellipsis; }
 #summary-pause { margin: 0; padding: 4px 0; min-height: 36px; }

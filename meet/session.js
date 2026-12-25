@@ -109,6 +109,7 @@ export async function createSession(room, invite, {
   let queue = Promise.resolve()
   let startupTimer
   let retryTimer
+  let quickRetry = false
   let resolveClosed
   const closed = new Promise(resolve => { resolveClosed = resolve })
 
@@ -117,7 +118,7 @@ export async function createSession(room, invite, {
   const canApprove = () => phase === 'active' && controlled && !policy.locked && members.get(self.userId)?.key === key.publicToken &&
     (selfOrganizer() || policy.admission === 'participants')
   function isCurrentPeer(peer, transports = room.getPeers()) {
-    if (!peer?.connected) return false
+    if (!peer?.connected || peer.departed || peers.get(peer.peerId) !== peer) return false
     const transport = transports[peer.peerId]
     return transport?.userId === peer.userId && transport.direct !== false && transport.connection === peer.connection
   }
@@ -131,9 +132,8 @@ export async function createSession(room, invite, {
   const knownPeers = (transports = room.getPeers()) => [...peers.values()].filter(peer => isCurrentPeer(peer, transports))
   const liveMembers = transports => policy ? knownPeers(transports)
     .filter(peer => !peer.left && peer.ready === policy.event && members.has(peer.userId)) : []
-  function syncDiscovery() {
+  function syncDiscovery(transports = room.getPeers()) {
     if (!discovery) return
-    const transports = room.getPeers()
     const connected = new Set()
     for (const peer of Object.values(activeCall.room?.getPeers() ?? {})) {
       if (peer.connection && peer.direct !== false) connected.add(peer.userId)
@@ -183,8 +183,7 @@ export async function createSession(room, invite, {
     }
   }
 
-  function state() {
-    const transports = room.getPeers()
+  function state(transports = room.getPeers()) {
     const people = new Map()
     if (phase === 'active') {
       people.set(self.userId, row({ ...self, name: myName }, transports))
@@ -214,8 +213,9 @@ export async function createSession(room, invite, {
   }
 
   function changed() {
-    syncDiscovery()
-    onChange(state())
+    const transports = room.getPeers()
+    syncDiscovery(transports)
+    onChange(state(transports))
   }
   function notice(type, peer) { onNotice({ type, name: peer?.name, peerId: peer?.peerId }) }
 
@@ -233,13 +233,21 @@ export async function createSession(room, invite, {
     } catch { return false }
   }
 
-  function sendAll(message, list = knownPeers()) {
-    return Promise.all(list.map(peer => send(peer, message)))
+  // Don't let a stuck data channel hold the session queue or prevent
+  // teardown. Leave the transport itself to the normal cleanup path.
+  async function sendAll(message, list = knownPeers()) {
+    if (!list.length) return
+    let timer
+    try {
+      await Promise.race([Promise.all(list.map(peer => send(peer, message))),
+        new Promise(resolve => { timer = setTimeout(resolve, 2000) })])
+    } finally { clearTimeout(timer) }
   }
 
-  function hello(peer) {
+  function hello(peer, requestReply = false) {
     return send(peer, {
       type: 'hello', challenge: peer.challenge, directSetup: true,
+      ...(requestReply ? { requestReply: true } : {}),
       ...(controlled ? { key: key.publicToken } : { name: myName }),
     })
   }
@@ -260,6 +268,7 @@ export async function createSession(room, invite, {
     for (const [id, candidate] of peers) if (candidate.userId === userId && !candidate.connected) peers.delete(id)
     peers.set(peerId, peer)
     void hello(peer)
+    retrySoon()
     if (old?.ready) changed()
   }
 
@@ -279,6 +288,7 @@ export async function createSession(room, invite, {
       if (message.mutedBy) muted.set(peer.userId, peerName(message.mutedBy))
       else if (message.muteRevision > 0) muted.delete(peer.userId)
     }
+    peer.retryRevision = 0
     if (peer.ready === event) return
     const seen = peer.admitted || [...peers.values()].some(entry => entry !== peer && entry.userId === peer.userId && entry.admitted)
     const wasPresent = [...peers.values()].some(entry => entry !== peer && entry.userId === peer.userId && canShare(entry.peerId))
@@ -325,7 +335,7 @@ export async function createSession(room, invite, {
           message.roster = [...members].filter(([, member]) => member.proof.length).map(([id, member]) => [id, member.proof])
         }
       } else {
-        message.open = { ...openSession, count }
+        message.open = { ...openSession, count, established: !openProvisional }
       }
     }
     peer.sent = stamp
@@ -392,6 +402,8 @@ export async function createSession(room, invite, {
     for (const peer of peers.values()) {
       peer.ready = null
       peer.sent = null
+      peer.decision = null
+      peer.retryRevision = 0
       peer.challenge = newToken()
       peer.ownerVerified = false
     }
@@ -422,9 +434,13 @@ export async function createSession(room, invite, {
     if (phase !== 'waiting') return
     const summary = await authenticatedLobby(peer, message)
     if (!summary || !acceptsLobby(summary)) return
+    const refresh = peer.lobbyEvent !== summary.event
     lobby = summary
     peer.lobbyEvent = summary.event
     sendLobbyName(peer)
+    // The peer may have been waiting alongside us before it was admitted.
+    // Ask for automatic admission now, even without a route to the host.
+    if (refresh && summary.admission === 'automatic' && !summary.locked) void hello(peer)
     changed()
   }
 
@@ -455,7 +471,8 @@ export async function createSession(room, invite, {
 
   function installPolicy(candidate, nextCredential = null) {
     const switched = policy && candidate.id !== policy.id
-    const rotated = policy && !switched && policy.commitment !== candidate.commitment
+    const revision = policy && !switched
+    const rotated = revision && policy.commitment !== candidate.commitment
     const roster = new Map(candidate.members)
     const carryReady = new Set()
     if (policy && !switched && phase === 'active' && !candidate.closed && roster.has(self.userId) &&
@@ -475,9 +492,14 @@ export async function createSession(room, invite, {
     for (const [id, pub] of roster) members.set(id, { key: pub, proof: [] })
     for (const peer of peers.values()) {
       peer.ready = carryReady.has(peer.peerId) ? policy.event : null
+      // Carrying permission forward does not mean the remote tab has
+      // installed the new policy. Its matching presence confirms delivery.
+      peer.retryRevision = revision && peer.remoteChallenge ? 3 : 0
+      peer.decision = null
       peer.sent = null
       if (switched || policy.excluded.includes(peer.userId)) peer.admitted = false
     }
+    if (revision) retrySoon()
     if (switched) {
       muted.clear()
       selfMuteRevision = 0
@@ -557,38 +579,52 @@ export async function createSession(room, invite, {
     } else if (peer.ready === policy.event) {
       return false
     }
-    await sendAdmission(peer, member)
-    changed()
+    // A slow recipient must not block unrelated admissions. The same
+    // authenticated connection can ask for the grant again with Hello.
+    void sendAdmission(peer, member)
+    if (manual) retrySoon()
+    if (manual || peer.admitted) changed()
     return true
   }
 
   async function helloReceived(peer, message) {
     if (!isToken(message.challenge, 16) || (controlled && !isPoint(message.key))) return
     const first = !peer.remoteChallenge
-    if (!first && peer.remoteChallenge !== message.challenge) {
+    const repeated = peer.remoteChallenge === message.challenge
+    if (repeated) {
+      // Both sides send an initial Hello and echo the first one they see.
+      // Ignore that duplicate. A later retry asks for the missing reply.
+      const elapsed = Date.now() - peer.lastHello
+      if (elapsed >= 0 && elapsed < 500) return
+      peer.sent = peer.namedEvent = null
+      if (!announcedSession) peer.ownerProof = null
+    }
+    peer.lastHello = Date.now()
+    if (!first && !repeated) {
       peer.ready = null
       peer.sent = null
+      peer.summaryChecks = 0
       changed()
     }
     peer.remoteChallenge = message.challenge
     peer.directSetup = message.directSetup === true
     if (!controlled) peer.name = peerName(message.name)
     peer.key = controlled ? message.key : null
-    if (first) void hello(peer)
+    if (first || message.requestReply === true) void hello(peer)
     if (ownerPrivate && peer.ownerProof !== message.challenge) {
       const challenge = message.challenge
       peer.ownerProof = challenge
       void sign(ownerPrivate, organizerChallenge(invite.roomId, challenge, self, peer))
-        .then(signature => send(peer, { type: 'owner', echo: challenge, signature }))
+        .then(signature => !stopped && peer.ownerProof === challenge &&
+          send(peer, { type: 'owner', echo: challenge, signature }))
         .then(ok => { if (!ok && peer.ownerProof === challenge) peer.ownerProof = null })
         .catch(() => { if (peer.ownerProof === challenge) peer.ownerProof = null })
     }
     if (controlled) sendLobbyName(peer)
-    // Reloaded members need the credential before they can validate presence.
-    // Sending presence first can leave the rejoining side waiting on a deduplicated message.
+    // Queue the grant before presence so a reloading member can verify it.
     if (controlled) await routeAdmission(peer)
     presence(peer)
-    if (!peer.admitted) changed()
+    if (first && peer.ready) syncDiscovery()
   }
 
   async function receiveOrganizer(peer, message) {
@@ -647,13 +683,26 @@ export async function createSession(room, invite, {
     changed()
   }
 
+  function preferOpenCall(proposal) {
+    if (!openSession) return true
+    if (proposal.id === openSession.id) return false
+    // A call can be down to one person while a guest reloads. Prefer a
+    // group over a solo call, and an established call over a provisional
+    // proposal. Two equally ranked rooms need the same tie-breaker.
+    const incoming = proposal.count >= 2 ? 2 : proposal.established === true ? 1 : 0
+    const current = openProvisional ? 0 : targets().length ? 2 : 1
+    // Earlier versions cannot signal whether a solo call is established.
+    // They can refuse to switch to another solo call once their guest
+    // leaves. Join them if we have no other live participants to move.
+    if (current < 2 && proposal.established === undefined) return true
+    return incoming > current || (incoming === current && order(proposal.id, openSession.id) < 0)
+  }
+
   async function openPresence(peer, message) {
     const proposal = message.open
     if (!proposal || !isToken(proposal.id, 16) || !isToken(proposal.secret, 32) || !isStartTime(proposal.startedAt) ||
         !Number.isSafeInteger(proposal.count) || proposal.count < 1) return
-    const earlier = openSession && order(proposal.id, openSession.id) < 0
-    if (!openSession || (openSession.id !== proposal.id && ((openProvisional && (earlier || proposal.count >= 2)) ||
-        (proposal.count >= 2 && earlier)))) {
+    if (preferOpenCall(proposal)) {
       const nextCredential = await callCredential(invite.roomId, proposal.id, proposal.secret)
       if (!isCurrentPeer(peer)) return
       openSession = { id: proposal.id, startedAt: proposal.startedAt, secret: nextCredential.secret }
@@ -763,6 +812,8 @@ export async function createSession(room, invite, {
   function participantControl(peer, message) {
     if (!canShare(peer.peerId) || message.sessionId !== sessionId()) return
     if (message.type === 'left') {
+      // A late presence cannot undo Leave. A new transport gets its own challenge.
+      peer.departed = true
       peer.left = true
       peer.ready = null
       notice('left', peer)
@@ -808,6 +859,7 @@ export async function createSession(room, invite, {
         !members.has(peer.userId) && !policy.excluded.includes(peer.userId)) {
       peer.name = peerName(message.name)
       peer.requestedName = message.event
+      peer.retryRevision = 0
       changed()
       return
     }
@@ -819,6 +871,13 @@ export async function createSession(room, invite, {
     if (controlled && message.type === 'decline') return declined(peer, message)
   }
 
+  function sendDecision(peer, message) {
+    peer.decision = { message, retries: 2 }
+    retrySoon()
+    void send(peer, message)
+    return true
+  }
+
   async function revise(changes) {
     if (!selfOrganizer()) return false
     const { policy: next, credential: nextCredential } = await newPolicy({ admission: policy.admission, locked: policy.locked, ...changes })
@@ -828,7 +887,7 @@ export async function createSession(room, invite, {
     changed()
     announce()
     if (revoked) {
-      void sendAll(revoked, knownPeers().filter(peer => peer.userId === changes.omit))
+      for (const peer of knownPeers()) if (peer.userId === changes.omit) sendDecision(peer, revoked)
     }
     if (policy.admission === 'automatic' && !policy.locked) {
       for (const peer of knownPeers()) await routeAdmission(peer)
@@ -845,14 +904,14 @@ export async function createSession(room, invite, {
     setLocked(value) { return enqueue(() => typeof value === 'boolean' && value !== policy?.locked ? revise({ locked: value }) : false) },
     admit(peerId) { return enqueue(() => canApprove() && peers.has(peerId) ? routeAdmission(peers.get(peerId), true) : false) },
     decline(peerId) {
-      return enqueue(async () => {
+      return enqueue(() => {
         const peer = peers.get(peerId)
-        if (!canApprove() || !peer?.remoteChallenge || members.has(peer.userId)) return false
+        if (!canApprove() || !peer?.remoteChallenge || !isCurrentPeer(peer) || members.has(peer.userId)) return false
         const attestation = lobbyAttestation()
         if (!attestation) return false
         rejected.add(peer.userId)
         changed()
-        return send(peer, { type: 'decline', echo: peer.remoteChallenge, ...attestation })
+        return sendDecision(peer, { type: 'decline', echo: peer.remoteChallenge, ...attestation })
       })
     },
     remove(peerId) {
@@ -928,13 +987,13 @@ export async function createSession(room, invite, {
       else if (!controlled && !openSession) {
         const nextCredential = await callCredential(invite.roomId, newToken())
         openSession = { id: nextCredential.id, secret: nextCredential.secret, startedAt: Date.now() }
-        openProvisional = true
+        openProvisional = startupDelay !== 0
         started = openSession.startedAt
         phase = 'active'
         // A saved link can still find an existing call after the grace period.
         // Avoid deriving keys for a throwaway call until someone echoes our
         // proposal. A freshly created Meet now link has no earlier call.
-        if (startupDelay === 0) useCredential(nextCredential)
+        if (!openProvisional) useCredential(nextCredential)
         else credential = nextCredential
         announce()
         changed()
@@ -942,17 +1001,65 @@ export async function createSession(room, invite, {
     }).catch(() => {})
   }, startupDelay)
 
+  // Coalesce a burst of joins into one early check. Steady-state calls
+  // keep the existing two-second transport check and send no heartbeats.
+  function retrySoon() {
+    if (quickRetry || stopped) return
+    quickRetry = true
+    clearTimeout(retryTimer)
+    retryTimer = setTimeout(retryHello, 800)
+  }
+
   function retryHello() {
     if (stopped) return
+    quickRetry = true
     const transports = room.getPeers()
     refreshTransports(transports)
     for (const peer of knownPeers(transports)) {
-      if (!shareable(peer, transports)) void hello(peer)
-      else if (!peer.sent) presence(peer)
+      if (peer.decision) {
+        const { message } = peer.decision
+        if (peer.decision.retries > 0 && (!message.echo || message.echo === peer.remoteChallenge)) {
+          peer.decision.retries--
+          void send(peer, message)
+        }
+        continue
+      }
+      const revision = peer.retryRevision > 0
+      if (revision) {
+        peer.retryRevision--
+        peer.sent = null
+        presence(peer)
+      }
+      if (shareable(peer, transports)) {
+        if (revision || !peer.remoteChallenge) void hello(peer, !peer.remoteChallenge)
+        if (!peer.sent) presence(peer)
+        continue
+      }
+      // Once the guest and approver have exchanged the request, wait for
+      // a decision. If a grant goes missing, the approver requests a new
+      // Hello. Every credential goes through the usual admission checks.
+      const member = controlled && phase === 'active' && members.has(peer.userId)
+      if (peer.remoteChallenge && controlled && !member) {
+        if (phase === 'waiting') {
+          if (lobby && peer.lobbyEvent === lobby.event && (lobby.locked || lobby.admission !== 'automatic')) continue
+          // Two waiting guests cannot approve each other. After three
+          // unanswered checks, poll less often until a signed status arrives.
+          if (!peer.lobbyEvent) {
+            peer.summaryChecks = (peer.summaryChecks ?? 0) + 1
+            if (peer.summaryChecks > 3 && peer.summaryChecks % 5) continue
+          }
+        }
+        if (phase === 'active' && (peer.requestedName === policy.event || rejected.has(peer.userId) ||
+            (peer.sent && (policy.locked || (policy.admission !== 'automatic' && !canApprove()))))) continue
+      }
+      // When restoring the private link, a participant without approval
+      // rights cannot grant access. Its reply lets us repeat a lost proof.
+      void hello(peer, !peer.remoteChallenge || member || (ownerPrivate && !announcedSession))
     }
+    quickRetry = false
     retryTimer = setTimeout(retryHello, 2_000)
   }
-  retryTimer = setTimeout(retryHello, 2_000)
+  retryTimer ??= setTimeout(retryHello, 2_000)
   changed()
   return controller
 }

@@ -1,8 +1,9 @@
+import { setupInputs, transcriptionFiles, estimateInputs } from './transcript-inputs.js'
 import { createPreview } from './recording-player.js'
-import { setupRecap, summaryText } from './recap.js'
+import { indexCues, setupRecap, summaryText } from './recap.js'
 import { t } from './i18n.js'
 import { configured, temporaryKey, selectedService, serviceName, saveService, removeKey, ServiceError, summarize } from './ai-services.js'
-import { parallelClips, speakers, possibleCrosstalk, estimateSpeech, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
+import { parallelClips, speakers, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
 
 const id = name => document.getElementById(name)
 
@@ -12,25 +13,12 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   const input = id('ai-key')
   const temporary = id('ai-temporary')
   const dialog = id('transcript-dialog')
-  const search = id('transcript-search')
-  const cuesList = id('transcript-cues')
   const feedback = id('transcript-feedback')
   const audio = id('transcript-audio')
   const preview = createPreview(audio, flash)
-  const micOnly = id('mic-only')
+  const review = setupReview(audio, preview)
+  const inputs = setupInputs(id('transcript-inputs'), render)
   const parallel = id('parallel-clips')
-  let tracks
-  function listen(ms, speaker) {
-    const mic = speaker && tracks?.get(speaker)
-    const track = mic || selected.files.mix
-    audio.setAttribute('aria-label', mic ? speaker : t('Meeting mix'))
-    preview.select(track)
-    id('transcript-listen').textContent = mic ? t('Microphone · {name}', { name: speaker }) :
-      t('Select a timestamp to listen to the mix.')
-    if (ms !== undefined) return preview.playAt(ms - (track.offsetMs || 0))
-  }
-  const renderRecap = setupRecap(audio, { playAt: ms => listen(ms), pause: preview.pause })
-  micOnly.onchange = () => { if (!micOnly.checked) listen() }
   parallel.onchange = () => { if (selected) selected.notes.parallel = parallel.checked }
   let clearFeedback
   function flash(text) {
@@ -38,7 +26,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     feedback.textContent = text
     if (text) clearFeedback = setTimeout(() => { feedback.textContent = '' }, 5000)
   }
-  let selected, job, renderedCount = 0
+  let selected, job
 
   function keyLabel() {
     const tabOnly = temporary.checked
@@ -96,77 +84,6 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     render()
   })
 
-  const searchable = new WeakMap()
-  function filterCues() {
-    const language = document.documentElement.lang
-    const query = search.value.trim().toLocaleLowerCase(language)
-    cuesList.scrollTop = 0
-    let count = 0
-    for (const group of cuesList.children) {
-      let matches = 0
-      for (const row of group.children) {
-        if (query && !searchable.has(row)) searchable.set(row, row.textContent.toLocaleLowerCase(language))
-        const show = !query || searchable.get(row).includes(query)
-        if (show === row.hidden) row.hidden = !show
-        if (show) matches++
-      }
-      group.hidden = !matches
-      group.style.setProperty('--cue-count', matches)
-      count += matches
-    }
-    id('transcript-skip').hidden = cuesList.hidden = !count
-    id('transcript-no-match').hidden = count > 0
-  }
-  search.oninput = filterCues
-  id('transcript-skip').onclick = () => id('transcript-srt').focus()
-  cuesList.onclick = event => {
-    const button = event.target.closest('[data-cue]')
-    if (button) void listen(Number(button.dataset.cue),
-      micOnly.checked && button.parentElement.querySelector('bdi').textContent)
-  }
-
-  function showCues(cues) {
-    if (renderedCount === cues.length) return
-    const mics = selected.files.microphones || []
-    tracks = new Map(speakers(mics).map((name, i) => [name, mics[i]]))
-    id('mic-only-option').hidden = tracks.size < 2
-    id('transcript-bleed').hidden = tracks.size < 2 || !possibleCrosstalk(cues)
-    listen()
-    renderedCount = cues.length
-    const content = document.createDocumentFragment()
-    // Group long transcripts so the browser can skip layout of distant rows
-    // without removing them from find, keyboard navigation or accessibility.
-    const groupSize = 24
-    let group
-    for (const [index, cue] of cues.entries()) {
-      if (index % groupSize === 0) {
-        group = document.createElement('div')
-        group.style.setProperty('--cue-count', Math.min(groupSize, cues.length - index))
-        content.append(group)
-      }
-      const row = document.createElement('p')
-      const time = document.createElement('button')
-      time.type = 'button'
-      time.dataset.cue = cue.start
-      time.dir = 'ltr'
-      time.textContent = stamp(cue.start)
-      time.setAttribute('aria-label', t('Play from {time}', { time: time.textContent }))
-      const speaker = document.createElement('bdi')
-      speaker.textContent = cue.speaker
-      const text = document.createElement('span')
-      text.dir = 'auto'
-      text.textContent = cue.text
-      row.append(time, ' ', speaker, ' ', text)
-      group.append(row)
-    }
-    cuesList.replaceChildren(content)
-    if (search.value) filterCues()
-    else {
-      id('transcript-skip').hidden = cuesList.hidden = false
-      id('transcript-no-match').hidden = true
-    }
-  }
-
   function showProgress(progress) {
     const meter = id('transcript-progress')
     const percent = id('transcript-percent')
@@ -178,9 +95,9 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     } else meter.removeAttribute('value')
   }
 
-  function showEstimate(estimate, provider) {
+  function showEstimate(estimate, provider, countSelected) {
     id('transcript-estimate').hidden = Boolean(estimate)
-    id('estimate').disabled = Boolean(job)
+    id('estimate').disabled = Boolean(job) || !countSelected
     id('estimate-result').hidden = !estimate
     if (!estimate) return
     const { ms, count } = estimate
@@ -218,16 +135,17 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     id('transcript-settings').disabled = busy
     id('transcript-start').hidden = busy || complete || unavailable
     id('transcript-settings').hidden = unavailable
-    id('transcript-disclosure').textContent = t('Send speech clips from each microphone to {provider} for transcription. Charges may apply.', { provider: name })
+    id('transcript-disclosure').textContent = t('Send speech clips from the selected microphones to {provider} for transcription. Charges may apply.', { provider: name })
     id('parallel-option').hidden = provider !== 'openai' || (notes.estimate?.count ?? Infinity) <= 1
     parallel.checked = notes.parallel !== false
     id('parallel-label').textContent = t('Send up to {count} clips at a time', { count: parallelClips })
     id('transcript-sent').hidden = !busy || complete || notes.estimating
     id('transcribe').textContent = notes.clips || notes.track || notes.receipts?.size ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name })
-    showEstimate(notes.estimate, provider)
+    const countSelected = complete ? 0 : inputs.render(selected)
+    showEstimate(notes.estimate, provider, countSelected)
     // A stop can race the last successful response. Let the user finish
     // walking the local cursor even if no billable work remains.
-    id('transcribe').disabled = !ready || Boolean(job) || (notes.estimate?.count === 0 && !cues.length)
+    id('transcribe').disabled = !countSelected || !ready || Boolean(job) || (notes.estimate?.count === 0 && !cues.length)
     id('transcript-working').hidden = id('transcript-background').hidden = !busy
     showProgress(busy && progress)
     id('transcript-status').textContent = busy && progress ?
@@ -238,12 +156,11 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       error || (!busy && job ? 'A recording is already being processed.' : ''))
     id('transcript-output').hidden = !cues.length || busy && !complete
     id('transcript-partial').hidden = complete
-    if (!id('transcript-output').hidden) showCues(cues)
+    if (!id('transcript-output').hidden) review.render(selected)
     id('summary-start').hidden = busy || !complete || !cues.length || Boolean(summary)
     id('summary-disclosure').textContent = t('Send the transcript and speaker names to {provider} for a summary. Charges may apply.', { provider: name })
     id('summarize').textContent = t('Summarize with {provider}', { provider: name })
     id('summarize').disabled = !ready || Boolean(job)
-    renderRecap(selected)
   }
 
   async function process(take, action) {
@@ -257,6 +174,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     if (!estimating && !configured(provider)) return configure()
     const { notes, files } = take
     if (isSummary !== notes.complete || notes.summary) return
+    if (!isSummary && (notes.excluded?.size || 0) >= files.microphones.length) return
     const controller = new AbortController()
     const { signal } = controller
     job = { take, provider, controller }
@@ -287,8 +205,8 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
             if (id('transcript-status').textContent !== status) id('transcript-status').textContent = status
           }
         }
-        if (estimating) notes.estimate = await estimateSpeech(files, notes, signal, report)
-        else await transcribe(files, notes, provider, signal, report)
+        if (estimating) notes.estimate = await estimateInputs(take, signal, report)
+        else await transcribe(transcriptionFiles(take), notes, provider, signal, report)
       }
       notes.message = estimating ? 'Estimate ready' : ''
     } catch (error) {
@@ -352,15 +270,11 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   dialog.addEventListener('close', () => {
     if (dialog.open) return
     selected = null
-    tracks = null
-    preview.clear()
-    search.value = ''
+    inputs.clear()
+    review.clear()
     flash('')
-    renderedCount = 0
-    cuesList.replaceChildren()
-    renderRecap()
   })
-  window.addEventListener('meeting-languagechange', () => { renderedCount = 0; render() })
+  window.addEventListener('meeting-languagechange', render)
   window.addEventListener('storage', event => {
     if (event.key && !event.key.startsWith('ps-web-tools-meeting-ai-')) return
     if (job && !job.take.notes.estimating && !temporaryKey(job.provider) && (!event.key || event.key === 'ps-web-tools-meeting-ai-' + job.provider)) job.controller.abort()
@@ -371,12 +285,9 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     open(take) {
       selected = take
       take.notes ??= newTranscript()
-      micOnly.checked = false
-      renderedCount = 0
       showDialogue('transcript-dialog')
       render()
       dialog.scrollTop = 0
-      cuesList.scrollTop = 0
       id('summary-text').scrollTop = 0
     },
     discard(take) {
@@ -384,4 +295,236 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       if (selected === take) dialog.close()
     },
   }
+}
+
+// Search covers the entire transcript. Only the current page needs buttons,
+// accessible descriptions and layout. Copy and downloads use the original cues.
+function setupReview(audio, preview) {
+  const search = id('transcript-search')
+  const speaker = id('transcript-speaker')
+  const micOnly = id('mic-only')
+  const list = id('transcript-cues')
+  const previous = id('transcript-prev')
+  const next = id('transcript-next')
+  const page = id('transcript-page')
+  const current = id('transcript-current')
+  const clock = document.createElement('bdi')
+  clock.dir = 'ltr'
+  const recap = setupRecap(audio, { playAt: ms => listen(ms), pause: preview.pause })
+  const pageSize = 96
+  let take, timeline, tracks, language, renderedCount
+  let source, isolated, started = false
+  let matches = [], buttons = [], marked = new Set()
+  let first = 0, here = -1
+
+  function playhead() {
+    return Math.round(audio.currentTime * 1000) + (source?.offsetMs || 0)
+  }
+
+  // The player clock is local to the selected track. Highlight every voice
+  // heard in the mix, but never change the reader's page, scroll or focus.
+  function sync() {
+    const ms = playhead()
+    const active = started && !audio.ended ? timeline.at(ms, isolated) : []
+    if (isolated && source.offsetMs && Number.isFinite(ms)) {
+      const time = stamp(ms)
+      if (time !== clock.textContent) clock.textContent = time
+    }
+    const updated = new Set()
+    here = -1
+    for (const cue of active) {
+      const index = matches.indexOf(cue)
+      if (index >= 0) {
+        here = index
+        const button = buttons[index - first]
+        if (button) updated.add(button)
+      }
+      if (!isolated) for (const citation of recap.citations.get(cue.start) || []) updated.add(citation)
+    }
+    for (const button of marked) if (!updated.has(button)) button.removeAttribute('aria-current')
+    for (const button of updated) if (!marked.has(button)) button.setAttribute('aria-current', 'time')
+    marked = updated
+    current.disabled = here < 0
+  }
+  audio.addEventListener('play', () => { started = Boolean(source); sync() })
+  audio.addEventListener('seeking', () => { started = Boolean(source); sync() })
+  audio.addEventListener('timeupdate', sync)
+  audio.addEventListener('ended', sync)
+
+  function listen(ms, name) {
+    const mic = name && tracks.get(name)
+    const track = mic || take.files.mix
+    if (track !== source) started = false
+    source = track
+    isolated = mic ? name : null
+    preview.select(track)
+    audio.setAttribute('aria-label', mic ? name : t('Meeting mix'))
+    const hint = id('transcript-listen')
+    hint.textContent = mic ? t('Microphone · {name}', { name }) : t('Select a timestamp to listen to the mix.')
+    if (mic && track.offsetMs) {
+      clock.textContent = stamp(ms ?? playhead())
+      hint.append(' · ' + t('Recording time') + ' ', clock)
+    }
+    if (ms !== undefined) return preview.playAt(ms - (track.offsetMs || 0))
+  }
+  micOnly.onchange = () => {
+    if (micOnly.checked || !isolated) return
+    const ms = playhead()
+    if (audio.paused) {
+      listen()
+      audio.currentTime = ms / 1000
+      started = true
+      sync()
+    } else void listen(ms)
+  }
+
+  function showPage(number) {
+    first = number * pageSize
+    page.selectedIndex = number
+    const focused = document.activeElement
+    previous.disabled = !first
+    next.disabled = first + pageSize >= matches.length
+    if ((focused === previous || focused === next) && focused.disabled) page.focus({ preventScroll: true })
+    buttons = []
+    const content = document.createDocumentFragment()
+    const groupSize = 24
+    let group
+    for (let i = first; i < Math.min(first + pageSize, matches.length); i++) {
+      if ((i - first) % groupSize === 0) {
+        group = document.createElement('div')
+        group.style.setProperty('--cue-count', Math.min(groupSize, matches.length - i))
+        content.append(group)
+      }
+      const cue = matches[i]
+      const row = document.createElement('p')
+      const time = document.createElement('button')
+      time.type = 'button'
+      time.tabIndex = i === first ? 0 : -1
+      time.dataset.cue = cue.start
+      time.dir = 'ltr'
+      time.textContent = stamp(cue.start)
+      time.setAttribute('aria-label', t('Play from {time}', { time: time.textContent }) + ' · ' + cue.speaker)
+      buttons.push(time)
+      const who = document.createElement('bdi')
+      who.textContent = cue.speaker
+      const text = document.createElement('span')
+      text.dir = 'auto'
+      text.id = 'transcript-line-' + i
+      text.textContent = cue.text
+      time.setAttribute('aria-describedby', text.id)
+      row.append(time, ' ', who, ' ', text)
+      group.append(row)
+    }
+    list.replaceChildren(content)
+    list.scrollTop = 0
+    sync()
+  }
+
+  function filter() {
+    const found = timeline.filter(speaker.value, search.value)
+    const count = id('transcript-count')
+    count.hidden = !speaker.value && !search.value.trim()
+    count.textContent = count.hidden ? '' : t({ one: '{count} match', other: '{count} matches' }, { count: found.length })
+    id('transcript-nav').hidden = !found.length || count.hidden && found.length <= 5
+    // Typing more characters often leaves the same results on screen.
+    if (!first && found.length && found.length === matches.length && found.every((cue, i) => matches[i] === cue)) return
+    matches = found
+    id('transcript-skip').hidden = list.hidden = !matches.length
+    id('transcript-no-match').hidden = Boolean(matches.length)
+    const total = Math.ceil(matches.length / pageSize)
+    id('transcript-pages').hidden = total < 2
+    const options = document.createDocumentFragment()
+    const number = new Intl.NumberFormat(language)
+    for (let i = 0; total > 1 && i < total; i++) {
+      const label = number.format(i + 1) + '/' + number.format(total) + ' · ' + stamp(matches[i * pageSize].start)
+      options.append(new Option(label, i))
+    }
+    page.replaceChildren(options)
+    showPage(0)
+  }
+
+  function focusLine(index) {
+    if (!matches.length || index < 0) return
+    index = Math.min(index, matches.length - 1)
+    if (index < first || index >= first + pageSize) showPage(Math.floor(index / pageSize))
+    const button = buttons[index - first]
+    button.focus({ preventScroll: true })
+    button.scrollIntoView({ block: 'nearest' })
+  }
+  speaker.onchange = search.oninput = filter
+  page.onchange = () => showPage(page.selectedIndex)
+  previous.onclick = () => showPage(page.selectedIndex - 1)
+  next.onclick = () => showPage(page.selectedIndex + 1)
+  current.onclick = () => focusLine(here)
+  id('transcript-skip').onclick = () => id('transcript-srt').focus()
+  list.onclick = event => {
+    const index = buttons.indexOf(event.target)
+    if (index < 0) return
+    const cue = matches[first + index]
+    void listen(cue.start, micOnly.checked && cue.speaker)
+  }
+  list.addEventListener('focusin', event => {
+    if (!buttons.includes(event.target)) return
+    const previous = buttons.find(button => !button.tabIndex)
+    if (previous === event.target) return
+    if (previous) previous.tabIndex = -1
+    event.target.tabIndex = 0
+  })
+  search.onkeydown = list.onkeydown = event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const index = first + buttons.indexOf(event.target)
+    const last = matches.length - 1
+    const actions = event.target === search ? { Enter: 0, ArrowDown: 0, ArrowUp: last } : {
+      ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: last,
+      PageUp: Math.max(0, index - pageSize), PageDown: index + pageSize,
+    }
+    if (!Object.hasOwn(actions, event.key)) return
+    event.preventDefault()
+    focusLine(actions[event.key])
+  }
+
+  function render(recording) {
+    if (take !== recording) {
+      if (take) clear()
+      take = recording
+    }
+    const { cues } = take.notes
+    recap.render(take)
+    if (renderedCount === cues.length && language === document.documentElement.lang) return sync()
+    renderedCount = cues.length
+    language = document.documentElement.lang
+    timeline = indexCues(cues, language)
+    const mics = take.files.microphones || []
+    tracks = new Map(speakers(mics).map((name, i) => [name, mics[i]]))
+    id('mic-only-option').hidden = tracks.size < 2
+    id('transcript-bleed').hidden = timeline.names.size < 2 || !possibleCrosstalk(cues)
+    listen(undefined, isolated)
+    const selected = speaker.value
+    speaker.replaceChildren(new Option(t('All speakers'), ''))
+    for (const name of timeline.names) {
+      const option = new Option(name, name)
+      option.dir = 'auto'
+      speaker.append(option)
+    }
+    speaker.hidden = timeline.names.size < 2
+    if (!speaker.hidden && timeline.names.has(selected)) speaker.value = selected
+    matches = []
+    filter()
+  }
+
+  function clear() {
+    started = micOnly.checked = false
+    take = timeline = tracks = source = isolated = renderedCount = null
+    preview.clear()
+    search.value = id('transcript-count').textContent = id('transcript-listen').textContent = ''
+    audio.setAttribute('aria-label', t('Meeting mix'))
+    speaker.replaceChildren()
+    page.replaceChildren()
+    list.replaceChildren()
+    matches = []
+    buttons = []
+    marked.clear()
+    recap.render()
+  }
+  return { render, clear }
 }

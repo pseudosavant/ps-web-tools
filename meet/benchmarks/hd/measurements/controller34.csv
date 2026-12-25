@@ -1,0 +1,17 @@
+profile,version,runs,meanBuildRequests,meanMaskWidth,meanRecoveryMs
+healthy,control,25,1,640,19.36
+healthy,candidate,25,1,640,19.36
+lateFence,control,25,1,640,19.36
+lateFence,candidate,25,1,640,19.36
+lateCapture,control,25,2,517.08,3556.51
+lateCapture,candidate,25,2,517.08,3556.51
+slow640,control,25,15.12,551.79,4841.58
+slow640,candidate,25,12.24,543.8,6968.96
+slow512,control,25,15.68,464.96,7481.98
+slow512,candidate,25,3,456.46,6974.76
+busy448,control,25,15.68,464.95,7192.63
+busy448,candidate,25,3,456.46,5899.4
+fast448,control,25,17.88,465.43,7874.25
+fast448,candidate,25,14.04,463.06,9870.86
+fullHD,control,25,15.48,458.52,4387.22
+fullHD,candidate,25,2,449.45,3524.24

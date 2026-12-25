@@ -31,6 +31,22 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
   let mix, limiter, clock, start, checkpoint, closed = false, bytes = 0, failed = false, shared = false
   let pause, frozen = false, startup, deadline, automatic, lastFlush = -Infinity
   const elapsed = () => start === undefined ? 0 : pause?.atMs ?? Math.round((context.currentTime - start) * 1000)
+  // A laptop can sleep without a freeze or audio state event. Detect a
+  // stopped audio clock, even when the wall clock later gets corrected.
+  // Do not count a delayed JS callback if the audio continued normally.
+  let lastTime, lastAudio
+  function sampleClock(reset = false) {
+    if (start === undefined || pause) return
+    const time = performance.now()
+    const audio = elapsed()
+    const missing = Math.round(time - lastTime) - (audio - lastAudio)
+    if (!reset && missing >= 5000 && audio >= lastAudio) {
+      gaps.push({ atMs: lastAudio, durationMs: missing })
+    }
+    lastTime = time
+    lastAudio = audio
+  }
+
   function fail() {
     if (failed) return
     failed = true
@@ -66,6 +82,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
 
   function interrupt() {
     if (closed || failed || !mix || pause) return
+    sampleClock()
     pause = { atMs: elapsed(), time: context.currentTime, wall: Date.now() }
     flush()
     try {
@@ -83,6 +100,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
     gaps.push(gap)
     start += context.currentTime - pause.time
     pause = null
+    sampleClock(true)
     clearTimeout(automatic)
     clearTimeout(deadline)
   }
@@ -137,6 +155,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
     row.done = new Promise(resolve => {
       row.settle = resolve
       recorder.ondataavailable = event => {
+        if (!index && !closed) sampleClock()
         if (!event.data.size) return
         parts.push(event.data)
         bytes += event.data.size
@@ -195,6 +214,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
       clock.offset.value = 0
       clock.start()
       start = context.currentTime
+      sampleClock(true)
       mix = addTrack('', 48000)
       limiter = context.createDynamicsCompressor()
       limiter.threshold.value = -6
@@ -221,6 +241,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
   async function finish() {
     if (closed) return
     closed = true
+    sampleClock()
     const durationMs = elapsed()
     clearTimeout(startup)
     if (pause) closeGap()

@@ -145,6 +145,12 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     label.append(title, info)
     heading.append(label)
     row.append(heading)
+    if (take.deleting) {
+      const status = element('p', 'Deleting recovery copy…')
+      status.setAttribute('role', 'status')
+      row.append(status)
+      return row
+    }
     if (recoveryId && !take.copyMissing) label.append(element('small', 'Recovery copy'))
     if (imported) label.append(element('small', 'Opened from ZIP'))
     if (files.gaps?.length) {
@@ -187,11 +193,23 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       })
       const confirm = button(confirmActions, 'confirm', imported ? 'Remove recording?' : 'Delete recording?', async () => {
         if (recoveryId) {
-          confirm.disabled = cancel.disabled = true
+          refreshId++
+          take.deleting = true
+          id('record-error').textContent = ''
+          const status = element('p')
+          status.setAttribute('role', 'status')
+          status.tabIndex = -1
+          row.replaceChildren(heading, status)
+          status.textContent = t('Deleting recovery copy…')
+          status.focus()
           try { await deleteRecovery(recoveryId) }
           catch {
+            take.deleting = false
             id('record-error').textContent = t('Could not delete the recovery copy. Try again.')
-            confirm.disabled = cancel.disabled = false
+            if (dialog.open) {
+              display()
+              dialog.querySelector('[data-close]').focus()
+            }
             return
           }
         }
@@ -208,29 +226,49 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
 
     let restore
     if (snapshot) {
+      const meter = element('progress')
+      const status = element('p')
+      status.setAttribute('role', 'status')
+      meter.setAttribute('aria-label', t('Restoring audio…'))
+      meter.hidden = true
       restore = button(row, 'restore', 'Restore audio', async () => {
-        restore.disabled = remove.disabled = true
-        restore.textContent = t('Restoring audio…')
+        if (take.restoring) return take.restoring.abort()
+        const job = take.restoring = new AbortController()
+        refreshId++
+        remove.disabled = true
+        status.textContent = t('Restoring audio…')
+        restore.textContent = t('Cancel')
+        meter.value = 0
+        meter.hidden = false
         id('record-error').textContent = ''
         try {
-          const result = await recoverRecording(recoveryId)
-          // The dialog may have closed or changed language during this read.
+          const result = await recoverRecording(recoveryId, {
+            signal: job.signal,
+            progress(value) { meter.value = value },
+          })
+          job.signal.throwIfAborted()
           if (!snapshots.includes(take) || !dialog.open) return
-          discard(take)
           const loaded = { ...result, warning: take.warning }
+          const replacement = renderTake(loaded)
+          discard(take)
           takes.unshift(loaded)
-          if (row.isConnected) {
-            const replacement = renderTake(loaded)
-            row.replaceWith(replacement)
-            replacement.querySelector('select').focus()
-          } else display()
+          const focused = row.contains(document.activeElement)
+          row.replaceWith(replacement)
+          if (focused) replacement.querySelector('select')?.focus()
           refreshControls()
         } catch {
-          id('record-error').textContent = t('Could not restore audio. The copy may have expired or been deleted.')
-          restore.disabled = remove.disabled = false
+          if (!job.signal.aborted) {
+            id('record-error').textContent = t('Could not restore audio. The copy may have expired or been deleted.')
+          }
+        } finally {
+          if (take.restoring === job) take.restoring = null
+          remove.disabled = false
           restore.textContent = t('Restore audio')
+          status.textContent = ''
+          meter.hidden = true
         }
       })
+      row.append(status, meter)
       return row
     }
     const select = element('select')
@@ -292,7 +330,15 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     protect()
   }
 
+  function cancelRestores() {
+    for (const take of snapshots) {
+      take.restoring?.abort()
+      take.restoring = null
+    }
+  }
+
   function releasePlayers() {
+    cancelRestores()
     for (const ui of previews.values()) ui.player.clear()
     previews.clear()
     list.replaceChildren()
@@ -306,6 +352,8 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
 
   // Read only the index on entry. Fetch microphone data only on request.
   async function refreshSnapshots() {
+    // Listing skips locked copies. Never hide a restore in progress.
+    if (snapshots.some(take => take.restoring || take.deleting) || takes.some(take => take.deleting)) return
     const revision = ++refreshId
     try {
       const entries = await listRecoveries()
@@ -431,6 +479,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     async clear() {
       generation++
       refreshId++
+      cancelRestores()
       snapshots = []
       checking?.abort()
       for (const take of [...takes]) discard(take)

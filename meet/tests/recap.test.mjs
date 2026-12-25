@@ -1,6 +1,38 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cueTimes, summaryText } from '../recap.js'
+import { cueTimes, indexCues, summaryText } from '../recap.js'
+
+test('filtering a speaker is exact and combines with text, time and normalized names', () => {
+  const cues = [
+    { start: 75, end: 2400, speaker: 'José', text: 'First vote' },
+    { start: 1300, end: 2500, speaker: 'José (2)', text: 'Second vote' },
+    { start: 3650123, end: 3651432, speaker: 'Alex', text: 'José voted' },
+  ]
+  const { names, filter } = indexCues(cues, 'es')
+  assert.deepEqual([...names], ['José', 'José (2)', 'Alex'])
+  assert.equal(filter('', ' '), cues)
+  assert.deepEqual(filter('', '  jOsE\u0301 '), cues)
+  assert.deepEqual(filter('José', 'vote'), [cues[0]])
+  assert.deepEqual(filter('José (2)', '01:00:50'), [])
+  assert.deepEqual(filter('Alex', '01:00:50'), [cues[2]])
+  assert.deepEqual(filter('', 'first VOTE'), [cues[0]])
+})
+
+test('seeking includes all overlapping voices, even after a shorter turn ends', () => {
+  const cues = [
+    { start: 0, end: 4000, speaker: 'A' },
+    { start: 100, end: 2000, speaker: 'B' },
+    { start: 100, end: 2000, speaker: 'C' },
+    { start: 2000, end: 2300, speaker: 'B' },
+  ]
+  const { at } = indexCues(cues, 'en')
+  for (const ms of [4000, 2000, 100, 0, 3999, -1, 99, 2300]) {
+    for (const name of ['', 'A', 'B', 'C', 'D']) {
+      const audible = cues.filter(cue => cue.start <= ms && ms < cue.end && (!name || cue.speaker === name))
+      assert.deepEqual(at(ms, name).reverse(), audible)
+    }
+  }
+})
 
 test('summary copy and TXT keep legacy text and strip only recognized line markers', () => {
   assert.equal(summaryText('OpenAI notes'), 'OpenAI notes')

@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 export async function checkRecordingCall(host, guest, joinLate) {
   const seconds = Number(process.env.RECORDING_SECONDS || 90)
   assert.ok(Number.isInteger(seconds) && seconds >= 45)
+  const rejoins = Number(process.env.RECORDING_REJOINS || 1)
+  assert.ok(Number.isInteger(rejoins) && rejoins >= 1 && rejoins * 25 <= seconds)
   async function unmute(page) {
     if (await page.getAttribute('#mic-button', 'aria-pressed') !== 'true') await page.click('#mic-button')
     await page.waitForSelector('#mic-button[aria-pressed=true]')
@@ -33,7 +35,7 @@ export async function checkRecordingCall(host, guest, joinLate) {
   await guest.waitForSelector('#record-notice')
   const start = Date.now()
   let pauses = 0
-  let late, report = -600, micSlot = -1, videoSlot = -1, rejoined = false
+  let late, report = -600, micSlot = -1, videoSlot = -1, rejoined = 0
   while (Date.now() - start < seconds * 1000) {
     const elapsed = (Date.now() - start) / 1000
     if (!late && elapsed >= Math.min(60, seconds * .12)) {
@@ -55,13 +57,16 @@ export async function checkRecordingCall(host, guest, joinLate) {
       await unmute(late)
       console.log('Late arrival', elapsed)
     }
-    if (!rejoined && elapsed >= seconds * .37) {
+    const due = seconds * (rejoins === 1 ? .37 : (rejoined + 1) / (rejoins + 1))
+    if (rejoined < rejoins && elapsed >= due) {
+      const beforeRejoin = Date.now()
       await guest.reload()
       await guest.click('#join-button')
       await guest.waitForSelector('#record-notice')
       await unmute(guest)
-      rejoined = true
-      console.log('Guest rejoined', elapsed)
+      await guest.waitForSelector('#record-bar[data-phase=live]')
+      rejoined++
+      console.log(JSON.stringify({ rejoined, elapsed, toLiveMs: Date.now() - beforeRejoin }))
     }
     if (interval && elapsed >= interval * (pauses + 1) && elapsed + 4 < seconds) {
       await host.evaluate(() => window.captureAudio.suspend())
@@ -92,6 +97,7 @@ export async function checkRecordingCall(host, guest, joinLate) {
     await host.waitForTimeout(2250)
   }
 
+  assert.equal(rejoined, rejoins)
   await host.click('#record-bar')
   await host.click('#record-stop')
   await host.waitForSelector('#recordings-dialog')
@@ -99,7 +105,7 @@ export async function checkRecordingCall(host, guest, joinLate) {
   if (pauses) await host.waitForSelector('#recordings-list .take-warning:visible')
   const before = Date.now()
   assert.equal(await host.locator('#recordings-list select option').count(), 4, 'Mix plus three unique microphone tracks')
-  const [download] = await Promise.all([host.waitForEvent('download'), host.click('[data-record=zip]')])
+  const [download] = await Promise.all([host.waitForEvent('download', { timeout: 120000 }), host.click('[data-record=zip]')])
   if (process.env.RECORDING_ARCHIVE) await download.saveAs(process.env.RECORDING_ARCHIVE)
   assert.equal(await download.failure(), null)
   console.log(JSON.stringify({ elapsedMs: before - start, exportMs: Date.now() - before,

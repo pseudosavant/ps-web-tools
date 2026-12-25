@@ -2,7 +2,9 @@
 // signaling, external requests or cloud services. Times are wall-clock seconds.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
@@ -11,23 +13,23 @@ assert.ok(Number.isInteger(seconds) && seconds >= 30)
 assert.ok(process.env.RECORDING_SAMPLE, 'Set RECORDING_SAMPLE to a local speech recording.')
 const sample = await readFile(process.env.RECORDING_SAMPLE)
 assert.ok(sample.length <= 5_000_000)
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
-// Do not silently wait forever if a browser loses the recording tab.
-const deadline = setTimeout(() => {
-  console.error('Recording benchmark exceeded the capture window by five minutes.')
-  void browser.close()
-}, (seconds + 300) * 1000)
-try {
-  const profile = process.env.RECORDING_PROFILE === '1' && await browser.newBrowserCDPSession()
-  async function sampleCPU() {
-    if (!profile) return
-    const { processInfo } = await profile.send('SystemInfo.getProcessInfo')
-    return new Map(processInfo.map(({ id, cpuTime }) => [id, cpuTime]))
+const restart = process.env.RECORDING_RESTART === '1'
+assert.ok(!restart || process.env.RECORDING_RECOVERY === '1', 'A restart needs recovery enabled')
+const scratch = await realpath(tmpdir())
+const directory = restart && await mkdtemp(resolve(scratch, 'meet-recorder-'))
+const executablePath = process.env.CHROME_PATH || undefined
+const origin = 'http://127.0.0.1:4173/'
+let browser
+async function openContext() {
+  let context
+  if (restart) {
+    context = await chromium.launchPersistentContext(directory, { executablePath, serviceWorkers: 'block' })
+    browser = context.browser()
+  } else {
+    browser = await chromium.launch({ executablePath })
+    context = await browser.newContext({ serviceWorkers: 'block' })
   }
-  const context = await browser.newContext({ serviceWorkers: 'block' })
-  const page = await context.newPage()
-  const origin = 'http://127.0.0.1:4173/'
-  await page.context().route('**/*', route => {
+  await context.route('**/*', route => {
     const url = route.request().url()
     if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<button>Start</button>' })
     for (const file of ['recording-audio.js', 'recording-recovery.js', 'recording-files.js', 'recording-worker.js', 'recording-import.js']) {
@@ -35,10 +37,28 @@ try {
     }
     return route.abort()
   })
+  return context
+}
+// Do not silently wait forever if a browser loses the recording tab.
+const deadline = setTimeout(() => {
+  console.error('Recording benchmark exceeded the capture window by five minutes.')
+  void browser?.close()
+}, (seconds + 300) * 1000)
+try {
+  let context = await openContext()
+  const profile = process.env.RECORDING_PROFILE === '1' && await browser.newBrowserCDPSession()
+  async function sampleCPU() {
+    if (!profile) return
+    const { processInfo } = await profile.send('SystemInfo.getProcessInfo')
+    return new Map(processInfo.map(({ id, cpuTime }) => [id, cpuTime]))
+  }
+  const page = await context.newPage()
   page.on('console', entry => console.log(entry.text()))
   await page.goto(origin)
   await page.click('button')
   const archive = process.env.RECORDING_ARCHIVE
+  const lecture = process.env.RECORDING_LECTURE === '1'
+  const silentStall = process.env.RECORDING_STALL === '1'
   const interruptEvery = Number(process.env.RECORDING_INTERRUPT_INTERVAL || 0)
   assert.ok(!interruptEvery || (Number.isInteger(interruptEvery) && interruptEvery >= 10))
   const recovery = process.env.RECORDING_RECOVERY === '1'
@@ -57,7 +77,7 @@ try {
       }
     })
   }
-  let result = await page.evaluate(async ({ seconds, sample, save, recovery, interruptEvery }) => {
+  let result = await page.evaluate(async ({ seconds, sample, save, recovery, interruptEvery, lecture, silentStall }) => {
     const { createAudioRecording } = await import('./recording-audio.js')
     const source = new AudioContext()
     await source.resume()
@@ -91,7 +111,7 @@ try {
       }
     }
     let capture, held = false, interruptions = 0, resumed = 0, lastPause = 0
-    if (interruptEvery) {
+    if (interruptEvery || silentStall) {
       window.AudioContext = class extends AudioContext {
         constructor(...args) { super(...args); capture = this }
       }
@@ -107,6 +127,7 @@ try {
     await rec.ready
     await window.measureCPU?.()
     const start = performance.now()
+    let stalledMs = 0
     let lastReport = -600, lastSwap = 0, swaps = 0
     const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
     while (!interrupted) {
@@ -115,6 +136,19 @@ try {
       // The fifth mic joins late. Alternate speakers with short overlaps,
       // disconnect one remote periodically and replace a live input.
       const tick = Math.floor(elapsed)
+      // Simulate a laptop that stopped delivering audio without reporting
+      // the state transition. Keep the source and the document running.
+      if (silentStall && tick >= 10 && !stalledMs) {
+        const onState = capture.onstatechange
+        capture.onstatechange = null
+        const before = performance.now()
+        await capture.suspend()
+        await delay(6800)
+        await capture.resume()
+        await delay(30)
+        capture.onstatechange = onState
+        stalledMs = Math.round(performance.now() - before)
+      }
       // Alternate a frozen document, an audio device interruption, and both.
       // The source clock keeps running as it would on other participants' devices.
       if (interruptEvery && tick - lastPause >= interruptEvery && tick + 6 < seconds) {
@@ -133,8 +167,9 @@ try {
         lastSwap = tick
       }
       const arrived = elapsed >= Math.min(60, seconds / 4)
-      const active = Math.floor(elapsed / 6) % (arrived ? 5 : 4)
-      for (const [i, data] of remote) data.microphoneOn = i === active || tick % 60 >= 55
+      // Longer turns with occasional questions leave entire decoder windows muted.
+      const active = Math.floor(elapsed / (lecture ? 45 : 6)) % (arrived ? 5 : 4)
+      for (const [i, data] of remote) data.microphoneOn = i === active || (lecture ? tick % 180 >= 177 : tick % 60 >= 55)
       const present = people.filter(p => (arrived || p.userId !== 4) && (p.userId !== 1 || tick % 75 < 63))
       rec.update(present, { remote })
       if (tick - lastReport >= 300 || lastReport === 0 && tick >= 10) {
@@ -149,7 +184,7 @@ try {
     if (recovery) {
       const { listRecoveries } = await import('./recording-recovery.js')
       const active = await listRecoveries()
-      return { interrupted, interruptions, resumed, elapsedMs: end - start, swaps, audioBytes: bytes, chunks, maxInterval, visible: active.length }
+      return { interrupted, interruptions, resumed, stalledMs, elapsedMs: end - start, swaps, audioBytes: bytes, chunks, maxInterval, visible: active.length }
     }
     const { files, failed } = await rec.finish()
     await source.close()
@@ -161,31 +196,44 @@ try {
       link.download = 'recording-soak.zip'
       link.click()
     }
-    return { failed, interrupted, interruptions, resumed, gaps: files.gaps, elapsedMs: end - start, durationMs: files.durationMs, swaps,
+    return { failed, interrupted, interruptions, resumed, stalledMs, gaps: files.gaps, elapsedMs: end - start, durationMs: files.durationMs, swaps,
       count: files.count, audioBytes: bytes, chunks, maxInterval, exportMs, zipBytes: zip.size,
       offsets: files.microphones.map(row => row.offsetMs) }
-  }, { sample: sample.toString('base64'), seconds, save: !!archive, recovery, interruptEvery })
+  }, { sample: sample.toString('base64'), seconds, save: !!archive, recovery, interruptEvery, lecture, silentStall })
   if (recovery) {
     assert.equal(result.interrupted, false)
     assert.equal(result.visible, 0)
     // Drop the writer without calling finish. Recover only the checkpoints
     // committed to disk at the time the recording tab disappeared.
     console.log('Capture complete', JSON.stringify(result))
-    const receiver = await context.newPage()
-    receiver.on('console', entry => console.log(entry.text()))
-    if (archive) listen(receiver)
+    let receiver
+    if (!restart) receiver = await context.newPage()
     await page.close({ runBeforeUnload: false })
     console.log('Writer closed')
+    if (restart) {
+      await context.close()
+      context = await openContext()
+      receiver = await context.newPage()
+      console.log('Browser restarted')
+    }
+    receiver.on('console', entry => console.log(entry.text()))
+    if (archive) listen(receiver)
     await receiver.goto(origin)
     const restored = await receiver.evaluate(async save => {
       const { listRecoveries, recoverRecording, deleteRecovery } = await import('./recording-recovery.js')
       const start = performance.now()
       const [take] = await listRecoveries()
       console.log('Checkpoint bytes', take?.bytes)
-      const { files, interrupted } = await recoverRecording(take.id)
+      let lastStep = 0
+      const { files, interrupted } = await recoverRecording(take.id, { progress(value) {
+        const step = Math.floor(value * 4)
+        if (step > lastStep) console.log('Restored', step * 25 + '%')
+        lastStep = step
+      } })
       console.log('Reconstructed recording', files.durationMs)
       const readMs = performance.now() - start
       const zip = await files.archive()
+      console.log('Archive complete', zip.size)
       const exportMs = performance.now() - start - readMs
       if (save) {
         const link = document.createElement('a')
@@ -210,20 +258,29 @@ try {
     percentOfCore: activeCPU * 100000 / result.elapsedMs, seconds }))
   const omittedMs = result.gaps?.reduce((sum, item) => sum + item.durationMs, 0) || 0
   console.log(JSON.stringify({ ...result, gaps: result.gaps?.length, omittedMs }))
-  if (interruptEvery) {
-    assert.ok(result.interruptions > 0 && result.resumed === result.interruptions)
-    assert.equal(result.gaps?.length, result.interruptions)
-  }
   if (archive) {
     for (let i = 0; !downloaded && i < 300; i++) await new Promise(resolve => setTimeout(resolve, 100))
     assert.ok(downloaded, 'No download after ZIP export')
     await downloaded.saveAs(archive)
   }
+  if (interruptEvery) {
+    assert.ok(result.interruptions > 0 && result.resumed === result.interruptions)
+  }
+  if (silentStall) {
+    assert.ok(result.stalledMs >= 6700)
+    assert.ok(Math.abs(result.gaps[0].durationMs - result.stalledMs) < 500)
+  }
+  assert.equal(result.gaps?.length, result.interruptions + Number(silentStall))
   assert.equal(result.failed || result.interrupted, false)
   assert.equal(result.count, 5)
   assert.ok(result.audioBytes > 0 && result.zipBytes > (result.storedBytes || result.audioBytes))
   assert.ok(result.offsets.at(-1) >= Math.min(60, seconds / 4) * 1000 - omittedMs - 300)
 } finally {
   clearTimeout(deadline)
-  await browser.close()
+  await browser?.close()
+  if (directory) {
+    const folder = await realpath(directory)
+    assert.ok(folder === directory && dirname(folder) === scratch)
+    await rm(folder, { recursive: true, maxRetries: 3 })
+  }
 }

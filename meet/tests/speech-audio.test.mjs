@@ -285,3 +285,68 @@ test('preflight honors cancellation even on the last progress callback', async t
   const ranges = speechRanges(file, controller.signal, () => controller.abort())
   await assert.rejects(collect(ranges), { name: 'AbortError' })
 })
+
+test('resume skips WAV encoding but still reports boundaries for every accepted clip', async t => {
+  const pcm = frames(9900)
+  for (const at of [300, 3300, 6300, 9300]) pcm.fill(.1, at * 16, (at + 400) * 16)
+  decoder(t, () => [pcm])
+  const all = await collect(speechClips(file))
+  const next = await collect(speechClips(file, undefined, undefined, number => number === 1 || number === 3))
+  const times = clip => [clip.startMs, clip.endMs]
+  assert.deepEqual(next.map(times), all.map(times))
+  assert.deepEqual(next.map(clip => Boolean(clip.blob)), [false, true, false, true])
+  for (const i of [1, 3]) assert.deepEqual(await next[i].blob.arrayBuffer(), await all[i].blob.arrayBuffer())
+})
+
+test('complete WebM estimates skip quiet windows and resume keeps exact bytes at every seam', async t => {
+  const mic = webm(48)
+  const pcm = frames(144000)
+  for (const [start, end] of [[30, 900], [56000, 79000], [124300, 126400], [141500, 144000]]) {
+    for (let i = start * 16; i < end * 16; i++) pcm[i] = (i % 97) / 500
+  }
+  const decoded = []
+  decoder(t, data => {
+    decoded.push(data[17])
+    return [pcm.slice(data[17] * 48000, (data.at(-1) + 1) * 48000)]
+  })
+  const reference = await collect(speechClips(mic))
+  const full = decoded.length
+  const plan = await collect(speechRanges(mic))
+  assert.equal(plan.length, 4)
+  assert.deepEqual(plan, reference.map(({ startMs, endMs }) => ({ startMs, endMs })))
+  for (const omit of [[], [1], [1, 3], [2, 3], [1, 2, 3, 4]]) {
+    const progress = []
+    decoded.length = 0
+    const clips = await collect(speechClips(mic, undefined, ms => progress.push(ms), index => omit.includes(index)))
+    assert.ok(decoded.length < full)
+    if (omit.length === clips.length) assert.equal(decoded.length, 0)
+    assert.deepEqual(clips.map(({ startMs, endMs }) => ({ startMs, endMs })), plan)
+    assert.equal(progress.at(-1), 144000)
+    assert.deepEqual(progress, progress.toSorted((a, b) => a - b))
+    for (const [i, clip] of clips.entries()) {
+      if (omit.includes(i + 1)) assert.equal(clip.blob, undefined)
+      else assert.deepEqual(await clip.blob.arrayBuffer(), await reference[i].blob.arrayBuffer())
+    }
+  }
+})
+
+test('an interrupted estimate never skips later audio and changed decode lengths fail closed', async t => {
+  const mic = webm(24)
+  let short = false
+  decoder(t, data => {
+    const start = data[17] * 3000, end = (data.at(-1) + 1) * 3000
+    return [frames(end - start - (short ? 10 : 0)).fill(.2)]
+  })
+  const scan = speechRanges(mic)
+  await scan.next()
+  await scan.return()
+  short = true
+  const fresh = await collect(speechClips(mic))
+  assert.ok(fresh.length > 1)
+  short = false
+  await collect(speechRanges(mic))
+  short = true
+  await assert.rejects(collect(speechClips(mic)), { name: 'EncodingError' })
+  // The discarded index cannot cause a permanent failure on retry.
+  assert.equal((await collect(speechClips(mic))).length, fresh.length)
+})

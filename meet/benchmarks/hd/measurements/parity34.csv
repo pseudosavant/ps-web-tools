@@ -1,0 +1,13 @@
+suite,mask,output,mode,grain,frames,maskDiff,rgbDiff,peak,movingPixels
+fine-horizontal,448x256,1280x720,very-low,1,48,0,0,0,19081
+fine-horizontal,512x288,1280x720,very-low,1,48,0,0,0,24702
+fine-horizontal,640x384,1280x720,very-low,1,48,0,0,0,39891
+low-horizontal,448x256,1280x720,low,1,48,0,0,0,22075
+low-horizontal,512x288,1280x720,low,1,48,0,0,0,28032
+low-horizontal,640x384,1280x720,low,1,48,0,0,0,45636
+low-vertical,256x448,720x1280,low,1,48,0,0,0,33004
+low-vertical,288x512,720x1280,low,1,48,0,0,0,42408
+low-vertical,384x640,720x1280,low,1,48,0,0,0,70657
+replace-vertical,256x448,720x1280,replace,0,48,0,0,0,32336
+replace-vertical,288x512,720x1280,replace,0,48,0,0,0,41641
+replace-vertical,384x640,720x1280,replace,0,48,0,0,0,69107

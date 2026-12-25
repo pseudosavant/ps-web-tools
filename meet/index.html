@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.15.0">
+  <meta name="room-to-meet-version" content="0.16.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -420,11 +420,18 @@ line two
     <div id="transcript-start" class="ai-request">
       <p id="transcript-disclosure"></p>
       <p class="hint">Only send audio you have permission to share.</p>
+      <details id="transcript-inputs" hidden>
+        <summary></summary>
+        <label class="check" hidden><input type="checkbox">All microphones</label>
+        <div></div>
+        <p class="hint" role="status"></p>
+      </details>
+      <p class="hint" id="microphone-warning" hidden>Selected microphones may pick up other voices.</p>
       <div id="transcript-estimate">
         <button type="button" class="help-link" id="estimate" aria-describedby="estimate-hint">Estimate before sending</button>
         <p class="hint" id="estimate-hint">Check speech on this device. No audio is uploaded.</p>
       </div>
-      <div id="estimate-result" hidden>
+      <div id="estimate-result" role="status" aria-atomic="true" hidden>
         <strong id="estimate-duration"></strong>
         <p id="estimate-cost"></p>
         <p id="estimate-details" class="hint"></p>
@@ -445,15 +452,28 @@ line two
       <div class="ai-output-header"><h3 id="transcript-heading">Transcript</h3>
         <button type="button" class="help-link" id="transcript-copy">Copy transcript</button>
       </div>
-      <audio controls preload="metadata" id="transcript-audio" aria-label="Meeting mix"></audio>
+      <audio controls preload="metadata" id="transcript-audio" aria-label="Meeting mix" aria-describedby="transcript-listen"></audio>
       <p class="hint" id="transcript-listen">Select a timestamp to listen to the mix.</p>
       <p class="take-warning" id="transcript-bleed" hidden>Similar speech appears on several mics. Check the speaker names.</p>
       <label class="check" id="mic-only-option" hidden><input type="checkbox" id="mic-only" autocomplete="off"> Play only the speaker’s mic at each timestamp</label>
-      <input id="transcript-search" type="search" placeholder="Search transcript" aria-label="Search transcript" aria-controls="transcript-cues" autocomplete="off">
+      <div id="transcript-filters">
+        <select id="transcript-speaker" aria-label="Filter by speaker" aria-controls="transcript-cues" dir="auto" hidden></select>
+        <input id="transcript-search" type="search" placeholder="Search transcript" aria-label="Search transcript" aria-controls="transcript-cues" aria-describedby="transcript-keys" autocomplete="off">
+      </div>
       <p class="hint" id="transcript-no-match" role="status" hidden>No matching lines</p>
       <p id="transcript-partial" class="hint" hidden>Some speakers may be missing from this partial transcript.</p>
       <button type="button" id="transcript-skip" class="help-link">Skip transcript</button>
-      <div class="ai-output" role="region" tabindex="0" aria-labelledby="transcript-heading" id="transcript-cues"></div>
+      <div id="transcript-nav" hidden>
+        <div id="transcript-pages">
+          <button type="button" id="transcript-prev" aria-label="Previous page" title="Previous page" aria-controls="transcript-cues"><span aria-hidden="true">‹</span></button>
+          <select id="transcript-page" aria-label="Transcript page" aria-controls="transcript-cues" dir="ltr"></select>
+          <button type="button" id="transcript-next" aria-label="Next page" title="Next page" aria-controls="transcript-cues"><span aria-hidden="true">›</span></button>
+        </div>
+        <span class="hint" role="status" id="transcript-count" hidden></span>
+        <button type="button" class="help-link" id="transcript-current" aria-controls="transcript-cues" disabled>Show current line</button>
+      </div>
+      <span class="visually-hidden" id="transcript-keys">Use the up and down arrows to move between lines. Press Enter to play.</span>
+      <div class="ai-output" role="region" aria-labelledby="transcript-heading" aria-describedby="transcript-keys" id="transcript-cues"></div>
       <div class="ai-exports">
         <button type="button" class="button button-secondary" id="transcript-srt">Download SRT</button>
         <button type="button" class="button button-secondary" id="transcript-vtt">Download WebVTT</button>

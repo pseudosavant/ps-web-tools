@@ -4,17 +4,26 @@ import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+const playwright = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+const engine = process.env.UPDATE_BROWSER || 'chromium'
+assert.ok(['chromium', 'firefox', 'webkit'].includes(engine))
 const version = JSON.parse(readFileSync('package.json')).version
 const next = '9.9.9'
 const requests = []
 let release, snapshots
-const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c', '0.10.0': '6c5ac0d', '0.11.0': 'ed230ad', '0.12.0': '172c3c5', '0.13.0': '7b9121f', '0.14.0': 'f6e5c66' }
+const holdRequest = process.env.UPDATE_PENDING === '1'
+const probe = 'vendor/background-effects/longpipe/update-test.bin'
+let pendingResponse
+const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c', '0.10.0': '6c5ac0d', '0.11.0': 'ed230ad', '0.12.0': '172c3c5', '0.13.0': '7b9121f', '0.14.0': 'f6e5c66', '0.15.0': '7645122' }
+const archives = new Map()
 function previous(tag) {
+  if (archives.has(tag)) return archives.get(tag)
   const id = versions[tag]
   const names = execFileSync('git', ['-c','core.safecrlf=false','diff','--diff-filter=M','--name-only','--relative',id, '--', '.'], { encoding:'utf8' })
   const files = names.trim().split('\n').filter(name => /^[\w.-]+\.(?:html|js|css)$/.test(name))
-  return new Map(files.map(file => [file, execFileSync('git', ['show', id+':meet/'+file])]))
+  const archive = new Map(files.map(file => [file, execFileSync('git', ['show', id+':meet/'+file])]))
+  archives.set(tag, archive)
+  return archive
 }
 const mime = { js: 'text/javascript', html: 'text/html', webmanifest: 'application/manifest+json',
   css: 'text/css', png: 'image/png', svg: 'image/svg+xml', json: 'application/json' }
@@ -22,6 +31,10 @@ const server = createServer((req, res) => {
   const path = req.url.split('?')[0].replace(/^\/meet\//, '') || 'index.html'
   if (!/^[\w./-]+$/.test(path) || path.includes('..') || path.startsWith('/')) return res.writeHead(404).end()
   requests.push(req.url)
+  if (holdRequest && path === probe) {
+    pendingResponse = res
+    return
+  }
   try {
     let body = readFileSync(path)
     if (snapshots.has(path)) {
@@ -37,14 +50,22 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 let browser
 try {
-  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.CHROME_PATH || undefined } : {})
   const url = 'http://127.0.0.1:' + server.address().port + '/meet/'
-  for (const start of Object.keys(versions)) await rehearse(start)
+  const rounds = Number(process.env.UPDATE_ROUNDS || 1)
+  const from = process.env.UPDATE_FROM?.split(',') || Object.keys(versions)
+  assert.ok(Number.isInteger(rounds) && rounds > 0 && from.every(v => versions[v]))
+  for (let round = 0; round < rounds; round++) {
+    for (const start of from) await rehearse(start)
+  }
   async function rehearse(start) {
     release = start
     snapshots = previous(start)
     const context = await browser.newContext()
     const errors = []
+    const pending = new Set()
+    context.on('request', request => pending.add(request))
+    for (const event of ['requestfinished', 'requestfailed']) context.on(event, request => pending.delete(request))
     context.on('page', page => page.on('pageerror', e => errors.push(e.message)))
     const original = await context.newPage()
     const check = async (page, v) => {
@@ -60,9 +81,21 @@ try {
     await original.waitForFunction(() => navigator.serviceWorker.controller)
     await original.evaluate(async () => { await caches.open('ps-web-tools-meet-unrelated') })
     await original.evaluate(() => { window.running = true })
-    const tab = await context.newPage()
+    let tab = await context.newPage()
     await tab.goto(url)
     await check(tab, release)
+    if (holdRequest) {
+      // Keep one same-origin model fetch open while another tab updates.
+      // A previous worker may remain active until the transfer completes.
+      await original.evaluate(file => {
+        window.modelRequest = fetch(file).then(r => r.text())
+      }, probe)
+      const until = Date.now() + 5000
+      while (!pendingResponse) {
+        assert.ok(Date.now() < until, 'Missing model request')
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+    }
     release = version
     // Workers from 0.8 onward must serve a consistent release on the first ordinary reload.
     await tab.reload()
@@ -74,14 +107,40 @@ try {
         const keys = await caches.keys()
         return reg?.active?.state === 'activated' && !reg.waiting && !reg.installing &&
           keys.includes('ps-web-tools-meet-' + v) && !keys.includes('ps-web-tools-meet-50') && !keys.includes('ps-web-tools-meet-0.8.0') &&
-          !keys.includes('ps-web-tools-meet-0.9.0') && !keys.includes('ps-web-tools-meet-0.10.0') && !keys.includes('ps-web-tools-meet-0.11.0') && !keys.includes('ps-web-tools-meet-0.12.0') && !keys.includes('ps-web-tools-meet-0.13.0') && !keys.includes('ps-web-tools-meet-0.14.0')
+          !keys.includes('ps-web-tools-meet-0.9.0') && !keys.includes('ps-web-tools-meet-0.10.0') && !keys.includes('ps-web-tools-meet-0.11.0') && !keys.includes('ps-web-tools-meet-0.12.0') && !keys.includes('ps-web-tools-meet-0.13.0') && !keys.includes('ps-web-tools-meet-0.14.0') && !keys.includes('ps-web-tools-meet-0.15.0')
       }, value)) {
-        assert.ok(Date.now() < timeout, 'The new worker did not activate')
+        if (Date.now() >= timeout) {
+          const state = await tab.evaluate(async () => {
+            const reg = await navigator.serviceWorker.getRegistration()
+            const keys = await caches.keys()
+            const cachesByVersion = {}
+            for (const key of keys) cachesByVersion[key] = (await (await caches.open(key)).keys()).length
+            return { active: reg?.active?.state, installing: reg?.installing?.state, waiting: reg?.waiting?.state, cachesByVersion }
+          })
+          console.log(JSON.stringify({ start, expected: value, ...state, errors,
+            pending: [...pending].map(r => new URL(r.url()).pathname),
+            workerRequests: requests.filter(url => url === '/meet/sw.js').length }))
+          assert.fail('The new worker did not activate')
+        }
         await new Promise(resolve => setTimeout(resolve, 100))
       }
     }
+    if (holdRequest) {
+      await tab.waitForFunction(async v => (await caches.keys()).includes('ps-web-tools-meet-' + v), version)
+      await tab.reload()
+      await check(tab, version)
+      pendingResponse.writeHead(200, { 'content-type': 'application/octet-stream' }).end('ok')
+      pendingResponse = null
+      assert.equal(await original.evaluate(() => window.modelRequest), 'ok')
+    }
     await active(version)
-    await tab.reload()
+    if (process.env.UPDATE_REOPEN === '1') {
+      // Test the new-tab workaround separately from ordinary reloads.
+      await tab.close()
+      tab = await context.newPage()
+      await tab.goto(url)
+      console.log('Opened a new tab after worker activation')
+    } else await tab.reload()
     await check(tab, version)
     console.log('Replaced', start, 'with', version, 'with original tab still open')
     requests.length = 0
@@ -106,5 +165,6 @@ try {
   }
 } finally {
   await browser?.close()
+  pendingResponse?.destroy()
   server.close()
 }

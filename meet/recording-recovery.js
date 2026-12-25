@@ -1,8 +1,10 @@
-import { recordingFiles, withDuration } from './recording-files.js'
+import { recordingFiles, timedRead, withDuration } from './recording-files.js'
 
 const name = 'ps-web-tools-meet-audio'
 const lifetime = 24 * 60 * 60 * 1000
 const stores = ['takes', 'chunks']
+const pageBytes = 4 * 1024 ** 2
+const maxItems = 512
 
 export function supportsRecovery() {
   try { return Boolean(globalThis.indexedDB && navigator.locks?.request && crypto.randomUUID) }
@@ -78,10 +80,26 @@ function transact(db, mode, run) {
 }
 
 const range = (id, first = 0, last = Number.MAX_SAFE_INTEGER) => IDBKeyRange.bound([id, first], [id, last])
-const remove = (db, id) => transact(db, 'readwrite', (takes, chunks) => {
-  takes.delete(id)
-  chunks.delete(range(id))
-})
+
+async function remove(db, id) {
+  // One large delete can block every writer for seconds in disk-backed
+  // storage. Read only keys, without relying on the saved chunk count.
+  // The per-recording lock still covers the entire deletion.
+  let first = true
+  for (;;) {
+    const keys = await transact(db, 'readonly', (_, chunks) => chunks.getAllKeys(range(id), maxItems + 1))
+    const last = keys.length <= maxItems
+    await transact(db, 'readwrite', (takes, chunks) => {
+      if (last) takes.delete(id)
+      // If the browser closes, even older versions recognize this entry
+      // as expired and continue cleanup. Never restore a partial deletion.
+      else if (first) takes.put({ id, updated: 0, tracks: [] })
+      chunks.delete(last ? range(id) : IDBKeyRange.bound([id, 0], keys[maxItems - 1]))
+    })
+    if (last) return
+    first = false
+  }
+}
 
 async function readTake(db, id) {
   const take = await transact(db, 'readonly', takes => takes.get(id))
@@ -109,7 +127,7 @@ async function visit(db, clear = false) {
 async function visitExisting(clear) {
   if (!supportsRecovery()) return []
   // Don't create a database on browsers that can check for an existing one.
-  if (indexedDB.databases && !(await indexedDB.databases()).some(db => db.name === name)) return []
+  if (indexedDB.databases && !(await timedRead(indexedDB.databases())).some(db => db.name === name)) return []
   return withDatabase(db => visit(db, clear))
 }
 
@@ -137,11 +155,19 @@ export function startRecovery(onError, gaps = []) {
       await visit(db)
       for (;;) {
         if (!pending.length && !final) await new Promise(resolve => { wake = resolve })
-        const batch = pending, ending = final
-        pending = []
+        // A suspended tab can deliver many chunks together. Commit small,
+        // independent batches and mark the take complete only on the last.
+        let count = 0, bytes = 0
+        while (count < pending.length && count < maxItems) {
+          bytes += pending[count].blob.size
+          if (count && bytes > pageBytes) break
+          count++
+        }
+        const batch = pending.splice(0, count)
+        const ending = !pending.length && final
         // Small binary values avoid one filesystem-backed Blob per track
         // every three seconds. Convert before opening the transaction.
-        const buffers = await Promise.all(batch.map(item => item.blob.arrayBuffer()))
+        const buffers = await timedRead(Promise.all(batch.map(item => item.blob.arrayBuffer())))
         for (const { index, label, offsetMs, type, endMs, blob } of batch) {
           if (!take.tracks[index]) {
             const safe = String(label ?? '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '').trim()
@@ -198,22 +224,50 @@ export function startRecovery(onError, gaps = []) {
   }
 }
 
-export async function recoverRecording(id) {
+export async function recoverRecording(id, { signal, progress } = {}) {
+  signal?.throwIfAborted()
   return locked(id, 'read', () => withDatabase(async db => {
     const take = await readTake(db, id)
     if (!take) throw Error('Recovery unavailable')
     // Bound JS memory when restoring long meetings. Preserve arrival order
     // within each track even if several microphones started at different times.
     const parts = take.tracks.map(() => [])
-    for (let first = 0; first < take.chunks; first += 128) {
-      const last = Math.min(take.chunks, first + 128) - 1
-      const batch = await transact(db, 'readonly', (_, chunks) => chunks.getAll(range(id, first, last)))
+    if (!Number.isSafeInteger(take.chunks) || take.chunks < 1 ||
+        !Number.isSafeInteger(take.bytes) || take.bytes < 1) throw Error('Invalid recording')
+    // Overlap one read with Blob assembly. Aim for two MiB per page on
+    // average. The separate item limit keeps tiny silent tracks responsive.
+    const size = Math.max(1, Math.min(192, Math.floor(pageBytes / 2 * take.chunks / take.bytes)))
+    function read(first) {
+      const last = Math.min(take.chunks, first + size) - 1
+      return transact(db, 'readonly', (_, chunks) => chunks.getAll(range(id, first, last)))
+    }
+    let bytes = 0, next
+    for (let first = 0; first < take.chunks; first += size) {
+      signal?.throwIfAborted()
+      const last = Math.min(take.chunks, first + size) - 1
+      const batch = await (next || read(first))
+      signal?.throwIfAborted()
       if (batch.length !== last - first + 1) throw Error('Missing audio chunks')
+      if (last + 1 < take.chunks) {
+        next = read(last + 1)
+        // Keep the original rejection for the next iteration. Cancellation
+        // or validation can end the loop before it consumes this page.
+        next.catch(() => {})
+      }
       // One Blob per track per page avoids thousands of tiny Blob handles.
       const buffers = []
-      for (const { index, data } of batch) (buffers[index] ??= []).push(data)
+      for (const { index, data } of batch) {
+        if (!Number.isInteger(index) || !parts[index] || !(data instanceof ArrayBuffer)) throw Error('Invalid audio chunk')
+        bytes += data.byteLength
+        if (bytes > take.bytes) throw Error('Invalid recording size')
+        const buffer = buffers[index] ??= []
+        buffer.push(data)
+      }
       buffers.forEach((page, index) => parts[index].push(new Blob(page)))
+      progress?.((last + 1) / (take.chunks + 1))
     }
+    signal?.throwIfAborted()
+    if (bytes !== take.bytes || parts.some(row => !row.length)) throw Error('Missing audio chunks')
     const { durationMs, interrupted } = take
     const rows = await Promise.all(take.tracks.map(async (track, i) => {
       const { label, offsetMs, type, endMs } = track
@@ -227,6 +281,9 @@ export async function recoverRecording(id) {
     // Closing a gap can race a pending write of an earlier checkpoint.
     const files = recordingFiles(rows.filter(Boolean), durationMs, take.gaps?.filter(gap => gap.atMs <= durationMs))
     if (!files) throw Error('Missing recording')
+    signal?.throwIfAborted()
+    progress?.(1)
+    signal?.throwIfAborted()
     return { files, date: new Date(take.started), recoveryId: id, interrupted }
   }))
 }

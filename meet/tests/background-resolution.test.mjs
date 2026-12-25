@@ -90,6 +90,61 @@ test('an active packed mask avoids the slower floating-point fallback under load
   assert.equal(probes(6, 48, false), 384)
 })
 
+function packedFeed(cap) {
+  const resolution = matteResolution(false)
+  let now = 0
+  return (frames, gap, gpuMs) => {
+    for (let i = 0; i < frames; i++) {
+      resolution.frame(1000 / 30, now += gap)
+      if (i % 4 === 3) resolution.sample(gpuMs, 1280, 720, 1000 / 30, cap, true)
+    }
+    return resolution.size.w
+  }
+}
+
+test('after 512 overload, fast probes alone cannot trigger another packed build', () => {
+  for (const cap of [512, 640]) {
+    const feed = packedFeed(cap)
+    assert.equal(feed(80, 34, 8), cap)
+    assert.equal(feed(240, 46, 55), 448)
+    assert.equal(feed(640, 40, 8), 448)
+    // Delivery recovers before the GPU has spare time to try a bigger mask.
+    assert.equal(feed(320, 34, 28), 448)
+    assert.equal(feed(96, 34, 8), 512)
+    assert.equal(feed(96, 34, 8), cap)
+  }
+})
+
+test('a failed packed retry waits longer only if the new graph fails quickly', () => {
+  for (const [cap, smaller] of [[512, 448], [640, 512]]) {
+    const feed = packedFeed(cap)
+    assert.equal(feed(80, 34, 8), cap)
+    assert.equal(feed(24, 46, 55), smaller)
+    assert.equal(feed(240, 34, 8), cap)
+    assert.equal(feed(24, 46, 55), smaller)
+    assert.equal(feed(240, 34, 8), smaller)
+    assert.equal(feed(120, 34, 8), cap)
+    assert.equal(feed(480, 34, 8), cap)
+    assert.equal(feed(24, 46, 55), smaller)
+    assert.equal(feed(240, 34, 8), cap)
+  }
+})
+
+test('packed mobile recovery still works without desktop delivery measurements', () => {
+  const resolution = matteResolution(true)
+  const probes = (count, ms) => {
+    for (let i = 0; i < count; i++) {
+      resolution.sample(ms, 1280, 720, 1000 / 30, 512, resolution.size.w >= 448)
+    }
+    return resolution.size.w
+  }
+  assert.equal(probes(48, 8), 512)
+  for (let run = 0; run < 2; run++) {
+    assert.equal(probes(6, 48), 448)
+    assert.equal(probes(60, 8), 512)
+  }
+})
+
 test('a smaller source still takes priority over the packed camera grid', () => {
   const resolution = matteResolution(false)
   resolution.sample(12, 224, 396, 1000 / 30, 512, true)

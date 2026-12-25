@@ -51,12 +51,47 @@ export function cueTimes(cues, durationMs) {
   return times
 }
 
+// Cues are ordered by start, but overlapping voices can finish in any order.
+// Keep the latest end seen so far to find all active lines after a seek.
+export function indexCues(cues, language) {
+  const names = new Set()
+  let latest = 0, terms
+  const through = cues.map(cue => {
+    names.add(cue.speaker)
+    latest = Math.max(latest, cue.end)
+    return latest
+  })
+  const normalize = value => value.normalize('NFC').toLocaleLowerCase(language)
+  function filter(speaker, search) {
+    const query = normalize(search.trim())
+    if (!speaker && !query) return cues
+    if (query) terms ??= cues.map(cue => normalize(stamp(cue.start) + ' ' + cue.speaker + ' ' + cue.text))
+    return cues.filter((cue, i) => (!speaker || cue.speaker === speaker) && (!query || terms[i].includes(query)))
+  }
+  function at(ms, speaker) {
+    const active = []
+    let lo = 0, hi = cues.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (cues[mid].start <= ms) lo = mid + 1
+      else hi = mid
+    }
+    for (let i = lo - 1; i >= 0 && through[i] > ms; i--) {
+      const cue = cues[i]
+      if (cue.end > ms && (!speaker || cue.speaker === speaker)) active.push(cue)
+    }
+    return active
+  }
+  return { names, filter, at }
+}
+
 export function setupRecap(audio, preview) {
   const output = document.getElementById('summary-output')
   const box = document.getElementById('summary-text')
   const jump = document.getElementById('summary-jump')
   const pause = document.getElementById('summary-pause')
   const controls = document.getElementById('summary-tools')
+  const citations = new Map()
   let rendered, language
   jump.onchange = () => {
     const heading = box.querySelectorAll('h4')[jump.selectedIndex - 1]
@@ -75,7 +110,7 @@ export function setupRecap(audio, preview) {
   audio.addEventListener('play', sync)
   audio.addEventListener('pause', sync)
 
-  return take => {
+  function render(take) {
     const notes = take?.notes
     if (notes?.summary && rendered === notes && language === locale()) return
     rendered = notes?.summary ? notes : null
@@ -83,6 +118,7 @@ export function setupRecap(audio, preview) {
     output.hidden = !rendered
     box.replaceChildren()
     jump.replaceChildren()
+    citations.clear()
     controls.hidden = true
     if (!rendered) return
     // Keep oversized or unusually dense output readable without expanding
@@ -121,7 +157,10 @@ export function setupRecap(audio, preview) {
         if (buttons >= 256 || !times.has(time)) continue
         const button = document.createElement('button')
         button.type = 'button'
-        button.dataset.cue = times.get(time)
+        const start = times.get(time)
+        button.dataset.cue = start
+        if (!citations.has(start)) citations.set(start, [])
+        citations.get(start).push(button)
         button.setAttribute('aria-label', t('Play from {time}', { time }))
         button.dir = 'ltr'
         button.textContent = time
@@ -137,4 +176,5 @@ export function setupRecap(audio, preview) {
     sync()
     controls.hidden = jump.hidden && pause.hidden
   }
+  return { render, citations }
 }

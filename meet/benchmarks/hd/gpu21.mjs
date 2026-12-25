@@ -22,15 +22,16 @@ const options={
   labels:process.env.LABELS21==='1',gl:process.env.GL21==='1',warm:process.env.WARM21==='1',video:process.env.VIDEO21==='1',yuv:process.env.YUV21==='1'
 }
 assert.ok(options.scenes.every(n=>Number.isInteger(n)&&n>=1)&&options.frameCount>=1&&Number.isInteger(options.first)&&options.first>=0&&options.first+options.frameCount<=48)
+options.scale34=process.env.STUDY34==='1'&&options.yuv&&options.screen===720&&!options.resample
 if(options.first)assert.ok(options.labels&&!options.yuv)
 if(options.fallback33)assert.ok(options.study33&&mode==='compare'&&dims==='448'&&!options.labels&&!options.gl)
-if(options.study33)assert.ok(!options.gl&&cases.every(name=>name==='release'))
+if(options.study33)assert.ok(!options.gl&&cases.every(name=>name==='release'||(name==='packed34'&&process.env.STUDY34==='1')))
 const shapes={384:224,448:256,512:288,640:384,1024:640,1280:768}
 const root='http://127.0.0.1:4173/meet/'
 const assets=new Map()
 if(options.grain33)assets.set('longpipe-noise.js',await readFile('longpipe-noise.js','utf8'))
 if(options.yuv){
-  assert.ok(!options.portrait&&!options.labels&&options.screen===(options.resample?720:1080)&&options.scenes.length===1)
+  assert.ok(!options.portrait&&!options.labels&&options.screen===(options.resample||options.scale34?720:1080)&&options.scenes.length===1)
   if(options.resample)assert.deepEqual(cases,['resize'])
   const file=await open(process.env.TEST_CAMERA,'r')
   try{
@@ -82,7 +83,7 @@ try {
   }
 }finally{await browser.close()}
 
-async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,frameCount,first,portrait,scenes,labels,gl,warm,video,yuv,resample,study33,fallback33,grain33}){
+async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,frameCount,first,portrait,scenes,labels,gl,warm,video,yuv,resample,study33,fallback33,grain33,scale34}){
   const {timestamp18}=await import('./benchmarks/hd/profile18.js')
   const lib=await import('./vendor/background-effects/longpipe/model.js')
   const {unpackWeights}=await import('./0/longpipe-packed.js')
@@ -167,15 +168,17 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
     const effect=await renderer.createGpuEffect({...size,meter,noise,learned:true,mode:background?'replace':'blur',background,weights,config,lib:{...lib,TierModel}})
     if(lower&&effect.integer)throw Error('Expected floating point control')
     if(!lower&&!effect.integer&&(w!==384||names[id].includes('tiny')))throw Error('No integer model '+id)
-    if(resample){
+    if(resample||scale34){
       if(!yuv)throw Error('The resize comparison needs YUV21=1')
       const render=effect.render.bind(effect)
       const size={width:W,height:H}
-      if(id===0){
+      // STUDY34 uses the production worker resize on both sides. Only
+      // the older resize experiment changes the camera import itself.
+      if(id===0||scale34){
         const worker=new OffscreenCanvas(W,H).getContext('2d',{alpha:false})
-        effect.render=(frame,strength)=>{
+        effect.render=(frame,strength,_,levels)=>{
           worker.drawImage(frame,0,0,W,H)
-          return render(worker.canvas,strength,size)
+          return render(worker.canvas,strength,size,levels)
         }
       }else effect.render=(frame,strength)=>render(frame,strength,size)
     }
@@ -187,6 +190,7 @@ async function compare({names,w,h,name,mode,stages,rounds,batch,level,screen,fra
   }
   const now=performance.now.bind(performance)
   const report={mode,width,height,W,H,name,level,rounds,batch,scenes,first,video,yuv,resample}
+  if(scale34)report.scale34=true
   if(study33)Object.assign(report,{study33,grain33,fallback33})
   const test=await prepare(names.indexOf(name))
   let ref

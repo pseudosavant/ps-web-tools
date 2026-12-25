@@ -1,4 +1,5 @@
 .tile video { object-position: center; }
+.tile .avatar { position: relative; }
 .tile:not(.tile-screen) video { object-fit: cover; }
 .tile.tile-screen video, .tile.tile-full-frame video { object-fit: contain; }
 

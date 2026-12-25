@@ -1,5 +1,151 @@
 # Meeting audio and transcription tests
 
+## Recording and transcription in 0.16.0
+
+The tests below use public speech, generated data and simulated provider responses. No new provider requests were made. Times are measurements on one Windows laptop and can vary with concurrent calls and GPU load.
+
+### What mattered most
+
+1. **Recover the recording.** A failed save can cost hours of work. Bounded writes and cancelable reads take priority over faster export. The burst test below measured the cost of that choice.
+2. **Get people back into the call.** A missed approval message can strand a guest. The [join tests](call-reliability.md) measure retries, extra messages and what happens after a removal.
+3. **Keep control of uploads.** Select microphones and estimate before sending. Aggressive echo filtering saved time in the lab but lost quiet overlapping speech. It stays out of this release.
+4. **Spend less time preparing and reading long transcripts.** Compare every prepared clip against a fresh decode. Page the transcript while keeping search, playback and exports complete.
+5. **Avoid unnecessary camera work.** The [camera study](hd/STUDY34.md) found fewer repeated model changes under pressure. A faster shader also dropped more frames during playback, so it stays in the benchmark.
+
+### Restarting and recovering audio
+
+A 45-minute Chrome run used five microphones, 45-second turns, occasional overlap, a late arrival and one participant disconnecting for 12 seconds every 75 seconds. All 23 intentional suspensions resumed. The recorder swapped inputs 29 times. I closed the writer tab without finishing, restored the last checkpoint in another tab in 469 ms and exported a 43.2 MB ZIP in 177 ms. The recovered duration was 44:18.285 with 41.680 seconds of reported gaps. The ZIP passed CRC checks. FFmpeg decoded all six files with no errors and every end time was within 45 ms of its header. All twelve silences of three seconds or more in the mix coincided with a scheduled disconnect.
+
+I also saved the same audio and timing through the 0.15.0 recovery writer in an isolated Edge profile. I closed the browser, reopened it with 0.16.0 and restored through the recordings dialog in 1.09 seconds. The ZIP matched byte for byte. A second restart confirmed that deleting the copy removed it.
+
+Two 69-second runs in Edge and Chrome separately suppressed an audio state notification while suspending the capture clock for about 6.8 seconds. Both found all three gaps, including two regular interruptions. FFmpeg decoded the files without errors. The largest difference between audio and header duration was 59 ms. The new check estimates missing time if the audio clock falls at least five seconds behind the browser clock between samples. Losing both clocks can still go undetected.
+
+I repeated the shorter interruption test in Chrome and Edge with both WebM/Opus and MP4/AAC. Each of the four runs captured two interruptions, preserved both gap entries after recovery and produced the same ZIP before and after restoring. The three decoded endpoints in each run were within 43 ms of the recording duration. Replaced microphones stayed silent after removal, and the surviving input kept recording.
+
+### Five and a half hours of real-time audio
+
+The Edge tests closed the writer tab without calling Stop. A second tab read the saved checkpoint and downloaded a ZIP. Both runs used the same public speech loop and five microphones. Turns changed every six seconds. All present mics were active in the last five seconds of every minute. One person arrived after a minute and one disconnected for 12 seconds every 75 seconds. An input changed every 90 seconds. Three different kinds of interruption alternated every four minutes.
+
+| Build | Recovered audio | Time missing during pauses | ZIP size | Restore | Export |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.15.0 | 5:27:29.171 | 150.363 s | 337.44 MB | 4.95 s | 1.23 s |
+| 0.16.0 | 5:27:29.256 | 150.040 s | 337.03 MB | 3.94 s | 1.30 s |
+
+Both runs resumed all 82 interruptions and handled 219 input replacements. The old and new recording lengths plus reported pauses came within 0.48 and 0.72 seconds of elapsed time, respectively. Closing the writer can lose audio after its last saved checkpoint. These were separate real-time runs with different amounts of other work on this laptop. A single timing pair is insufficient to predict the speedup on another machine.
+
+The control recovered successfully. Duration alone did not reproduce the earlier stalled test. Checks included ZIP integrity and FFmpeg decoding of the mix and all five microphones. I also checked the mix for silence lasting at least three seconds and mapped each interval back to the scheduled disconnects using decoded sample counts and saved gap durations. Both ZIPs passed CRC checks. All twelve tracks decoded with zero FFmpeg errors. Each mix had 132 long silences, all during scheduled disconnects. The largest difference between the decoded endpoint and its track header was 229 ms in the control and 264 ms in 0.16.0. These are real-time captures with independently timed input changes. Samples near a swap can differ.
+
+A separate 55-minute run used a disk-backed Edge profile. I dropped the writer without pressing Stop, closed the browser completely and reopened the same profile. The saved 55.37 MB of audio restored in 652 ms and exported in 286 ms. The take included 36 input replacements and all 33 pauses. The audio duration of 53:59.747 plus 60.265 seconds of gaps accounted for the elapsed time within 7 ms. All six files passed CRC and decode checks. The largest difference from a track header was 133 ms. All 22 extended silences in the mix matched scheduled disconnects. This exercises a lost tab followed by a clean browser restart. A power failure can lose uncommitted writes.
+
+### Three and a half hours in a mixed-version call
+
+An Edge 159 organizer on 0.16.0 recorded a Chrome 159 guest on 0.15.0. A second Edge guest used a 375 px viewport and joined about a minute later. The browsers used fake devices and real WebRTC on the same laptop with local discovery relays and 35 ms of added delay. The organizer toggled the microphone every 95 seconds and the camera every 450 seconds. The initial cold guest took 14.13 seconds to reach video.
+
+All six guest reloads reached a live recording notice and an enabled mic in 1.60 to 1.80 seconds, with a median of 1.75 seconds. This measures the reload, join and return to recording. It does not time the first remote frame. The notice remained visible at every scheduled check. Suspensions every 457 seconds left 27 recorded gaps totaling 27.624 seconds.
+
+The 207 MB ZIP contained the mix and three microphones. Rejoining did not duplicate a speaker. Export took 2.07 seconds. After leaving and reloading, restore took 2.84 seconds. The new ZIP matched the original byte for byte. The four files passed CRC checks and FFmpeg decoded each without errors. The late mic started 63.221 seconds into the take. All decoded endpoints were within 213 ms of the saved end. The mix had no silence of three seconds or more below −60 dB. The local estimate and WAV generator agreed on 1,466 clip boundaries. The synthetic sound checks continuity and timing only.
+
+### Deleting a long recording after an update
+
+A temporary browser context missed a failure that a disk-backed profile reproduced. I used the 0.15.0 writer to store the 337 MB control recording as 39,300 chunks, closed Edge and opened 0.16.0 in the same test profile. The restored ZIP matched the original. Before the fix, confirming deletion failed three times. The app gave up after five seconds. The measured transaction took 12.76 seconds to finish aborting. This was a separate problem from reading audio.
+
+The release deletes at most 512 chunks per transaction. The first committed batch leaves an expired marker in place of the recording details. After another restart the app can finish cleanup without showing a partial recording. Restoring the old copy in the dialog took 3.64 seconds. Deletion took 28.16 seconds across 77 writes with a longest write of 532 ms. An alternative using saved counts took 27.43 seconds and would depend on accurate metadata. The release reads just the keys for each page. No other recording is cleared.
+
+In a separate run I closed the browser 380 ms after starting deletion. On restart the app finished cleanup. I checked both object stores for remaining keys in both runs. Hiding an entry from the recordings list alone would not prove deletion. The tests do not establish secure erasure on disk.
+
+### Skipping silent or already processed audio
+
+A complete local estimate now indexes multi-window WebM tracks in memory. The index contains file positions, sample counts and turn boundaries. The app can skip decoder windows that have no clips left to send. Other containers and fresh recordings without an estimate still use the original decoder. The estimate itself is optional and takes time.
+
+I compared the 45-minute recording on Edge 159 and Chrome 159. Both prepared the same 169 WAVs with identical clip boundaries and bytes. A second test modeled a resume with 34 clips still needed. The comparison includes hashing the WAVs. All provider responses were omitted.
+
+| Preparation on this laptop | Decode calls | Edge | Chrome |
+| --- | ---: | ---: | ---: |
+| All clips from a fresh Blob | 727 | 8.72 s | 9.62 s |
+| All clips after an estimate | 258 | 5.27 s | 5.67 s |
+| Resume without an index | 727 | 8.65 s | 9.38 s |
+| Resume with the index | 61 | 1.60 s | 1.69 s |
+
+Local estimates took 8.18 s in Edge and 9.11 s in Chrome. Use the estimate to decide what to send. Doing an extra scan solely for speed would increase total work. Long, uninterrupted speech offers fewer windows to skip.
+
+Firefox 159 also matched all 169 clip boundaries and WAVs against its own fresh decode. With 34 clips remaining it needed 61 decodes in 3.93 seconds after an estimate, compared with 727 decodes in 22.68 seconds without the index. Files are compared within each browser. The Firefox decoder found 1.02 seconds less speech across this recording than Edge did.
+
+The 5½-hour control has faster turn taking. Edge opened the ZIP in 1.71 seconds and estimated 3,962 clips in 86.26 seconds. The free local estimate and the WAV path agreed on every boundary. Preparing the WAVs for a fresh run took 87.87 seconds and 5,386 native decodes. After the estimate it took 82.25 seconds and 4,681 decodes. With 791 clips left, resume took 34.67 seconds and 1,070 decodes instead of 84.87 seconds and 5,386 decodes. All digests matched. This compares local preparation only. It excludes uploads, recognition and provider delays.
+
+The separate 0.16.0 capture produced 3,955 clips. A local estimate took 78.02 seconds. The comparison below includes WAV digest checks and excludes that estimate. Each pass verified all boundaries. Every generated WAV matched a fresh decode of this capture. Skipping work saved most time on resume. All 789 remaining clips still require recognition if the user decides to send them.
+
+| Preparing the 0.16.0 recording | Decodes | Time |
+| --- | ---: | ---: |
+| All clips without an index | 5,386 | 84.59 s |
+| All clips after an estimate | 4,681 | 75.88 s |
+| Resume without an index | 5,386 | 79.61 s |
+| Resume after an estimate | 1,080 | 34.55 s |
+
+### Burst stress test
+
+A single queued burst of 39,600 chunks totaling 336.6 MB timed out in the 0.15.0 recovery transaction. The new writer limits each batch to 512 entries or 4 MiB except for an individual chunk already larger than that size. In a repeat with the release code the burst took 11.56 s to write. Canceling a restore after its first page took 27 ms. A retry restored all six tracks in 4.30 s, with the first progress update after 39 ms. Export took 1.35 s. Reopening the ZIP reproduced the expected checksums. This test uses repeated byte patterns. It exercises storage pressure and cannot establish the cause of a real-time stall.
+
+### Reading a long transcript
+
+Four fresh Edge contexts per version and size opened the same four-speaker transcript with overlaps and 128 recap links. The comparison alternated versions. GPU acceleration was off. Opening includes synchronous layout. Search includes six scripted updates per run. Neither includes paint.
+
+| Lines | Median open in 0.15 | Median open in 0.16 | Median search in 0.15 | Median search in 0.16 |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,400 | 218 ms | 137 ms | 14.7 ms | 7.5 ms |
+| 10,000 | 323 ms | 136 ms | 45.0 ms | 11.5 ms |
+
+The new view mounts at most 96 lines. Search, the speaker filter and copy still cover all pages. Browser Find sees the current page only. Playback highlights overlapping cues and leaves the reader’s focus and scroll position alone. The test simulates the playback clock, including a microphone that starts 925 ms late. Use `npm run test:recap` to exercise the desktop and narrow layouts.
+
+I checked keyboard navigation, transcript isolation and export with synthetic cues in Edge, Firefox and the Windows Playwright WebKit build. The microphone picker test passed in Edge and Firefox in all nine languages. The WebKit test covers the interface only. It does not establish audio support on iOS.
+
+On Edge, axe-core 4.14.1 reported no violations in 15 checks using its WCAG A and AA rules through 2.2. The checks covered the home page, recordings, microphone selection, an open transcript and playback with recap links in English, German and Arabic. These automated checks cannot replace assistive technology testing.
+
+### Preserving simultaneous voices
+
+I used the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/download/) from the AMI Consortium under [CC BY 4.0](https://groups.inf.ed.ac.uk/ami/corpus/license.shtml). I placed the ES2011a [headset utterances](https://huggingface.co/datasets/edinburghcstr/ami) on the original timeline in two windows starting at 724.5 and 766.5 seconds. The windows lasted 43.5 and 97 seconds. I normalized each of four microphones with limited gain. A second pass reduced microphones two and four by 12 and 15 dB. I compared clean audio, delayed copies at −24 dB, simulated early reflections and reflections with timing drift. I encoded and decoded mono Opus at 32 kb/s before applying each test gate.
+
+The waveform experiment compared 100 ms snippets at 4 kHz to louder microphones up to 140 ms earlier. The following measures use a simplified 20 ms activity gate with 240 ms padding and a one-second pause threshold. Each microphone counts separately during an overlap. Savings combine the twelve leakage cases. Coverage is the lowest fraction of simultaneous active frames retained in any of the sixteen cases. Reference frames came from the original channels above −70 dBFS before adding leakage.
+
+| Offline gate | Audio saved | Worst overlap coverage |
+| --- | ---: | ---: |
+| Current conservative threshold | 0% | 100% |
+| Relative level cutoff | 41.9% | 96.72% |
+| Volume envelope correlation at 0.85 | 55.5% | 91.25% |
+| Waveform correlation at 0.80 | 53.3% | 98.76% |
+| Waveform correlation at 0.95 | 18.9% | 99.17% |
+| Waveform correlation at 0.975 | 13.3% | 100% |
+
+The strictest useful waveform setting saved 39.6% on simple delayed copies. With reflections it saved only 0.47%, falling to 0.20% with drift. It requires comparing multiple decoded tracks. The release keeps the conservative gate. These numbers measure audio coverage before recognition. They cannot predict word accuracy.
+
+**Choose microphones locally.** The four-mic public ZIP produced 14 clips and 65 seconds in the local estimate. Keeping just the second mic produced one clip and four seconds. With four identical display names, the request for the second track still matched the expected WAV byte for byte. The offline test also checks canceling and retrying a restore, preventing empty selections, checking the saved selection after closing the dialog and blocking external requests.
+
+### Replaying long transcription jobs
+
+`BENCH_CLIPS=10000` and `BENCH_SPEED=1` replayed the 14 previously measured service times in order using timers. This isolated the queue. There was no network access, encoding, billing or rate limiting. Every run produced the same ordered transcript.
+
+| In-flight limit | Elapsed | Relative speed | Peak requests |
+| ---: | ---: | ---: | ---: |
+| 1 | 85 min 33 s | 1.00× | 1 |
+| 2 | 42 min 46 s | 2.00× | 2 |
+| 3 | 28 min 31 s | 3.00× | 3 |
+| 4 | 21 min 23 s | 4.00× | 4 |
+| 3 with errors and stops | 30 min 51 s | 2.77× | 3 |
+
+The failure pass had 113 errors, 213 canceled requests and 183 simulated manual resumes. The harness deliberately repeated the original width. The UI switches to one clip at a time after a provider error. None of the 10,000 accepted replies was submitted again. These are scheduling limits. The earlier live test measured real throughput. Three remains the default for OpenAI. OpenRouter stays sequential.
+
+### Reproducing these checks
+
+Use the browser setup in [the local testing guide](../README.md). Use public or generated test data for these commands.
+
+- Set `RECORDING_BROWSER=firefox` for the microphone, recap, interruption and transcription checks on Playwright Firefox. The recap check can also use `RECORDING_BROWSER=webkit`.
+- `npm run test:inputs` takes a small Room to Meet ZIP in `RECORDING_ARCHIVE`. Use at least two speaking microphones. Set `CHECK_LOCALES` to a comma-separated list of language tags.
+- `npm run bench:recovery` takes a public WebM in `RECORDING_SAMPLE`. Set `RECOVERY_ROWS=6600`, `RECOVERY_CANCEL=1` and `RECOVERY_PACE=0` for one immediate burst.
+- `npm run test:recovery-upgrade` requires a test ZIP in `RECORDING_ARCHIVE` and a 0.15.0 meet folder in `MEETING_ROOT`. This tests storage across a full restart. With a large ZIP, set `RECORDING_INTERRUPT_DELETE=1` to close the browser during deletion. The test verifies that both stores are empty after restarting. The separate update test exercises service workers.
+- `npm run bench:recording` uses a local audio file in `RECORDING_SAMPLE`. Set `RECORDING_SECONDS=2700`, `RECORDING_INTERRUPT_INTERVAL=113`, `RECORDING_LECTURE=1`, `RECORDING_RECOVERY=1` and a scratch ZIP path in `RECORDING_ARCHIVE` for the longer turns. For the 5½-hour runs use 19,800 seconds, a 240-second interval and no lecture mode. To drop the writer and restart a temporary disk-backed browser profile, use `RECORDING_RESTART=1`, `RECORDING_RECOVERY=1`, 3,300 seconds and a 97-second interval. For the short silent stall case, use 69 seconds, a 24-second interval and `RECORDING_STALL=1` without lecture mode.
+- `npm run bench:recording-call` uses synthetic devices and local relays. Set `RECORDING_SECONDS=12600`, `RECORDING_REJOINS=6`, `RECORDING_INTERRUPT_INTERVAL=457`, `RELAY_MS=35`, `COLD_GUEST=1` and `RECORDING_RECOVERY=1`. Set `GUEST_PATH` to Chrome, `GUEST_ROOT` to the prior meet folder and `RECORDING_ARCHIVE` to a new scratch ZIP path.
+- `npm run bench:transcription` reads the ZIP in `RECORDING_ARCHIVE`. Set `RECORDING_AUDIT=1` to compare the timing and digest of each clip against a fresh decode, including a simulated partial resume.
+- `npm run bench:parallel` uses simulated responses. Its speed multiplier changes the timer delays, so leave it at one to reproduce the long queue test above.
+
 ## Conversation and concurrency in 0.15.0
 
 **Keep the microphones separate.** A participant label identifies the source track. It cannot tell two people at the same microphone apart. Echo or loudspeakers can put the same voice on multiple tracks. The app flags similar phrases on nearby turns from different tracks. It preserves both turns. In the transcript, check **Play only the speaker’s mic at each timestamp** to review an attribution. Recap timestamps always play the mix.

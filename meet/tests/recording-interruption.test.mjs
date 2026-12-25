@@ -199,3 +199,57 @@ test('a context stuck during startup fails once and opens no sources', async t =
   assert.equal(inputs.length, 0)
   assert.deepEqual(await audio.finish(), { files: null, failed: true })
 })
+
+test('unannounced clock stalls preserve the audio timeline and mark missing time once', async t => {
+  let time = 0
+  t.mock.method(performance, 'now', () => time)
+  const { audio, update, context, encoders, changes, tick } = environment(t)
+  await audio.ready
+  update()
+  time = 3000
+  context.currentTime = 3
+  encoders[0].requestData()
+  // JavaScript and the audio device sleep together. No freeze event arrives.
+  time += 617000
+  context.currentTime = 5
+  encoders.forEach(track => track.requestData())
+  // A suspended device with a running document can still receive updates.
+  for (let n = 0; n < 10; n++) {
+    time += 1000
+    update()
+  }
+  context.currentTime = 8
+  time += 3000
+  context.change('interrupted')
+  time += 15000
+  tick(15000)
+  context.change('running')
+  context.currentTime = 9
+  time += 1000
+  const { files, interrupted } = await audio.finish()
+  assert.equal(interrupted, true)
+  assert.equal(files.durationMs, 9000)
+  assert.deepEqual(files.gaps, [
+    { atMs: 3000, durationMs: 615000 },
+    { atMs: 5000, durationMs: 10000 },
+    { atMs: 8000, durationMs: 15000 },
+  ])
+  assert.deepEqual(changes, [true, false])
+})
+
+test('delayed callbacks and clock corrections alone do not create a missing segment', async t => {
+  let time = 100
+  t.mock.method(performance, 'now', () => time)
+  const { audio, update, context, encoders, tick } = environment(t)
+  await audio.ready
+  update()
+  time += 900000
+  tick(4500000)
+  context.currentTime = 899.9
+  encoders[0].requestData()
+  context.currentTime = 902
+  time += 2400
+  const { files, interrupted } = await audio.finish()
+  assert.equal(interrupted, false)
+  assert.deepEqual(files.gaps, [])
+})

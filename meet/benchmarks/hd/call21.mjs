@@ -108,6 +108,19 @@ const control26=flags.delete('before26')
 const native720=flags.delete('native720')
 const files=current ? new Map() : trial21([...flags].join('+')||'stock')
 if(current){
+  if(flags.delete('before34')){
+    const { execFileSync } = await import('node:child_process')
+    for(const file of ['background-models.js','longpipe-integer.js']){
+      files.set(file,execFileSync('git',['show','7645122:meet/'+file],{encoding:'utf8'}))
+    }
+  }
+  if(flags.delete('packed34')){
+    assert.ok(!files.has('longpipe-integer.js'))
+    const { execFileSync } = await import('node:child_process')
+    const { packed34 } = await import('./packed34.mjs')
+    const file = 'longpipe-integer.js'
+    files.set(file,packed34(execFileSync('git',['show','7645122:meet/'+file],{encoding:'utf8'})))
+  }
   if(flags.delete('before33')){
     const { execFileSync } = await import('node:child_process')
     for(const file of ['background-effects.js','background-models.js','longpipe-effects.js','longpipe-worker.js',

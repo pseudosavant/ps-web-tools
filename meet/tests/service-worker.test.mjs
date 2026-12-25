@@ -9,7 +9,7 @@ const modelRoot = scope + 'vendor/background-effects/longpipe/'
 const current = JSON.parse(await readFile(new URL('../package.json', import.meta.url))).version
 const marker = `<meta name="room-to-meet-version" content="${current}">`
 
-function worker({ waiting = null } = {}) {
+function worker({ active = null, waiting = null } = {}) {
   const listeners = new Map()
   const entries = new Map()
   const network = new Map()
@@ -35,9 +35,13 @@ function worker({ waiting = null } = {}) {
     Request,
     Response,
     Headers,
+    setTimeout(callback, ms) {
+      actions.push(['settle', ms])
+      queueMicrotask(callback)
+    },
     caches: { open: async () => cache },
     self: {
-      registration: { scope, waiting, update: async () => actions.push('update') },
+      registration: { scope, active, waiting, update: async () => actions.push('update') },
       skipWaiting: async () => actions.push('skipWaiting'),
       location: { origin: new URL(scope).origin },
       addEventListener: (type, listener) => listeners.set(type, listener)
@@ -107,6 +111,13 @@ test('the nested Pages install has a separate app identity and a complete local 
   assert.equal(await (await app.request(scope, { mode: 'navigate' })).text(), 'index.html')
 })
 
+test('only a replacement worker gives outstanding page requests time to settle before taking control', async () => {
+  const app = worker({ active: {} })
+  await app.install()
+  assert.ok(app.entries.has(scope + 'transcript-inputs.js'))
+  assert.deepEqual(app.actions, [['settle', 1200], 'skipWaiting'])
+})
+
 test('a missing shell is restored on navigation without caching invite details or competing with an update', async () => {
   for (const waiting of [null, {}]) {
     const app = worker({ waiting })
@@ -145,7 +156,10 @@ test('new navigation cannot use stale scripts while an updated worker downloads'
   app.network.set(scope + 'app.js', new Response('updated'))
   assert.equal(await (await app.request(scope, { mode: 'navigate' })).text(), next)
   await Promise.all(app.pending)
-  assert.deepEqual(app.actions, ['skipWaiting', 'update'])
+  // The active worker bypasses its stale assets without starting a
+  // competing registration update from the navigation event.
+  assert.deepEqual(app.actions, ['skipWaiting'])
+  assert.equal(app.pending.length, 0)
   assert.equal(await (await app.request(scope + 'app.js')).text(), 'updated')
   assert.deepEqual(app.requests.at(-1), [scope + 'app.js', 'no-cache'])
   app.network.clear()

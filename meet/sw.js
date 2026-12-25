@@ -1,5 +1,5 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const version = '0.15.0'
+const version = '0.16.0'
 const cacheName = cachePrefix + version
 let superseded = false
 const shell = './index.html'
@@ -19,7 +19,7 @@ const assets = [
   './saved-meetings.js', './saved-meetings.css', './in-call.js', './in-call.css', './camera-playback.js',
   './recordings.js', './recording-session.js', './recording-audio.js', './recording-recovery.js', './recording-files.js',
   './recording-library.js', './recording-import.js', './recording-player.js', './recording-worker.js',
-  './ai-services.js', './transcript.js', './recap.js', './transcript-view.js', './speech-audio.js',
+  './ai-services.js', './transcript.js', './recap.js', './transcript-view.js', './transcript-inputs.js', './speech-audio.js',
   './call-lifetime.js', './audio-check.js', './audio-check.css', './connection-quality.js', './connection-quality.css',
   './file-offers.js', './file-offers.css',
   './vendor/trystero-0.27.0.js', './vendor/qrcode-generator-2.0.4.js',
@@ -62,7 +62,13 @@ function cacheShell(cache) {
 self.addEventListener('install', event => {
   // Never wait for every meeting tab to close. Only switch after a complete
   // install. Taking control must not navigate or restart a running call.
-  event.waitUntil(caches.open(cacheName).then(cacheShell).then(() => self.skipWaiting()))
+  event.waitUntil(caches.open(cacheName).then(cacheShell).then(async () => {
+    // Switching during the navigation's module fetches can leave Edge
+    // waiting for minutes. Give that burst a chance to finish. The current
+    // navigation already uses fresh files and does not await activation.
+    if (self.registration.active) await new Promise(resolve => setTimeout(resolve, 1200))
+    return self.skipWaiting()
+  }))
 })
 
 self.addEventListener('activate', event => {
@@ -91,10 +97,10 @@ async function navigate(event, cache) {
   // A navigation can beat the browser's automatic worker update. Until
   // the new worker takes over, bypass this worker's old JS and styles.
   if (!html.includes(`<meta name="room-to-meet-version" content="${version}">`)) {
+    // The new page registers sw.js with updateViaCache disabled. Let
+    // that and the browser's navigation check update the registration.
+    // Starting another update inside this fetch can race the page load.
     superseded = true
-    if (!self.registration.installing && !self.registration.waiting) {
-      event.waitUntil(self.registration.update().catch(() => {}))
-    }
   } else if (!installed && !superseded && !self.registration.installing && !self.registration.waiting) {
     event.waitUntil(cacheShell(cache).catch(() => {}))
   }

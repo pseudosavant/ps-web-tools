@@ -56,8 +56,15 @@ export function archiveWorker(input, bytes, { signal, progress }) {
   let worker
   try { worker = new Worker(new URL('./recording-worker.js', import.meta.url), { type: 'module' }) }
   catch { return null }
-  let cancel
+  let cancel, timer
   return new Promise((resolve, reject) => {
+    // Large archives can take minutes on mobile. Detect a silent worker,
+    // not a slow job. Each progress notification buys another full minute.
+    function watch() {
+      clearTimeout(timer)
+      timer = setTimeout(() => reject(Error('Recording worker stopped responding')), 60000)
+    }
+    watch()
     cancel = () => reject(signal.reason)
     signal?.addEventListener('abort', cancel, { once: true })
     // Older offline installs might lack the worker. Only fall back on a
@@ -70,11 +77,12 @@ export function archiveWorker(input, bytes, { signal, progress }) {
     worker.onmessage = ({ data }) => {
       if (data.failed) reject(new Error('Could not process recording'))
       else if (data.result) resolve(data.result)
-      else progress?.(data.progress)
+      else { watch(); progress?.(data.progress) }
     }
     worker.postMessage(input)
   }).finally(() => {
     signal?.removeEventListener('abort', cancel)
+    clearTimeout(timer)
     worker.terminate()
   })
 }
@@ -151,12 +159,23 @@ export function recordingFiles(tracks, durationMs, gaps = []) {
   }
 }
 
+// Blob reads and database enumeration can stall without sending any event.
+// Time a single operation, never the duration of the recording or restore.
+export async function timedRead(operation) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Error('Recording storage timeout')), 30000)
+  })
+  try { return await Promise.race([operation, timeout]) }
+  finally { clearTimeout(timer) }
+}
+
 // Chromium writes streaming WebM without a duration. Add it only to the
 // known unindexed layout with millisecond ticks and no existing duration.
 // Leave other containers, indexed files and unfamiliar headers untouched.
 export async function withDuration(blob, ms) {
   if (!blob.type.startsWith('audio/webm') || !(ms > 0)) return blob
-  const header = new Uint8Array(await blob.slice(0, 256).arrayBuffer())
+  const header = new Uint8Array(await timedRead(blob.slice(0, 256).arrayBuffer()))
   const segment = 5 + (header[4] & 127)
   const info = segment + 12
   if (header.length < info + 34 || header[4] < 128) return blob

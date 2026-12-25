@@ -124,14 +124,14 @@ async function* clusters(blob, signal) {
 async function* windows(blob, signal) {
   const step = 6
   const points = []
-  let header, overlap = 0
+  let headerSize, overlap = 0
   function part(end) {
-    const input = new Blob([header, blob.slice(points[0], end)])
-    const boundary = overlap ? header.size + points[1] - points[0] : 0
-    return { input, boundary, headerSize: header.size }
+    const from = points[0]
+    const boundary = overlap ? headerSize + points[1] - from : 0
+    return { from, end, boundary, headerSize }
   }
   for await (const start of clusters(blob, signal)) {
-    header ??= blob.slice(0, start)
+    headerSize ??= start
     if (points.length === step + overlap) {
       yield part(start)
       points.splice(0, points.length - 1)
@@ -139,7 +139,7 @@ async function* windows(blob, signal) {
     }
     points.push(start)
   }
-  yield overlap ? part(blob.size) : { input: blob }
+  yield overlap ? part(blob.size) : {}
 }
 
 // Only use packet counts for the recorder's mono Opus layout with zero
@@ -172,13 +172,15 @@ function opusWindow(bytes, headerSize, boundary) {
   if (pos === bytes.length && overlap) return { samples, overlap }
 }
 
-async function* decoded(blob, signal) {
-  const context = new OfflineAudioContext(1, 1, rate)
-  async function read({ input, boundary, headerSize }) {
+async function* decoded(blob, signal, plan, omitted) {
+  let context
+  async function read({ input, boundary, headerSize, from, end }) {
     signal?.throwIfAborted()
+    input ??= from === undefined ? blob : new Blob([blob.slice(0, headerSize), blob.slice(from, end)])
     const bytes = await input.arrayBuffer()
     signal?.throwIfAborted()
     const count = boundary && opusWindow(new Uint8Array(bytes), headerSize, boundary)
+    context ??= new OfflineAudioContext(1, 1, rate)
     const audio = await context.decodeAudioData(bytes)
     signal?.throwIfAborted()
     const pcm = audio.getChannelData(0)
@@ -203,24 +205,81 @@ async function* decoded(blob, signal) {
   const cores = globalThis.navigator?.hardwareConcurrency || 2
   const depth = cores >= 8 ? 4 : cores >= 4 ? 2 : 1
   const pending = []
+  let window = 0
   async function take(final) {
     const result = await pending.shift()
     signal?.throwIfAborted()
     if ('error' in result) throw result.error
     return { pcm: result.pcm, final }
   }
-  for await (const part of windows(blob, signal)) {
+  const source = omitted ? plan.windows : windows(blob, signal)
+  for await (const part of source) {
+    if (plan && !omitted) plan.windows.push(part)
     signal?.throwIfAborted()
     if (pending.length >= depth) yield await take(false)
-    pending.push(read(part).then(pcm => ({ pcm }), error => ({ error })))
+    if (omitted?.[window++]) pending.push({ pcm: null })
+    else pending.push(read(part).then(pcm => ({ pcm }), error => ({ error })))
   }
   while (pending.length) yield await take(pending.length === 1)
 }
 
+// A completed estimate is tied to the exact, immutable microphone Blob.
+// Keep only byte offsets, sample counts and turn boundaries. Reuse
+// the original decoder warm-up for every window with audio still needed.
+const scans = new WeakMap()
+
+function interval(start, end) {
+  return {
+    startMs: Math.round(start * 1000 / rate),
+    endMs: Math.round(end * 1000 / rate),
+  }
+}
+
+async function* replay(blob, signal, scanned, skip, plan) {
+  const { lengths, ranges } = plan
+  signal?.throwIfAborted()
+  const needed = ranges.map((_, i) => !skip?.(i + 1))
+  let pos = 0, next = 0
+  const omitted = lengths.map(length => {
+    while (next < ranges.length && (!needed[next] || ranges[next][1] <= pos)) next++
+    pos += length
+    return next === ranges.length || ranges[next][0] >= pos
+  })
+  let window = 0, offset = 0, index = 0
+  const parts = []
+  try {
+    for await (const { pcm } of decoded(blob, signal, plan, omitted)) {
+      const length = lengths[window++]
+      if (!length || (pcm && pcm.length !== length)) throw Error('Decoder timing changed')
+      const boundary = offset + length
+      while (index < ranges.length && ranges[index][0] < boundary) {
+        signal?.throwIfAborted()
+        const [start, end] = ranges[index]
+        if (needed[index]) parts.push(pcm.subarray(Math.max(0, start - offset), end - offset))
+        if (end > boundary) break
+        const clip = interval(start, end)
+        if (needed[index]) clip.blob = wav(parts, 0, end - start)
+        parts.length = 0
+        index++
+        yield clip
+        signal?.throwIfAborted()
+      }
+      offset = boundary
+      scanned?.(Math.round(Math.min(offset, ranges[index]?.[0] ?? offset) * 1000 / rate))
+    }
+    if (index !== ranges.length || window !== lengths.length) throw Error('Incomplete microphone')
+  } catch {
+    signal?.throwIfAborted()
+    scans.delete(blob)
+    throw new DOMException('Could not decode the microphone recording.', 'EncodingError')
+  }
+}
+
 // Times are relative to this mic file. The caller adds its meeting offset.
 // A silent track yields no clips. A decoding failure must remain distinguishable.
-export function speechClips(blob, signal, scanned) {
-  return extract(blob, signal, scanned, true)
+export function speechClips(blob, signal, scanned, skip) {
+  const plan = scans.get(blob)
+  return plan ? replay(blob, signal, scanned, skip, plan) : extract(blob, signal, scanned, true, skip)
 }
 
 // Use the same gate, padding and cuts to preview exactly what would be sent.
@@ -229,24 +288,28 @@ export function speechRanges(blob, signal, scanned) {
   return extract(blob, signal, scanned, false)
 }
 
-async function* extract(blob, signal, scanned, includeAudio) {
+async function* extract(blob, signal, scanned, includeAudio, skip) {
   signal?.throwIfAborted()
-  let offset = 0, held = 0, partial = 0
+  let offset = 0, held = 0, partial = 0, index = 0
+  const plan = !includeAudio && blob instanceof Blob && blob.type.startsWith('audio/webm')
+    ? { windows: [], lengths: [], ranges: [] } : null
   let levels = new Float32Array()
   const parts = []
   try {
-    for await (const { pcm, final } of decoded(blob, signal)) {
+    for await (const { pcm, final } of decoded(blob, signal, plan)) {
       if (includeAudio) parts.push(pcm)
+      plan?.lengths.push(pcm.length)
       const length = held + pcm.length
       const { energy, remainder } = addFrames(pcm, held, levels, partial)
       const { ranges, keep } = turns(energy, length, final)
       for (const [from, to] of ranges) {
         signal?.throwIfAborted()
-        const clip = {
-          startMs: Math.round((offset + from) * 1000 / rate),
-          endMs: Math.round((offset + to) * 1000 / rate),
-        }
-        if (includeAudio) clip.blob = wav(parts, from, to)
+        const clip = interval(offset + from, offset + to)
+        plan?.ranges.push([offset + from, offset + to])
+        // A resumed upload still verifies every boundary. Skip the PCM
+        // conversion and allocation for clips with an accepted response.
+        index++
+        if (includeAudio && !skip?.(index)) clip.blob = wav(parts, from, to)
         yield clip
         signal?.throwIfAborted()
       }
@@ -266,6 +329,7 @@ async function* extract(blob, signal, scanned, includeAudio) {
         if (parts.length && drop) parts[0] = parts[0].subarray(drop)
       }
     }
+    if (plan?.lengths.length > 1) scans.set(blob, plan)
   } catch {
     signal?.throwIfAborted()
     throw new DOMException('Could not decode the microphone recording.', 'EncodingError')

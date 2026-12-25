@@ -3,123 +3,7 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createInvite, fromToken, guestInviteUrl, inviteLinks, newToken, readInvite, toToken } from '../invite.js'
 import { createSession } from '../session.js'
-
-const page = 'https://example.test/ps-web-tools/meet/'
-
-class InMemoryNetwork {
-  clients = new Map()
-  history = []
-  drop = () => false
-  delay = () => null
-
-  room(userId, blocked = []) {
-    const peerId = newToken()
-    const linked = new Set()
-    const handlers = new Map()
-    const pending = new Map()
-    const joins = new Set()
-    const leaves = new Set()
-    const context = { userId, peerId }
-    const network = this
-    const listen = (set, handler) => {
-      set.add(handler)
-      return () => set.delete(handler)
-    }
-    const record = {
-      context, linked, joins, leaves, connection: {},
-      receive(action, message, source) {
-        if (handlers.has(action)) handlers.get(action)(message, source)
-        else pending.set(action, [...(pending.get(action) ?? []), [message, source]])
-      },
-    }
-    const existing = [...network.clients]
-    network.clients.set(peerId, record)
-    for (const [id, client] of existing) {
-      if (blocked.includes(client.context.userId)) continue
-      linked.add(id)
-      client.linked.add(peerId)
-      for (const notify of client.joins) notify(context)
-    }
-    return {
-      getSelf: async () => context,
-      getPeers: () => Object.fromEntries([...linked].map(id => {
-        const client = network.clients.get(id)
-        return [id, { ...client.context, connection: client.connection }]
-      })),
-      makeAction: action => ({
-        async send(message, { target }) {
-          const destination = network.clients.get(target)
-          if (!destination || !linked.has(target)) throw new Error('Disconnected')
-          const packet = { source: userId, target: destination.context.userId, message: structuredClone(message) }
-          network.history.push(packet)
-          const wait = network.delay(packet)
-          if (wait) await wait
-          if (!network.drop(packet)) queueMicrotask(() => {
-            if (linked.has(target)) destination.receive(action, structuredClone(message), context)
-          })
-        },
-        onMessage(handler) {
-          handlers.set(action, handler)
-          for (const args of pending.get(action) ?? []) queueMicrotask(() => handler(...args))
-          pending.delete(action)
-          return () => handlers.delete(action)
-        },
-      }),
-      onPeerJoin: (handler, { replay } = {}) => {
-        if (replay) for (const id of linked) handler(network.clients.get(id).context)
-        return listen(joins, handler)
-      },
-      onPeerLeave: handler => listen(leaves, handler),
-      async leave() {
-        network.clients.delete(peerId)
-        for (const id of linked) {
-          const client = network.clients.get(id)
-          client?.linked.delete(peerId)
-          for (const notify of client?.leaves ?? []) notify(context)
-        }
-        linked.clear()
-      },
-    }
-  }
-}
-
-async function until(check, reason) {
-  for (let i = 0; i < 150; i++) {
-    const result = check()
-    if (result) return result
-    await sleep(10)
-  }
-  assert.fail(reason)
-}
-
-async function join(t, network, link, user, { blocked = [], storage = null, startupDelay = 10, onChange, calls } = {}) {
-  const room = network.room(user, blocked)
-  const notices = []
-  const controller = await createSession(room, readInvite(link), {
-    name: user, startupDelay, storage, onChange, onNotice: notice => notices.push(notice),
-    joinCall: calls && ((credential, options) => calls.join(user, credential, options)),
-  })
-  t.after(() => controller.leave())
-  return { controller, room, notices, peerId: controller.state.selfPeerId }
-}
-
-function bothReady(a, b) {
-  return a.controller.canShare(b.peerId) && b.controller.canShare(a.peerId)
-}
-
-class InMemoryCalls {
-  calls = new Map()
-  credentials = new Map()
-  discovery = new Map()
-
-  join(user, credential, { discovery }) {
-    const scope = `${credential.id}:${credential.secret}`
-    if (!this.calls.has(scope)) this.calls.set(scope, new InMemoryNetwork())
-    this.credentials.set(user, credential)
-    this.discovery.set(user, discovery)
-    return this.calls.get(scope).room(user)
-  }
-}
+import { page, InMemoryNetwork, InMemoryCalls, join, until, bothReady } from './session-fixture.mjs'
 
 test('full invite is reusable and reveals organizer authority only in the private fragment', async () => {
   const first = await createInvite({ title: 'Sunday 🎧', admission: 'participants' }, page)
@@ -775,4 +659,232 @@ test('open invites work without an organizer and converge on one live session', 
   assert.equal(await alice.controller.end(), false)
   await alice.controller.leave()
   await until(() => bob.controller.state.participants.length === 2 && bothReady(bob, carol), 'One participant leaving broke the open room')
+})
+
+async function timedRoom(t, options = {}) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const lobby = new InMemoryNetwork()
+  const calls = new InMemoryCalls()
+  const link = await createInvite(options, page)
+  const host = await join(t, lobby, link.organizerUrl ?? link.guestUrl, 'Host', { calls, startupDelay: 0 })
+  t.mock.timers.tick(1)
+  await until(() => host.controller.activeCall.room, 'The host did not start')
+  const guest = (user = 'Guest', options) => join(t, lobby, link.guestUrl, user, { calls, startupDelay: 1100, ...options })
+  return { host, lobby, calls, guest, link, tick: ms => t.mock.timers.tick(ms) }
+}
+
+test('the initial handshake avoids duplicate grants and repairs one-sided presence loss', async t => {
+  const { host, lobby, guest, tick } = await timedRoom(t)
+  let missed = 0
+  lobby.drop = ({ source, message }) => source === 'Host' && message.type === 'present' && ++missed === 1
+  const visitor = await guest()
+  await until(() => host.controller.canShare(visitor.peerId) && missed, 'No dropped presence')
+  assert.equal(visitor.controller.canShare(host.peerId), false)
+  assert.equal(lobby.history.filter(({ message }) => message.type === 'admit').length, 1)
+  tick(800)
+  await until(() => bothReady(host, visitor), 'The other side never learned who was available')
+  assert.equal(host.notices.filter(event => event.type === 'joined').length, 1)
+  const sent = lobby.history.length
+  tick(6000)
+  await sleep(10)
+  assert.equal(lobby.history.length, sent, 'The settled call should stop retrying')
+})
+
+test('manual approval repairs lost status, name and decline without sharing call details', async t => {
+  const { host, lobby, guest, tick } = await timedRoom(t, { admission: 'organizer' })
+  const missing = new Set(['lobby', 'lobby-name', 'decline'])
+  lobby.drop = ({ message }) => missing.delete(message.type)
+  const visitor = await guest()
+  await until(() => !missing.has('lobby'), 'No initial waiting-room summary')
+  tick(800)
+  await until(() => !missing.has('lobby-name'), 'No name sent after summary retry')
+  assert.equal(host.controller.state.waiting.length, 0)
+  tick(2000)
+  await until(() => host.controller.state.waiting.length === 1, 'The approval request never arrived')
+  const sent = lobby.history.length
+  tick(4000)
+  assert.equal(lobby.history.length, sent, 'An acknowledged request needs no polling')
+  assert.ok(await host.controller.decline(visitor.peerId))
+  await until(() => !missing.size, 'The initial decline was not sent')
+  tick(800)
+  await until(() => visitor.controller.state.phase === 'declined', 'The decline was never delivered')
+  assert.equal(visitor.controller.activeCall.room, null)
+  for (const { target, message } of lobby.history) {
+    if (target === 'Guest') assert.ok(!message.secret && !message.name && !message.policy && !message.roster)
+  }
+})
+
+test('an unresponsive grant recipient cannot stall another join or shortcut admission', async t => {
+  const pending = Promise.withResolvers()
+  t.after(pending.resolve)
+  const { host, lobby, guest } = await timedRoom(t)
+  lobby.delay = ({ target, message }) => target === 'Slow' && message.type === 'admit' ? pending.promise : null
+  const slow = await guest('Slow')
+  await until(() => lobby.history.some(item => item.message.type === 'admit'), 'No pending grant')
+  const other = await guest('Other', { blocked: ['Slow'] })
+  await until(() => bothReady(host, other), 'A blocked send stalled an unrelated join')
+  assert.equal(slow.controller.activeCall.room, null)
+  assert.equal(host.controller.canShare(slow.peerId), false)
+  pending.resolve()
+  await until(() => slow.controller.state.phase === 'active', 'Released grant was not accepted')
+  t.mock.timers.tick(800)
+  await until(() => bothReady(host, slow), 'Reordered presence and grant did not recover')
+})
+
+test('a returning member recovers after losing the first locked room grant', async t => {
+  const { host, lobby, calls, guest, tick } = await timedRoom(t, { admission: 'organizer' })
+  const first = await guest()
+  await until(() => host.controller.state.waiting.length, 'No approval request')
+  await host.controller.admit(first.peerId)
+  await until(() => bothReady(host, first), 'No first join')
+  const original = calls.credentials.get('Guest')
+  await first.controller.disconnect()
+  await host.controller.setLocked(true)
+  let lost = false
+  lobby.drop = ({ message }) => !lost && message.type === 'admit' && (lost = true)
+  const returning = await guest()
+  await until(() => lost, 'No rejoin grant')
+  tick(800)
+  await until(() => bothReady(host, returning), 'Returning guest was stranded in a locked room')
+  assert.equal(returning.controller.state.locked, true)
+  assert.deepEqual(calls.credentials.get('Guest'), original)
+  assert.equal(host.controller.state.waiting.length, 0)
+})
+
+test('a dropped lock, complete missed rotation and lost removal notice repair on current connections', async t => {
+  const { host, lobby, calls, guest, tick } = await timedRoom(t)
+  const keep = await guest('Keep')
+  const remove = await guest('Remove')
+  await until(() => [host, keep, remove].every(p => p.controller.activeCall.targets().length === 2), 'No initial mesh')
+  let lost = false
+  lobby.drop = ({ target, message }) => target === 'Keep' && message.type === 'present' && (lost = true)
+  await host.controller.setLocked(true)
+  await until(() => lost && !keep.controller.state.locked, 'No missed lock')
+  lobby.drop = () => false
+  tick(800)
+  await until(() => keep.controller.state.locked, 'Missing lock was never repaired')
+  const start = lobby.history.length
+  lobby.drop = ({ target, message }) => target === 'Keep' || message.type === 'revoked'
+  await host.controller.remove(remove.peerId)
+  assert.equal(host.controller.canShare(remove.peerId), false)
+  const next = calls.credentials.get('Host')
+  assert.notEqual(next.secret, calls.credentials.get('Keep').secret)
+  lobby.drop = () => false
+  tick(800)
+  await until(() => remove.controller.state.phase === 'removed' &&
+    keep.controller.activeCall.targets().length === 1 && host.controller.activeCall.targets().length === 1,
+    'The changed room did not recover')
+  assert.deepEqual(calls.credentials.get('Keep'), next)
+  for (const item of lobby.history.slice(start)) {
+    if (item.target === 'Remove') assert.ok(!JSON.stringify(item.message).includes(next.secret))
+  }
+})
+
+test('a late application message cannot reopen an explicitly departed transport', async t => {
+  const { host, lobby, guest, tick } = await timedRoom(t)
+  const visitor = await guest()
+  await until(() => bothReady(host, visitor), 'No initial join')
+  const send = data => visitor.room.makeAction('ps-meet-control-v2').send(data, { target: host.peerId })
+  const previous = type => lobby.history.find(item => item.source === 'Guest' && item.message.type === type).message
+  await send({ type: 'left', sessionId: host.controller.state.sessionId, v: 2 })
+  await until(() => !host.controller.canShare(visitor.peerId), 'Leave did not detach the guest')
+  const index = lobby.history.length
+  await send(previous('present'))
+  await send(previous('hello'))
+  tick(3000)
+  await sleep(20)
+  assert.equal(host.controller.canShare(visitor.peerId), false)
+  assert.equal(lobby.history.slice(index).some(item => item.target === 'Guest'), false)
+})
+
+test('leave releases the room if a peer never finishes accepting a notification', async t => {
+  const pending = Promise.withResolvers()
+  t.after(pending.resolve)
+  const { host, lobby, guest, tick } = await timedRoom(t)
+  const visitor = await guest()
+  await until(() => bothReady(host, visitor), 'No initial join')
+  lobby.delay = ({ message }) => message.type === 'left' ? pending.promise : null
+  const leaving = host.controller.leave()
+  await until(() => lobby.history.some(item => item.message.type === 'left'), 'Missing departure')
+  tick(2000)
+  await until(() => !lobby.clients.has(host.peerId), 'A peer held the departure open')
+  await leaving
+  await host.controller.closed
+})
+
+test('two open rooms with one remaining user each can agree on a single session', async t => {
+  const { host, lobby, guest, tick } = await timedRoom(t, { mode: 'open' })
+  const original = await guest('Original')
+  await until(() => bothReady(host, original), 'No initial pair')
+  await original.controller.leave()
+  const second = await guest('Second', { blocked: ['Host'], startupDelay: 0 })
+  tick(1)
+  const temporary = await guest('Temporary', { blocked: ['Host'] })
+  await until(() => bothReady(second, temporary), 'No second pair')
+  await temporary.controller.leave()
+  const roomId = [host.controller.sessionId, second.controller.sessionId].sort()[0]
+  const a = lobby.clients.get(host.peerId), b = lobby.clients.get(second.peerId)
+  a.linked.add(second.peerId)
+  b.linked.add(host.peerId)
+  for (const joined of a.joins) joined(b.context)
+  for (const joined of b.joins) joined(a.context)
+  await until(() => bothReady(host, second), 'The two remaining attendees could not join one another')
+  assert.equal(host.controller.sessionId, roomId)
+  assert.equal(second.controller.sessionId, roomId)
+})
+
+test('a solo open call can join an older client that cannot report whether its call is established', async t => {
+  const { host, lobby, guest } = await timedRoom(t, { mode: 'open' })
+  const legacy = lobby.room('Legacy')
+  t.after(() => legacy.leave())
+  const { peerId } = await legacy.getSelf()
+  const send = data => legacy.makeAction('ps-meet-control-v2').send({ v: 2, ...data }, { target: host.peerId })
+  const echo = lobby.history.find(item => item.target === 'Legacy' && item.message.type === 'hello').message.challenge
+  const proposed = { id: newToken(), secret: newToken(32), count: 1, startedAt: Date.now() }
+  await send({ type: 'hello', challenge: newToken(), name: 'Legacy' })
+  await send({ type: 'present', echo, name: 'Legacy', open: proposed })
+  await until(() => host.controller.canShare(peerId), 'An established older call could not connect')
+  assert.equal(host.controller.sessionId, proposed.id)
+  const visitor = await guest('Visitor', { blocked: ['Legacy'] })
+  await until(() => bothReady(host, visitor), 'A new visitor could not join')
+  await send({ type: 'present', echo, name: 'Legacy', open: { ...proposed, id: newToken() } })
+  await sleep(20)
+  assert.equal(host.controller.sessionId, proposed.id, 'A solo proposal should not move an active group')
+})
+
+test('two early guests stop polling rapidly and can still join automatically over a partial lobby', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const lobby = new InMemoryNetwork()
+  const calls = new InMemoryCalls()
+  const link = await createInvite({}, page)
+  const first = await join(t, lobby, link.guestUrl, 'First', { calls })
+  const other = await join(t, lobby, link.guestUrl, 'Other', { calls })
+  await until(() => lobby.history.length >= 4, 'Guests did not finish the initial exchange')
+  for (let i = 0; i < 5; i++) t.mock.timers.tick(2000)
+  const start = lobby.history.length
+  for (let i = 0; i < 15; i++) t.mock.timers.tick(2000)
+  assert.ok(lobby.history.length - start <= 6)
+  assert.equal(first.controller.activeCall.room, null)
+  assert.equal(other.controller.activeCall.room, null)
+  const host = await join(t, lobby, link.organizerUrl, 'Host', { calls, blocked: ['Other'], startupDelay: 0 })
+  t.mock.timers.tick(600)
+  await until(() => bothReady(host, first) && bothReady(first, other), 'The guest without a direct organizer route was stranded')
+  assert.deepEqual(calls.credentials.get('Host'), calls.credentials.get('Other'))
+})
+
+test('a returning organizer can repeat a missed proof through a participant who cannot approve', async t => {
+  const { host, lobby, calls, guest, tick, link } = await timedRoom(t, { admission: 'organizer' })
+  const visitor = await guest()
+  await until(() => host.controller.state.waiting.length, 'Missing request')
+  await host.controller.admit(visitor.peerId)
+  await until(() => bothReady(host, visitor), 'Visitor never arrived')
+  await host.controller.disconnect()
+  let lost = false
+  lobby.drop = ({ message }) => !lost && message.type === 'owner' && (lost = true)
+  const back = await join(t, lobby, link.organizerUrl, 'Replacement', { calls, startupDelay: 1100 })
+  await until(() => lost, 'Missing proof')
+  assert.equal(back.controller.activeCall.room, null)
+  tick(800)
+  await until(() => back.controller.state.isOrganizer && bothReady(visitor, back), 'The organizer could not resume the call')
+  assert.deepEqual(calls.credentials.get('Guest'), calls.credentials.get('Replacement'))
 })

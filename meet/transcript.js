@@ -86,7 +86,8 @@ async function walk(files, cursor, signal, progress, clips, visit, finishTrack) 
       progress(cursor.track + 1, names.length, value)
     }
     scanned(cursor.checkpoint - track.offsetMs)
-    for await (const clip of clips(track.blob, signal, scanned)) {
+    const skip = number => number <= cursor.clips || cursor.receipts?.has(cursor.track + '/' + number)
+    for await (const clip of clips(track.blob, signal, scanned, skip)) {
       signal.throwIfAborted()
       const start = track.offsetMs + clip.startMs
       const end = Math.min(files.durationMs, track.offsetMs + clip.endMs)
@@ -138,13 +139,19 @@ export function estimatedPrice(provider, estimate) {
   return provider === 'openai' ? estimate.seconds * 0.0045 / 60 : null
 }
 
-export async function estimateSpeech(files, notes, signal, progress, ranges = speechRanges) {
+export async function estimateSpeech(files, notes, signal, progress, ranges = speechRanges, onTrack) {
   const { track, clips, checkpoint, receipts } = notes
   const estimate = { count: 0, ms: 0, seconds: 0 }
+  let current = { ...estimate }
   await walk(files, { track, clips, checkpoint, receipts }, signal, progress, ranges,
     (clip, speaker, start, end, key, index, accepted) => {
-      if (!accepted) account(estimate, clip, 1)
-    })
+      if (accepted) return
+      account(estimate, clip, 1)
+      if (onTrack) account(current, clip, 1)
+    }, onTrack && (index => {
+      onTrack(index, current)
+      current = { count: 0, ms: 0, seconds: 0 }
+    }))
   signal.throwIfAborted()
   return estimate
 }

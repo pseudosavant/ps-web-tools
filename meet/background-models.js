@@ -90,7 +90,7 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
   let level = matteSizes.indexOf(initialSize)
   let slow = 0
   let fast = 0
-  let recovery = 0, requestedXL = false, retryHD = false
+  let recovery = 0, requestedXL = false, retryHD = false, retrySmall = false
   let lateWindows = 0
   let start, elapsedBudget = 0, delivered, windows = 0
   function resetWindow() {
@@ -131,6 +131,7 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
       if (!fits(matteSizes[level])) {
         while (level > 0 && !fits(matteSizes[level])) level--
         resetWindow()
+        retrySmall = false
         slow = fast = recovery = 0
         return
       }
@@ -159,33 +160,38 @@ export function matteResolution(mobile, initialSize = mobile ? matteSizes[0] : d
       }
       // GPU fences include scheduler delays. Occasional slow probes should
       // erode confidence, without resetting several seconds of evidence.
+      const reduced = retrySmall && level === 1 && integer
       if (cap >= 640) {
         const headroom = level < 3 ? .7 : level === 3 ? .5 : .35
-        // After an HD overload, maintaining 512 at full speed proves little
-        // about the cost of the larger model. Require actual spare GPU time.
+        // After a failed upgrade, require both steady delivery and spare
+        // GPU time before rebuilding the larger graph. This includes a
+        // packed 448 mask still recovering from an overloaded 512.
         if (packed && level === 4) {
           // The cost of Small does not predict full XL. Require headroom
           // on the 1024 graph before building a second, larger XL worker.
           if (fits(matteSizes[5]) && delivered >= .94 && ms < frameInterval * .65) fast++
           else fast = Math.max(0, fast - 2)
-        } else if (retryHD && level === 2) {
+        } else if ((retryHD && level === 2) || reduced) {
           if (delivered >= .94 && ms < Math.min(24, frameInterval * headroom)) fast++
           else fast = Math.max(0, fast - 2)
         } else if (level < 3 && timely && !recovery) fast++
         else if (ms < Math.min(24, frameInterval * headroom) && !late) fast++
         else fast = Math.max(0, fast - 2)
-      } else fast = ms < 13 ? fast + 1 : 0
+      } else fast = ms < 13 && (!reduced || delivered >= .94) ? fast + 1 : 0
       if (recovery) recovery--
       const threshold = level === 3 && delivered < .70 ? 4 : 6
       // The 384 grid uses the larger floating-point graph. A working
       // packed 448 graph is cheaper to keep. Smaller sources can still
       // step down above, as can renderers that fell back to floating point.
       if (slow >= threshold && level > (integer ? 1 : 0)) {
+        const repeated = integer && !mobile && !packedXL && windows < 12 &&
+          ((level === 3 && retryHD) || (level === 2 && retrySmall))
         if (level === 3 || (packed && level === 4)) retryHD = true
+        retrySmall = integer && level === 2 && !packedXL && !mobile
         level = packed && level === 4 ? 2 : level - 1
-        // A camera or GPU under pressure needs a longer steady period
-        // before we spend time compiling another set of shaders.
-        recovery = 60
+        // A quick second failure costs another shader build. Add four
+        // seconds at 30 fps, without delaying the first retry.
+        recovery = repeated ? 90 : 60
       } else if (fast >= (packed ? 14 : mobile || level >= 4 ? 24 : 12) && !recovery && level < matteSizes.length - 1) {
         // Avoid two consecutive shader builds on the way to HD.
         const target = packedXL && level === 2 ? 4 :

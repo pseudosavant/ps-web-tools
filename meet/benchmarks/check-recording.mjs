@@ -379,7 +379,7 @@ async function checkServices(page) {
   await page.waitForFunction(text => window.copied === text, text)
   assert.ok(calls.every(call => call.audio && call.data.includes('gpt-transcribe') &&
     call.data.includes('RIFF') && !call.data.includes('Alex') && !call.data.includes('Guest')))
-  assert.equal(calls.length, await page.locator('#transcript-cues p').count() + 1)
+  assert.equal(calls.length, text.trim().split('\n').length + 1)
   await page.click('#summarize')
   await page.waitForSelector('#summary-download')
   assert.equal(await exported('#summary-download'), 'OpenAI notes')

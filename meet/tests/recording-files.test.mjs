@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { crc32 } from 'node:zlib'
-import { checksum, recordingFiles, storedZip } from '../recording-files.js'
+import { checksum, recordingFiles, storedZip, withDuration } from '../recording-files.js'
 import { openRecording, recordingDate } from '../recording-import.js'
 import { recordingTime } from '../recording-library.js'
 
@@ -113,4 +113,39 @@ test('import requires matching Room to Meet audio, layout and local timing data'
   await invalid({ manifestName: '01-other.webm' })
   await invalid({ blob: audio('ogg') })
   await invalid({ mixOffset: 700 })
+})
+
+test('an unresponsive ZIP worker times out only after a full minute without progress', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const closed = []
+  let instance
+  for (const [key, value] of Object.entries({ document: {}, Worker: class {
+    constructor() { instance = this }
+    postMessage() {}
+    terminate() { closed.push(this) }
+  } })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else delete globalThis[key]
+    })
+  }
+  const zip = storedZip([{ name: 'large.webm', blob: { size: 5 * 1024 ** 2 } }])
+  t.mock.timers.tick(55000)
+  instance.onmessage({ data: { progress: .4 } })
+  t.mock.timers.tick(55000)
+  await Promise.resolve()
+  assert.equal(closed.length, 0)
+  t.mock.timers.tick(5001)
+  await assert.rejects(zip, /stopped responding/)
+  assert.deepEqual(closed, [instance])
+})
+
+test('a stuck WebM header read cannot hold live recording finalization open forever', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const blob = { type: 'audio/webm', slice() { return { arrayBuffer: () => new Promise(() => {}) } } }
+  const reading = withDuration(blob, 3000)
+  t.mock.timers.tick(30001)
+  await assert.rejects(reading, /timeout/)
 })

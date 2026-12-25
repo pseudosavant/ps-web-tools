@@ -56,13 +56,14 @@ function storage(t) {
       }
       const chunks = {
         add: (value, key) => actions.push(() => state.chunks.set(key, structuredClone(value))),
+        getAllKeys: (range, limit) => ({ result: matching(range).slice(0, limit) }),
         getAll: range => ({ result: matching(range).map(key => state.chunks.get(key)) }),
         delete: range => actions.push(() => matching(range).forEach(key => state.chunks.delete(key))),
       }
       const tx = { objectStore: store => store === 'takes' ? takes : chunks }
       queueMicrotask(() => {
         if (mode === 'readwrite') {
-          if (state.full) return tx.onabort()
+          if (state.full || state.writes === state.failAt) return tx.onabort()
           state.writes++
           actions.forEach(action => action())
         }
@@ -108,6 +109,31 @@ test('active recordings in different tabs survive cleanup and cannot be read or 
   await clearRecoveries()
   assert.equal(db.takes.size, 0)
   assert.equal(db.chunks.size, 0)
+})
+
+test('deleting a large copy can resume after interruption without exposing a partial recording', async t => {
+  const state = storage(t)
+  const writer = startRecovery()
+  for (let i = 0; i < 1800; i++) append(writer, i, i % 2)
+  const id = await writer.finish(9000, false)
+  const keep = startRecovery()
+  append(keep)
+  const second = await keep.finish(3200, false)
+  const before = state.writes
+  state.failAt = before
+  await assert.rejects(deleteRecovery(id))
+  assert.equal((await recoverRecording(id)).files.count, 1)
+  state.failAt = before + 1
+  await assert.rejects(deleteRecovery(id))
+  assert.deepEqual(state.takes.get(id), { id, updated: 0, tracks: [] })
+  assert.ok(state.chunks.size > 1 && state.chunks.size < 1801)
+  state.failAt = undefined
+  assert.deepEqual((await listRecoveries()).map(entry => entry.id), [second])
+  assert.ok(state.writes - before >= 4)
+  assert.equal(state.chunks.size, 1)
+  assert.equal(state.takes.size, 1)
+  await assert.rejects(recoverRecording(id), /unavailable/)
+  assert.equal((await recoverRecording(second)).files.mix.blob.size, 1)
 })
 
 test('multi-page recovery preserves track order, safe labels, offsets and exact bytes', async t => {
@@ -300,4 +326,79 @@ test('denied storage, quota errors and disabled recovery do not affect normal ca
     if (mode === 'on') assert.doesNotMatch(JSON.stringify(db.takes.get(recoveryId)), /private-id|secret/)
   }
   assert.equal(errors, 2)
+})
+
+test('a burst stopped during its first flush commits every page before the final checkpoint', async t => {
+  const state = storage(t)
+  const writer = startRecovery()
+  const bytes = []
+  for (let i = 0; i < 3001; i++) {
+    append(writer, i)
+    bytes.push(i % 256)
+  }
+  const id = await writer.finish(9999, false)
+  assert.ok(state.writes > 1)
+  assert.equal(state.takes.get(id).chunks, 3001)
+  const controller = new AbortController()
+  const changes = []
+  await assert.rejects(recoverRecording(id, {
+    signal: controller.signal,
+    progress(value) { changes.push(value); controller.abort() },
+  }), { name: 'AbortError' })
+  assert.equal(changes.length, 1)
+  assert.ok(changes[0] > 0 && changes[0] < 1)
+  const opens = state.opens
+  await assert.rejects(recoverRecording(id, { signal: controller.signal }), { name: 'AbortError' })
+  assert.equal(state.opens, opens)
+  assert.equal((await listRecoveries()).length, 1)
+  let progress = 0
+  const { files, interrupted } = await recoverRecording(id, {
+    progress(value) { assert.ok(value > progress && value <= 1); progress = value },
+  })
+  assert.equal(progress, 1)
+  assert.equal(interrupted, false)
+  assert.equal(files.durationMs, 9999)
+  assert.deepEqual([...new Uint8Array(await files.mix.blob.arrayBuffer())], bytes)
+})
+
+test('malformed audio chunks cannot produce a silently shortened download', async t => {
+  const state = storage(t)
+  const writer = startRecovery()
+  append(writer)
+  append(writer, 1, 1)
+  const id = await writer.finish(5000, false)
+  const [mix] = state.chunks.values()
+  mix.index = 9
+  await assert.rejects(recoverRecording(id), /Invalid audio chunk/)
+  mix.index = 1
+  await assert.rejects(recoverRecording(id), /Missing audio chunks/)
+  mix.index = 0
+  mix.data = new ArrayBuffer(0)
+  await assert.rejects(recoverRecording(id), /Missing audio chunks/)
+  await deleteRecovery(id)
+  assert.equal(state.chunks.size, 0)
+})
+
+test('a stalled chunk read releases the writer and preserves the last committed audio', async t => {
+  const state = storage(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let failures = 0
+  const writer = startRecovery(() => { failures++ })
+  append(writer)
+  await tick()
+  assert.equal(state.chunks.size, 1)
+  writer.append(0, '', 0, 'audio/webm', 6000, { size: 1, arrayBuffer: () => new Promise(() => {}) })
+  const saved = writer.finish(6100, false)
+  await tick()
+  t.mock.timers.tick(30001)
+  const id = await saved
+  assert.equal(failures, 1)
+  assert.equal(state.chunks.size, 1)
+  const result = await recoverRecording(id)
+  assert.equal(result.interrupted, true)
+  assert.equal(result.files.durationMs, 3000)
+  indexedDB.databases = () => new Promise(() => {})
+  const listing = listRecoveries()
+  t.mock.timers.tick(30001)
+  await assert.rejects(listing, /timeout/)
 })

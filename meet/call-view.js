@@ -700,6 +700,30 @@ export class CallView {
     if (stream && (changed || (media.paused && !this.#blockedPlayback.has(media)))) this.#play(media)
   }
 
+  // Keep the avatar while the sender starts its encoder. A live track
+  // can exist several seconds before the first frame. Do not reattach it.
+  #waitingForVideo(tile) {
+    clearTimeout(tile.videoHintTimer)
+    tile.videoHint = false
+    tile.awaitingFrame = !tile.self && Boolean(tile.pendingStream)
+    if (!tile.awaitingFrame) return
+    tile.videoHintTimer = setTimeout(() => {
+      if (!tile.awaitingFrame) return
+      tile.videoHint = true
+      this.#updateDetailText(tile)
+    }, 750)
+  }
+
+  #firstFrame(tile) {
+    const { video } = tile
+    if (!tile.awaitingFrame || video.srcObject !== tile.pendingStream ||
+        video.readyState < 2 || !video.videoWidth) return
+    clearTimeout(tile.videoHintTimer)
+    tile.awaitingFrame = tile.videoHint = false
+    tile.avatar.hidden = true
+    this.#updateDetailText(tile)
+  }
+
   #tile(key, peerId, kind, self) {
     let tile = this.#tiles.get(key)
     if (tile) return tile
@@ -708,7 +732,10 @@ export class CallView {
     video.autoplay = true
     video.playsInline = true
     video.muted = true
+    video.addEventListener('loadeddata', () => this.#firstFrame(tile))
+    video.addEventListener('playing', () => this.#firstFrame(tile))
     video.addEventListener('resize', () => {
+      this.#firstFrame(tile)
       if (element.classList.contains('tile-screen')) this.#scheduleLayout()
       if (this.#videoMetrics) this.#redrawStage()
     })
@@ -813,7 +840,7 @@ export class CallView {
   }
 
   #updateDetailText(tile) {
-    const detail = t(tile.connectionStatus) || tile.detailText
+    const detail = t(tile.connectionStatus) || (tile.videoHint ? t('Waiting for video…') : tile.detailText)
     setText(tile.detail, detail)
     tile.detail.toggleAttribute('hidden', !detail)
   }
@@ -951,7 +978,10 @@ export class CallView {
       tile.userId = person.userId ?? person.peerId
       tile.connected = person.connected !== false
       tile.microphoneMuted = microphoneMuted
-      tile.pendingStream = stream || null
+      if (tile.pendingStream !== (stream || null)) {
+        tile.pendingStream = stream || null
+        this.#waitingForVideo(tile)
+      }
       tile.pendingMute = Boolean(self || !screen || !hasAudio)
       if (tile.options) tile.options.disabled = !tile.connected
       const pinned = key === this.#pinned
@@ -967,7 +997,7 @@ export class CallView {
       this.#renderDetail(tile, media)
       tile.microphone.toggleAttribute('hidden', !microphoneMuted)
       tile.hand.toggleAttribute('hidden', !(self ? media.handRaised : media.remote.get(person.peerId)?.handRaised))
-      tile.avatar.toggleAttribute('hidden', !!stream)
+      tile.avatar.toggleAttribute('hidden', !!stream && !tile.awaitingFrame)
       tile.video.toggleAttribute('hidden', !stream)
       tile.element.classList.toggle('tile-self', self)
       tile.element.classList.toggle('tile-screen', screen)
@@ -983,6 +1013,7 @@ export class CallView {
     for (const [key, tile] of this.#tiles) {
       if (!visible.has(key)) {
         clearTimeout(tile.reactionTimer)
+        clearTimeout(tile.videoHintTimer)
         this.#stream(tile.video, null, true)
         tile.element.remove()
         this.#tiles.delete(key)
@@ -1296,6 +1327,7 @@ export class CallView {
     delete byId('stage').dataset.stageSized
     for (const tile of this.#tiles.values()) {
       clearTimeout(tile.reactionTimer)
+      clearTimeout(tile.videoHintTimer)
       this.#stream(tile.video, null, true)
       tile.element.remove()
     }

@@ -17,8 +17,10 @@ import {depth21} from './depth21.mjs'
 import {trials23} from './trials23.mjs'
 import {trials22} from './trials22.mjs'
 import {fit27,readMasks27,search27} from './mask27.mjs'
+import {packed34} from './packed34.mjs'
 
-const base = process.env.STUDY33 === '1' ? 'f6e5c66f550df7275a05fa0d22f69b05d5628439' :
+const base = process.env.STUDY34 === '1' ? '76451222cb87f853eba3ae52c553d45b8b80eacf' :
+  process.env.STUDY33 === '1' ? 'f6e5c66f550df7275a05fa0d22f69b05d5628439' :
   'b671fbf8d15fb011d8e19e71c3b28ec542d59d89'
 const root = fileURLToPath(new URL('../../',import.meta.url))
 const originals = new Map()
@@ -103,6 +105,10 @@ export function trial21(variant,profile='') {
   if(use('release')){
     assert.deepEqual([...variants].filter(v=>v!=='tiny'),[])
     for(const name of files)trial.set(name,readFileSync(root+name,'utf8').replaceAll('\r\n','\n'))
+  }
+  if(use('packed34')){
+    assert.equal(process.env.STUDY34,'1')
+    trial.set('longpipe-integer.js',packed34(pinned('longpipe-integer.js')))
   }
   if(use('tiny'))render('Math.max(settings.width, settings.height) >= 448','Math.max(settings.width, settings.height) >= 384')
   for(const option of ['mono','duo','dw','exp','reuse'])if(use(option)){

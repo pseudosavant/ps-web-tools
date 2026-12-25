@@ -346,3 +346,45 @@ test('reconnect notices follow the admitted user across peer changes without ann
   t.mock.timers.tick(3000)
   assert.equal(byId('tiles').find('tile-reaction'), undefined)
 })
+
+test('a slow remote encoder keeps its avatar until video frames are actually available', t => {
+  const { tile, video, render, remote, writes } = fullscreenFixture(t, 'camera')
+  const avatar = tile.find('avatar'), detail = tile.find('tile-detail')
+  const streams = writes.streams
+  assert.equal(avatar.hidden, false)
+  t.mock.timers.tick(749)
+  assert.equal(detail.hidden, true)
+  t.mock.timers.tick(1)
+  assert.equal(detail.textContent, 'Waiting for video\u2026')
+  video.readyState = 1
+  video.videoWidth = 1280
+  video.dispatchEvent(new Event('loadeddata'))
+  assert.equal(avatar.hidden, false)
+  video.readyState = 2
+  video.dispatchEvent(new Event('playing'))
+  assert.equal(avatar.hidden, true)
+  assert.equal(detail.hidden, true)
+  render()
+  t.mock.timers.tick(2000)
+  assert.equal(avatar.hidden, true)
+  assert.equal(detail.hidden, true)
+  assert.equal(writes.streams, streams)
+  remote.camera.stream = {}
+  render()
+  assert.equal(avatar.hidden, false)
+  remote.camera = null
+  render()
+  t.mock.timers.tick(1000)
+  assert.equal(detail.hidden, true)
+  assert.equal(avatar.hidden, false)
+})
+
+test('quick screen shares hide the avatar without flashing a waiting label', t => {
+  const { tile, video } = fullscreenFixture(t, 'screen')
+  video.readyState = 4
+  video.videoWidth = 1920
+  video.dispatchEvent(new Event('loadeddata'))
+  t.mock.timers.tick(1000)
+  assert.equal(tile.find('avatar').hidden, true)
+  assert.equal(tile.find('tile-detail').hidden, true)
+})
