@@ -10,9 +10,10 @@ const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', im
 const home = 'http://127.0.0.1:4173/meet/'
 const checks = process.argv.includes('--check-call') ? await import('./check-call.mjs') : null
 const recordingSoak = process.argv.includes('--record-call')
+const cycle = process.argv.includes('--media-cycle') ? await import('./media-cycle.mjs') : null
 const rejoin = process.argv.includes('--rejoin')
 const removal = process.argv.includes('--check-removal')
-assert.ok([checks, recordingSoak, rejoin, removal].filter(Boolean).length <= 1, 'Choose one call scenario')
+assert.ok([checks, recordingSoak, rejoin, removal, cycle].filter(Boolean).length <= 1, 'Choose one call scenario')
 const count = checks || recordingSoak || removal ? 1 : Number(process.env.RUNS || 5)
 const delay = Number(process.env.RELAY_MS || 0)
 const preview = Number(process.env.PREVIEW_MS ?? 500)
@@ -21,7 +22,7 @@ const modes = checks || recordingSoak || removal ? ['automatic'] : (process.env.
 assert.ok(modes.every(mode => ['open', 'automatic', 'organizer'].includes(mode)))
 const miss = process.env.MISS_CONTROL
 if (miss) {
-  assert.ok(!checks && !recordingSoak && !rejoin && !removal, 'Use MISS_CONTROL on a fresh join')
+  assert.ok(!checks && !recordingSoak && !rejoin && !removal && !cycle, 'Use MISS_CONTROL on a fresh join')
   assert.ok(/^(?:host:(?:hello|present|admit|lobby)|guest:(?:hello|present|lobby-name))$/.test(miss))
   if (miss.includes('lobby')) assert.deepEqual(modes, ['organizer'])
   if (miss.endsWith('admit')) assert.ok(!modes.includes('open'))
@@ -30,7 +31,7 @@ assert.ok(!process.env.LOBBY_ONLY || !process.env.RELAY_ONLY, 'Choose one discov
 const coldGuest = process.env.COLD_GUEST === '1'
 const launch = executablePath => chromium.launch({
   executablePath: executablePath || undefined,
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+  args: [cycle ? '--use-fake-device-for-media-stream=device-count=2' : '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
     ...(process.env.RECOVERY23 === '1' ? ['--use-file-for-fake-video-capture=' + resolve(process.env.TEST_CAMERA)] : []),
     '--disable-features=WebRtcHideLocalIpsWithMdns'],
 })
@@ -296,6 +297,7 @@ async function run(mode, guestClient) {
   const extra = []
   const [host, guest] = await Promise.all([makePage(root, browser, 'host'), makePage(resolve(process.env.GUEST_ROOT || root), guestClient)])
   try {
+    if (cycle) await cycle.prepare(host, guest)
     if (checks) await checks.prepare(host, guest)
     await load(host, home)
     if (checks) await checks.checkMeetings(host)
@@ -316,13 +318,14 @@ async function run(mode, guestClient) {
     await host.waitForFunction(() => window.entered)
     const created = await host.evaluate(() => Math.round(window.entered))
     // Limit software video encoding and compositing on headless test machines.
-    if (process.env.RECOVERY23 !== '1') await host.evaluate(() => {
+    if (process.env.RECOVERY23 !== '1' && !cycle) await host.evaluate(() => {
       for (const [key, value] of [['height', '360'], ['frameRate', '15']]) {
         const select = document.querySelector('[data-quality="camera"] [data-quality-key="' + key + '"]')
         select.value = value
         select.dispatchEvent(new Event('change'))
       }
     })
+    if (cycle) await host.click('#mic-button')
     await host.click('#camera-button')
     await host.waitForFunction(() => document.querySelector('.tile-self video')?.videoWidth > 0)
     await load(guest, link)
@@ -339,6 +342,7 @@ async function run(mode, guestClient) {
       await host.click('#waiting-people [data-action=admit]')
     }
     const result = await measure(guest)
+    if (cycle) Object.assign(result, await cycle.measureMedia(host, guest))
     if (miss) assert.ok(await (miss.startsWith('host:') ? host : guest).evaluate(() => window.missed))
     const joinLate = async (name = 'Late arrival') => {
       const late = await makePage(root)
@@ -377,7 +381,7 @@ try {
       if (coldGuest && n === 0 && mode === modes[0]) console.log(JSON.stringify({ guestBrowser: guestClient.version() }))
       try { result = await run(mode, guestClient) }
       catch (err) {
-        if (checks || recordingSoak || removal || rejoin || err.name !== 'TimeoutError') throw err
+        if (checks || recordingSoak || removal || rejoin || cycle || err.name !== 'TimeoutError') throw err
         process.exitCode = 1
         console.log(JSON.stringify({ mode, timeout: true }))
         continue

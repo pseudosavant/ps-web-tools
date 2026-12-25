@@ -23,7 +23,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.16.0'
+const version = '0.17.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -1546,9 +1546,9 @@ document.addEventListener('visibilitychange', () => {
   else renderMedia()
 })
 window.addEventListener('resize', renderMedia)
-document.addEventListener('playing', event => {
-  if (event.target.matches?.('.media-audio, .tile:not(.tile-self) video')) active?.startupTiming.mark('mediaPlaying')
-}, true)
+for (const type of ['loadstart', 'playing']) {
+  document.addEventListener(type, event => active?.startupTiming.observeMedia(event), true)
+}
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault()
   installPrompt = event

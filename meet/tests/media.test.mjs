@@ -406,6 +406,125 @@ test('camera prefers an efficient negotiated profile and can switch without new 
   assert.equal(screen.parameters.encodings[0].codec, undefined)
 })
 
+test('cleanup batches only previously received slots after stable inactive negotiation', t => {
+  const { peers, admitted, media } = environment(t)
+  const pc = peers.alice.connection
+  const slot = () => ({
+    currentDirection: 'recvonly', direction: 'recvonly', sender: { track: null }, stop: t.mock.fn(),
+  })
+  const retired = Array.from({ length: 6 }, slot)
+  const active = slot()
+  const pendingSend = slot()
+  const attached = slot()
+  const localOnly = { ...slot(), currentDirection: 'sendonly' }
+  const reserved = { ...slot(), currentDirection: null }
+  const slots = [...retired, active, pendingSend, attached, localOnly, reserved]
+  pc.getTransceivers = () => slots
+  const negotiate = (state = 'stable') => {
+    pc.signalingState = state
+    pc.dispatchEvent(new Event('signalingstatechange'))
+  }
+  negotiate()
+  for (const item of slots) if (item !== active) item.currentDirection = 'inactive'
+  pendingSend.direction = 'sendrecv'
+  attached.sender.track = new Track('audio')
+  retired[0].currentDirection = 'sendrecv'
+  negotiate()
+  assert.ok(slots.every(item => !item.stop.mock.callCount()))
+  retired[0].currentDirection = 'inactive'
+  negotiate('have-remote-offer')
+  assert.ok(slots.every(item => !item.stop.mock.callCount()))
+  retired[1].stop.mock.mockImplementation(() => { throw new Error('Already stopped') })
+  negotiate()
+  negotiate()
+  assert.ok(retired.every(item => item.stop.mock.callCount() === 1))
+  for (const item of [active, pendingSend, attached, localOnly, reserved]) assert.equal(item.stop.mock.callCount(), 0)
+  const more = Array.from({ length: 6 }, slot)
+  slots.push(...more)
+  negotiate()
+  admitted.delete('alice')
+  for (const item of more) item.currentDirection = 'inactive'
+  negotiate()
+  media.syncPeers()
+  negotiate()
+  assert.ok(more.every(item => !item.stop.mock.callCount()))
+})
+
+test('audio renegotiation preserves a working camera without reconfiguring its encoder', async t => {
+  const { media, peers, profile } = environment(t)
+  navigator.mediaCapabilities = { async encodingInfo({ video }) {
+    return { supported: true, smooth: true, powerEfficient: video.contentType.includes('H264') }
+  } }
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const { sent, connection } = peers.alice
+  const camera = sent.get('camera').senders[0]
+  const write = t.mock.method(camera, 'setParameters')
+  const negotiated = async () => {
+    connection.signalingState = 'stable'
+    connection.dispatchEvent(new Event('signalingstatechange'))
+    await untilIdle()
+  }
+  camera.parameters.codecs = structuredClone(cameraCodecs)
+  await negotiated()
+  assert.equal(write.mock.callCount(), 1)
+  assert.equal(camera.parameters.encodings[0].codec.payloadType, 98)
+  // Chromium omits the payload type from encodings, but not from codecs.
+  camera.parameters.encodings[0].codec = { ...camera.parameters.encodings[0].codec }
+  delete camera.parameters.encodings[0].codec.payloadType
+  await media.toggleMicrophone()
+  await negotiated()
+  await media.toggleMicrophone()
+  await negotiated()
+  assert.equal(write.mock.callCount(), 1)
+  // An answer that resets a cap still needs a real update.
+  camera.parameters.encodings[0].maxFramerate = 60
+  await negotiated()
+  assert.equal(write.mock.callCount(), 2)
+  assert.equal(camera.parameters.encodings[0].maxFramerate, 30)
+  // A new peer preference, a new format and a dropped profile must all work.
+  camera.parameters.codecs = [cameraCodecs[3], cameraCodecs[2]]
+  await negotiated()
+  assert.equal(camera.parameters.encodings[0].codec.payloadType, 99)
+  camera.parameters.codecs = [{ ...cameraCodecs[3], sdpFmtpLine: 'packetization-mode=0' }]
+  await negotiated()
+  assert.equal(camera.parameters.encodings[0].codec.sdpFmtpLine, 'packetization-mode=0')
+  camera.parameters.codecs = [cameraCodecs[0]]
+  await negotiated()
+  assert.equal(camera.parameters.encodings[0].codec, undefined)
+})
+
+test('unchanged limits can still be explicitly reapplied to an encoder stuck at thumbnail size', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { media, peers, profile } = environment(t)
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const { sent, connection } = peers.alice
+  const camera = sent.get('camera').senders[0]
+  const write = t.mock.method(camera, 'setParameters')
+  connection.signalingState = 'stable'
+  let frame = 0
+  connection.getStats = async () => {
+    await untilIdle()
+    frame += 45
+    const report = { id: 'out', type: 'outbound-rtp', kind: 'video', mediaSourceId: 'source',
+      frameWidth: 320, frameHeight: 180, framesEncoded: frame, framesPerSecond: 30,
+      timestamp: frame * 1000 / 30, qualityLimitationReason: 'none', transportId: 'transport', remoteId: 'remote' }
+    return new Map([['out', report], ['source', { trackIdentifier: camera.track.id }],
+      ['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
+      ['pair', { state: 'succeeded', availableOutgoingBitrate: 5000000 }], ['remote', { fractionLost: 0 }]])
+  }
+  for (let i = 0; i < 5; i++) {
+    t.mock.timers.tick(1500)
+    await untilIdle()
+    await untilIdle()
+  }
+  assert.equal(write.mock.callCount(), 1)
+  assert.equal(camera.parameters.encodings[0].scaleResolutionDownBy, 1)
+})
+
 test('a late thumbnail probe cannot override a newly enlarged camera', async t => {
   const { media, peers, profile } = environment(t)
   const probes = []

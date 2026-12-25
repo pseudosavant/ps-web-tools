@@ -12,6 +12,10 @@ const milestoneLabels = {
   callVerified: 'Call peer verified',
   admitted: 'Entered the call',
   mediaPlaying: 'First remote playback',
+  audioPlaying: 'First remote audio',
+  cameraAttached: 'Camera stream attached',
+  cameraPlaying: 'First remote camera video',
+  screenPlaying: 'First remote screen share',
 }
 
 const roomMilestones = {
@@ -27,6 +31,9 @@ export function createStartupTiming(now = () => performance.now()) {
   const started = now()
   const elapsed = () => now() - started
   const values = {}
+  // Match the first camera to play with its own attachment, even when
+  // several peers join together. Keep no peer identifiers or media samples.
+  const attached = new WeakMap()
   const cleanups = new Set()
   let stopped = false
   return {
@@ -36,6 +43,25 @@ export function createStartupTiming(now = () => performance.now()) {
           !Number.isFinite(milliseconds) || milliseconds < 0) return false
       values[stage] = Math.round(milliseconds)
       return true
+    },
+    observeMedia(event) {
+      const media = event.target
+      if (stopped || !media.isConnected || !media.srcObject) return
+      const audio = media.matches('.media-audio')
+      if (!audio && !media.matches('.tile:not(.tile-self) video')) return
+      const camera = !audio && !media.closest('.tile-screen')
+      const at = elapsed()
+      if (event.type === 'loadstart') {
+        if (camera && values.cameraPlaying === undefined) attached.set(media.srcObject, at)
+        return
+      }
+      if (event.type !== 'playing') return
+      this.mark('mediaPlaying', at)
+      if (audio) this.mark('audioPlaying', at)
+      else if (!camera) this.mark('screenPlaying', at)
+      else if (this.mark('cameraPlaying', at) && attached.has(media.srcObject)) {
+        this.mark('cameraAttached', attached.get(media.srcObject))
+      }
     },
     read: () => ({ ...values }),
     whenStopped(cleanup) {
@@ -181,15 +207,34 @@ export function observeRoomStartup(timing, phase, NativeConnection = globalThis.
   }
 }
 
+// Report measured delays only. This browser cannot tell whether a remote
+// camera waited on the sender's encoder, the network or local decoding.
+export function startupDelays(values) {
+  const native = Math.max(...Object.values(roomMilestones).map(([start, end]) =>
+    values[end] >= values[start] ? values[end] - values[start] : 0))
+  const camera = values.cameraPlaying - values.cameraAttached
+  const delays = []
+  if (native >= 1000) delays.push(['This browser took {time} to start WebRTC.', native])
+  if (camera >= 1000) delays.push(['Camera playback started {time} after the stream was attached.', camera])
+  return delays
+}
+
 export function renderStartupTiming(section, timing, translate, locale) {
   const list = section.querySelector('dl')
-  const milestones = Object.entries(timing?.read() ?? {}).sort((a, b) => a[1] - b[1])
+  const values = timing?.read() ?? {}
+  const milestones = Object.entries(values).sort((a, b) => a[1] - b[1])
   section.hidden = !milestones.length
   const key = JSON.stringify([locale, milestones])
   if (list.dataset.timing === key) return
   list.dataset.timing = key
   const duration = new Intl.NumberFormat(locale, { style: 'unit', unit: 'millisecond', unitDisplay: 'short' })
+  const note = section.querySelector('[data-startup-delays]')
+  const delays = startupDelays(values)
+  note.hidden = !delays.length
+  note.textContent = delays.map(([message, ms]) => translate(message, { time: duration.format(ms) })).join(' ')
   list.replaceChildren(...milestones.flatMap(([stage, ms]) => {
+    // Preserve the original aggregate in saved reports, without a duplicate row.
+    if (stage === 'mediaPlaying' && [values.audioPlaying, values.cameraPlaying, values.screenPlaying].includes(ms)) return []
     const term = list.ownerDocument.createElement('dt')
     const value = list.ownerDocument.createElement('dd')
     term.textContent = translate(milestoneLabels[stage])

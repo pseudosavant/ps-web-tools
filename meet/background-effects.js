@@ -542,6 +542,18 @@ export async function createBackgroundEffect(sourceTrack, {
   let firstFrame
   try {
     video.srcObject = new MediaStream([sourceTrack])
+    // Color and grain do not need a segmentation model or a background
+    // image. Start the first renderer while the camera is producing its
+    // first frame. The worker checks orientation again on every frame.
+    const timeout = available.length > 1 ? 12000 : modelDeadline
+    let opening
+    if (imageOnly) {
+      const size = sourceTrack.getSettings()
+      opening = openRenderer(available[0], activeSize, size.width < size.height, startupRemaining(timeout))
+      // The first frame can take longer than a failed worker startup.
+      // Observe the failure now and use the ordinary fallback loop below.
+      opening.catch(() => {})
+    }
     const [, loadedImage] = await Promise.all([
       startCameraVideo(video, sourceTrack, lifetime),
       openImage(mode === 'replace' ? image : null, lifetime)
@@ -552,8 +564,7 @@ export async function createBackgroundEffect(sourceTrack, {
     let lastError
     for (const backend of available) {
       try {
-        const timeout = available.length > 1 ? 12000 : modelDeadline
-        worker = await openRenderer(backend, activeSize, video.videoWidth < video.videoHeight, startupRemaining(timeout))
+        worker = await (opening ?? openRenderer(backend, activeSize, video.videoWidth < video.videoHeight, startupRemaining(timeout)))
         lifetime.throwIfAborted()
         firstFrame = await worker.render(frames.capture(video, output.height), strength, startupRemaining(frameDeadline))
         lifetime.throwIfAborted()
@@ -561,6 +572,7 @@ export async function createBackgroundEffect(sourceTrack, {
         if (packedXL) resolution = adaptive(activeSize)
         break
       } catch (error) {
+        opening = undefined
         lastError = effectError(worker ? 'processing' : 'model', 'The GPU effect could not start', error)
         worker?.close()
         worker = undefined

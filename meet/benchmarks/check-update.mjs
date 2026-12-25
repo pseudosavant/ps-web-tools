@@ -14,7 +14,7 @@ let release, snapshots
 const holdRequest = process.env.UPDATE_PENDING === '1'
 const probe = 'vendor/background-effects/longpipe/update-test.bin'
 let pendingResponse
-const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c', '0.10.0': '6c5ac0d', '0.11.0': 'ed230ad', '0.12.0': '172c3c5', '0.13.0': '7b9121f', '0.14.0': 'f6e5c66', '0.15.0': '7645122' }
+const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c', '0.10.0': '6c5ac0d', '0.11.0': 'ed230ad', '0.12.0': '172c3c5', '0.13.0': '7b9121f', '0.14.0': 'f6e5c66', '0.15.0': '7645122', '0.16.0': '66990b2' }
 const archives = new Map()
 function previous(tag) {
   if (archives.has(tag)) return archives.get(tag)
@@ -106,8 +106,8 @@ try {
         const reg = await navigator.serviceWorker.getRegistration()
         const keys = await caches.keys()
         return reg?.active?.state === 'activated' && !reg.waiting && !reg.installing &&
-          keys.includes('ps-web-tools-meet-' + v) && !keys.includes('ps-web-tools-meet-50') && !keys.includes('ps-web-tools-meet-0.8.0') &&
-          !keys.includes('ps-web-tools-meet-0.9.0') && !keys.includes('ps-web-tools-meet-0.10.0') && !keys.includes('ps-web-tools-meet-0.11.0') && !keys.includes('ps-web-tools-meet-0.12.0') && !keys.includes('ps-web-tools-meet-0.13.0') && !keys.includes('ps-web-tools-meet-0.14.0') && !keys.includes('ps-web-tools-meet-0.15.0')
+          keys.includes('ps-web-tools-meet-' + v) &&
+          keys.every(key => !/^ps-web-tools-meet-\d/.test(key) || key === 'ps-web-tools-meet-' + v)
       }, value)) {
         if (Date.now() >= timeout) {
           const state = await tab.evaluate(async () => {

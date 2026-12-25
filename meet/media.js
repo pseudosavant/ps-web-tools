@@ -29,6 +29,26 @@ const speakerStartLevel = 0.018
 const speakerKeepLevel = 0.012
 let profileSequence = 0
 
+// addTrack cannot reuse a slot that has already sent. Only retire it
+// from the side that observed the other peer sending, after both sides
+// negotiated it inactive. A never-used slot can still carry a new mic.
+function retireIdleReceivers(pc, received) {
+  if (!pc.getTransceivers) return
+  const idle = []
+  for (const slot of pc.getTransceivers()) {
+    if (slot.currentDirection === 'recvonly' || slot.currentDirection === 'sendrecv') received.add(slot)
+    else if (slot.currentDirection === 'inactive' && slot.direction === 'recvonly' &&
+        !slot.sender.track && received.has(slot) && slot.stop) idle.push(slot)
+  }
+  // Stopping a transceiver requests another offer. Batch that cost instead
+  // of repeating it for every mute, push-to-talk release or camera toggle.
+  if (idle.length < 6) return
+  for (const slot of idle) {
+    received.delete(slot)
+    try { slot.stop() } catch { /* Some browsers already retired the slot. */ }
+  }
+}
+
 function cameraFailure(error) {
   if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)) {
     return 'Camera access is blocked. Check your browser and device permissions.'
@@ -68,11 +88,26 @@ function qualityValue(value, min, max) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.max(min, Math.min(max, parsed)) : null
 }
 
-async function setEncodingLimits(sender, limits, preference, codec) {
+// A mic change can renegotiate a completely unchanged camera. Rewriting
+// the same settings can restart an active hardware encoder for seconds.
+// Compare the browser's current limits too. A new answer may have reset them.
+function encodingMatches(encoding, limits, codec) {
+  for (const key of Object.keys(limits)) if (encoding[key] !== limits[key]) return false
+  if (codec === undefined) return true
+  if (codec === null) return !encoding.codec
+  const active = encoding.codec
+  // The negotiated codec has a payload type. The per-encoding dictionary
+  // can omit it, but the profile and packetization mode must still match.
+  return active && sameCodec(codec, { ...active, payloadType: active.payloadType ?? codec.payloadType })
+}
+
+async function setEncodingLimits(sender, limits, preference, codec, force = false) {
   const parameters = sender.getParameters()
   if (!parameters.encodings?.length) return false
   // A new offer may have changed payload types while probing capabilities.
   const current = codec && parameters.codecs?.find(candidate => sameCodec(codec, candidate))
+  if (!force && (!preference || parameters.degradationPreference === preference) &&
+      parameters.encodings.every(encoding => encodingMatches(encoding, limits, codec))) return true
   for (const encoding of parameters.encodings) {
     Object.assign(encoding, limits)
     if (current) encoding.codec = current
@@ -483,10 +518,13 @@ export class MeetingMedia extends EventTarget {
         this.#refreshSpeakers()
         this.#change()
       }
+      const received = new WeakSet()
       // getParameters().codecs can be empty until the answer is applied.
       record.negotiated = () => {
-        if (pc.signalingState !== 'stable' || !this.#canShare(record) || !record.sent.camera) return
-        record.sent.camera.encoder = null
+        if (pc.signalingState !== 'stable' || !this.#canShare(record)) return
+        retireIdleReceivers(pc, received)
+        if (!record.sent.camera) return
+        record.sent.camera.recheckCodecs = true
         record.sent.camera.limit = ''
         this.#schedule(record)
       }
@@ -865,12 +903,19 @@ export class MeetingMedia extends EventTarget {
     if (!globalThis.navigator?.mediaCapabilities?.encodingInfo) return
     const key = JSON.stringify(size)
     const previous = published.encoder
-    if (previous?.key === key || published.limitRetry?.until > Date.now()) return previous?.codec
+    if ((previous?.key === key && !published.recheckCodecs) ||
+        published.limitRetry?.until > Date.now()) return previous?.codec
     if (record.connection.signalingState && record.connection.signalingState !== 'stable') return
     let codecs
     try { codecs = sender.getParameters().codecs } catch { return }
+    published.recheckCodecs = false
+    // Retain the selected profile and any in-progress recovery only if the
+    // entire negotiated list still matches, including order and payloads.
+    if (previous?.key === key && codecs?.length && codecs.length === previous.codecs?.length &&
+        codecs.every((codec, i) => sameCodec(codec, previous.codecs[i]))) return previous.codec
     // While a new size is being checked, keep the current selection live.
-    const decision = published.encoder = { key, size, codec: previous?.codec }
+    const current = previous?.codec && codecs?.find(codec => sameCodec(codec, previous.codec))
+    const decision = published.encoder = { key, size, codecs, codec: current }
     if (!codecs?.length) return
     const preferred = published.recovery?.selected
     if (preferred) codecs = [...codecs].sort((a, b) => Number(sameCodec(b, preferred)) - Number(sameCodec(a, preferred)))
@@ -966,7 +1011,9 @@ export class MeetingMedia extends EventTarget {
     if (published.limit === key || (retry?.key === key && retry.until > Date.now())) return
     try {
       const preference = detail ? 'maintain-resolution' : published.detail ? 'balanced' : null
-      if (await setEncodingLimits(sender, limit, preference, codec)) {
+      const force = published.forceLimit
+      published.forceLimit = false
+      if (await setEncodingLimits(sender, limit, preference, codec, force)) {
         published.limit = key
         if (kind === 'camera' && codec !== undefined) published.selectedCodec = !!codec
         published.detail = detail
@@ -1732,6 +1779,9 @@ export class MeetingMedia extends EventTarget {
           outgoing.enabled && !outgoing.muted && record.connection.connectionState === 'connected' &&
           record.connection.signalingState === 'stable' && camera.retried !== camera.signature)
         if (action === 'reapply') {
+          // A stalled resolution needs a real write even if the browser
+          // still reports the requested settings.
+          camera.forceLimit = true
           camera.limit = ''
           this.#schedule(record)
         } else if (action === 'refresh' && record.room.replaceTrack) {

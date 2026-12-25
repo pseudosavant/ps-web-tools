@@ -5,7 +5,7 @@ import { cameraPacer, createBackgroundEffect } from '../background-effects.js'
 
 // Drive the real frame scheduler and compositor with a deterministic camera and worker.
 async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = replyFrame, renderer = 'webgl',
-  excludeRenderer, strictRenderer, outputHeight, processor, detail, onMaskChange } = {}) {
+  excludeRenderer, strictRenderer, outputHeight, processor, detail, onMaskChange, autoContrast, play, signal } = {}) {
   const frames = []
   const workers = []
   const drawn = []
@@ -19,7 +19,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
   let output, snapshot
   const video = {
     videoWidth: 1920, videoHeight: 1080, readyState: 4, style: {},
-    setAttribute() {}, play() {}, pause() {}, remove() {},
+    setAttribute() {}, play: play ?? (() => {}), pause() {}, remove() {},
     requestVideoFrameCallback(callback) {
       nextFrame = callback
       return 1
@@ -89,7 +89,7 @@ async function camera(t, { mobile = true, mode = 'blur', blurLevel, full = reply
     })
   }
   effect = await createBackgroundEffect(source, { mode, blurLevel, renderer, excludeRenderer, strictRenderer, outputHeight, detail,
-    onMaskChange, onError: error => errors.push(error.code) })
+    onMaskChange, autoContrast, signal, onError: error => errors.push(error.code) })
   return {
     source, video, frames, drawn, effect, errors, workers,
     snapshotSize: () => [snapshot.width, snapshot.height],
@@ -633,4 +633,38 @@ test('stopping while a new worker is starting releases both workers', async t =>
   await flush()
   assert.equal(effect.track.readyState, 'ended')
   assert.deepEqual(errors, [])
+})
+
+test('a camera canceled before its first frame closes the already started color worker', async t => {
+  const controller = new AbortController()
+  let opening
+  const effect = camera(t, {
+    mode: 'off', autoContrast: true, signal: controller.signal,
+    play: () => new Promise(() => {}),
+    full(worker, frame) {
+      assert.equal(frame, undefined)
+      opening = worker
+      worker.reply({ ready: true })
+      setImmediate(() => controller.abort())
+    }
+  })
+  await assert.rejects(effect, { name: 'AbortError' })
+  assert.equal(opening.terminations, 1)
+})
+
+test('a failed color worker can fall back while the first camera frame is still pending', async t => {
+  let show
+  const ready = new Promise(resolve => { show = resolve })
+  const { workers, drawn, effect } = await camera(t, {
+    mode: 'off', autoContrast: true, play: () => ready,
+    full(worker, frame) {
+      if (worker.backend === 'webgl') {
+        worker.reply({ error: 'startup failed' })
+        setImmediate(show)
+      } else replyFrame(worker, frame)
+    }
+  })
+  assert.equal(effect.backend, 'longpipe-webgpu')
+  assert.equal(workers[0].terminations, 1)
+  assert.equal(drawn.length, 1)
 })

@@ -73,6 +73,7 @@ export async function clearMeetingData(pendingImageSave) {
 const stages = [
   'lobbyStart', 'relayReady', 'lobbyNegotiation', 'lobbyConstructed', 'lobbyIce', 'lobbyVerified',
   'callStart', 'callNegotiation', 'callConstructed', 'callIce', 'callVerified', 'admitted', 'mediaPlaying',
+  'audioPlaying', 'cameraAttached', 'cameraPlaying', 'screenPlaying',
 ]
 const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 100_000 ? value : null
 const inRange = (value, max) => Number.isFinite(value) && value >= 0 && value <= max

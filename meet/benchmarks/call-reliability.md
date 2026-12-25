@@ -2,6 +2,8 @@
 
 The local tests separate joining the lobby, verifying a call peer and playing that peer’s video. A person can enter the call before a remote track starts. The browser results measure up to a video element’s first `playing` event. That event does not establish that every pixel displayed correctly.
 
+For audio, camera restarts, screen sharing and repeated microphone changes, see the [0.17.0 media measurements](media-startup.md).
+
 ## Reproduce the checks
 
 Run these from `meet/` with Node and an existing Playwright installation. Set `PLAYWRIGHT_PATH` to the Playwright package if it is outside the module search path. Set `CHROME_PATH` to a local Chromium browser to use that browser. These examples use PowerShell.

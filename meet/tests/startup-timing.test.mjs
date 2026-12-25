@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createStartupTiming, observeDiscoveryRelay, observeRoomStartup } from '../startup-timing.js'
+import { createStartupTiming, observeDiscoveryRelay, observeRoomStartup, startupDelays } from '../startup-timing.js'
 
 class Connection extends EventTarget {
   iceConnectionState = 'new'
@@ -167,4 +167,67 @@ test('the constructor hook works with native connections that cannot be subclass
   lobby.watch(peers)
   peers.verify('legacy-peer', connection)
   assert.deepEqual(timing.read(), { lobbyVerified: 0 })
+})
+
+function player(kind, stream = {}) {
+  return {
+    isConnected: true, srcObject: stream,
+    matches: selector => selector === '.media-audio' ? kind === 'audio' :
+      selector === '.tile:not(.tile-self) video' && ['camera', 'screen'].includes(kind),
+    closest: selector => selector === '.tile-screen' && kind === 'screen',
+  }
+}
+
+test('startup timing separates audio, camera and screen playback and matches the correct stream', () => {
+  let now = 0
+  const timing = createStartupTiming(() => now)
+  const observe = (target, type = 'playing') => timing.observeMedia({ target, type })
+  const early = player('camera')
+  const first = player('camera')
+  now = 10
+  observe(early, 'loadstart')
+  observe(player('self'))
+  observe(player('preview'))
+  observe({ ...first, isConnected: false })
+  observe({ ...first, srcObject: null })
+  assert.deepEqual(timing.read(), {})
+  now = 81
+  observe(player('audio'))
+  now = 157
+  observe(first, 'loadstart')
+  now = 201
+  observe(player('screen'))
+  now = 3260
+  observe(first)
+  now = 4750
+  observe(early)
+  observe(first, 'loadstart')
+  observe(first)
+  observe(player('audio'))
+  assert.deepEqual(timing.read(), {
+    mediaPlaying: 81, audioPlaying: 81, screenPlaying: 201, cameraAttached: 157, cameraPlaying: 3260,
+  })
+  assert.deepEqual(startupDelays(timing.read()).map(([, ms]) => ms), [3103])
+})
+
+test('missing attachment timing, later source changes and events after leave do not imply slow cameras', () => {
+  let now = 0
+  const timing = createStartupTiming(() => now)
+  const target = player('camera')
+  timing.observeMedia({ type: 'loadstart', target })
+  target.srcObject = {}
+  now = 4450
+  timing.observeMedia({ type: 'playing', target })
+  timing.stop()
+  timing.observeMedia({ type: 'playing', target: player('audio') })
+  assert.deepEqual(timing.read(), { mediaPlaying: 4450, cameraPlaying: 4450 })
+  assert.deepEqual(startupDelays(timing.read()), [])
+})
+
+test('startup notes exclude discovery, admission and missing or reversed milestones', () => {
+  assert.deepEqual(startupDelays({ lobbyStart: 0, lobbyConstructed: 5000, callNegotiation: 4000,
+    callConstructed: 4999, cameraPlaying: 9000, cameraAttached: 9100 }), [])
+  assert.deepEqual(startupDelays({ lobbyNegotiation: 0, lobbyConstructed: 6001,
+    callNegotiation: 9900, callConstructed: 12630, cameraAttached: 13000, cameraPlaying: 14000 })
+    .map(([, ms]) => ms), [6001, 1000])
 })
