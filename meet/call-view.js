@@ -155,20 +155,31 @@ export function setControlTitle(button, label, note = '') {
   button.title = `${label}${shortcut ? ` (${shortcut})` : ''}${note ? `. ${note}` : ''}`
 }
 
-function qualityText(quality, video, stream) {
-  if (!stream) return ''
-  const current = video.srcObject === stream
-  const width = quality?.width ?? (current && video.videoWidth)
-  const height = quality?.height ?? (current && video.videoHeight)
-  const { fps, kbps } = quality ?? {}
-  return [width && height ? t('{width}×{height}', { width, height }) : '', Number.isFinite(fps) ? t('{value} fps', { value: Math.round(fps) }) : '',
-    Number.isFinite(kbps) ? t('{value} kbps', { value: Math.round(kbps) }) : ''].filter(Boolean).join(' · ')
+function qualityText(tile) {
+  const { quality, video, pendingStream, metrics } = tile
+  const current = video.srcObject === pendingStream
+  // Actual RTP dimensions take priority. With no peers the local capture
+  // can resize without another stats sample, for example on rotation.
+  const liveSize = quality?.capture && current && video.videoWidth && video.videoHeight
+  const width = liveSize ? video.videoWidth : quality?.width ?? (current && video.videoWidth)
+  const height = liveSize ? video.videoHeight : quality?.height ?? (current && video.videoHeight)
+  const fps = Number.isFinite(quality?.fps) ? Math.round(quality.fps) : undefined
+  const kbps = Number.isFinite(quality?.kbps) ? Math.round(quality.kbps) : undefined
+  const language = locale()
+  // A stats sample can change just one tile, or only a fraction of a frame.
+  if (metrics?.language === language && metrics.width === width && metrics.height === height &&
+      metrics.fps === fps && metrics.kbps === kbps) return metrics.text
+  const text = [width && height ? t('{width}×{height}', { width, height }) : '',
+    fps !== undefined ? t('{value} fps', { value: fps }) : '',
+    kbps !== undefined ? t('{value} kbps', { value: kbps }) : ''].filter(Boolean).join(' · ')
+  tile.metrics = { language, width, height, fps, kbps, text }
+  return text
 }
 
 function showCount(id, count) {
   const elem = byId(id)
-  elem.hidden = !count
-  elem.textContent = count > 99 ? t('{count}+', { count: 99 }) : new Intl.NumberFormat(locale()).format(count)
+  elem.toggleAttribute('hidden', !count)
+  setText(elem, count > 99 ? t('{count}+', { count: 99 }) : t('{count}', { count }))
 }
 
 export class CallView {
@@ -206,6 +217,9 @@ export class CallView {
   #fileRows = new Map()
   #latestFileRows = []
   #fileRecipient = 'everyone'
+  #fileCount
+  #fileLanguage
+  #percent
 
   constructor({ onPin, onPersonAction, onFileAction }) {
     this.#redrawStage = onPin
@@ -236,6 +250,9 @@ export class CallView {
     document.addEventListener('fullscreenchange', () => this.#nativeFullscreenChanged())
     document.addEventListener('webkitfullscreenchange', () => this.#nativeFullscreenChanged())
     document.addEventListener('keydown', event => this.#callKey(event))
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.#cancelSwitch()
+    })
     window.addEventListener('resize', () => this.#scheduleLayout())
     if (typeof ResizeObserver === 'function') {
       const observer = new ResizeObserver(() => this.#scheduleLayout())
@@ -736,8 +753,10 @@ export class CallView {
     video.addEventListener('playing', () => this.#firstFrame(tile))
     video.addEventListener('resize', () => {
       this.#firstFrame(tile)
-      if (element.classList.contains('tile-screen')) this.#scheduleLayout()
-      if (this.#videoMetrics) this.#redrawStage()
+      if (kind === 'screen') this.#scheduleLayout()
+      // A resolution change can update this one label without redrawing
+      // all tiles and rechecking every stream.
+      if (this.#videoMetrics && tile.pendingStream) this.#updateDetailText(tile)
     })
     const avatar = el('span', 'avatar')
     avatar.setAttribute('aria-hidden', 'true')
@@ -815,6 +834,9 @@ export class CallView {
 
   // Gallery mode updates highlights without moving tiles or reattaching streams.
   renderSpeaking(speaking) {
+    // A speaker change can also trigger new video quality requests. Keep
+    // the current layout while hidden. The app redraws on return.
+    if (document.hidden) return
     let changed = false
     for (const tile of this.#tiles.values()) {
       const active = tile.kind === 'camera' && !tile.self && !tile.microphoneMuted && Boolean(speaking?.has(tile.peerId))
@@ -829,18 +851,19 @@ export class CallView {
   }
 
   #renderDetail(tile, media) {
-    let detail = tile.status
-    if (this.#videoMetrics && tile.pendingStream) {
-      const quality = tile.self ? media.localVideoQuality?.[tile.kind] : media.remote.get(tile.peerId)?.[tile.kind]?.quality
-      const metrics = qualityText(quality, tile.video, tile.pendingStream)
-      if (metrics) detail = detail ? `${detail} · ${metrics}` : metrics
-    }
-    tile.detailText = detail
+    tile.quality = this.#videoMetrics && tile.pendingStream
+      ? tile.self ? media.localVideoQuality?.[tile.kind] : media.remote.get(tile.peerId)?.[tile.kind]?.quality
+      : null
     this.#updateDetailText(tile)
   }
 
   #updateDetailText(tile) {
-    const detail = t(tile.connectionStatus) || (tile.videoHint ? t('Waiting for video…') : tile.detailText)
+    let detail = t(tile.connectionStatus) || (tile.videoHint ? t('Waiting for video…') : '')
+    if (!detail) {
+      detail = tile.status
+      const metrics = this.#videoMetrics && tile.pendingStream && qualityText(tile)
+      if (metrics) detail = detail ? `${detail} · ${metrics}` : metrics
+    }
     setText(tile.detail, detail)
     tile.detail.toggleAttribute('hidden', !detail)
   }
@@ -860,7 +883,10 @@ export class CallView {
   }
 
   renderMetrics(media) {
-    if (!this.#videoMetrics) return
+    if (!this.#videoMetrics || document.hidden) return
+    // Exiting tile fullscreen redraws the whole gallery with fresh stats.
+    const focused = this.#tiles.get(this.fullscreenTile)
+    if (focused) return this.#renderDetail(focused, media)
     for (const tile of this.#tiles.values()) this.#renderDetail(tile, media)
   }
 
@@ -983,7 +1009,7 @@ export class CallView {
         this.#waitingForVideo(tile)
       }
       tile.pendingMute = Boolean(self || !screen || !hasAudio)
-      if (tile.options) tile.options.disabled = !tile.connected
+      tile.options?.toggleAttribute('disabled', !tile.connected)
       const pinned = key === this.#pinned
       const expanded = key === this.fullscreenTile
       const fullFrame = tile.fullFrame ?? expanded
@@ -1020,8 +1046,10 @@ export class CallView {
         layoutChanged = true
       }
     }
-    const normalChanged = this.#arrange(normal, normalChildren)
+    // Move the pinned video out first so the other tiles are already in
+    // order. Otherwise pinning the first video moves every sibling.
     const focusChanged = this.#arrange(focus, focusChildren)
+    const normalChanged = this.#arrange(normal, normalChildren)
     this.renderSpeaking(media.speaking)
     focus.toggleAttribute('hidden', !focus.firstElementChild)
     byId('stage').classList.toggle('has-focus', Boolean(this.focused))
@@ -1043,7 +1071,9 @@ export class CallView {
     let changed = false
     children.forEach((child, index) => {
       if (parent.children[index] === child || child === this.#fullscreen.at(-1)?.target) return
-      parent.insertBefore(child, parent.children[index] || null)
+      const before = parent.children[index] || null
+      if (parent.moveBefore && child.isConnected && parent.isConnected) parent.moveBefore(child, before)
+      else parent.insertBefore(child, before)
       changed = true
     })
     return changed
@@ -1068,12 +1098,9 @@ export class CallView {
     const dockHeight = call.querySelector('.dock').offsetHeight
     const sharing = byId('sharing-bar')
     const shareHeight = sharing.hidden ? 0 : sharing.offsetHeight + (parseFloat(getComputedStyle(call).rowGap) || 0)
-    document.documentElement.style.setProperty('--meeting-dock-height', `${dockHeight + shareHeight}px`)
-
     const layout = stage.parentElement.getBoundingClientRect()
     const shell = call.getBoundingClientRect()
     const headerHeight = document.querySelector('.topbar').getBoundingClientRect().height + byId('network-notice').offsetHeight
-    document.documentElement.style.setProperty('--meeting-header-height', `${headerHeight}px`)
     const panel = byId('side-panel').getBoundingClientRect()
     const stacked = panel.height && panel.top > layout.top + 1
     const panelGap = stacked ? parseFloat(getComputedStyle(stage.parentElement).rowGap) || 0 : 0
@@ -1083,7 +1110,11 @@ export class CallView {
     const space = Math.floor(window.innerHeight - headerHeight - shellSpace - inviteSpace - (stacked ? panel.height + panelGap : 0))
     const height = Math.max(focused ? 215 : minTileHeight, space)
 
-    stage.dataset.stageSized = ''
+    // Reading layout after writing inherited properties can force a second
+    // style pass over the whole page during a resize.
+    document.documentElement.style.setProperty('--meeting-dock-height', `${dockHeight + shareHeight}px`)
+    document.documentElement.style.setProperty('--meeting-header-height', `${headerHeight}px`)
+    stage.toggleAttribute('data-stage-sized', true)
     stage.style.setProperty('--stage-space', `${height}px`)
     const ratios = tiles.map(screenRatio)
     if (focused) {
@@ -1192,20 +1223,25 @@ export class CallView {
     // Keep a disconnected individual selection from silently becoming a room-wide offer.
     const available = next.some(option => option.value === this.#fileRecipient)
     if (!available) next.unshift({ value: '', text: t(people.length ? 'Choose a recipient' : 'Nobody connected yet') })
-    if (JSON.stringify(next) !== select.dataset.options) {
-      select.dataset.options = JSON.stringify(next)
+    const options = JSON.stringify(next)
+    if (options !== select.dataset.options) {
+      select.dataset.options = options
       select.replaceChildren(...next.map(({ value, text }) => new Option(text, value)))
     }
-    select.value = available ? this.#fileRecipient : ''
-    select.disabled = !people.length
+    const value = available ? this.#fileRecipient : ''
+    if (select.value !== value) select.value = value
+    select.toggleAttribute('disabled', !people.length)
     this.#updateFileSubmit()
   }
 
   #updateFileSubmit() {
-    byId('file-submit').disabled = !byId('file-recipient').value
+    byId('file-submit').toggleAttribute('disabled', !byId('file-recipient').value)
   }
 
   #updateFileOffers(count) {
+    if (count === this.#fileCount && this.#fileLanguage === locale()) return
+    this.#fileCount = count
+    this.#fileLanguage = locale()
     showCount('file-count', count)
     showCount('dock-file-count', count)
     const pending = t({ one: '{count} incoming file offer', other: '{count} incoming file offers' }, { count })
@@ -1218,6 +1254,8 @@ export class CallView {
 
   renderFiles(rows) {
     this.#latestFileRows = rows
+    const language = locale()
+    if (language !== this.#fileLanguage) this.#percent = undefined
     const list = byId('file-list')
     const pendingList = byId('file-offers')
     const visible = new Set()
@@ -1250,20 +1288,29 @@ export class CallView {
         destination.append(item.element)
         destination.parentElement.hidden = false
       }
-      item.progress.setAttribute('aria-label', t(incoming ? 'Receiving {file}' : 'Sending {file}', { file: row.name }))
-      item.controls.setAttribute('aria-label', t('Actions for {file}', { file: row.name }))
-      setText(item.description, [t(incoming ? 'From {name}' : 'To {name}', { name: peer }), sizeText(row.size)].filter(Boolean).join(' · '))
+      // Every transfer reports a new snapshot of every row. Update only
+      // the moving progress bar when everyone else's status is unchanged.
+      const mode = `${row.status}:${row.downloadUrl}:${Boolean(row.preparing)}:${language}`
       const inProgress = row.size > 0 && fileProgressStatuses.has(row.status)
-      const status = fileStatusText(row)
-      const progressText = inProgress ? new Intl.NumberFormat(locale(), { style: 'percent' }).format(row.bytes / row.size) : ''
-      setText(item.detail, [status, progressText].filter(Boolean).join(' · '))
-      item.detail.hidden = !status && !inProgress
-      setText(item.error, t(row.error))
-      item.error.hidden = !row.error
-      item.progress.hidden = !inProgress
-      item.progress.max = row.size || 1
+      if (item.mode !== mode || item.peer !== peer || item.saved !== row.saved || item.message !== row.error) {
+        item.peer = peer
+        item.saved = row.saved
+        item.message = row.error
+        item.status = fileStatusText(row)
+        item.progress.setAttribute('aria-label', t(incoming ? 'Receiving {file}' : 'Sending {file}', { file: row.name }))
+        item.controls.setAttribute('aria-label', t('Actions for {file}', { file: row.name }))
+        setText(item.description, [t(incoming ? 'From {name}' : 'To {name}', { name: peer }), sizeText(row.size)].filter(Boolean).join(' · '))
+        item.detail.hidden = !item.status && !inProgress
+        setText(item.error, t(row.error))
+        item.error.hidden = !row.error
+        item.progress.hidden = !inProgress
+        item.progress.max = row.size || 1
+      } else if (item.bytes === row.bytes) continue
+      item.bytes = row.bytes
+      if (inProgress) this.#percent ??= new Intl.NumberFormat(language, { style: 'percent' })
+      const progressText = inProgress ? this.#percent.format(row.bytes / row.size) : ''
+      setText(item.detail, [item.status, progressText].filter(Boolean).join(' · '))
       item.progress.value = row.bytes
-      const mode = `${row.status}:${row.downloadUrl}:${Boolean(row.preparing)}:${locale()}`
       if (item.mode === mode) continue
       item.mode = mode
       item.controls.replaceChildren()
@@ -1305,8 +1352,8 @@ export class CallView {
       }
     }
     const count = pendingList.childElementCount
-    byId('incoming-files').hidden = !count
-    byId('file-transfers').hidden = !list.childElementCount
+    byId('incoming-files').toggleAttribute('hidden', !count)
+    byId('file-transfers').toggleAttribute('hidden', !list.childElementCount)
     this.#updateFileOffers(count)
     if (restoreFocus && this.#panel === 'files') {
       byId(count ? 'incoming-files-heading' : 'file-share-heading').focus({ preventScroll: true })

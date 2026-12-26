@@ -124,7 +124,13 @@ export function createFraming() {
   const lifetime = new AbortController()
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let active, candidate, switchAt, switchTimer, check, pageHidden = false
-  const resize = new ResizeObserver(refresh)
+  const resize = new ResizeObserver(changes => {
+    for (const { target } of changes) {
+      const entry = entries.get(target)
+      if (entry) entry.crop = undefined
+    }
+    refresh()
+  })
   const visibility = new IntersectionObserver(changes => {
     for (const change of changes) {
       const entry = entries.get(change.target)
@@ -167,7 +173,11 @@ export function createFraming() {
     const listen = (target, events, handler) => {
       for (const event of events.split(' ')) target?.addEventListener(event, handler, { signal: abort.signal })
     }
-    listen(video, 'resize loadedmetadata playing pause seeking seeked ended emptied error', refresh)
+    listen(video, 'resize loadedmetadata playing', () => {
+      entry.crop = undefined
+      refresh()
+    })
+    listen(video, 'pause seeking seeked ended emptied error', refresh)
     listen(track, 'mute unmute ended', refresh)
     listen(stream, 'addtrack removetrack', () => {
       remove(entry)
@@ -190,8 +200,19 @@ export function createFraming() {
     const eligible = []
     for (const entry of entries.values()) {
       const { video, view } = entry
-      const next = available() && playable(entry) && getComputedStyle(video).objectFit === 'cover' &&
-        fieldOfView(video.videoWidth, video.videoHeight, video.clientWidth, video.clientHeight)
+      if (!available() || !playable(entry)) {
+        entry.crop = undefined
+        reset(entry)
+        continue
+      }
+      // Speaking changes only affect selection. Reading the geometry of
+      // every video here can force layout just after highlights changed.
+      // Recheck the crop when the video source or its container resizes.
+      if (entry.crop === undefined) {
+        const crop = fieldOfView(video.videoWidth, video.videoHeight, video.clientWidth, video.clientHeight)
+        entry.crop = crop && getComputedStyle(video).objectFit === 'cover' ? crop : null
+      }
+      const next = entry.crop
       if (!next) {
         reset(entry)
         continue
@@ -253,7 +274,10 @@ export function createFraming() {
     check = undefined
     clearTimeout(switchTimer)
     candidate = undefined
-    for (const entry of entries.values()) reset(entry)
+    for (const entry of entries.values()) {
+      entry.crop = undefined
+      reset(entry)
+    }
   }
 
   function close() {

@@ -23,7 +23,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.17.0'
+const version = '0.18.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoKinds = ['camera', 'screen']
@@ -187,12 +187,14 @@ function freshMedia() {
     if (choice) void media.setInputDevice(kind, choice)
   }
   media.addEventListener('notice', event => {
-    // Camera errors already have a live status in the preview and camera settings.
+    // The preview and device settings announce capture failures inline.
     if (event.target !== media) return
-    if ((!id('entry').hidden && !id('join-form').hidden) ||
-        (id('settings-dialog').open && !id('camera-settings').hidden)) {
-      const { cameraError } = media.getState()
-      if (cameraError && t(cameraError) === event.detail) return
+    const preview = !id('entry').hidden && !id('join-form').hidden
+    const settings = id('settings-dialog').open
+    if (preview || settings) {
+      const { cameraError, microphoneError } = media.getState()
+      if (cameraError && t(cameraError) === event.detail && (preview || !id('camera-settings').hidden)) return
+      if (microphoneError && t(microphoneError) === event.detail && (preview || !id('audio-settings').hidden)) return
     }
     notify(event.detail)
   })
@@ -249,7 +251,7 @@ function updateEntry() {
   text(id('entry-description'), !invite || postPhase
     ? t('No ads, subscriptions, or apps to install.')
     : invite.isOrganizer ? t('This private link lets you open and manage the call. Participants connect directly through their browsers.')
-      : t('Choose whether to turn on your mic and camera before joining. Audio, video, chat, and files use encrypted, direct connections between browsers.'))
+      : t('You can join with your mic and camera off. Browsers connect directly using encryption.'))
   text(id('join-heading'), t(invite?.isOrganizer ? 'Start as organizer' : 'Ready to join?'))
   text(id('join-button'), t(invite?.isOrganizer ? 'Start meeting' : 'Join meeting'))
   id('display-name').placeholder = t(invite?.isOrganizer ? 'Organizer' : 'Guest')
@@ -827,6 +829,7 @@ function renderMedia() {
     setCaptureBusy(button, data.pending.has('audio') && !microphone)
   }
   const micButton = id('mic-button')
+  id('preview-mic').title = t(microphone ? 'Turn off microphone' : 'Turn on microphone')
   if (data.pushToTalkActive) micButton.title = t('Release Space to mute.')
   else setControlTitle(micButton, t('Toggle mic'), shortcutsEnabled.checked ? t('Hold Space to talk.') : '')
   for (const button of [id('preview-camera'), id('camera-button')]) {
@@ -834,6 +837,7 @@ function renderMedia() {
     setCaptureBusy(button, data.pending.has('camera') && !camera)
   }
   setControlTitle(id('camera-button'), t(camera ? 'Turn off camera' : 'Turn on camera'))
+  id('preview-camera').title = t(camera ? 'Turn off camera' : 'Turn on camera')
   text(id('preview-avatar'), initials(meetingName()))
   const preview = id('preview-video')
   const previewStream = id('entry').hidden || id('join-form').hidden ? null : data.local.camera
@@ -841,9 +845,9 @@ function renderMedia() {
   preview.hidden = !previewStream
   id('preview-avatar').hidden = Boolean(previewStream)
   const previewStatus = failedBackground ? 'Camera processing failed. Camera off.' :
-    startingBackground ? 'Starting camera effects…' : 'Camera temporarily paused'
+    startingBackground ? 'Starting camera effects…' : cameraInterrupted ? 'Camera temporarily paused' : ''
   text(id('preview-camera-status'), t(data.cameraError ?? previewStatus))
-  id('preview-camera-status').hidden = !data.cameraError && !failedBackground && !startingBackground && !cameraInterrupted
+  text(id('preview-mic-status'), t(data.microphoneError))
   setPressed(id('screen-button'), sharing)
   id('sharing-bar').hidden = !sharing
   setPressed(id('reaction-hand'), data.handRaised)

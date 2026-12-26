@@ -193,6 +193,10 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       })
       const confirm = button(confirmActions, 'confirm', imported ? 'Remove recording?' : 'Delete recording?', async () => {
         if (recoveryId) {
+          // Removing a long recovery copy can take many seconds. Stop any
+          // background uploads and export immediately on confirmation.
+          take.packing?.abort()
+          transcripts.discard(take)
           refreshId++
           take.deleting = true
           id('record-error').textContent = ''

@@ -185,6 +185,7 @@ input:not([type=checkbox], [type=radio]), select, textarea {
   font-weight: 400;
 }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+.field input[aria-invalid=true] { border-color: var(--leave-icon); }
 input[type=checkbox], input[type=radio] { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); flex: 0 0 17px; }
 .entry-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr)); gap: 9px; margin-top: 18px; }
 .entry-back { margin-top: 7px; color: var(--accent-strong); }
@@ -254,9 +255,12 @@ input[type=checkbox], input[type=radio] { width: 17px; height: 17px; margin: 0; 
 
 .preview { width: 100%; min-width: 0; max-height: min(300px, 48dvh); aspect-ratio: 16 / 9; margin-bottom: 17px; position: relative; overflow: hidden; border-radius: 13px; color: var(--call-text); background: linear-gradient(145deg, #234869, var(--call-surface)); display: grid; place-items: center; }
 .preview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform: scaleX(-1); }
-.preview-status { margin: -7px 0 16px; padding: 8px 10px; border-radius: 8px; color: var(--accent-strong); background: var(--accent-soft); font-size: .88rem; }
+.preview-status:empty { position: absolute; }
+.preview-status:not(:empty) { margin: -3px 0 12px; padding: 8px 10px; border-radius: 8px; color: var(--accent-strong); background: var(--accent-soft); font-size: .88rem; }
 .preview-buttons { position: absolute; inset-inline-start: 10px; inset-block-end: 10px; display: flex; gap: 5px; }
-.preview-buttons button { background: var(--tile-label); border-color: var(--call-line); }
+.preview-buttons button { min-height: 44px; background: var(--tile-label); border-color: var(--call-line); }
+.preview-buttons button:focus-visible { outline-color: var(--call-selected); }
+.preview-buttons button[aria-pressed=true]:focus-visible { outline-color: #10263f; }
 .preview-buttons button:hover { background: var(--call-hover); }
 .preview-buttons button[aria-pressed=true] { color: #10263f; background: var(--call-selected); border-color: var(--call-selected); }
 .avatar { display: grid; place-items: center; border-radius: 50%; width: clamp(56px, 8vw, 79px); aspect-ratio: 1; background: #b9ddf8; color: #102d47; font-size: 1.8rem; font-weight: 650; user-select: none; }
@@ -696,7 +700,6 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
   .dock > .input-split, .dock > button { grid-column: auto; }
 }
 @media (max-width: 365px) {
-  .preview .avatar { transform: translateY(-16px); }
   .dock { gap: 4px 1px; padding-inline: 3px; }
   .input-arrow { flex-basis: 25px; }
   .settings-dialog .dialog-header h2 { font-size: 1.05rem; }

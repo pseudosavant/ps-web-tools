@@ -29,16 +29,17 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   let selected, job
 
   function keyLabel() {
+    input.removeAttribute('aria-invalid')
+    id('ai-key-error').textContent = ''
     const tabOnly = temporary.checked
     id('ai-storage').hidden = tabOnly
     id('ai-temporary-hint').hidden = !tabOnly
-    input.setAttribute('aria-describedby', tabOnly ? 'ai-key-status ai-temporary-hint' : 'ai-key-status ai-storage')
+    input.setAttribute('aria-describedby', 'ai-key-error ai-key-status ' + (tabOnly ? 'ai-temporary-hint' : 'ai-storage'))
     id('ai-save').textContent = t(tabOnly ? 'Use key' :
       input.value.trim() || !configured(picker.value) ? 'Save key' : 'Use this provider')
   }
   function resetKey() {
     input.value = ''
-    id('ai-key-error').textContent = ''
     const saved = configured(picker.value)
     id('ai-forget').hidden = !saved
     temporary.checked = temporaryKey(picker.value)
@@ -58,6 +59,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       saveService(picker.value, input.value, temporary.checked)
       services.close()
     } catch (error) {
+      if (error.invalidKey) input.setAttribute('aria-invalid', 'true')
       id('ai-key-error').textContent = t(error.message)
       input.focus()
     }
@@ -140,12 +142,13 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     parallel.checked = notes.parallel !== false
     id('parallel-label').textContent = t('Send up to {count} clips at a time', { count: parallelClips })
     id('transcript-sent').hidden = !busy || complete || notes.estimating
-    id('transcribe').textContent = notes.clips || notes.track || notes.receipts?.size ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name })
+    const resumable = Boolean(notes.clips || notes.track || notes.receipts?.size)
+    id('transcribe').textContent = resumable ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name })
     const countSelected = complete ? 0 : inputs.render(selected)
     showEstimate(notes.estimate, provider, countSelected)
     // A stop can race the last successful response. Let the user finish
     // walking the local cursor even if no billable work remains.
-    id('transcribe').disabled = !countSelected || !ready || Boolean(job) || (notes.estimate?.count === 0 && !cues.length)
+    id('transcribe').disabled = !countSelected || !ready || Boolean(job) || (notes.estimate?.count === 0 && !resumable)
     id('transcript-working').hidden = id('transcript-background').hidden = !busy
     showProgress(busy && progress)
     id('transcript-status').textContent = busy && progress ?

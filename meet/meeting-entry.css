@@ -85,6 +85,38 @@
 #first-invite p { margin-top: 3px; font-size: .87rem; color: var(--muted); }
 #dismiss-first { position: absolute; inset-inline-end: 3px; top: 4px; }
 #first-copy { min-height: 44px; }
+/* Keep the join action close to the preview on short phones and split windows. */
+@media (max-height: 750px) {
+  .entry[data-step=preview] { gap: 10px; padding-block: 12px; }
+  .entry[data-step=preview] .entry-intro h1 { font-size: clamp(1.55rem, 4.5vw, 3rem); }
+  .entry[data-step=preview] .entry-intro p { margin-top: 6px; line-height: 1.4; }
+  .entry[data-step=preview] .entry-card { padding: 14px; }
+  #join-heading { margin-bottom: 10px; font-size: 1.15rem; }
+  .preview { margin-bottom: 10px; max-height: max(130px, 30dvh); }
+  #preview-audio-check { margin: 0 0 10px; }
+  #join-form .entry-buttons { margin-top: 12px; }
+}
+@media (min-width: 560px) and (max-height: 510px) {
+  .entry[data-step=preview] {
+    max-width: 860px;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+  }
+  .entry[data-step=preview] :is(.line-art, .help-link) { display: none; }
+  .entry[data-step=preview] .entry-intro { padding: 0; }
+  .entry[data-step=preview] .entry-intro > div:last-child { display: flex; align-items: center; gap: 16px; }
+  .entry[data-step=preview] .entry-intro h1 { max-width: 40%; flex-shrink: 0; font-size: 1.55rem; }
+  .entry[data-step=preview] .entry-intro p { font-size: .91rem; margin: 0; }
+  #join-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; align-items: center; }
+  #join-form > * { grid-column: 2; }
+  #join-heading, #preview, #join-form > .preview-status { grid-column: 1; }
+  #preview { grid-row: 2 / 5; max-height: 46dvh; align-self: start; }
+  #preview-audio-check { grid-row: 1; }
+  #join-form > .field { grid-row: 2; }
+  #join-form .entry-buttons { grid-row: 3; }
+  #join-form .entry-back { grid-row: 4; justify-self: start; }
+}
+.preview .avatar { transform: translateY(-20px); }
 .compact-toolbar .dock-button > span:not(.icon, .stage-icon, .reaction-icon, .count, #dock-hand) {
   position: absolute;
   width: 1px;

@@ -7,6 +7,8 @@
   overflow-wrap: anywhere;
 }
 #preview-audio-check { margin: -3px 0 16px; }
+#preview-audio-check .audio-check-input { flex: 1 1 6rem; }
+#preview-audio-check .button { flex: 1 1 7rem; }
 .audio-check-input {
   display: grid;
   gap: 6px;

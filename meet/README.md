@@ -4,6 +4,15 @@ Free private video calls. No ads, subscriptions, or apps to install.
 
 The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is available directly by URL. You can use it without an account.
 
+## Measurements for 0.18.0
+
+- [Camera restarts on Windows Edge](benchmarks/edge-restart.md) covers the hardware encoder delay, camera release and fresh frame checks.
+- [Gallery work](benchmarks/gallery-work.md) counts tile moves, label updates and framing measurements with two to eight people.
+- [Joining and permissions](benchmarks/entry.md) checks small windows and keyboard focus across nine languages.
+- [Transcription and recording](benchmarks/transcript-upload.md) compares local upload preparation, pause placement and interruption handling.
+
+## Getting started
+
 New meetings use an organizer's private start link and a reusable guest invite. By default, guests join automatically once the organizer starts the call. We recommend fewer than 10 people. There is no participant cap. Music mode and background effects start off. Blur and replacement require WebGL 2 or WebGPU. You can still use the camera without effects on other devices.
 
 Open **Privacy & help** on the home page or in Settings for information on invitations, browser support and connection problems. **Diagnostics and saved data** lets you save a local connection report or clear this tool's saved data. See the [beta security review](SECURITY.md) for the scope and limits of these protections.

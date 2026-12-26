@@ -495,6 +495,75 @@ test('audio renegotiation preserves a working camera without reconfiguring its e
   assert.equal(camera.parameters.encodings[0].codec, undefined)
 })
 
+async function hardwareCamera(t, browser = 'Edg/159') {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const env = environment(t)
+  navigator.userAgent = 'Mozilla/5.0 (Windows NT 10.0) Chrome/159 ' + browser
+  navigator.mediaCapabilities = { async encodingInfo({ video }) {
+    return { supported: true, smooth: true, powerEfficient: video.contentType.includes('H264') }
+  } }
+  env.profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await env.media.toggleCamera()
+  await untilIdle()
+  const { sent, connection } = env.peers.alice
+  const publication = sent.get('camera')
+  const sender = publication.senders[0]
+  sender.parameters.codecs = structuredClone(cameraCodecs)
+  connection.signalingState = 'stable'
+  connection.dispatchEvent(new Event('signalingstatechange'))
+  await untilIdle()
+  assert.equal(sender.parameters.encodings[0].codec.payloadType, 98)
+  return { ...env, sent, publication, sender }
+}
+
+test('quick camera restart releases tracks and tells viewers immediately, then reuses the sender', async t => {
+  const { media, statusMessages, sent, sender, publication } = await hardwareCamera(t)
+  const source = sender.track
+  const announced = () => statusMessages.findLast(m => m.target === 'alice').data.sources.camera
+  assert.equal(announced(), publication.stream.id)
+  await media.toggleCamera()
+  assert.equal(source.readyState, 'ended')
+  assert.equal(announced(), null)
+  t.mock.timers.tick(5000)
+  await untilIdle()
+  assert.equal(announced(), null)
+  assert.equal(sent.get('camera'), publication)
+  await media.toggleCamera()
+  await untilIdle()
+  assert.notEqual(sender.track, source)
+  assert.equal(sender.track.readyState, 'live')
+  assert.equal(sender.track.enabled, true)
+  assert.equal(announced(), publication.stream.id)
+  t.mock.timers.tick(12000)
+  await untilIdle()
+  assert.equal(sent.get('camera'), publication)
+  media.releaseCapture()
+  assert.equal(sent.has('camera'), false)
+})
+
+test('browsers without the measured setup penalty release the hardware sender on stop', async t => {
+  const { media, sent, sender } = await hardwareCamera(t, '')
+  await media.toggleCamera()
+  assert.equal(sender.track.readyState, 'ended')
+  assert.equal(sent.has('camera'), false)
+})
+
+for (const reason of ['timeout', 'receiver', 'removal', 'leave']) {
+  test('an idle hardware camera sender is retired on ' + reason, async t => {
+    const { media, sent, profile, admitted } = await hardwareCamera(t)
+    await media.toggleCamera()
+    assert.equal(sent.get('camera').senders[0].track.readyState, 'ended')
+    if (reason === 'timeout') t.mock.timers.tick(12000)
+    if (reason === 'receiver') profile('alice', 2, { camera: 'off', screen: 'off' })
+    if (reason === 'removal') {
+      admitted.delete('alice')
+      media.syncPeers()
+    }
+    if (reason === 'leave') media.dispose()
+    assert.equal(sent.has('camera'), false)
+  })
+}
+
 test('unchanged limits can still be explicitly reapplied to an encoder stuck at thumbnail size', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const { media, peers, profile } = environment(t)
@@ -1345,7 +1414,7 @@ test('a push-to-talk permission failure clears the hold and allows a retry', asy
   assert.equal(await media.startPushToTalk(), false)
   assert.equal(media.getState().pushToTalkActive, false)
   assert.equal(media.getState().pending.has('audio'), false)
-  assert.match(notices[0], /permission for microphone/i)
+  assert.match(notices[0], /microphone access is blocked.*permissions/i)
 
   shouldDeny = false
   assert.equal(await media.startPushToTalk(), true)
@@ -1983,6 +2052,53 @@ test('permission and missing device errors do not repeat prompts and clear on ex
   assert.equal(attempts, 3)
 })
 
+test('microphone errors persist independently from the camera until retry or an explicit input change', async t => {
+  let prompts = 0
+  const { media } = environment(t, { getUserMedia: async ({ audio }) => {
+    if (!audio) throw new DOMException('Missing', 'NotFoundError')
+    prompts++
+    if (prompts === 1) throw new DOMException('Denied', 'NotAllowedError')
+    if (prompts === 2) throw Object.assign(new DOMException('Missing', 'OverconstrainedError'), { constraint: 'deviceId' })
+    if (prompts === 3) throw new DOMException('Busy', 'NotReadableError')
+    return new Stream([new Track('audio', { deviceId: 'second' })])
+  } })
+  assert.equal(await media.toggleMicrophone(), false)
+  assert.equal(await media.toggleCamera(), false)
+  assert.match(media.getState().microphoneError, /permissions/)
+  assert.match(media.getState().cameraError, /No camera/)
+  assert.equal(await media.setInputDevice('audio', 'second'), true)
+  assert.equal(media.getState().microphoneError, null)
+  assert.equal(prompts, 1, 'changing a muted input cannot enable it')
+  assert.equal(await media.toggleMicrophone(), false)
+  assert.match(media.getState().microphoneError, /No microphone/)
+  assert.equal(await media.toggleMicrophone(), false)
+  assert.match(media.getState().microphoneError, /Close other apps/)
+  assert.equal(await media.toggleMicrophone(), true)
+  assert.equal(media.getState().microphoneError, null)
+  assert.match(media.getState().cameraError, /No camera/)
+  assert.equal(prompts, 4)
+})
+
+test('failed microphone switching and canceled permission requests cannot report a stale failure', async t => {
+  let attempts = 0
+  let reject
+  const { media } = environment(t, { getUserMedia: async () => {
+    if (++attempts === 1) return new Stream([new Track('audio', { deviceId: 'first' })])
+    if (attempts === 2) throw new DOMException('Denied', 'NotAllowedError')
+    return new Promise((resolve, fail) => { reject = fail })
+  } })
+  assert.equal(await media.toggleMicrophone(), true)
+  assert.equal(await media.setInputDevice('audio', 'second'), false)
+  assert.equal(media.getState().localMicrophoneOn, true)
+  assert.equal(media.getState().microphoneError, null)
+  media.releaseCapture()
+  const opening = media.toggleMicrophone()
+  media.releaseCapture()
+  reject(new DOMException('Denied', 'NotAllowedError'))
+  assert.equal(await opening, false)
+  assert.equal(media.getState().microphoneError, null)
+})
+
 test('a late camera retry cannot publish or cancel a newer camera request', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let resolveRetry
@@ -2612,7 +2728,7 @@ test('camera and screen tiles receive separate video measurements in both direct
   await media.toggleCamera()
   await media.toggleScreen()
   await untilIdle()
-  assert.deepEqual(media.getState().localVideoQuality.screen, { width: 2560, height: 1440, fps: 24, kbps: null })
+  assert.deepEqual(media.getState().localVideoQuality.screen, { width: 2560, height: 1440, fps: 24, kbps: null, capture: true })
 
   let secondSample = false
   const timestamp = () => secondSample ? 2500 : 1000

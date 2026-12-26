@@ -5,6 +5,19 @@ const frame = rate / 50 // 20 ms
 const padding = 12
 const pause = 50
 const limit = 25 * 50
+const quiet = 1e-7 // -70 dBFS
+
+// Browser decodes and Blob reads lack an abort option. Stop waiting when
+// requested, even if a device interruption leaves a native promise pending.
+function waitForRead(operation, signal) {
+  if (!signal) return operation
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason)
+    signal.addEventListener('abort', cancel, { once: true })
+    Promise.resolve(operation).then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel))
+    if (signal.aborted) cancel()
+  })
+}
 
 function wav(parts, start, end) {
   const size = (end - start) * 2
@@ -38,15 +51,27 @@ function wav(parts, start, end) {
 }
 
 // Prefer the quietest 120 ms in the last six seconds over splitting a word.
-function split(energy, at) {
-  let best = Infinity, cut = at
-  // Keep at least 300 ms in the next clip if speech stops right at the limit.
-  for (let i = at - 15; i >= at - 300; i--) {
+function split(energy, start, at) {
+  // The first active frame after a pause can be past the 25 second limit.
+  // Include up to 240 ms of trailing padding in the next clip's 300 ms
+  // minimum. The last decoded frame can itself be shorter than 20 ms.
+  const latest = Math.min(start + limit, at - (15 - padding), energy.length - 16)
+  let best = Infinity, cut = latest
+  for (let i = latest; i >= at - 300; i--) {
     let sum = 0
     for (let j = i - 3; j < i + 3; j++) sum += energy[j]
     if (sum < best) { best = sum; cut = i }
   }
-  return cut
+  if (energy[cut - 1] > quiet || energy[cut] > quiet) return cut
+  // Center the cut in a genuine pause to give both words some context.
+  // A nearby whole second also avoids rounding up a request. Only use it
+  // with 120 ms of silence on either side and within 100 ms of the middle.
+  let left = cut, right = cut
+  while (left > at - 300 && energy[left - 1] <= quiet) left--
+  while (right < at && energy[right] <= quiet) right++
+  const middle = Math.min(latest, Math.round((left + right) / 2))
+  const whole = start + Math.round((middle - start) / 50) * 50
+  return whole >= left + 6 && whole <= right - 6 && whole <= latest && Math.abs(whole - middle) <= 5 ? whole : middle
 }
 
 // Only unfinished frames need a running sum. Reuse complete frames from
@@ -66,18 +91,20 @@ function addFrames(pcm, held, previous, remainder) {
   return { energy, remainder: sum }
 }
 
-function turns(energy, length, final) {
+function turns(energy, length, final, continuing) {
   // This conservative gate skips muted tracks, including Opus comfort noise.
   // Require two adjacent active frames. Keep quiet words and short pauses.
-  const active = i => energy[i] > 1e-7 // -70 dBFS
+  const active = i => energy[i] > quiet
   const ranges = []
-  let start, last, previous = 0
+  let start = continuing ? 0 : undefined, last, previous = 0
   for (let i = 0; i < energy.length; i++) {
     if (active(i) && (active(i - 1) || active(i + 1))) {
       start ??= Math.max(previous, i - padding)
       last = i
       if (i - start >= limit) {
-        const cut = split(energy, i)
+        // If the tail is still unknown, decide on the next decode window.
+        if (!final && i + 16 > energy.length) break
+        const cut = split(energy, start, i)
         ranges.push([start * frame, cut * frame])
         start = cut
       }
@@ -94,7 +121,7 @@ function turns(energy, length, final) {
   // An unfinished turn may straddle two decode windows. Otherwise retain
   // enough for the next onset, including a partial final frame.
   const keep = start ?? Math.max(previous, energy.length - padding - 2)
-  return { ranges, keep: keep * frame }
+  return { ranges, keep: keep * frame, open: start !== undefined }
 }
 
 // Chromium MediaRecorder emits unindexed WebM clusters with unknown size,
@@ -108,7 +135,8 @@ async function* clusters(blob, signal) {
   let found = false
   for (let base = 0; base < blob.size; base += stride) {
     signal?.throwIfAborted()
-    const bytes = new Uint8Array(await blob.slice(base, base + stride + marker.length - 1).arrayBuffer())
+    const chunk = blob.slice(base, base + stride + marker.length - 1)
+    const bytes = new Uint8Array(await waitForRead(chunk.arrayBuffer(), signal))
     for (let pos = bytes.indexOf(marker[0]); pos >= 0 && pos < stride; pos = bytes.indexOf(marker[0], pos + 1)) {
       if (!marker.every((b, i) => b === bytes[pos + i])) continue
       if (!found && pos > 4096) return
@@ -207,7 +235,7 @@ async function* decoded(blob, signal, plan, omitted) {
   const pending = []
   let window = 0
   async function take(final) {
-    const result = await pending.shift()
+    const result = await waitForRead(pending.shift(), signal)
     signal?.throwIfAborted()
     if ('error' in result) throw result.error
     return { pcm: result.pcm, final }
@@ -290,7 +318,7 @@ export function speechRanges(blob, signal, scanned) {
 
 async function* extract(blob, signal, scanned, includeAudio, skip) {
   signal?.throwIfAborted()
-  let offset = 0, held = 0, partial = 0, index = 0
+  let offset = 0, held = 0, partial = 0, index = 0, continuing = false
   const plan = !includeAudio && blob instanceof Blob && blob.type.startsWith('audio/webm')
     ? { windows: [], lengths: [], ranges: [] } : null
   let levels = new Float32Array()
@@ -301,7 +329,10 @@ async function* extract(blob, signal, scanned, includeAudio, skip) {
       plan?.lengths.push(pcm.length)
       const length = held + pcm.length
       const { energy, remainder } = addFrames(pcm, held, levels, partial)
-      const { ranges, keep } = turns(energy, length, final)
+      const { ranges, keep, open } = turns(energy, length, final, continuing)
+      // A split may leave more silence before the next word than the usual
+      // onset padding. Preserve that boundary when decoding another window.
+      continuing = open
       for (const [from, to] of ranges) {
         signal?.throwIfAborted()
         const clip = interval(offset + from, offset + to)

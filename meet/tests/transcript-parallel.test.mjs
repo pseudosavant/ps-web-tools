@@ -155,6 +155,41 @@ test('no speculative requests on a bad key, a serial provider or a serial user p
   }
 })
 
+test('look ahead just one local clip after validation, even across a microphone change', async () => {
+  for (const width of [1, 3]) {
+    const { files, notes } = simulation([width + 1, 3])
+    const prepared = [], sent = [], pending = []
+    async function* prepare(items) {
+      for (const clip of items) {
+        prepared.push(clip.blob)
+        yield clip
+      }
+    }
+    const controller = new AbortController()
+    const work = transcribe(files, notes, 'openai', controller.signal, () => {}, prepare,
+      (_, id) => new Promise((resolve, reject) => {
+        sent.push(id)
+        pending.push({ resolve: () => resolve({ text: id }), reject })
+      }), width)
+    await tick()
+    assert.deepEqual(prepared, ['0/0'])
+    assert.deepEqual(sent, ['0/0'])
+    pending.shift().resolve()
+    await tick()
+    assert.equal(sent.length, width + 1)
+    assert.deepEqual(prepared, [...sent, '1/0'])
+    const failed = assert.rejects(work, ServiceError)
+    pending.shift().reject(new ServiceError('rate limited'))
+    await tick()
+    pending.forEach(job => job.resolve())
+    await failed
+    assert.equal(sent.length, width + 1)
+    assert.equal(notes.cues.length, width)
+    assert.equal(notes.track, 0)
+    assert.equal(notes.clips, 1)
+  }
+})
+
 test('bound metadata behind a slow clip and cap requested width', async () => {
   const { start, pending, calls } = simulation([100], 'openai', 100)
   const stop = new AbortController()
@@ -179,6 +214,38 @@ test('warn only for substantial shared phrases near the same time on separate mi
   assert.equal(possibleCrosstalk([cue, other]), true)
   for (const delta of [{ speaker: 'A' }, { start: 4000 }, { text: 'Yes.' }]) {
     assert.equal(possibleCrosstalk([cue, { ...other, ...delta }]), false)
+  }
+})
+
+test('a crosstalk warning survives different cue boundaries without stitching separate turns', () => {
+  const phrase = '一二三四五六七八九十一二三四五六七八九十一二'
+  const pair = (speaker, at, gap = 0) => [
+    { speaker, start: 0, end: 450, text: phrase.slice(0, at) },
+    { speaker, start: 450 + gap, end: 1500, text: phrase.slice(at) },
+  ]
+  for (let i = 1; i < phrase.length; i++) {
+    for (let j = 1; j < phrase.length; j++) {
+      const cues = [...pair('A', i), ...pair('B', j)].sort((a, b) => a.start - b.start)
+      assert.ok(possibleCrosstalk(cues))
+      cues[3].text = cues[3].text.slice(0, -1) + '三'
+      assert.equal(possibleCrosstalk(cues), false)
+    }
+  }
+  assert.equal(possibleCrosstalk([...pair('A', 10), ...pair('B', 12, 800)].sort((a, b) => a.start - b.start)), false)
+})
+
+test('the 22-character threshold applies at every offset, including repeated near matches', () => {
+  const text = 'abcdefghijklmnopqrstuv'
+  for (let i = 0; i < 17; i++) {
+    for (let j = 0; j < 17; j++) {
+      const a = { start: 0, end: 950, speaker: 'A', text: 'x'.repeat(i) + text + 'y' }
+      const b = { start: 0, end: 950, speaker: 'B', text: ('z'.repeat(j) + text + 'w').toUpperCase() }
+      assert.equal(possibleCrosstalk([a, b]), true)
+      b.text = b.text.replace('V', 'Z')
+      assert.equal(possibleCrosstalk([a, b]), false)
+      b.text += text
+      assert.equal(possibleCrosstalk([a, b]), true)
+    }
   }
 })
 

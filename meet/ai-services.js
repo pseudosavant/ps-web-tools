@@ -7,7 +7,9 @@ const invalid = 'Enter a valid API key for this provider.'
 const unreadable = 'The provider returned an unreadable response.'
 const failure = 'The provider could not process this request. Try again later.'
 
-export class ServiceError extends Error {}
+export class ServiceError extends Error {
+  get invalidKey() { return this.message === invalid }
+}
 
 // A trial key never touches Web Storage, including sessionStorage.
 const temporary = new Map()
@@ -133,6 +135,14 @@ async function request(provider, audio, payload, signal) {
   }
 }
 
+function base64(bytes) {
+  // Avoid constructing a second binary string for large WAV clips.
+  if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return btoa(binary)
+}
+
 export async function transcribeClip(provider, blob, signal) {
   signal.throwIfAborted()
   let body
@@ -142,11 +152,10 @@ export async function transcribeClip(provider, blob, signal) {
     body.set('model', 'gpt-transcribe')
   } else {
     const bytes = new Uint8Array(await blob.arrayBuffer())
-    let binary = ''
-    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+    signal.throwIfAborted()
     body = {
       model: 'mistralai/voxtral-mini-transcribe-3-1',
-      input_audio: { format: 'wav', data: btoa(binary) },
+      input_audio: { format: 'wav', data: base64(bytes) },
       response_format: 'verbose_json', timestamp_granularities: ['segment'],
     }
   }

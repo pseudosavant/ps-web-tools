@@ -181,7 +181,7 @@ export async function transcribe(files, notes, provider, signal, progress,
     waiting.push({ ready: true, commit })
     advance()
   }
-  async function waitForRoom(limit) {
+  async function waitForRoom(limit = Infinity) {
     while (active.size && (active.size >= limit || waiting.length > width * 6)) {
       await Promise.race(active)
       check()
@@ -194,7 +194,7 @@ export async function transcribe(files, notes, provider, signal, progress,
       notes.clips = 0
       notes.checkpoint = 0
     })
-    await waitForRoom(width)
+    await waitForRoom()
   }
   function report(track, total, fraction) {
     check()
@@ -206,6 +206,10 @@ export async function transcribe(files, notes, provider, signal, progress,
   }
 
   async function send(clip, speaker, start, end, key, index, accepted) {
+    // Decode one WAV locally while the previous requests are in flight.
+    // Waiting here bounds the extra material to one clip (at most 800 kB)
+    // and prevents the next upload if a response fails during preparation.
+    if (!accepted && active.size >= width) await waitForRoom(width)
     check()
     const slot = {
       ready: accepted,
@@ -218,7 +222,7 @@ export async function transcribe(files, notes, provider, signal, progress,
     waiting.push(slot)
     if (accepted) {
       advance()
-      return waitForRoom(width)
+      return waitForRoom()
     }
     if (allowance) {
       account(allowance, clip, -1)
@@ -242,7 +246,7 @@ export async function transcribe(files, notes, provider, signal, progress,
     active.add(task)
     // Bound both outstanding requests and work behind a stalled first clip.
     // Validate the first request before sending more to a new provider.
-    await waitForRoom(confirmed ? width : 1)
+    await waitForRoom(confirmed ? Infinity : 1)
     confirmed = true
   }
 
@@ -263,22 +267,42 @@ export async function transcribe(files, notes, provider, signal, progress,
   notes.complete = true
 }
 
+// Any run of 22 matching characters includes a 15-character substring
+// starting at a multiple of eight. Verify the seven remaining characters
+// on either side. A shorter prefix match alone isn't enough for a warning.
+function sharedPhrase(a, b) {
+  if (a.length < 22 || b.length < 22) return false
+  if (a.length > b.length) return sharedPhrase(b, a)
+  for (let i = 0; i <= a.length - 15; i += 8) {
+    const part = a.slice(i, i + 15)
+    for (let j = b.indexOf(part); j >= 0; j = b.indexOf(part, j + 1)) {
+      let back = 0
+      while (back < 7 && i > back && j > back && a[i - back - 1] === b[j - back - 1]) back++
+      const n = 22 - back
+      if (i + n <= a.length && a.slice(i + 15, i + n) === b.slice(j + 15, j + n)) return true
+    }
+  }
+  return false
+}
+
 // Look for long phrases heard almost simultaneously on different mics.
 // This is a reason to check the attribution, never to delete either turn.
 export function possibleCrosstalk(cues) {
-  const recent = new Map()
+  const recent = new Map(), tails = new Map()
   for (const cue of cues) {
     const text = cue.text.slice(0, 512).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-    if (text.length < 22) continue
-    for (const [speaker, previous] of recent) {
-      if (previous.end + 2000 < cue.start) recent.delete(speaker)
-      else if (speaker !== cue.speaker) {
-        for (let i = 0; i <= text.length - 22; i += 2) {
-          if (previous.text.includes(text.slice(i, i + 22))) return true
-        }
-      }
+    if (!text) continue
+    // Subtitle boundaries can differ across microphones. Include the end
+    // of the preceding cue only when the two are nearly contiguous.
+    const previous = tails.get(cue.speaker)
+    const phrase = previous && previous.end + 500 >= cue.start ? previous.tail + text : text
+    tails.set(cue.speaker, { tail: text.slice(-21), end: cue.end })
+    if (phrase.length < 22) continue
+    for (const [speaker, other] of recent) {
+      if (other.end + 2000 < cue.start) recent.delete(speaker)
+      else if (speaker !== cue.speaker && sharedPhrase(phrase, other.text)) return true
     }
-    recent.set(cue.speaker, { text, end: cue.end })
+    recent.set(cue.speaker, { text: phrase, end: cue.end })
   }
   return false
 }

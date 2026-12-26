@@ -229,6 +229,44 @@ test('speech ending just beyond the cutoff leaves enough context in its final cl
   assert.ok(last.endMs - last.startMs >= 300)
 })
 
+test('a pause crossing the 25-second cap cannot send an oversized WAV', async t => {
+  const pcm = frames(30000).fill(.05).fill(0, 24960 * 16, 25860 * 16)
+  decoder(t, () => [pcm])
+  const expected = [{ startMs: 0, endMs: 25000 }, { startMs: 25000, endMs: 30000 }]
+  assert.deepEqual(await collect(speechRanges(file)), expected)
+  const clips = await collect(speechClips(file))
+  assert.deepEqual(clips.map(({ startMs, endMs }) => ({ startMs, endMs })), expected)
+  assert.equal(clips[0].blob.size, 800044)
+})
+
+test('a short pause at the end of a decode window gives the same safe split as one long decode', async t => {
+  const pcm = frames(42000).fill(.0005).fill(0, 24960 * 16, 25160 * 16)
+  const length = 4200 * 16
+  decoder(t, data => [data.length === file.size ? pcm : pcm.slice(data[17] * length, (data.at(-1) + 1) * length)])
+  const ranges = [{ startMs: 0, endMs: 25000 }, { startMs: 25000, endMs: 42000 }]
+  assert.deepEqual(await collect(speechRanges(file)), ranges)
+  assert.deepEqual(await collect(speechRanges(webm(10))), ranges)
+})
+
+test('pause centers give both words context and remain sample exact across a WebM window', async t => {
+  const pcm = frames(60000).fill(.05)
+  const mic = webm(20)
+  decoder(t, data => [data.length === file.size ? pcm : pcm.slice(data[17] * 48000, (data.at(-1) + 1) * 48000)])
+  for (const [left, right, cut] of [[22000, 22900, 22460], [21500, 22300, 22000]]) {
+    pcm.fill(.05).fill(0, left * 16, right * 16)
+    const reference = await collect(speechClips(file))
+    assert.equal(reference[0].endMs, cut)
+    assert.equal(reference[1].startMs, cut)
+    const replay = await collect(speechClips(mic))
+    assert.equal(replay.length, reference.length)
+    for (let i = 0; i < replay.length; i++) {
+      assert.equal(replay[i].startMs, reference[i].startMs)
+      assert.equal(replay[i].endMs, reference[i].endMs)
+      assert.ok(Buffer.from(await replay[i].blob.arrayBuffer()).equals(Buffer.from(await reference[i].blob.arrayBuffer())))
+    }
+  }
+})
+
 test('abort before, during or between decodes never appears as missing speech', async t => {
   let controller = new AbortController()
   controller.abort()
@@ -251,6 +289,28 @@ test('abort before, during or between decodes never appears as missing speech', 
 test('unreadable microphone reports an encoding error rather than an empty transcript', async t => {
   decoder(t, () => { throw Error('unsupported container') })
   await assert.rejects(collect(speechClips(file)), { name: 'EncodingError' })
+})
+
+test('stop releases a stalled native decode or WebM read before the browser settles it', async t => {
+  let stalled
+  decoder(t, () => stalled.promise)
+  const blocked = {
+    type: 'audio/webm', size: 80,
+    slice: () => ({ arrayBuffer: () => stalled.promise }),
+  }
+  for (const input of [file, blocked]) {
+    stalled = Promise.withResolvers()
+    const controller = new AbortController()
+    const stream = collect(speechClips(input, controller.signal))
+    await new Promise(resolve => setImmediate(resolve))
+    controller.abort()
+    const result = await Promise.race([
+      stream.catch(error => error.name),
+      new Promise(resolve => setImmediate(resolve, 'still waiting')),
+    ])
+    stalled.reject(Error('late failure'))
+    assert.equal(result, 'AbortError')
+  }
 })
 
 test('a later WebM failure stays ordered and may be abandoned without an unhandled rejection', async t => {

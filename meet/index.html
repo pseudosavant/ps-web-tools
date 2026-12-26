@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.17.0">
+  <meta name="room-to-meet-version" content="0.18.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -112,16 +112,17 @@
             <span id="preview-avatar" class="avatar" aria-hidden="true">G</span>
             <div class="preview-buttons">
               <div class="input-split">
-                <button id="preview-mic" type="button" class="icon-button" aria-label="Microphone" aria-pressed="false"><span class="icon icon-mic" aria-hidden="true"></span></button>
+                <button id="preview-mic" type="button" class="icon-button" aria-label="Microphone" aria-pressed="false" aria-describedby="preview-mic-status"><span class="icon icon-mic" aria-hidden="true"></span></button>
                 <button type="button" class="input-arrow" data-input-options="audio" aria-label="Microphone options" title="Microphone options" aria-haspopup="dialog" aria-controls="input-dialog" aria-expanded="false"></button>
               </div>
               <div class="input-split">
-                <button id="preview-camera" type="button" class="icon-button" aria-label="Camera" aria-pressed="false"><span class="icon icon-camera" aria-hidden="true"></span></button>
+                <button id="preview-camera" type="button" class="icon-button" aria-label="Camera" aria-pressed="false" aria-describedby="preview-camera-status"><span class="icon icon-camera" aria-hidden="true"></span></button>
                 <button type="button" class="input-arrow" data-input-options="camera" aria-label="Camera options" title="Camera options" aria-haspopup="dialog" aria-controls="input-dialog" aria-expanded="false"></button>
               </div>
             </div>
           </div>
-          <p id="preview-camera-status" class="preview-status" role="status" hidden></p>
+          <p id="preview-mic-status" class="preview-status" role="status"></p>
+          <p id="preview-camera-status" class="preview-status" role="status"></p>
           <div id="preview-audio-check" class="audio-check" hidden></div>
           <label class="field">Your name<input id="display-name" maxlength="40" placeholder="Guest" autocomplete="nickname"></label>
           <div class="entry-buttons">
@@ -587,7 +588,7 @@ line two
       <h2 id="input-heading"></h2>
       <button type="button" class="icon-button" data-close="input-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button>
     </div>
-    <div id="input-list" role="group" aria-labelledby="input-heading"></div>
+    <div id="input-list" role="group" aria-labelledby="input-heading" aria-describedby="input-hint"></div>
     <p id="input-hint" class="hint" role="status"></p>
     <button id="input-reveal" class="button button-secondary" type="button" aria-describedby="input-hint" hidden>Show devices</button>
     <div id="input-background" hidden>

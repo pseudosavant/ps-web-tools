@@ -143,7 +143,9 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
           // A delayed acknowledgment cannot extend the notice lifetime.
           // Timers might not have run since the tab was backgrounded.
           if (!expired(receipt, now())) receipt.seen = receipt.sent
-          if (!owner.interrupted) sync()
+          // The packet was checked against this exact participant snapshot.
+          // Reuse it instead of rebuilding the call roster for every reply.
+          if (!owner.interrupted) sync(state)
         }
         return
       }

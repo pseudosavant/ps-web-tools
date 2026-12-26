@@ -214,8 +214,36 @@ export async function measureMedia(host, guest) {
     await stopped(host, 'video')
     await guest.waitForFunction(() => !document.querySelector('.tile:not(.tile-self) video')?.srcObject)
     const cameraOff = await guest.evaluate(() => window.tick()) - off
+    const pause = Number(process.env.CAMERA_PAUSE_MS || 0)
+    const videoCounters = page => page.evaluate(async () => {
+      const all = await Promise.all(window.pcs.filter(pc => pc.connectionState === 'connected').map(pc => pc.getStats()))
+      return all.flatMap(rows => [...rows.values()].filter(r => r.kind === 'video' && r.type === 'outbound-rtp')
+        .map(r => ({ id: r.id, frames: r.framesEncoded ?? 0, height: r.frameHeight, hardware: r.powerEfficientEncoder })))
+    })
+    let paused
+    if (pause) {
+      await host.waitForTimeout(350)
+      const before = await videoCounters(host)
+      await host.waitForTimeout(pause)
+      paused = await videoCounters(host)
+      assert.equal(await guest.locator('.tile:not(.tile-self) video').evaluateAll(els => els.some(v => v.srcObject)), false)
+      for (const r of paused) assert.equal(r.frames, before.find(old => old.id === r.id)?.frames,
+        'Video frames were encoded with the camera off')
+    }
     const on = await click(host, 'camera-button')
     const cameraRestart = await time(guest, 'camera-frame', on) - on
+    let fresh
+    if (pause) {
+      await guest.waitForFunction(on => window.cameraFrames.filter(t => t > on).length >= 6, on)
+      fresh = await guest.evaluate(on => window.cameraFrames.filter(t => t > on)[5] - on, on)
+      // A callback may include the buffered frame when the same receiver
+      // is reattached. Require six new encoded frames independently.
+      await host.waitForTimeout(800)
+      const live = await videoCounters(host)
+      assert.ok(live.some(r => r.frames >= 6 + (paused.find(old => old.id === r.id)?.frames ?? 0)),
+        JSON.stringify({ paused, live }))
+      console.log(JSON.stringify({ pause, fresh, hardware: live.some(r => r.hardware), height: Math.max(...live.map(r => r.height || 0)) }))
+    }
     const switched = await switchCamera(host, guest)
     await host.click('#screen-button')
     const share = await click(host, 'start-share')
@@ -244,7 +272,7 @@ export async function measureMedia(host, guest) {
       await guest.click('#dock-people')
     }
     return { firstAudio, firstFrame, muted, micRestart, ...(watch ? { micFrameGap } : {}),
-      cameraOff, cameraRestart, ...switched, screenFrame, screenStop }
+      cameraOff, cameraRestart, ...(pause ? { fresh } : {}), ...switched, screenFrame, screenStop }
   } finally {
     if (process.env.MEDIA_TRACE) {
       const events = await Promise.all([host, guest].map(page => page.evaluate(() => window.events)))

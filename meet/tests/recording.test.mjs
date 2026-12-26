@@ -73,6 +73,37 @@ test('a late join or transport change never pauses the rest of the meeting', asy
   assert.equal(session.status(), null)
 })
 
+test('each recording notice reply snapshots the full group once and gates the correct microphone', async () => {
+  const state = {
+    isOrganizer: true, phase: 'active', sessionId: 'room',
+    participants: Array.from({ length: 8 }, (_, i) => ({
+      isSelf: !i, connected: true, peerId: 'peer' + i, userId: 'user' + i,
+    })),
+  }
+  const notices = []
+  let scans = 0, included = 0
+  const session = createRecordingSession({
+    now: () => 0, getState() { scans++; return structuredClone(state) },
+    getMedia() {}, changed() {}, finished() {}, send(peer, packet) { notices.push([peer, packet.id]) },
+    create: () => ({
+      ready: Promise.resolve(), finish() {}, elapsed() { return 0 },
+      update(people, _, leases) {
+        included = people.length
+        assert.deepEqual([...leases.keys()], people.slice(1).map(person => person.peerId))
+      },
+    }),
+  })
+  session.begin()
+  await Promise.resolve()
+  assert.equal(included, 1)
+  assert.equal(notices.length, 7)
+  scans = 0
+  for (const [peer, id] of notices) session.receive({ id, type: 'shown' }, peer)
+  assert.equal(scans, 7)
+  assert.equal(included, 8)
+  session.stop()
+})
+
 test('recording announcement is authenticated, nonblocking and cannot revive a stopped take', () => {
   const { session, other, sent } = setup({ organizer: false })
   const id = newToken()

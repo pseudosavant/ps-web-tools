@@ -1,17 +1,27 @@
-// Use a short public Room to Meet ZIP containing two or more microphones.
+// Use generated tones by default, or a short public Room to Meet ZIP.
 // All network access is blocked. Check the actual WAVs at the fetch boundary.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { resolve, sep } from 'node:path'
+import { recordingFiles } from '../recording-files.js'
 
 const playwright = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const engine = process.env.RECORDING_BROWSER || 'chromium'
 assert.ok(['chromium', 'firefox', 'webkit'].includes(engine))
 const home = 'http://127.0.0.1:4173/meet/'
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)))
-const zip = process.env.RECORDING_ARCHIVE
-assert.ok(zip, 'Set RECORDING_ARCHIVE to a short public ZIP. The second microphone must contain speech.')
+async function fixture() {
+  const bytes = execFileSync('ffmpeg', [
+    '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=580:sample_rate=48000:duration=4',
+    '-ac', '1', '-c:a', 'libopus', '-b:a', '32k', '-f', 'webm', 'pipe:1',
+  ])
+  const blob = new Blob([bytes], { type: 'audio/webm' })
+  const files = recordingFiles(Array.from({ length: 5 }, (_, i) => ({ label: 'Mic ' + i, blob, offsetMs: 0 })), 4000)
+  return { name: 'test.zip', mimeType: 'application/zip', buffer: Buffer.from(await (await files.archive()).arrayBuffer()) }
+}
+const zip = process.env.RECORDING_ARCHIVE || await fixture()
 const browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.CHROME_PATH || undefined } : {})
 
 async function check(locale, width) {
@@ -127,10 +137,77 @@ async function check(locale, width) {
   await page.keyboard.press('Escape')
   await page.click('[data-record=notes]')
   assert.equal(await page.locator('#transcript-inputs div input:checked').count(), 1)
+  // A confirmed delete must cancel an active upload before the first
+  // storage write, including when the browser refuses that deletion.
+  await page.evaluate(() => {
+    const events = window.duringDelete = []
+    const request = window.fetch
+    window.fetch = (_, { signal }) => new Promise((resolve, reject) => {
+      window.fetch = request
+      events.push('sending')
+      signal.addEventListener('abort', () => {
+        events.push('stopped')
+        reject(signal.reason)
+      }, { once: true })
+    })
+    const transaction = IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = transaction.apply(this, args)
+      if (args[1] === 'readwrite') {
+        IDBDatabase.prototype.transaction = transaction
+        events.push('deleting')
+        queueMicrotask(() => tx.abort())
+      }
+      return tx
+    }
+  })
+  await page.click('#transcribe')
+  await page.waitForFunction(() => window.duringDelete.length > 0)
+  await page.keyboard.press('Escape')
+  await page.click('[data-record=delete]')
+  await page.click('[data-record=cancel]')
+  assert.deepEqual(await page.evaluate(() => window.duringDelete), ['sending'])
+  await page.click('[data-record=delete]')
+  await page.click('[data-record=confirm]')
+  await page.waitForFunction(() => document.querySelector('#record-error').textContent)
+  assert.deepEqual(await page.evaluate(() => window.duringDelete), ['sending', 'stopped', 'deleting'])
+  await page.click('[data-record=notes]')
+  assert.equal(await page.locator('#transcript-inputs div input:checked').count(), 1)
   await page.click('#transcribe')
   await page.waitForSelector('#summarize:enabled')
   assert.deepEqual((await page.evaluate(() => window.uploads)).sort(), expected.sort())
   assert.match(await page.innerText('#transcript-cues'), /Same \(2\)/)
+  if (locale === 'en' && expected.length === 1) {
+    // A response with no words can race the Stop button. Finish the local
+    // cursor on resume, even with no cues. Do not submit the clip twice.
+    await page.keyboard.press('Escape')
+    await page.setInputFiles('#record-file', zip)
+    await page.waitForFunction(() => document.querySelectorAll('[data-record=notes]').length === 2)
+    await page.locator('[data-record=notes]').first().click()
+    await page.click('#transcript-inputs summary')
+    if (count >= 4) await allOption.uncheck()
+    else for (let i = 0; i < count; i++) await options.nth(i).uncheck()
+    await options.nth(1).check()
+    await page.click('#estimate')
+    await page.waitForSelector('#estimate-result')
+    await page.evaluate(() => {
+      window.emptyReplies = 0
+      window.fetch = async () => ({
+        ok: true, status: 200,
+        async json() {
+          window.emptyReplies++
+          document.querySelector('#transcript-stop').click()
+          return { text: '' }
+        },
+      })
+    })
+    await page.click('#transcribe')
+    await page.waitForFunction(() => window.emptyReplies === 1 && !document.querySelector('#transcribe').disabled)
+    assert.equal(await page.textContent('#transcribe'), 'Resume transcription')
+    await page.click('#transcribe')
+    await page.waitForFunction(() => document.querySelector('#transcript-status').textContent === 'No speech detected.')
+    assert.equal(await page.evaluate(() => window.emptyReplies), 1)
+  }
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ locale, width, all, selected, clips: expected.length }))
   await context.close()

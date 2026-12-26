@@ -7,18 +7,23 @@ import { readFile } from 'node:fs/promises'
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
-const home = 'http://127.0.0.1:4173/meet/'
 const checks = process.argv.includes('--check-call') ? await import('./check-call.mjs') : null
 const recordingSoak = process.argv.includes('--record-call')
 const cycle = process.argv.includes('--media-cycle') ? await import('./media-cycle.mjs') : null
+const groupCall = process.argv.includes('--group') ? await import('./group-call.mjs') : null
+// At eight participants, mirroring seven relays through Playwright's
+// control channel can delay the test driver itself. Reuse the same relay
+// logic with direct loopback sockets for the larger browser benchmark.
+const local = groupCall && process.env.WS_PATH ? await groupCall.openRelay(relay, root) : null
+const home = 'http://127.0.0.1:' + (local?.port ?? 4173) + '/meet/'
 const rejoin = process.argv.includes('--rejoin')
 const removal = process.argv.includes('--check-removal')
-assert.ok([checks, recordingSoak, rejoin, removal, cycle].filter(Boolean).length <= 1, 'Choose one call scenario')
-const count = checks || recordingSoak || removal ? 1 : Number(process.env.RUNS || 5)
+assert.ok([checks, recordingSoak, rejoin, removal, cycle, groupCall].filter(Boolean).length <= 1, 'Choose one call scenario')
+const count = checks || recordingSoak || removal ? 1 : Number(process.env.RUNS || (groupCall ? 1 : 5))
 const delay = Number(process.env.RELAY_MS || 0)
 const preview = Number(process.env.PREVIEW_MS ?? 500)
 assert.ok(Number.isSafeInteger(count) && count > 0 && delay >= 0 && preview >= 0)
-const modes = checks || recordingSoak || removal ? ['automatic'] : (process.env.MODES || 'open,automatic').split(',')
+const modes = checks || recordingSoak || removal || groupCall ? ['automatic'] : (process.env.MODES || 'open,automatic').split(',')
 assert.ok(modes.every(mode => ['open', 'automatic', 'organizer'].includes(mode)))
 const miss = process.env.MISS_CONTROL
 if (miss) {
@@ -90,6 +95,7 @@ async function makePage(root, client = browser, role = 'guest') {
     if (!url.startsWith(home)) return route.abort()
     const path = resolve(root, url.slice(home.length).split(/[?#]/)[0] || 'index.html')
     if (!path.startsWith(root + sep)) return route.abort()
+    if (local && url === home) return route.continue()
     if (miss?.startsWith(role + ':') && path === resolve(root, 'session.js')) {
       // Simulate an application message that never arrived. Keep the normal
       // transport, admission, challenge checks and retry timers on both sides.
@@ -121,7 +127,15 @@ async function makePage(root, client = browser, role = 'guest') {
     }
     await route.fulfill({ path })
   })
-  await page.routeWebSocket(/.*/, route => {
+  if (local) await page.addInitScript(() => {
+    window.WebSocket = class extends WebSocket {
+      constructor(url, protocols) {
+        if (!window.clickTime) throw Error('Socket before Join')
+        super('ws://' + location.host + '/relay/' + encodeURIComponent(new URL(url).host), protocols)
+      }
+    }
+  })
+  else await page.routeWebSocket(/.*/, route => {
     assert.ok(joined.has(page), 'A relay opened before Join')
     relay(route)
   })
@@ -293,6 +307,16 @@ async function checkRemoval(host, guest, joinLate) {
 }
 
 async function run(mode, guestClient) {
+  if (groupCall) {
+    try {
+      await groupCall.run({ browser, makePage: () => makePage(root), home, joined, load, local })
+      assert.deepEqual(errors, [])
+      return { mode, passed: 1 }
+    } finally {
+      await Promise.all(browser.contexts().map(context => context.close()))
+      relays.clear()
+    }
+  }
   offline = false
   const extra = []
   const [host, guest] = await Promise.all([makePage(root, browser, 'host'), makePage(resolve(process.env.GUEST_ROOT || root), guestClient)])
@@ -381,7 +405,7 @@ try {
       if (coldGuest && n === 0 && mode === modes[0]) console.log(JSON.stringify({ guestBrowser: guestClient.version() }))
       try { result = await run(mode, guestClient) }
       catch (err) {
-        if (checks || recordingSoak || removal || rejoin || cycle || err.name !== 'TimeoutError') throw err
+        if (checks || recordingSoak || removal || rejoin || cycle || groupCall || err.name !== 'TimeoutError') throw err
         process.exitCode = 1
         console.log(JSON.stringify({ mode, timeout: true }))
         continue
@@ -404,4 +428,5 @@ try {
   }
 } finally {
   await browser.close()
+  local?.close()
 }

@@ -116,6 +116,33 @@ test('successful HTTP status cannot mask an interrupted or refused summary', asy
   assert.equal(await summarize('openrouter', 'input', signal), 'notes')
 })
 
+test('native and fallback OpenRouter encoding send identical bytes and stop before a canceled conversion', async t => {
+  store(t)
+  saveService('openrouter', 'sk-or-v1-' + 'r'.repeat(24))
+  const sample = Uint8Array.from({ length: 800044 }, (_, i) => i % 256)
+  const blob = new Blob([sample])
+  const expected = Buffer.from(sample).toString('base64')
+  const fetch = t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const { input_audio: audio } = JSON.parse(options.body)
+    assert.equal(audio.format, 'wav')
+    assert.ok(audio.data === expected)
+    return Response.json({ text: 'ok' })
+  })
+  const original = Object.getOwnPropertyDescriptor(Uint8Array.prototype, 'toBase64')
+  t.after(() => {
+    if (original) Object.defineProperty(Uint8Array.prototype, 'toBase64', original)
+    else delete Uint8Array.prototype.toBase64
+  })
+  await transcribeClip('openrouter', blob, signal)
+  delete Uint8Array.prototype.toBase64
+  await transcribeClip('openrouter', blob, signal)
+  const controller = new AbortController()
+  await assert.rejects(transcribeClip('openrouter', {
+    async arrayBuffer() { controller.abort(); return sample.buffer },
+  }, controller.signal), { name: 'AbortError' })
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
 test('malformed speech results do not advance the paid clip checkpoint or trigger a retry', async t => {
   store(t)
   saveService('openai', 'sk-' + 'a'.repeat(24))

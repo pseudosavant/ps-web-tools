@@ -181,16 +181,21 @@ test('the shipped CPU model matches its integrity values and clears between inpu
 // Drive the browser-facing lifecycle with a fake clock and a disposable worker.
 function setup(t, bitmap) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  let now = 0, count = 0
+  let now = 0, count = 0, resized, reads = 0
   const frames = new Map()
   const workers = []
   const reduced = Object.assign(new EventTarget(), { matches: false })
   const globals = {
     window: new EventTarget(), document: new EventTarget(), performance: { now: () => now },
-    matchMedia: () => reduced, getComputedStyle: video => video.style,
+    matchMedia: () => reduced, getComputedStyle: video => { reads++; return video.style },
     requestAnimationFrame: fn => { frames.set(++count, fn); return count },
     cancelAnimationFrame: key => frames.delete(key),
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    ResizeObserver: class {
+      constructor(fn) { resized = fn }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
     IntersectionObserver: class {
       constructor(fn) { this.fn = fn }
       observe(target) { this.fn([{ target, intersectionRatio: 1 }]) }
@@ -237,8 +242,42 @@ function setup(t, bitmap) {
     return { kind: 'camera', self: false, video, track, element: { classList: { contains: () => false } },
       pendingStream: stream, connected: true }
   }
-  return { tick, camera, workers, reduced, viewer: createFraming() }
+  return { tick, camera, workers, reduced, viewer: createFraming(), reads: () => reads, resize: target => resized([{ target }]) }
 }
+
+test('speaker changes reuse crop measurements until the tile or incoming video resizes', t => {
+  const { tick, camera, viewer, workers, reads, resize } = setup(t)
+  const a = camera(), b = camera()
+  const tiles = new Map([['a', a], ['b', b]])
+  viewer.update(tiles)
+  tick()
+  assert.equal(reads(), 2)
+  b.speakingActive = true
+  viewer.refresh()
+  tick()
+  tick(1600)
+  assert.ok(workers[0].terminated)
+  assert.equal(reads(), 2)
+  b.video.clientWidth = 710
+  resize(b.video)
+  tick()
+  assert.ok(workers[1].terminated)
+  assert.equal(reads(), 2)
+  b.video.clientWidth = 400
+  resize(b.video)
+  tick()
+  assert.equal(reads(), 3)
+  a.video.videoHeight = 1280
+  a.video.dispatchEvent(new Event('resize'))
+  tick()
+  assert.ok(workers[2].terminated)
+  assert.equal(workers.length, 4)
+  a.video.videoHeight = 720
+  a.video.dispatchEvent(new Event('resize'))
+  tick()
+  assert.equal(reads(), 4)
+  viewer.close()
+})
 
 test('only one camera runs, brief interruptions leave it alone and a returning speaker resumes smoothly', t => {
   const { tick, camera, workers, viewer } = setup(t)

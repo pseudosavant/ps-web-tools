@@ -4,7 +4,7 @@ import { CallView } from '../call-view.js'
 
 function stage(t) {
   const elements = new Map()
-  const writes = { labels: 0, streams: 0 }
+  const writes = { labels: 0, streams: 0, downloads: 0 }
   class Element extends EventTarget {
     children = []
     dataset = {}
@@ -17,14 +17,23 @@ function stage(t) {
     }
     isConnected = true
     closest() { return null }
+    matches() { return false }
+    click() { if (this.download) writes.downloads++ }
     focus() { document.activeElement = this }
     textContent = ''
     get firstElementChild() { return this.children[0] }
+    get childElementCount() { return this.children.length }
+    get parentNode() { return this.parent }
+    get parentElement() { return this.parent }
     get hidden() { return this.attributes.has('hidden') }
     set hidden(value) { this.toggleAttribute('hidden', value) }
     get srcObject() { return this.stream ?? null }
     set srcObject(value) { this.stream = value; writes.streams++ }
     append(...children) { for (const child of children) this.insertBefore(child) }
+    replaceChildren(...children) {
+      for (const child of [...this.children]) child.remove()
+      this.append(...children)
+    }
     remove() {
       if (!this.parent) return
       const siblings = this.parent.children
@@ -70,7 +79,7 @@ function stage(t) {
   return { byId, writes }
 }
 
-function fullscreenFixture(t, kind = 'screen') {
+function fullscreenFixture(t, kind = 'screen', extra) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { byId, writes } = stage(t)
   document.body = byId('body')
@@ -81,6 +90,10 @@ function fullscreenFixture(t, kind = 'screen') {
   const remote = { [kind]: { stream: {} } }
   const session = { participants: [{ peerId: 'remote', name: 'Casey' }] }
   const data = { local: {}, remote: new Map([['remote', remote]]), background: {} }
+  if (extra) {
+    session.participants.push({ peerId: 'other', name: 'Sam' })
+    data.remote.set('other', extra)
+  }
   const render = () => view.renderTiles(session, data)
   const view = new CallView({ onPin: render })
   render()
@@ -91,7 +104,7 @@ function fullscreenFixture(t, kind = 'screen') {
     byId('stage').closest = () => button
     byId('stage').dispatchEvent(new Event('click'))
   }
-  return { view, writes, tile, video, button, click, call, remote, render }
+  return { view, writes, tile, video, button, click, call, remote, render, data }
 }
 
 test('WebKit presents a live screen from the tap even in viewport mode, then returns to that call', async t => {
@@ -133,6 +146,21 @@ test('a recording notice returns from a system video player that cannot overlay 
   view.revealRecordingNotice()
   assert.equal(view.fullscreenTile, null)
   assert.equal(exits, 1)
+})
+
+test('fullscreen refreshes the visible rate and restores current gallery metrics on exit', t => {
+  const extra = { camera: { stream: {}, quality: { fps: 20 } } }
+  const { click, view, tile, remote, data } = fullscreenFixture(t, 'camera', extra)
+  const other = tile.parent.children[1].find('tile-detail')
+  view.showVideoMetrics(true)
+  click()
+  remote.camera.quality = { fps: 24 }
+  extra.camera.quality.fps = 30
+  view.renderMetrics(data)
+  assert.equal(tile.find('tile-detail').textContent, '24 fps')
+  assert.equal(other.textContent, '20 fps')
+  click()
+  assert.equal(other.textContent, '30 fps')
 })
 
 test('WebKit camera presentation ends on native dismissal or lost media and detaches its listeners', async t => {
@@ -305,6 +333,149 @@ test('speaker view is opt-in, resists short interruptions and yields to screen s
   view.setSpeakerView(false)
   assert.equal(view.focused, null)
   assert.equal(byId('tiles').children.length, 3)
+})
+
+test('pinning and switching focus leave unrelated gallery tiles in place', t => {
+  const { byId } = stage(t)
+  const session = { participants: Array.from('abcdefgh', peerId => ({ peerId, name: peerId })) }
+  const media = { remote: new Map(), local: {} }
+  const redraw = () => view.renderTiles(session, media)
+  const view = new CallView({ onPin: redraw })
+  redraw()
+  const gallery = byId('tiles')
+  const focus = byId('focus-tile')
+  const tiles = [...gallery.children]
+  const moves = []
+  for (const parent of [gallery, focus]) {
+    const insert = parent.insertBefore.bind(parent)
+    parent.insertBefore = (tile, before) => { moves.push(tile); insert(tile, before) }
+  }
+  const pin = i => {
+    byId('stage').closest = () => tiles[i].find('tile-pin')
+    byId('stage').dispatchEvent(new Event('click'))
+  }
+  pin(0)
+  assert.deepEqual(moves.splice(0), [tiles[0]])
+  pin(1)
+  assert.deepEqual(moves.splice(0), [tiles[1], tiles[0]])
+  assert.equal(focus.firstElementChild, tiles[1])
+  pin(1)
+  assert.deepEqual(moves, [tiles[1]])
+  assert.deepEqual(gallery.children, tiles)
+})
+
+test('switching away cancels speaker changes and the returning gallery uses current levels and rates', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { byId } = stage(t)
+  const session = { participants: ['a', 'b'].map(peerId => ({ name: peerId, peerId })) }
+  const remote = new Map(['a', 'b'].map(id => [id, { microphoneOn: true, camera: { stream: {}, quality: { fps: 30 } } }]))
+  const media = { remote, local: {}, speaking: new Set() }
+  const redraw = () => view.renderTiles(session, media)
+  const view = new CallView({ onPin: redraw })
+  view.showVideoMetrics(true)
+  view.setSpeakerView(true)
+  const tile = byId('tiles').firstElementChild
+  const detail = tile.find('tile-detail')
+  media.speaking.add('b')
+  view.renderSpeaking(media.speaking)
+  assert.ok(tile.classes.has('tile-speaking'))
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  t.mock.timers.tick(500)
+  assert.equal(view.focused, 'a/camera')
+  media.speaking.clear()
+  remote.get('b').camera.quality.fps = 24
+  view.renderSpeaking(media.speaking)
+  view.renderMetrics(media)
+  assert.ok(tile.classes.has('tile-speaking'))
+  assert.equal(detail.textContent, '30 fps')
+  document.hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  redraw()
+  assert.equal(tile.classes.has('tile-speaking'), false)
+  assert.equal(detail.textContent, '24 fps')
+})
+
+test('camera resize refreshes dimensions without redrawing the call or overriding measured rates', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { byId } = stage(t)
+  const session = { participants: [{ peerId: 'remote', name: 'Peer' }] }
+  const camera = { stream: {} }
+  const media = { remote: new Map([['remote', { camera }]]), local: {} }
+  let redraws = 0
+  const view = new CallView({ onPin: () => { redraws++; view.renderTiles(session, media) } })
+  view.showVideoMetrics(true)
+  const video = byId('tiles').find('tile').firstElementChild
+  const detail = byId('tiles').find('tile-detail')
+  video.readyState = 4
+  video.videoWidth = 640
+  video.videoHeight = 360
+  video.dispatchEvent(new Event('resize'))
+  assert.equal(detail.textContent, '640×360')
+  camera.quality = { fps: 29.8, kbps: 333 }
+  view.renderMetrics(media)
+  video.videoWidth = 960
+  video.videoHeight = 540
+  video.dispatchEvent(new Event('resize'))
+  assert.equal(detail.textContent, '960×540 · 30 fps · 333 kbps')
+  camera.quality.fps = 24
+  view.renderMetrics(media)
+  assert.equal(detail.textContent, '960×540 · 24 fps · 333 kbps')
+  assert.equal(redraws, 1)
+  view.showVideoMetrics(false)
+  video.dispatchEvent(new Event('resize'))
+  assert.equal(detail.textContent, '')
+  assert.equal(redraws, 2)
+})
+
+test('local capture dimensions can rotate before peers join while outgoing RTP measurements take priority', t => {
+  const { byId } = stage(t)
+  const session = { participants: [{ peerId: 'self', isSelf: true, name: 'Host' }] }
+  const quality = { width: 640, height: 360, fps: 30, kbps: null }
+  const media = { remote: new Map(), local: { camera: {} }, localVideoQuality: { camera: { ...quality, capture: true } }, background: {} }
+  const view = new CallView({ onPin: () => view.renderTiles(session, media) })
+  view.showVideoMetrics(true)
+  const video = byId('tiles').firstElementChild.firstElementChild
+  const detail = byId('tiles').find('tile-detail')
+  assert.equal(detail.textContent, '640×360 · 30 fps')
+  video.videoWidth = 360
+  video.videoHeight = 640
+  video.dispatchEvent(new Event('resize'))
+  assert.equal(detail.textContent, '360×640 · 30 fps')
+  media.localVideoQuality.camera = quality
+  view.renderMetrics(media)
+  video.dispatchEvent(new Event('resize'))
+  assert.equal(detail.textContent, '640×360 · 30 fps')
+})
+
+test('file progress refreshes changed rows while preserving the pending count and a single download', t => {
+  const { byId, writes } = stage(t)
+  byId('incoming-files').append(byId('file-offers'))
+  byId('file-transfers').append(byId('file-list'))
+  const view = new CallView({})
+  const row = { id: '1', direction: 'receive', name: 'slides.pdf', size: 250, status: 'offered', bytes: 0 }
+  const render = changes => view.renderFiles([{ ...Object.assign(row, changes) }])
+  render()
+  assert.equal(byId('dock-file-count').textContent, '1')
+  assert.equal(byId('incoming-files').hidden, false)
+  render({ preparing: true })
+  assert.equal(byId('file-offers').find('file-detail').textContent, 'Choosing where to save')
+  render({ preparing: false, status: 'transferring' })
+  assert.equal(byId('incoming-files').hidden, true)
+  assert.equal(byId('dock-file-count').hidden, true)
+  const detail = byId('file-list').find('file-detail')
+  const labels = writes.labels
+  render({ bytes: 125 })
+  assert.equal(detail.textContent, 'Receiving · 50%')
+  assert.equal(writes.labels, labels)
+  render({ status: 'completed', bytes: 250, downloadUrl: 'blob:example' })
+  render()
+  assert.equal(detail.textContent, 'Received. Use Download if needed.')
+  render({ saved: true })
+  assert.equal(detail.textContent, 'Saved to this device')
+  assert.equal(writes.downloads, 1)
+  view.renderFiles([])
+  assert.equal(byId('file-transfers').hidden, true)
 })
 
 test('reconnect notices follow the admitted user across peer changes without announcing brief rekeys', t => {

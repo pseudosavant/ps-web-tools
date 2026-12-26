@@ -88,13 +88,19 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
     const hint = quick ? id('input-hint') : id(kind + '-input-hint')
     const canReveal = inventory && needsAccess && devices?.getUserMedia && devices?.enumerateDevices
     const guide = canReveal ? t(permissionHint[kind]) : using
-    const message = busy ? t('Switching devices…') : [t(error), guide].filter(Boolean).join(' ')
+    // Camera settings already show a specific failure next to Retry camera.
+    const failure = kind === 'audio' ? state.microphoneError : quick && state.cameraError
+    const message = busy ? t('Switching devices…') : [t(error || failure), guide].filter(Boolean).join(' ')
     const snapshot = JSON.stringify([kind, quick, [...choices], selected, message, busy, !!request, !!canReveal, missing])
     if (lastRender === snapshot) return
     lastRender = snapshot
     hint.textContent = message
     reveal.hidden = !canReveal
-    reveal.disabled = busy || !!request
+    // A native disabled button drops keyboard focus while permission is pending.
+    // refresh() guards repeated clicks during the request.
+    reveal.disabled = busy
+    if (request) reveal.setAttribute('aria-disabled', 'true')
+    else reveal.removeAttribute('aria-disabled')
     if (quick) {
       const focused = list.contains(document.activeElement) ? document.activeElement.value : null
       list.replaceChildren(...Array.from(choices, ([value, label]) => {
@@ -164,7 +170,7 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
       if (token === revision) {
         request = null
         render()
-        if (dialog.open && (opening || reveal)) {
+        if (dialog.open && (opening || (reveal && !error))) {
           // A delayed device list must not steal focus from a quick action.
           if (!background.contains(document.activeElement) && document.activeElement !== id('input-settings')) {
             const target = list.querySelector('button[aria-pressed=true]:enabled') ?? list.querySelector('button:enabled')

@@ -49,14 +49,20 @@ function retireIdleReceivers(pc, received) {
   }
 }
 
-function cameraFailure(error) {
+function inputFailure(kind, error) {
   if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)) {
-    return 'Camera access is blocked. Check your browser and device permissions.'
+    return kind === 'audio'
+      ? 'Microphone access is blocked. Check your browser and device permissions.'
+      : 'Camera access is blocked. Check your browser and device permissions.'
   }
-  if (['NotFoundError', 'DevicesNotFoundError'].includes(error.name)) {
-    return 'No camera found. Check the connection and try again.'
+  if (error.constraint === 'deviceId' || ['NotFoundError', 'DevicesNotFoundError'].includes(error.name)) {
+    return kind === 'audio'
+      ? 'No microphone found. Connect one or choose another input.'
+      : 'No camera found. Check the connection and try again.'
   }
-  return 'The camera couldn’t start. Close other apps or tabs using it and try again.'
+  return kind === 'audio'
+    ? 'The microphone couldn’t start. Close other apps using it or choose another input.'
+    : 'The camera couldn’t start. Close other apps or tabs using it and try again.'
 }
 
 const preferences = enabled => Object.fromEntries(processingKeys.map(key => [key, enabled]))
@@ -252,7 +258,7 @@ function captureQuality(stream) {
   if (!settings) return null
   // A manually paced canvas can report 0 here. Wait for actual RTP counters.
   const fps = settings.frameRate > 0 ? number(settings.frameRate) : null
-  return { width: number(settings.width), height: number(settings.height), fps, kbps: null }
+  return { width: number(settings.width), height: number(settings.height), fps, kbps: null, capture: true }
 }
 
 async function updateVideoQuality(metrics, connection, reports, entry, sending) {
@@ -342,6 +348,7 @@ export class MeetingMedia extends EventTarget {
   #captureEvents = {}
   #cameraInput = null
   #cameraError = null
+  #microphoneError = null
   #inputDevices = { audio: '', camera: '' }
   #background = { mode: 'off', image: null, blurLevel: 'low', outputHeight: 720, detail: 'auto', denoise: false, renderer: 'webgl' }
   #backgroundStatus = { status: 'idle', backend: null }
@@ -427,6 +434,7 @@ export class MeetingMedia extends EventTarget {
       },
       cameraOn: Boolean(this.#cameraInput),
       cameraError: this.#cameraError,
+      microphoneError: this.#microphoneError,
       background: {
         mode: this.#background.mode, blurLevel: this.#background.blurLevel,
         outputHeight: this.#background.outputHeight, detail: this.#background.detail, ...this.#backgroundStatus
@@ -746,7 +754,7 @@ export class MeetingMedia extends EventTarget {
           // Keep the sender's identity while the replacement graph starts.
           // The old clone is stopped. Off, failure and leave revoke it normally.
           if (kind === 'camera' && record.sent.camera?.replacing && !tracks.length &&
-              (this.#cameraInput || this.#pending.has('camera')) && record.requests?.camera !== 'off') continue
+              (record.sent.camera.retireTimer || this.#cameraInput || this.#pending.has('camera')) && record.requests?.camera !== 'off') continue
           const signature = tracks.map(track => track.id).join(' ')
           // A quick on/off can return to the same physical track while its
           // old per-viewer clone is already stopped. It needs a fresh clone.
@@ -777,6 +785,8 @@ export class MeetingMedia extends EventTarget {
     // Preserve the remote stream and its sender so that both ends can
     // switch devices simultaneously without overlapping renegotiations.
     const published = record.sent[kind]
+    clearTimeout(published.retireTimer)
+    published.retireTimer = null
     const previous = published.stream.getTracks()[0]
     if (refresh && (!source?.enabled || source.muted || previous.muted || globalThis.document?.hidden)) return
     let clone
@@ -815,6 +825,7 @@ export class MeetingMedia extends EventTarget {
           this.#desired(record, kind)[0] === source) {
         published.replacing = false
         clone.enabled = true
+        published.ready = true
       }
     } catch {
       clone?.stop()
@@ -882,6 +893,7 @@ export class MeetingMedia extends EventTarget {
   }
 
   #removePublication(record, published) {
+    clearTimeout(published.retireTimer)
     stopTracks(published.stream)
     try {
       Promise.resolve(record.room.removeStream(published.stream, { target: record.peerId })).catch(() => {})
@@ -1099,6 +1111,7 @@ export class MeetingMedia extends EventTarget {
     if (!stream || (deviceId && mainTracks(stream, kind)[0]?.getSettings().deviceId === deviceId)) {
       this.#inputDevices[kind] = deviceId
       if (kind === 'camera') this.#cameraError = null
+      if (kind === 'audio') this.#microphoneError = null
       this.#change()
       return true
     }
@@ -1121,11 +1134,16 @@ export class MeetingMedia extends EventTarget {
   async #capture(kind, getStream, prepare, replacement) {
     if (this.#disposed) return false
     if (replacement === undefined && (this.#captured(kind) || this.#pending.has(kind))) {
-      this.#release([kind])
+      // Only Windows Edge showed long hardware restarts in the browser
+      // comparison. Elsewhere remove the sender on every toggle as usual.
+      const quickRestart = kind === 'camera' && this.#cameraInput && !this.#mobile &&
+        this.#hardwareEncoding && /Windows.*\bEdg\//.test(globalThis.navigator?.userAgent)
+      this.#release([kind], false, quickRestart)
       return false
     }
     const token = Symbol(kind)
     if (kind === 'camera') this.#cameraError = null
+    if (kind === 'audio') this.#microphoneError = null
     this.#pending.set(kind, token)
     // Phones may only allow a single physical camera at a time. Elsewhere,
     // keep the current input live until the new one has actually opened.
@@ -1218,9 +1236,11 @@ export class MeetingMedia extends EventTarget {
       if (this.#pending.get(kind) === token) {
         const label = captureLabels[kind]
         const denied = ['NotAllowedError', 'PermissionDeniedError'].includes(error.name)
-        if (kind === 'camera') {
-          const message = cameraFailure(error)
-          if (!this.#cameraInput) this.#cameraError = message
+        if (kind === 'camera' || kind === 'audio') {
+          const message = inputFailure(kind, error)
+          // A failed switch can leave the previous input working.
+          if (kind === 'camera' && !this.#cameraInput) this.#cameraError = message
+          if (kind === 'audio' && !this.#local.audio) this.#microphoneError = message
           this.#notice(t(message))
         } else {
           this.#notice(t(denied ? 'Permission for {source} was canceled or blocked.' : 'This device could not start {source}.', { source: t(label) }))
@@ -1237,11 +1257,12 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
-  #retireCapture(kind, replacing = false) {
+  #retireCapture(kind, replacing = false, quickRestart = false) {
     const stream = this.#captured(kind)
     this.#captureEvents[kind]?.abort()
     delete this.#captureEvents[kind]
     this.#local[kind] = null
+    if (kind === 'audio') this.#microphoneError = null
     if (kind === 'camera') {
       this.#cameraInput = null
       this.#cameraError = null
@@ -1251,20 +1272,31 @@ export class MeetingMedia extends EventTarget {
     stopTracks(stream)
     for (const record of this.#records.values()) {
       const published = record.sent[kind]
-      if (replacing && published?.ready && record.room.replaceTrack) {
+      // A hardware encoder can take seconds to initialize. On an explicit
+      // camera toggle stop every track and announce camera off immediately.
+      // Keep only the existing sender briefly for a same-call restart.
+      if (quickRestart && published?.ready && !published.replacing && published.selectedCodec &&
+          record.room.replaceTrack && this.#canShare(record)) {
+        published.ready = false
+        published.replacing = true
+        stopTracks(published.stream)
+        published.retireTimer = setTimeout(() => {
+          if (record.sent[kind] === published && published.retireTimer) this.#unpublish(record, kind)
+        }, 12000)
+      } else if (replacing && published?.ready && record.room.replaceTrack) {
         published.replacing = true
         stopTracks(published.stream)
       } else this.#unpublish(record, kind)
     }
   }
 
-  #release(captures, keepRequest = false) {
+  #release(captures, keepRequest = false, quickRestart = false) {
     for (const kind of captures) {
       if (!keepRequest) {
         if (kind === 'audio') this.#pushToTalk = null
         this.#pending.delete(kind)
       }
-      this.#retireCapture(kind)
+      this.#retireCapture(kind, false, quickRestart)
     }
     for (const record of this.#records.values()) this.#publishProfile(record)
     this.#updateAudience()
