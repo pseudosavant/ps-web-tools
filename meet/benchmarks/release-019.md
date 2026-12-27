@@ -86,6 +86,21 @@ I repeated the staged arrivals with 0.19.1 and 28-second windows. Again the firs
 | 6 | 24 s | 27.20 s | 27.05 s | 9.44 | 9.52 |
 | 8 | 36 s | 40.20 s | 40.87 s | 7.74 | 7.69 |
 
+### Eight cameras with different numbers of active mics
+
+I repeated the eight-camera stress case on 0.19.1 with 2, 4, 6 and 8 active mics. In each browser eight isolated attendees shared one laptop. All 56 camera paths had to appear. Guests arrived 3.2 seconds apart, cameras started 1.6 seconds apart and the measured gallery window was 32 seconds. Each cell is a single trial. Audio concealment measures samples replaced by the playback system. Connected clients can still have a poor meeting.
+
+| Mics | Audio paths | Edge fps | Chrome fps | Edge CPU cores | Chrome CPU cores | Concealment, Edge / Chrome |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 2 | 14 | 4.66 | 5.09 | 4.60 | 4.50 | 0% / 0% |
+| 4 | 28 | 4.33 | 4.34 | 5.33 | 5.19 | 0% / 0% |
+| 6 | 42 | Failed | 4.07 | 6.59 | 6.06 | Unavailable / 0% |
+| 8 | 56 | 2.75 | 3.01 | 7.76 | 7.75 | 16.23% / 4.30% |
+
+The six-mic Edge call lost connections, ending with 88 of 112 expected endpoints. Two additional six-mic Edge trials retained every connection, with 6.54% and 0% audio concealment and 3.09 and 3.85 displayed fps respectively. The eight-mic repeats stayed connected but suffered severe audio or camera disruptions. The two earlier eight-mic calls on 0.19.0 failed outright. The compact three-person change is inactive in a settled eight-person room. These results illustrate the variability near saturation.
+
+Four additional trials lowered the dense gallery processing ceiling from 10 to 5 fps. With two mics the average 3D engine load fell from 67.9% to 52.9% while average delivered video fell from 4.88 to 4.73 fps. With eight mics the same change gave 23.11% concealment in Chrome and 26.35% in Edge. A lower video cap alone was insufficient to protect the audio. This experiment stays out of the release. The desktop still has to process up to 56 incoming audio paths and 56 outgoing ones. An eight-person call spread across eight computers needs separate testing.
+
 ## One hour with six people
 
 An Edge 0.19.0 call ran six mics, two cameras and organizer blur. One viewer pinned and expanded a camera for 20 minutes. Then the organizer shared a simulated screen for 20 minutes. After the share, the last participant reloaded and rejoined for another 20 minutes. All 60 one-minute samples retained all 60 connected endpoints across the lobby and call, 30 active mic paths, 10 cameras and a visible recording notice at every client. All five screen copies were present at the sharing checks. The table reports medians. Camera fps and gaps exclude the screen share.
@@ -112,7 +127,7 @@ Use `npm run bench:recording-call` with `CHROME_PATH` pointing to Edge, `GUEST_P
 
 ## Public discovery
 
-The published builds ran on GitHub Pages with the public discovery configuration. Each call used two separate browser processes on this laptop and fresh synthetic meeting identities. The times below are from the guest joining to audio playback and the first presented video frame. No discovery socket opened in the guest before Join. The guest counted seven socket opens in each 0.19.0 check. This counter does not identify which relay delivered a message.
+The published builds ran on GitHub Pages with the public discovery configuration. Each call used two separate browser processes on this laptop and fresh synthetic meeting identities. The times below are from the guest joining to audio playback and the first presented video frame. No discovery socket opened in the guest before Join. The guest counted seven socket opens in each 0.19.0 check. There were 13 opens for the first 0.19.1 guest and seven for each remaining call. The counter can include fallback sockets and does not identify which relay delivered a message.
 
 | Build | Sending browser | Audio | Video |
 | --- | --- | ---: | ---: |
@@ -122,5 +137,13 @@ The published builds ran on GitHub Pages with the public discovery configuration
 | 0.19.0 | Chrome | 1.12 s | 1.78 s |
 | 0.19.0 | Edge | 1.08 s | 5.56 s |
 | 0.19.0 | Chrome | 1.05 s | 1.49 s |
+| 0.19.1 | Edge, first call | 8.70 s | 13.21 s |
+| 0.19.1 | Chrome | 0.99 s | 1.50 s |
+| 0.19.1 | Edge | 1.02 s | 5.47 s |
+| 0.19.1 | Chrome | 1.00 s | 1.66 s |
 
-All six connected. This small same-machine sample cannot predict public relay availability over time, restrictive NAT behavior, or camera performance on phones.
+All ten connected, displayed at least ten video frames and ended cleanly. This small same-machine sample cannot predict public relay availability over time, restrictive NAT behavior, or camera performance on phones.
+
+## Release checks
+
+The final patch passed 733 unit tests with test concurrency set to two. Edge and Chrome both upgraded from 0.19.0 with the original tab open and a single ordinary navigation. The warm and offline reload checks passed. The recording checks also passed in both browsers, including the notice, mute controls, mono tracks, ZIP, meeting end and cleanup. The Chrome gallery check passed with the new sizing code.

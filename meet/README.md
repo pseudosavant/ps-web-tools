@@ -4,8 +4,10 @@ Free private video calls. No ads, subscriptions, or apps to install.
 
 The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is available directly by URL. You can use it without an account.
 
-## Measurements for 0.18.0
+## Recent measurements
 
+- The [group call and recording report through 0.19.1](benchmarks/release-019.md) compares startup, frame gaps, CPU, GPU and call reliability on one Windows laptop. The [per-call data](benchmarks/groups-019.csv) includes unsuccessful trials.
+- [Edge encoder quality](benchmarks/edge-quality.md) explains the tradeoff between a sharper picture and interruptions during H.264 recovery.
 - [Camera restarts on Windows Edge](benchmarks/edge-restart.md) covers the hardware encoder delay, camera release and fresh frame checks.
 - [Gallery work](benchmarks/gallery-work.md) counts tile moves, label updates and framing measurements with two to eight people.
 - [Joining and permissions](benchmarks/entry.md) checks small windows and keyboard focus across nine languages.
@@ -223,6 +225,8 @@ Switching tabs keeps your call active. Leaving the meeting or navigating away st
 When a camera fails to start temporarily, Room to Meet waits 350 ms and tries once more with a lower resolution. It skips the retry if access was denied, no device was found or you left the meeting. Check the preview or **Settings → Camera** for recovery suggestions.
 
 With one or two desktop viewers, an unpinned camera in Auto can send up to 1080p at 30 fps and 3.5 Mbps per viewer. Pinning raises the ceiling to 4.5 Mbps. You can change outgoing camera limits during the call. Mobile devices and thumbnails use smaller automatic budgets. The camera, effects, browser and available bandwidth all affect what arrives.
+
+Small gallery tiles can request a lower camera resolution. This helps keep video moving as people join. When everyone has a small view, the sender can also process fewer pixels for color adjustments or background effects. Pin a camera or expand it to request more detail. Some Windows versions of Edge take several seconds to start the HD encoder.
 
 Camera limits use the shorter edge so portrait and landscape get the same resolution budget. On supported versions of Edge for Windows, the call asks the sender to rotate the picture before encoding. This avoids relying on the viewer to apply rotation metadata. A stalled mobile camera encoder or a stalled video element can retry once for the affected viewer. If a picture stays black, try turning incoming video off and back on from that person's tile.
 

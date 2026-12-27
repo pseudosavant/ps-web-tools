@@ -1,6 +1,6 @@
 # Edge H.264 quality and mid-call freezes
 
-**Keep the existing recovery for now.** It can cause a visible pause on this Windows laptop. Removing the retry left fine detail visibly undersupplied in the measurements. An alternative initial bitrate improved image fidelity in isolation but interrupted video during microphone changes. The alternative is confined to the local test harness.
+**Keep the existing recovery for now.** It can cause a visible pause on this Windows laptop. Removing the retry increased the measured pixel error. An alternative initial bitrate improved image fidelity in isolation but interrupted video during microphone changes. The alternative is confined to the local test harness.
 
 ## Separating startup from later freezes
 
