@@ -31,8 +31,11 @@ export function gridProfile(count, stageWidth) {
 
 export function galleryDemand(count, stageWidth, tileHeight, density = 1) {
   const fallback = gridProfile(count, stageWidth)
-  if (count < 4 || count > 5 || stageWidth < 560 || tileHeight < 170) return fallback
+  if (count < 3 || count > 5 || stageWidth < 560 || tileHeight < 170) return fallback
   const pixels = tileHeight * Math.max(1, density)
+  // Three compact tiles can otherwise start six HD encoders just as the
+  // fourth person arrives. Keep full detail for larger or denser displays.
+  if (count === 3) return fallback === 'normal' && pixels <= 330 ? 'large' : fallback
   if (pixels <= (fallback === 'thumbnail' ? 330 : 280)) return 'medium'
   return pixels <= 360 || fallback === 'thumbnail' ? 'large' : 'normal'
 }
@@ -40,16 +43,19 @@ export function galleryDemand(count, stageWidth, tileHeight, density = 1) {
 // This affects the shared effects pipeline only. Each sender still uses its
 // own limits. An unknown viewer or a large local preview needs the full frame.
 export function processingHeight(preview, records) {
-  if (preview === 'normal' || records.size < 3) return Infinity
+  if (preview === 'normal' || records.size < 2) return Infinity
   let thumbnails = preview === 'thumbnail'
   let viewers = 0
   for (const { requests } of records.values()) {
     if (requests?.camera === 'off') continue
+    // In a small call require explicit compact gallery requests from both
+    // viewers. A filmstrip or an older client alone cannot opt the room in.
+    if (records.size === 2 && !requests?.galleryCamera) return Infinity
     if (requests?.camera !== 'thumbnail' && !(requests?.camera === 'normal' && requests.galleryCamera)) return Infinity
     if (requests.galleryCamera) thumbnails = false
     viewers++
   }
-  if (!viewers) return Infinity
+  if (!viewers || (records.size === 2 && viewers < 2)) return Infinity
   return thumbnails && records.size >= 5 && viewers >= 3 ? 240 : 480
 }
 

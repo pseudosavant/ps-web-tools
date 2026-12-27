@@ -1143,8 +1143,9 @@ export class CallView {
     stage.style.setProperty('--stage-columns', grid.columns)
     stage.style.setProperty('--stage-column-size', `${Math.max(...sizes.map(size => size.width))}px`)
     stage.style.setProperty('--stage-row-size', `${Math.max(...sizes.map(size => size.height))}px`)
-    const demand = galleryDemand(tiles.length, width, Math.min(cellHeight, grid.width / grid.ratio), window.devicePixelRatio)
     const profile = gridProfile(tiles.length, width)
+    const demand = tiles.length === 3 && tiles.some(tile => tile.classList.contains('tile-screen'))
+      ? profile : galleryDemand(tiles.length, width, Math.min(cellHeight, grid.width / grid.ratio), window.devicePixelRatio)
     if (this.#gridDemand !== demand || this.#gridProfile !== profile) {
       this.#gridDemand = demand
       this.#gridProfile = profile

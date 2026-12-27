@@ -83,6 +83,9 @@ const repeats = Number(process.env.STAGE_REPEATS || 1)
 const timeout = Number(process.env.GROUP_TIMEOUT || 150000)
 const stress = process.env.GROUP_STRESS === '1'
 const liveJoin = process.env.LIVE_JOIN === '1'
+const earlyLoss = process.env.EARLY_LOSS === '1'
+const traceVideo = process.env.GROUP_TRACE === '1'
+const initialRate = Number(process.env.START_KBPS || 0)
 const log = fields => console.log(JSON.stringify({ size, cameras, mics, ...fields }))
 const total = (items, key) => items.reduce((n, i) => n + (i[key] || 0), 0)
 const round = n => Math.round(n * 100) / 100
@@ -94,10 +97,58 @@ assert.ok(Number.isInteger(size) && size >= 2 && size <= 8)
 assert.ok(Number.isInteger(cameras) && cameras >= 0 && cameras <= size)
 assert.ok(Number.isInteger(mics) && mics >= 2 && mics <= size)
 assert.ok(!liveJoin || (!process.env.BLUR && !process.env.SOFTWARE), 'Use default camera settings for live joins')
+assert.ok(!earlyLoss || (process.env.LOSS && !liveJoin))
+assert.ok(!initialRate || (traceVideo && Number.isInteger(initialRate) && initialRate > 0 && initialRate <= 3500 &&
+  size === 2 && cameras && !stress && !liveJoin), 'Initial bitrate is only for the two-person camera experiment')
 assert.ok(seconds >= 2 && seconds <= 3600)
 assert.ok(Number.isInteger(repeats) && repeats >= 1 && repeats <= 120)
 
-function instrument() {
+function instrument({ trace, startRate, retainRate }) {
+  // Correlate camera size changes with the app's existing sender polls.
+  // No additional WebRTC queries or copies of video data.
+  const entries = []
+  const log = (...args) => { if (entries.length < 1000) entries.push([Date.now(), ...args]) }
+  if (trace) {
+    window.videoTimeline = entries
+    // Local experiment only. The fixture never contacts a real participant.
+    if (startRate) {
+      const remote = RTCPeerConnection.prototype.setRemoteDescription
+      const applied = new WeakSet()
+      RTCPeerConnection.prototype.setRemoteDescription = function (description, ...args) {
+        if ((!applied.has(this) ? description.type === 'answer' : retainRate) && description.sdp.includes('m=video') &&
+            this.getSenders().some(s => s.track?.kind === 'video')) {
+          const sdp = description.sdp.replace(/^a=fmtp:\d+ .*profile-level-id=.*$/gm, line =>
+            line + ';x-google-start-bitrate=' + startRate)
+          if (description.sdp !== sdp) {
+            applied.add(this)
+            log('initial rate', startRate)
+            description = { type: 'answer', sdp }
+          }
+        }
+        return remote.call(this, description, ...args)
+      }
+    }
+    const parameters = RTCRtpSender.prototype.setParameters
+    RTCRtpSender.prototype.setParameters = function (values) {
+      const e = values.encodings?.[0]
+      if (e && this.track?.kind === 'video') log('limit', e.scaleResolutionDownBy, e.maxBitrate, e.maxFramerate,
+        values.degradationPreference, e.codec?.mimeType)
+      return parameters.call(this, values)
+    }
+    const stats = RTCPeerConnection.prototype.getStats
+    RTCPeerConnection.prototype.getStats = function (...args) {
+      const result = stats.apply(this, args)
+      result.then(reports => {
+        for (const r of reports.values()) {
+          if (r.type !== 'outbound-rtp' || r.kind !== 'video') continue
+          log('sent', r.frameHeight, r.framesEncoded, r.framesPerSecond, r.qualityLimitationReason,
+            r.powerEfficientEncoder, r.qualityLimitationResolutionChanges, reports.get(r.mediaSourceId)?.height,
+            r.bytesSent, r.qpSum, reports.get(r.codecId)?.sdpFmtpLine?.match(/profile-level-id=(\w+)/)?.[1])
+        }
+      }, () => {})
+      return result
+    }
+  }
   window.stalls = { count: 0, worst: 0 }
   let last = performance.now()
   setInterval(() => {
@@ -109,6 +160,7 @@ function instrument() {
   }, 250)
   window.cameraTimes = []
   window.frameCounts = new WeakMap()
+  const byCamera = new Map()
   window.preview = { count: 0, width: 0, height: 0 }
   const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
   navigator.mediaDevices.getDisplayMedia = () => capture({ video: true })
@@ -118,8 +170,13 @@ function instrument() {
       const stream = el.srcObject
       if (!stream || window.preview.stream === stream) return
       const preview = window.preview = { stream, count: 0 }
-      const next = () => {
+      const next = now => {
         if (stream !== el.srcObject || !el.isConnected || preview !== window.preview) return
+        if (trace) {
+          if (preview.height !== el.videoHeight) log('source', el.videoHeight)
+          if (now - preview.last > 500) log('source gap', Math.round(now - preview.last))
+          preview.last = now
+        }
         preview.count++
         preview.width = el.videoWidth
         preview.height = el.videoHeight
@@ -130,11 +187,22 @@ function instrument() {
     if (!el.matches('.tile:not(.tile-self):not(.tile-screen) video')) return
     const stream = el.srcObject
     if (!stream || window.frameCounts.get(el)?.stream === stream) return
-    const obs = { stream, count: 0, gap: 0 }
+    // Renegotiation can replace the stream, or even its element. Preserve
+    // the last presented time so that an actual outage is still counted.
+    const key = el.closest('.tile').querySelector('[data-pin]')?.dataset.pin ?? el
+    const previous = byCamera.get(key)
+    const obs = { stream, count: 0, gap: previous?.gap || 0, last: previous?.last,
+      priorFrames: previous ? previous.priorFrames + previous.count : 0 }
+    byCamera.set(key, obs)
     window.frameCounts.set(el, obs)
     const measure = now => {
       if (stream !== el.srcObject || !el.isConnected || obs !== window.frameCounts.get(el)) return
       if (!obs.count) window.cameraTimes.push(Math.round(performance.timeOrigin + now))
+      if (trace) {
+        if (obs.height !== el.videoHeight) log('display', el.videoHeight)
+        if (now - obs.last > 500) log('display gap', Math.round(now - obs.last))
+        obs.height = el.videoHeight
+      }
       if (obs.last) obs.gap = Math.max(obs.gap, now - obs.last)
       obs.last = now
       obs.count++
@@ -155,7 +223,7 @@ async function sample() {
     heap: performance.memory?.usedJSHeapSize, previewHeight: window.preview.height, preview: window.preview.count }
   window.stalls = { count: 0, worst: 0 }
   for (const obs of videos) {
-    result.frames += obs.count
+    result.frames += obs.priorFrames + obs.count
     result.gap = Math.max(result.gap, obs.gap, performance.now() - obs.last)
     obs.gap = 0
   }
@@ -208,7 +276,7 @@ export async function run({ browser, makePage, home, joined, load, local }) {
   await all(async page => {
     page.setDefaultTimeout(timeout)
     if (process.env.VIEW_WIDTH) await page.setViewportSize({ width: Number(process.env.VIEW_WIDTH), height: 800 })
-    await page.addInitScript(instrument)
+    await page.addInitScript(instrument, { trace: traceVideo, startRate: initialRate, retainRate: process.env.RETAIN_RATE === '1' })
   })
   await load(host, home)
   joined.add(host)
@@ -275,10 +343,15 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       const prev = cpu.find(p => p.id === item.id)
       return sum + (prev ? item.cpuTime - prev.cpuTime : 0)
     }, 0) / elapsed)
-    const delta = key => total(after, key) - total(before, key)
+    // A reconnect can remove entire RTP counters. Keep link counts and the
+    // failure, but never report a negative rate for an interrupted sample.
+    const continuous = after.every((row, i) => row.links === 2 * (size - 1) && row.links === before[i].links &&
+      row.attempts === before[i].attempts && row.video === before[i].video && row.audio === before[i].audio)
+    const delta = key => continuous && after.every((row, i) => row[key] >= before[i][key])
+      ? total(after, key) - total(before, key) : NaN
     const count = total(after, 'video')
     const audio = mics * (size - 1)
-    log({ stage, repeat, elapsed: round(elapsed), cores: cores(current), gpuProcessCores: cores(current.filter(p => p.type === 'GPU')),
+    log({ stage, repeat, continuous, elapsed: round(elapsed), cores: cores(current), gpuProcessCores: cores(current.filter(p => p.type === 'GPU')),
       attempts: total(after, 'attempts'), stalls: total(after.map(a => a.stalls), 'count'),
       worstUi: Math.round(Math.max(...after.map(a => a.stalls.worst))),
       previewHeight: midpoint(after.map(a => a.previewHeight).filter(Boolean)), previewFps: cameras ? round(delta('preview') / cameras / elapsed) : null,
@@ -327,6 +400,21 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       await host.selectOption('#background-mode', 'blur')
       await host.keyboard.press('Escape')
     }
+    const restrict = () => conditions({ latency: 40, downloadThroughput: Number(process.env.DOWN_BYTES || 250000),
+      uploadThroughput: 125000, packetLoss: Number(process.env.LOSS), packetQueueLength: 50 })
+    if (earlyLoss) {
+      await restrict()
+      await wait(1800)
+    }
+    if (traceVideo && !liveJoin) {
+      log({ stage: 'before-camera', clients: await all(page => page.evaluate(async () => {
+        const stats = await Promise.all(window.pcs.filter(pc => pc.connectionState === 'connected').map(pc => pc.getStats()))
+        return stats.flatMap(reports => [...reports.values()].filter(r => r.type === 'candidate-pair' && r.nominated)
+          .map(r => ({ rtt: r.currentRoundTripTime, outgoing: r.availableOutgoingBitrate,
+            audio: [...reports.values()].some(r => r.type === 'outbound-rtp' && r.kind === 'audio'),
+            sent: r.bytesSent, received: r.bytesReceived })))
+      })) })
+    }
     const on = liveJoin ? start : Date.now()
     if (!liveJoin) await Promise.all(pages.slice(0, cameras).map(async (page, i) => {
       if (process.env.CAMERA_GAP) await wait(i * Number(process.env.CAMERA_GAP))
@@ -340,11 +428,31 @@ export async function run({ browser, makePage, home, joined, load, local }) {
         return rect && [Math.round(rect.width), Math.round(rect.height)]
       }) })
     await wait(2000)
-    await measure('gallery')
+    await measure(earlyLoss ? 'restricted' : 'gallery')
+    if (process.env.MIC_RENEGOTIATE === '1') {
+      for (const page of [host, others[0]]) {
+        await read()
+        const start = Date.now()
+        await page.click('#mic-button')
+        await page.waitForSelector('#mic-button[aria-pressed=false]')
+        await wait(1250)
+        await page.click('#mic-button')
+        await heard()
+        await wait(6000)
+        const stats = await read()
+        log({ stage: 'mic', sender: page === host, elapsed: Date.now() - start,
+          worstGap: Math.round(Math.max(...stats.map(p => p.gap))), streams: total(stats, 'video') })
+      }
+    }
+    if (traceVideo) {
+      const traces = await all(page => page.evaluate(() => window.videoTimeline))
+      log({ stage: 'video trace', entries: traces.flatMap((rows, i) => rows.map(([t, ...args]) =>
+        [t - on, i, ...args])).sort((a, b) => a[0] - b[0]) })
+    }
     if (process.env.CHECK_EXPAND) {
-      assert.ok(cameras === 1 && size >= 4 && size <= 6)
+      assert.ok(cameras === 1 && size >= 3 && size <= 6)
       const viewer = others[0]
-      const large = process.env.BLUR ? 720 : 900
+      const large = process.env.BLUR ? 720 : size === 3 ? 1080 : 900
       const small = size === 6 ? 240 : 480
       const tile = viewer.locator('.tile:not(.tile-self)').filter({ has: viewer.locator('video:not([hidden])') }).first()
       await host.waitForFunction(height => window.preview.height === height, small)
@@ -402,9 +510,10 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       }) })
     }
     if (process.env.LOSS) {
-      await conditions({ latency: 40, downloadThroughput: 250000, uploadThroughput: 125000,
-        packetLoss: Number(process.env.LOSS), packetQueueLength: 50 })
-      await measure('restricted')
+      if (!earlyLoss) {
+        await restrict()
+        await measure('restricted')
+      }
       await conditions(null)
       await network.detach()
       await measure('restored')

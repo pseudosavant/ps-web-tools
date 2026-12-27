@@ -14,7 +14,7 @@ let release, snapshots
 const holdRequest = process.env.UPDATE_PENDING === '1'
 const probe = 'vendor/background-effects/longpipe/update-test.bin'
 let pendingResponse
-const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c', '0.10.0': '6c5ac0d', '0.11.0': 'ed230ad', '0.12.0': '172c3c5', '0.13.0': '7b9121f', '0.14.0': 'f6e5c66', '0.15.0': '7645122', '0.16.0': '66990b2', '0.17.0': '13972bf', '0.18.0': '2efeb0a' }
+const versions = { '0.7.0': 'a26d427', '0.8.0': 'd8b8004', '0.9.0': 'c2ab79c', '0.10.0': '6c5ac0d', '0.11.0': 'ed230ad', '0.12.0': '172c3c5', '0.13.0': '7b9121f', '0.14.0': 'f6e5c66', '0.15.0': '7645122', '0.16.0': '66990b2', '0.17.0': '13972bf', '0.18.0': '2efeb0a', '0.19.0': '10a1d97' }
 const archives = new Map()
 function previous(tag) {
   if (archives.has(tag)) return archives.get(tag)

@@ -55,8 +55,15 @@ test('three to five desktop copies use an intermediate budget and six keep their
   assert.deepEqual(quality.limits(peers[5], 'camera', high), { height: 240, frameRate: 16, bitrate: 360 })
 })
 
-test('grid requests use the final tile size and leave small calls and larger groups alone', () => {
+test('grid requests use the final tile size and leave pairs and larger groups alone', () => {
   assert.equal(galleryDemand(2, 412, 200), 'normal')
+  assert.equal(galleryDemand(2, 800, 312), 'normal')
+  assert.equal(galleryDemand(3, 800, 312), 'large')
+  assert.equal(galleryDemand(3, 800, 330), 'large')
+  assert.equal(galleryDemand(3, 800, 331), 'normal')
+  assert.equal(galleryDemand(3, 800, 312, 1.25), 'normal')
+  assert.equal(galleryDemand(3, 680, 312), 'thumbnail')
+  assert.equal(galleryDemand(3, 800, 169), 'normal')
   assert.equal(galleryDemand(4, 800, 240), 'medium')
   assert.equal(galleryDemand(4, 800, 312), 'medium')
   assert.equal(galleryDemand(4, 800, 312, 2), 'large')
@@ -66,6 +73,32 @@ test('grid requests use the final tile size and leave small calls and larger gro
   assert.equal(galleryDemand(5, 412, 205), 'thumbnail')
   assert.equal(galleryDemand(6, 800, 227), 'thumbnail')
   assert.equal(galleryDemand(8, 1280, 240), 'thumbnail')
+})
+
+test('three-person camera processing waits for both small galleries and expands for one pin', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = new Set(audience(2))
+  const [a, b] = peers
+  quality.updateAudience(peers, camera)
+  a.requests.galleryCamera = 'large'
+  assert.equal(processingHeight('large', peers), Infinity)
+  assert.equal(quality.limits(a, 'camera').height, 324)
+  assert.equal(quality.limits(b, 'camera').height, 1080)
+  b.requests.camera = 'thumbnail'
+  assert.equal(processingHeight('large', peers), Infinity)
+  b.requests.camera = 'normal'
+  b.requests.galleryCamera = 'large'
+  assert.equal(processingHeight('large', peers), 480)
+  assert.equal(processingHeight('normal', peers), Infinity)
+  assert.equal(quality.limits(a, 'camera', { height: 240 }).height, 240)
+  b.requests.camera = 'pinned'
+  assert.equal(processingHeight('large', peers), Infinity)
+  assert.equal(quality.limits(b, 'camera').height, 1080)
+  assert.equal(quality.limits(a, 'camera').height, 324)
+  b.requests.camera = 'off'
+  assert.equal(processingHeight('large', peers), Infinity)
+  peers.delete(b)
+  assert.equal(processingHeight('large', peers), Infinity)
 })
 
 test('only a large group of small previews can use the lowest processing budget', () => {

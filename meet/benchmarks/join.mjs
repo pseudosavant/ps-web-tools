@@ -86,7 +86,8 @@ function relay(route) {
 }
 
 async function makePage(root, client = browser, role = 'guest') {
-  const context = await client.newContext({ serviceWorkers: 'block', locale: 'en-US', viewport: { width: 800, height: 660 } })
+  const context = await client.newContext({ serviceWorkers: 'block', locale: 'en-US', viewport: { width: 800, height: 660 },
+    ...(groupCall && process.env.VIEW_DENSITY ? { deviceScaleFactor: Number(process.env.VIEW_DENSITY) } : {}) })
   const page = await context.newPage()
   page.setDefaultTimeout(15000)
   page.on('pageerror', error => errors.push(error.message))
