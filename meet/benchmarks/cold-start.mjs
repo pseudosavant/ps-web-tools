@@ -6,8 +6,7 @@ import assert from 'node:assert/strict'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const modes = (process.env.HINTS || 'none,current,hardware').split(',')
 const count = Number(process.env.RUNS || 2)
-const wait = Number(process.env.PREVIEW_MS || 500)
-const preview = process.env.PREVIEW_MS === '0' ? 0 : wait
+const preview = Number(process.env.PREVIEW_MS ?? 500)
 assert.ok(Number.isSafeInteger(count) && count > 0 && preview >= 0)
 for (let pass = 0; pass < count; pass++) for (const mode of pass % 2 ? modes.slice().reverse() : modes) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
@@ -29,10 +28,20 @@ for (let pass = 0; pass < count; pass++) for (const mode of pass % 2 ? modes.sli
       }, 25)
       const config = { codec: 'vp8', width: 640, height: 360, bitrate: 500000, framerate: 15 }
       if (mode === 'hardware') Object.assign(config, { codec: 'avc1.42001f', hardwareAcceleration: 'prefer-hardware' })
-      if (mode !== 'none') VideoEncoder.isConfigSupported(config).then(r => {
+      function result(r) {
         row.resolved = ms()
         row.support = r.supported
-      })
+      }
+      if (mode === 'worker') {
+        const url = URL.createObjectURL(new Blob([
+          'onmessage = ({ data }) => VideoEncoder.isConfigSupported(data).then(r => { postMessage(r); close() })'
+        ], { type: 'text/javascript' }))
+        const worker = new Worker(url)
+        worker.onmessage = event => result(event.data)
+        worker.postMessage(config)
+        URL.revokeObjectURL(url)
+      } else if (mode !== 'none') VideoEncoder.isConfigSupported(config).then(result)
+      row.hintTask = ms()
       await wait(preview)
       row.join = ms()
       const a = new RTCPeerConnection({ iceServers: [] })

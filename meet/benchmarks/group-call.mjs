@@ -6,6 +6,27 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+
+// Keep executable path and process IDs under runner control. Counters are
+// Windows engine-specific busy percentages, not an estimate of power use.
+async function sampleHardware(processes, duration) {
+  if (!process.env.WINDOWS_LOAD || process.platform !== 'win32' || duration < 15) return
+  const interval = Math.max(2, Math.ceil((duration - 10) / 24))
+  const samples = Math.floor((duration - 10) / interval)
+  const ids = processes.map(p => p.id).filter(n => Number.isSafeInteger(n) && n > 0)
+  const path = fileURLToPath(new URL('./windows-load.ps1', import.meta.url))
+  try {
+    const { stdout } = await promisify(execFile)('pwsh.exe', ['-NoProfile', '-File', path,
+      '-ProcessIds', ids.join(','), '-Samples', String(samples), '-Interval', String(interval)],
+    { windowsHide: true, timeout: (duration + 10) * 1000 })
+    return JSON.parse(stdout)
+  } catch (error) {
+    return { counterError: error.code || 'unavailable' }
+  }
+}
 
 export async function openRelay(handle, root) {
   const { WebSocketServer } = createRequire(import.meta.url)(process.env.WS_PATH)
@@ -19,23 +40,35 @@ export async function openRelay(handle, root) {
   http.listen(0, '127.0.0.1')
   await once(http, 'listening')
   const port = http.address().port
-  const counters = { events: 0, received: 0, delivered: 0 }
+  const counters = { events: 0, received: 0, delivered: 0, sockets: 0 }
+  const ids = new Set()
+  const sameRoute = new Set()
+  const payloads = new Set()
   server.on('connection', (socket, req) => {
     const host = req.url.split('/relay/')[1]
     if (req.headers.origin !== 'http://127.0.0.1:' + port || !host || !/^[a-z0-9.-]+$/i.test(host)) return socket.close()
+    counters.sockets++
     handle({
       url: () => 'wss://' + host,
       onClose: cb => socket.once('close', cb),
       onMessage: cb => socket.on('message', bytes => {
         const message = bytes.toString()
-        if (message.startsWith('["EVENT"')) counters.events++
+        if (message.startsWith('["EVENT"')) {
+          counters.events++
+          if (process.env.RELAY_COUNTS) {
+            const [, event] = JSON.parse(message)
+            ids.add(event.id)
+            sameRoute.add(host + event.id)
+            payloads.add(event.content)
+          }
+        }
         counters.received++
         cb(message)
       }),
       send: message => { counters.delivered++; socket.send(message) }
     })
   })
-  return { port, counters, close() {
+  return { port, counters, ids, sameRoute, payloads, close() {
     for (const client of server.clients) client.terminate()
     server.close()
     http.close()
@@ -44,10 +77,13 @@ export async function openRelay(handle, root) {
 
 const size = Number(process.env.PEOPLE || 4)
 const cameras = Number(process.env.CAMERAS ?? 1)
+const mics = Number(process.env.MICROPHONES ?? size)
 const seconds = Number(process.env.WINDOW_SECONDS || 12)
+const repeats = Number(process.env.STAGE_REPEATS || 1)
 const timeout = Number(process.env.GROUP_TIMEOUT || 150000)
 const stress = process.env.GROUP_STRESS === '1'
-const log = fields => console.log(JSON.stringify({ size, cameras, ...fields }))
+const liveJoin = process.env.LIVE_JOIN === '1'
+const log = fields => console.log(JSON.stringify({ size, cameras, mics, ...fields }))
 const total = (items, key) => items.reduce((n, i) => n + (i[key] || 0), 0)
 const round = n => Math.round(n * 100) / 100
 const midpoint = values => {
@@ -56,15 +92,41 @@ const midpoint = values => {
 }
 assert.ok(Number.isInteger(size) && size >= 2 && size <= 8)
 assert.ok(Number.isInteger(cameras) && cameras >= 0 && cameras <= size)
+assert.ok(Number.isInteger(mics) && mics >= 2 && mics <= size)
+assert.ok(!liveJoin || (!process.env.BLUR && !process.env.SOFTWARE), 'Use default camera settings for live joins')
 assert.ok(seconds >= 2 && seconds <= 3600)
+assert.ok(Number.isInteger(repeats) && repeats >= 1 && repeats <= 120)
 
 function instrument() {
+  window.stalls = { count: 0, worst: 0 }
+  let last = performance.now()
+  setInterval(() => {
+    const now = performance.now()
+    const late = Math.max(0, now - last - 250)
+    if (late > 100) window.stalls.count++
+    window.stalls.worst = Math.max(late, window.stalls.worst)
+    last = now
+  }, 250)
   window.cameraTimes = []
   window.frameCounts = new WeakMap()
+  window.preview = { count: 0, width: 0, height: 0 }
   const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
   navigator.mediaDevices.getDisplayMedia = () => capture({ video: true })
   document.addEventListener('playing', e => {
     const el = e.target
+    if (el.matches('.tile-self:not(.tile-screen) video')) {
+      const stream = el.srcObject
+      if (!stream || window.preview.stream === stream) return
+      const preview = window.preview = { stream, count: 0 }
+      const next = () => {
+        if (stream !== el.srcObject || !el.isConnected || preview !== window.preview) return
+        preview.count++
+        preview.width = el.videoWidth
+        preview.height = el.videoHeight
+        el.requestVideoFrameCallback(next)
+      }
+      el.requestVideoFrameCallback(next)
+    }
     if (!el.matches('.tile:not(.tile-self):not(.tile-screen) video')) return
     const stream = el.srcObject
     if (!stream || window.frameCounts.get(el)?.stream === stream) return
@@ -87,10 +149,11 @@ async function sample() {
   const stats = await Promise.all(pcs.map(pc => pc.getStats()))
   const videos = [...document.querySelectorAll('.tile:not(.tile-self):not(.tile-screen) video')]
     .map(el => window.frameCounts.get(el)).filter(o => o?.count)
-  const result = { links: pcs.length, audio: 0, activeAudio: 0, concealed: 0, samples: 0,
+  const result = { links: pcs.length, attempts: window.pcs.length, stalls: window.stalls, audio: 0, activeAudio: 0, concealed: 0, samples: 0,
     lost: 0, received: 0, sending: 0, hw: 0, frames: 0, encoded: 0, decoded: 0, bytes: 0,
-    height: [], video: videos.length, gap: 0, times: window.cameraTimes,
-    heap: performance.memory?.usedJSHeapSize }
+    height: [], codecs: [], video: videos.length, gap: 0, times: window.cameraTimes,
+    heap: performance.memory?.usedJSHeapSize, previewHeight: window.preview.height, preview: window.preview.count }
+  window.stalls = { count: 0, worst: 0 }
   for (const obs of videos) {
     result.frames += obs.count
     result.gap = Math.max(result.gap, obs.gap, performance.now() - obs.last)
@@ -113,17 +176,32 @@ async function sample() {
       result.encoded += r.framesEncoded
       result.bytes += r.bytesSent
       result.height.push(r.frameHeight)
+      result.codecs.push(report.get(r.codecId)?.mimeType || '?')
     }
   }
   return result
 }
 
 export async function run({ browser, makePage, home, joined, load, local }) {
-  if (local) for (const key in local.counters) local.counters[key] = 0
+  if (local) {
+    for (const key in local.counters) local.counters[key] = 0
+    for (const set of [local.ids, local.sameRoute, local.payloads]) set.clear()
+  }
   const client = await browser.newBrowserCDPSession()
   const processes = async () => (await client.send('SystemInfo.getProcessInfo')).processInfo
   const pages = await Promise.all(Array.from({ length: size }, () => makePage()))
   const [host, ...others] = pages
+  let conditions, network
+  if (process.env.LOSS) {
+    // Register before the first connection. Changing the browser's network
+    // state later can leave existing UDP sockets completely unaffected.
+    const last = pages.at(-1)
+    network = await last.context().newCDPSession(last)
+    await network.send('Network.enable')
+    conditions = params => network.send('Network.emulateNetworkConditionsByRule',
+      { offline: false, matchedNetworkConditions: params ? [{ urlPattern: '', ...params }] : [] })
+    await conditions({ latency: 1, downloadThroughput: -1, uploadThroughput: -1 })
+  }
   const all = task => Promise.all(pages.map(task))
   const read = () => all(page => page.evaluate(sample))
   const wait = ms => host.waitForTimeout(ms)
@@ -139,25 +217,55 @@ export async function run({ browser, makePage, home, joined, load, local }) {
   await host.click('#copy-guest')
   const link = await host.evaluate(() => window.copied)
   await host.click('#links-dialog [data-close=links-dialog]')
+  if (liveJoin) {
+    await host.click('#mic-button')
+    if (cameras) {
+      await host.click('#camera-button')
+      await host.waitForFunction(() => window.preview.count > 0)
+    }
+  }
   await Promise.all(others.map(async (page, i) => {
     await load(page, link)
     await page.fill('#display-name', 'Viewer ' + (i + 1))
     assert.equal(await page.evaluate(() => window.pcs.length), 0)
-    joined.add(page)
+    if (process.env.MISS_DIRECT && i === others.length - 1) {
+      // This one participant loses their direct setup messages. All the
+      // usual public fallback logic must work against the local fixtures.
+      await page.evaluate(async () => {
+        const { CallDiscovery } = await import('./call-discovery.js')
+        CallDiscovery.prototype.receive = () => {}
+      })
+    }
   }))
   const start = Date.now()
-  await Promise.all(others.map(page => page.click('#join-button')))
+  await Promise.all(others.map(async (page, i) => {
+    if (process.env.JOIN_GAP) await wait(i * Number(process.env.JOIN_GAP))
+    if (liveJoin) {
+      if (i + 1 < mics) {
+        await page.click('#preview-mic')
+        await page.waitForSelector('#preview-mic[aria-pressed=true]')
+      }
+      if (i + 1 < cameras) {
+        await page.click('#preview-camera')
+        await page.waitForFunction(() => document.querySelector('#preview-video').videoWidth > 0)
+      }
+      assert.equal(await page.evaluate(() => window.pcs.length), 0)
+    }
+    joined.add(page)
+    await page.click('#join-button')
+  }))
   const connections = () => all(page => page.waitForFunction(n =>
     window.pcs.filter(pc => pc.connectionState === 'connected').length === n, 2 * (size - 1)))
-  const heard = () => all(page => page.waitForFunction(n => [...document.querySelectorAll('.media-audio')]
-    .filter(el => el.srcObject && !el.paused && el.currentTime > 0).length === n, size - 1))
+  const heard = () => all((page, i) => page.waitForFunction(n => [...document.querySelectorAll('.media-audio')]
+    .filter(el => el.srcObject && !el.paused && el.currentTime > 0).length === n, mics - Number(i < mics)))
   const seen = () => all((page, i) => page.waitForFunction(n =>
     [...document.querySelectorAll('.tile:not(.tile-self):not(.tile-screen) video')].filter(el =>
       el.srcObject && el.srcObject === window.frameCounts.get(el)?.stream && window.frameCounts.get(el).count).length === n,
   cameras - Number(i < cameras)))
-  const measure = async (stage, duration = seconds) => {
+  const measure = async (stage, duration = seconds, repeat = 1) => {
     const before = await read()
     const cpu = await processes()
+    const hardware = sampleHardware(cpu, duration)
     const t = performance.now()
     await wait(duration * 1000)
     const after = await read()
@@ -169,22 +277,45 @@ export async function run({ browser, makePage, home, joined, load, local }) {
     }, 0) / elapsed)
     const delta = key => total(after, key) - total(before, key)
     const count = total(after, 'video')
-    const audio = size * (size - 1)
-    log({ stage, elapsed: round(elapsed), cores: cores(current), gpuProcessCores: cores(current.filter(p => p.type === 'GPU')),
+    const audio = mics * (size - 1)
+    log({ stage, repeat, elapsed: round(elapsed), cores: cores(current), gpuProcessCores: cores(current.filter(p => p.type === 'GPU')),
+      attempts: total(after, 'attempts'), stalls: total(after.map(a => a.stalls), 'count'),
+      worstUi: Math.round(Math.max(...after.map(a => a.stalls.worst))),
+      previewHeight: midpoint(after.map(a => a.previewHeight).filter(Boolean)), previewFps: cameras ? round(delta('preview') / cameras / elapsed) : null,
       heapMB: round(total(after, 'heap') / 1048576), links: total(after, 'links'), audio: total(after, 'activeAudio'),
       audioSecondsPerPath: round(delta('samples') / (48000 * audio)), missingPct: round(100 * delta('concealed') / delta('samples')),
       packetLossPct: round(100 * delta('lost') / (delta('received') + delta('lost'))),
       video: count, encoders: total(after, 'sending'), hw: total(after, 'hw'),
+      codecs: [...new Set(after.flatMap(p => p.codecs))],
       kbps: round(delta('bytes') / (125 * elapsed)), height: midpoint(after.flatMap(p => p.height)),
       displayedFps: count ? round(delta('frames') / count / elapsed) : null,
-      worstGap: Math.round(Math.max(...after.map(p => p.gap))), decoded: delta('decoded'), encoded: delta('encoded') })
+      worstGap: Math.round(Math.max(...after.map(p => p.gap))), decoded: delta('decoded'), encoded: delta('encoded'),
+      ...local?.counters, ...await hardware })
+    if (stage === 'gallery' || stage === 'rejoined') {
+      assert.equal(total(after, 'links'), 2 * size * (size - 1), 'A lobby or call connection dropped')
+      assert.equal(total(after, 'activeAudio'), audio, 'Missing microphone energy')
+      assert.equal(count, cameras * (size - 1), 'Camera stopped playing')
+      assert.ok(after.every((row, index) => row.samples > before[index].samples), 'No new audio samples at a receiver')
+    }
+    if (stress && ['focused', 'screen', 'rejoined'].includes(stage)) {
+      assert.ok(await all(page => page.isVisible('#record-bar[data-phase=live]')).then(rows => rows.every(Boolean)), 'Lost recording notice')
+      if (repeat < repeats) await measure(stage, duration, repeat + 1)
+    }
   }
   try {
     await connections()
-    log({ stage: 'mesh', ms: Date.now() - start, width: host.viewportSize().width, ...local?.counters })
-    await all(page => page.click('#mic-button'))
+    const meshMs = Date.now() - start
+    const joinedStats = await all(page => page.evaluate(() => ({
+      attempts: window.pcs.length, worst: window.stalls.worst, ms: performance.now() - window.clickTime
+    })))
+    log({ stage: 'mesh', ms: meshMs, width: host.viewportSize().width, attempts: total(joinedStats, 'attempts'),
+      worstUi: Math.round(Math.max(...joinedStats.map(a => a.worst))), lastJoin: Math.round(joinedStats.at(-1).ms),
+      ...local?.counters })
+    if (local && process.env.RELAY_COUNTS) log({ stage: 'unique', events: local.counters.events,
+      ids: local.ids.size, messages: local.payloads.size, routes: local.sameRoute.size })
+    if (!liveJoin) await Promise.all(pages.slice(0, mics).map(page => page.click('#mic-button')))
     await heard()
-    log({ stage: 'all-hearing', ms: Date.now() - start })
+    log({ stage: 'all-hearing', ms: Date.now() - start, ...local?.counters })
     if (process.env.SOFTWARE) await all(page => page.evaluate(() => {
       const input = document.querySelector('#hardware-encoding')
       input.checked = false
@@ -196,22 +327,86 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       await host.selectOption('#background-mode', 'blur')
       await host.keyboard.press('Escape')
     }
-    const on = Date.now()
-    await Promise.all(pages.slice(0, cameras).map(page => page.click('#camera-button')))
+    const on = liveJoin ? start : Date.now()
+    if (!liveJoin) await Promise.all(pages.slice(0, cameras).map(async (page, i) => {
+      if (process.env.CAMERA_GAP) await wait(i * Number(process.env.CAMERA_GAP))
+      await page.click('#camera-button')
+    }))
     await seen()
     const times = (await read()).flatMap(r => r.times).map(t => t - on)
-    log({ stage: 'cameras', first: Math.min(...times), middle: midpoint(times), last: Math.max(...times), count: times.length })
+    log({ stage: 'cameras', liveJoin, first: Math.min(...times), middle: midpoint(times), last: Math.max(...times),
+      count: times.length, tile: await host.evaluate(() => {
+        const rect = document.querySelector('.tile')?.getBoundingClientRect()
+        return rect && [Math.round(rect.width), Math.round(rect.height)]
+      }) })
     await wait(2000)
     await measure('gallery')
+    if (process.env.CHECK_EXPAND) {
+      assert.ok(cameras === 1 && size >= 4 && size <= 6)
+      const viewer = others[0]
+      const large = process.env.BLUR ? 720 : 900
+      const small = size === 6 ? 240 : 480
+      const tile = viewer.locator('.tile:not(.tile-self)').filter({ has: viewer.locator('video:not([hidden])') }).first()
+      await host.waitForFunction(height => window.preview.height === height, small)
+      await viewer.evaluate(() => { window.galleryVideo = [...document.querySelectorAll('.tile:not(.tile-self) video')].find(el => el.srcObject) })
+      await host.evaluate(() => {
+        const start = performance.now()
+        window.expandStats = []
+        window.adjustedScales = []
+        const apply = RTCRtpSender.prototype.setParameters
+        RTCRtpSender.prototype.setParameters = function (params) {
+          const setting = params.encodings[0]
+          if (this.track?.kind === 'video') window.adjustedScales.push([Math.round(performance.now() - start),
+            window.pcs.findIndex(pc => pc.getSenders().includes(this)),
+            Math.round(1000 * setting?.scaleResolutionDownBy) / 1000, setting?.maxFramerate])
+          return apply.call(this, params)
+        }
+        let pending = false
+        window.inspectExpansion = setInterval(async () => {
+          if (pending) return
+          pending = true
+          const stats = await Promise.all(window.pcs.filter(pc => pc.connectionState === 'connected').map(pc => pc.getStats()))
+          const row = [window.preview.height, ...stats.flatMap(r => [...r.values()].filter(v =>
+            v.type === 'outbound-rtp' && v.kind === 'video' && v.framesEncoded).map(v => v.frameHeight))]
+          const sizes = row.join('/')
+          if (sizes !== window.expandStats.at(-1)?.[1]) window.expandStats.push([Math.round(performance.now() - start), sizes])
+          pending = false
+        }, 150)
+      })
+      await read()
+      const before = Date.now()
+      await tile.locator('.tile-pin').click()
+      await host.waitForFunction(() => window.preview.height >= 720)
+      const sourceMs = Date.now() - before
+      await viewer.waitForFunction(() => window.galleryVideo.videoHeight > 360, null, { timeout: 30000 })
+      const detailMs = Date.now() - before
+      await viewer.waitForFunction(h => window.galleryVideo.videoHeight >= h, large, { timeout: 30000 })
+      const pinMs = Date.now() - before
+      const pinGap = Math.round(Math.max(...(await read()).map(p => p.gap)))
+      await tile.locator('.tile-pin').click()
+      await host.waitForFunction(height => window.preview.height === height, small)
+      await viewer.waitForFunction(() => window.galleryVideo.videoHeight >= 120 && window.galleryVideo.videoHeight <= 324)
+      const restoreMs = Date.now() - before - pinMs
+      await host.locator('.tile-self .tile-fullscreen').click()
+      await host.waitForFunction(() => window.preview.height >= 720)
+      await host.waitForSelector('body.meeting-fullscreen-active')
+      await host.locator('.tile-self .tile-fullscreen').evaluate(b => b.click())
+      await host.waitForFunction(height => window.preview.height === height, small)
+      await wait(1600)
+      const restoreGap = Math.round(Math.max(...(await read()).map(p => p.gap)))
+      assert.equal(await host.evaluate(() => window.preview.stream.active), true)
+      assert.equal(await viewer.evaluate(() => window.galleryVideo.isConnected && window.galleryVideo.srcObject.active), true)
+      log({ stage: 'expanded', sourceMs, detailMs, pinMs, restoreMs, pinGap, restoreGap, ...await host.evaluate(() => {
+        clearInterval(window.inspectExpansion)
+        return { sizes: window.expandStats, scales: window.adjustedScales }
+      }) })
+    }
     if (process.env.LOSS) {
-      const path = await pages.at(-1).context().newCDPSession(pages.at(-1))
-      const conditions = matchedNetworkConditions => path.send('Network.emulateNetworkConditionsByRule',
-        { offline: false, matchedNetworkConditions })
-      await conditions([{ urlPattern: '', latency: 40, downloadThroughput: 250000, uploadThroughput: 125000,
-        packetLoss: Number(process.env.LOSS), packetQueueLength: 50 }])
+      await conditions({ latency: 40, downloadThroughput: 250000, uploadThroughput: 125000,
+        packetLoss: Number(process.env.LOSS), packetQueueLength: 50 })
       await measure('restricted')
-      await conditions([])
-      await path.detach()
+      await conditions(null)
+      await network.detach()
       await measure('restored')
     }
     if (stress) {
@@ -238,7 +433,7 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       await returning.reload()
       await returning.click('#join-button')
       await returning.waitForSelector('#record-bar[data-phase=live]')
-      await returning.click('#mic-button')
+      if (mics === size) await returning.click('#mic-button')
       if (cameras === size) await returning.click('#camera-button')
       await connections()
       await heard()
@@ -248,12 +443,13 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       await host.click('#record-stop')
       await host.waitForSelector('#recordings-dialog')
       const tracks = await host.locator('#recordings-list select option').count()
-      assert.equal(tracks, size + 1, 'One mix and one track per participant')
+      assert.equal(tracks, mics + 1, 'One mix and one track per microphone')
+      const exportStart = Date.now()
       const [download] = await Promise.all([host.waitForEvent('download'), host.click('[data-record=zip]')])
       assert.equal(await download.failure(), null)
       if (process.env.RECORDING_ARCHIVE) await download.saveAs(process.env.RECORDING_ARCHIVE)
       await host.click('#recordings-dialog .button[data-close="recordings-dialog"]')
-      log({ stage: 'archive', tracks })
+      log({ stage: 'archive', tracks, exportMs: Date.now() - exportStart })
     }
     await host.click('#leave-button')
     await host.click('#end-meeting')

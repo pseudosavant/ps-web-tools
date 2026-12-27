@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AdaptiveVideoQuality, profiles } from '../video-quality.js'
+import { AdaptiveVideoQuality, galleryDemand, processingHeight, profiles } from '../video-quality.js'
 
 const source = { getVideoTracks: () => [{ readyState: 'live' }] }
 const camera = { camera: source }
@@ -53,6 +53,62 @@ test('three to five desktop copies use an intermediate budget and six keep their
   peers.push(...audience(1))
   quality.updateAudience(peers, camera)
   assert.deepEqual(quality.limits(peers[5], 'camera', high), { height: 240, frameRate: 16, bitrate: 360 })
+})
+
+test('grid requests use the final tile size and leave small calls and larger groups alone', () => {
+  assert.equal(galleryDemand(2, 412, 200), 'normal')
+  assert.equal(galleryDemand(4, 800, 240), 'medium')
+  assert.equal(galleryDemand(4, 800, 312), 'medium')
+  assert.equal(galleryDemand(4, 800, 312, 2), 'large')
+  assert.equal(galleryDemand(4, 1260, 314), 'large')
+  assert.equal(galleryDemand(4, 1260, 314, 2), 'normal')
+  assert.equal(galleryDemand(4, 2056, 520), 'normal')
+  assert.equal(galleryDemand(5, 412, 205), 'thumbnail')
+  assert.equal(galleryDemand(6, 800, 227), 'thumbnail')
+  assert.equal(galleryDemand(8, 1280, 240), 'thumbnail')
+})
+
+test('only a large group of small previews can use the lowest processing budget', () => {
+  const peers = new Set(audience(5))
+  for (const { requests } of peers) requests.camera = 'thumbnail'
+  const [viewer, second, third] = peers
+  assert.equal(processingHeight('normal', peers), Infinity)
+  assert.equal(processingHeight('medium', peers), 480)
+  assert.equal(processingHeight('thumbnail', peers), 240)
+  viewer.requests.galleryCamera = 'medium'
+  assert.equal(processingHeight('thumbnail', peers), 480)
+  viewer.requests = { camera: 'pinned' }
+  assert.equal(processingHeight('thumbnail', peers), Infinity)
+  viewer.requests.camera = second.requests.camera = third.requests.camera = 'off'
+  assert.equal(processingHeight('thumbnail', peers), 480)
+  for (const { requests } of peers) requests.camera = 'off'
+  assert.equal(processingHeight('thumbnail', peers), Infinity)
+})
+
+test('gallery hints improve medium tiles while preserving thumbnail, mobile and sender limits', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = audience(4)
+  const [viewer] = peers
+  viewer.requests.camera = 'thumbnail'
+  quality.updateAudience(peers, camera)
+  const original = quality.limits(viewer, 'camera')
+  viewer.requests.galleryCamera = 'unknown'
+  assert.deepEqual(quality.limits(viewer, 'camera'), original)
+  viewer.requests.galleryCamera = 'large'
+  assert.deepEqual(quality.limits(viewer, 'camera'), { height: 324, frameRate: 15, bitrate: 432 })
+  viewer.requests.galleryCamera = 'medium'
+  assert.deepEqual(quality.limits(viewer, 'camera'), { height: 270, frameRate: 15, bitrate: 360 })
+  const manual = { height: 144, frameRate: 8, bitrate: 140 }
+  assert.deepEqual(quality.limits(viewer, 'camera', manual), manual)
+  viewer.requests.compactCamera = true
+  assert.deepEqual(quality.limits(viewer, 'camera'), original)
+  viewer.requests.compactCamera = false
+  for (let i = 0; i < 2; i++) quality.sample(viewer, [outbound('cpu')])
+  assert.ok(quality.limits(viewer, 'camera').height < 270)
+  quality.updateAudience(peers, both)
+  assert.ok(quality.limits(viewer, 'camera').height <= original.height)
+  viewer.requests.camera = 'off'
+  assert.equal(quality.limits(viewer, 'camera'), null)
 })
 
 test('a smooth 720p camera can ramp up in a group and steps down if motion suffers', () => {

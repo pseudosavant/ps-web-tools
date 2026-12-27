@@ -325,7 +325,7 @@ function pipeline18(src,{trace,gate,present,clock}) {
     swap('worker.render(frame, strength, frameDeadline, true, size)',
       'worker.render(frame, strength, frameDeadline, true, size, {row18})')
   }
-  const interval=src.includes('const minimum = 1000 / maxOutputFrameRate')?'minimum':'frameInterval'
+  const interval=src.includes('const minimum = 1000 / ')?'minimum':'frameInterval'
   const drop=trace?' { if(row18) row18.skipped=true; continue }':' continue'
   if (clock) {
     swap(`if (now >= lastFrameAt && now - lastFrameAt < frameInterval - 3) continue

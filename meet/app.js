@@ -23,10 +23,9 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.18.0'
+const version = '0.19.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
-const videoKinds = ['camera', 'screen']
 const videoMetricsKey = 'ps-web-tools-meeting-video-metrics'
 const autoPinScreenSharesKey = 'ps-web-tools-meeting-auto-pin-screen-shares'
 const lastDisplayNameKey = 'ps-web-tools-meeting-display-name'
@@ -87,6 +86,7 @@ let backgroundSupport
 let entryFeedback = { message: '', reason: '', values: {} }
 const view = new CallView({
   onPin: renderMedia,
+  onGrid: updateTileDemand,
   onPersonAction: performPersonAction,
   onFileAction: performFileAction,
 })
@@ -884,16 +884,21 @@ function renderMedia() {
   view.renderPeople(state)
   participantMenu.update(state, data)
   view.renderNetwork(data.connections, notify)
-  const stageWidth = id('stage').clientWidth
-  const manyTiles = id('tiles').childElementCount > Math.max(2, Math.floor(stageWidth / 230))
-  const focusedTile = view.fullscreenTile || view.focused
-  for (const peerId of active.session.activeCall.targets()) {
-    for (const kind of videoKinds) {
-      const demand = focusedTile === `${peerId}/${kind}` ? 'pinned' : focusedTile || manyTiles ? 'thumbnail' : 'normal'
-      media.setTileQuality(peerId, kind, demand)
-    }
-  }
+  updateTileDemand(state)
   renderConnections(data, state)
+}
+
+function updateTileDemand(state = callState(active?.session)) {
+  if (state?.phase !== 'active') return
+  const focusedTile = view.fullscreenTile || view.focused
+  const gallery = !focusedTile && view.gridDemand !== view.gridProfile ? view.gridDemand : null
+  const base = focusedTile ? 'thumbnail' : view.gridProfile
+  media.setPreviewDemand(focusedTile === `${state.selfPeerId}/camera` ? 'normal' : focusedTile ? 'thumbnail' : view.gridDemand)
+  for (const peerId of active.session.activeCall.targets()) {
+    const camera = focusedTile === `${peerId}/camera` ? 'pinned' : base
+    const screen = focusedTile === `${peerId}/screen` ? 'pinned' : base
+    media.setTileQuality(peerId, camera, screen, gallery)
+  }
 }
 
 function setConnectionWarning(visible) {

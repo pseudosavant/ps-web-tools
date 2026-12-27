@@ -18,6 +18,40 @@ const groupCamera = {
   normal: { height: 720, frameRate: 24, bitrate: 1200 },
   pinned: { height: 900, frameRate: 24, bitrate: 1800 }
 }
+const galleryCamera = {
+  medium: { height: 270, frameRate: 15, bitrate: 360 },
+  large: { height: 324, frameRate: 15, bitrate: 432 }
+}
+
+// Reuse the layout calculation. Never send dimensions or display density.
+// A multi-row gallery is often much taller than a pin's filmstrip.
+export function gridProfile(count, stageWidth) {
+  return count > Math.max(2, Math.floor(stageWidth / 230)) ? 'thumbnail' : 'normal'
+}
+
+export function galleryDemand(count, stageWidth, tileHeight, density = 1) {
+  const fallback = gridProfile(count, stageWidth)
+  if (count < 4 || count > 5 || stageWidth < 560 || tileHeight < 170) return fallback
+  const pixels = tileHeight * Math.max(1, density)
+  if (pixels <= (fallback === 'thumbnail' ? 330 : 280)) return 'medium'
+  return pixels <= 360 || fallback === 'thumbnail' ? 'large' : 'normal'
+}
+
+// This affects the shared effects pipeline only. Each sender still uses its
+// own limits. An unknown viewer or a large local preview needs the full frame.
+export function processingHeight(preview, records) {
+  if (preview === 'normal' || records.size < 3) return Infinity
+  let thumbnails = preview === 'thumbnail'
+  let viewers = 0
+  for (const { requests } of records.values()) {
+    if (requests?.camera === 'off') continue
+    if (requests?.camera !== 'thumbnail' && !(requests?.camera === 'normal' && requests.galleryCamera)) return Infinity
+    if (requests.galleryCamera) thumbnails = false
+    viewers++
+  }
+  if (!viewers) return Infinity
+  return thumbnails && records.size >= 5 && viewers >= 3 ? 240 : 480
+}
 
 // Keep the more conservative budgets for mobile and larger meetings.
 const compactCamera = {
@@ -130,7 +164,11 @@ export class AdaptiveVideoQuality {
     const reduction = this.#feedback.get(record)?.reduced ? 1 : 0
     let tierIndex = this.#tier + reduction
     let profile = profiles[kind][request]
-    if (kind === 'camera' && request !== 'thumbnail') {
+    if (kind === 'camera' && request !== 'pinned' && Object.hasOwn(galleryCamera, record.requests.galleryCamera) &&
+        !this.#mobile && !record.requests.compactCamera && this.#tier < 2) {
+      profile = galleryCamera[record.requests.galleryCamera]
+      tierIndex = reduction
+    } else if (kind === 'camera' && request !== 'thumbnail') {
       if (this.#tier >= 2 || this.#mobile || record.requests.compactCamera) {
         profile = compactCamera[request]
       } else if (this.#tier === 1) {

@@ -1,6 +1,7 @@
 import { renderChatMarkdown } from './chat-markdown.js'
 import { needsPlaybackRestart, stopPlaybackProbe } from './camera-playback.js'
 import { locale, t } from './i18n.js'
+import { galleryDemand, gridProfile } from './video-quality.js'
 
 const byId = id => document.getElementById(id)
 
@@ -208,6 +209,11 @@ export class CallView {
   #framing
   #framingLoad
   #redrawStage
+  #onGrid
+  #gridDemand = 'normal'
+  #gridProfile = 'normal'
+  get gridProfile() { return this.#gridProfile }
+  get gridDemand() { return this.#gridDemand }
   #layoutFrame = 0
   #panel = null
   #unread = 0
@@ -221,8 +227,9 @@ export class CallView {
   #fileLanguage
   #percent
 
-  constructor({ onPin, onPersonAction, onFileAction }) {
+  constructor({ onPin, onGrid, onPersonAction, onFileAction }) {
     this.#redrawStage = onPin
+    this.#onGrid = onGrid
     byId('stage').addEventListener('click', event => {
       const control = event.target.closest('button[data-pin], button[data-tile-fit], button[data-tile-fullscreen]')
       if (!control) return
@@ -1136,6 +1143,13 @@ export class CallView {
     stage.style.setProperty('--stage-columns', grid.columns)
     stage.style.setProperty('--stage-column-size', `${Math.max(...sizes.map(size => size.width))}px`)
     stage.style.setProperty('--stage-row-size', `${Math.max(...sizes.map(size => size.height))}px`)
+    const demand = galleryDemand(tiles.length, width, Math.min(cellHeight, grid.width / grid.ratio), window.devicePixelRatio)
+    const profile = gridProfile(tiles.length, width)
+    if (this.#gridDemand !== demand || this.#gridProfile !== profile) {
+      this.#gridDemand = demand
+      this.#gridProfile = profile
+      this.#onGrid?.()
+    }
   }
 
   #sizeTile(tile, width, height, ratio) {

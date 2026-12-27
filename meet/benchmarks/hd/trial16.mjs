@@ -112,16 +112,16 @@ async function delivery16(trial,load,options) {
     source=swap(source,'let outputTrack','let outputTrack, writer16')
     source=swap(source,'outputTrack?.stop()', 'void writer16?.close().catch(()=>{}); outputTrack?.stop()')
     source=swap(source,'resize(frames.canvas, firstFrame.width, firstFrame.height)','resize(frames.canvas, firstFrame.displayWidth, firstFrame.displayHeight)')
-    source=swap(source,'outputTrack = frames.canvas.captureStream(frames.manual ? 0 : maxOutputFrameRate).getVideoTracks()[0]',
+    source=swap(source,'outputTrack = frames.canvas.captureStream(frames.manual ? 0 : limits.frameRate).getVideoTracks()[0]',
       "outputTrack = new MediaStreamTrackGenerator({kind:'video'}); writer16 = outputTrack.writable.getWriter()")
     source=swap(source,'frames.present(firstFrame)','await writer16.write(firstFrame)')
     source=swap(source,'function present(result, frameInterval) {','async function present(result, frameInterval) {')
     source=swap(source,'frames.present(result)','await writer16.write(result)')
     source=swap(source,'if (frames.manual) outputTrack.requestFrame()','')
-    source=source.replaceAll('if (!lifetime.aborted) present(result, frameInterval)','if (!lifetime.aborted) await present(result, frameInterval)')
+    source=source.replaceAll(') present(result, frameInterval)',') await present(result, frameInterval)')
   }
   if(has('auto')) {
-    source=swap(source,'frames.canvas.captureStream(frames.manual ? 0 : maxOutputFrameRate)','frames.canvas.captureStream()')
+    source=swap(source,'frames.canvas.captureStream(frames.manual ? 0 : limits.frameRate)','frames.canvas.captureStream()')
     source=swap(source,'if (frames.manual) outputTrack.requestFrame()','')
   }
   if(has('ahead')) {

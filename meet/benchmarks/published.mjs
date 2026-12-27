@@ -27,8 +27,8 @@ async function setup(browser) {
       if (event.target.matches('.tile:not(.tile-self) video')) {
         const count = () => {
           window.frameMs ??= Math.round(performance.now() - window.start)
-          window.frames = (window.frames || 0) + 1
-          if (window.frames < 12) event.target.requestVideoFrameCallback(count)
+          window.displayedFrames = (window.displayedFrames || 0) + 1
+          if (window.displayedFrames < 12) event.target.requestVideoFrameCallback(count)
         }
         event.target.requestVideoFrameCallback(count)
       }
@@ -77,7 +77,7 @@ try {
       await guest.fill('#display-name', 'Guest')
       stage = 'join'
       await guest.click('#join-button')
-      await guest.waitForFunction(() => window.frames >= 10 && window.audioMs)
+      await guest.waitForFunction(() => window.displayedFrames >= 10 && window.audioMs)
       const sample = await guest.evaluate(() => ({ audio: window.audioMs, video: window.frameMs, ...window.counts }))
       assert.ok(sample.relay > 0 && sample.early === 0)
       stage = 'end'
@@ -88,7 +88,8 @@ try {
       passed++
     } catch (error) {
       // Playwright call logs can contain full navigation URLs.
-      console.log(JSON.stringify({ trial: i + 1, stage, error: error.name }))
+      const sample = await guest.evaluate(() => ({ audio: window.audioMs, video: window.frameMs, ...window.counts })).catch(() => ({}))
+      console.log(JSON.stringify({ trial: i + 1, stage, error: error.name, ...sample }))
       process.exitCode = 1
     } finally { await Promise.all([a.context().close(), b.context().close()]) }
   }

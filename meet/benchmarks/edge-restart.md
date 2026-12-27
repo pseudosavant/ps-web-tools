@@ -24,6 +24,20 @@ The [encoder probe](encoder-start.mjs) uses a single page with one local capture
 
 In two warm 1080p trials with three simultaneous hardware senders each, the last preview took 13,262 and 13,535 ms in Edge. Chrome reached all three at 1,214 and 1,775 ms. Each browser ran its own separate process. All six senders in each browser reported hardware H.264. The camera source, machine and loopback link were shared. This is an expensive case for group meetings. The quick restart optimization cannot shorten the first hardware startup.
 
+## Cold startup follow-up
+
+I tested three local preparation options on the same laptop. Asking WebCodecs about hardware H.264 did not beat the existing VP8 support check. Moving that check to a worker made the initial JavaScript call much shorter in Edge, from 611 to 695 ms on the main thread to 2 to 3 ms for the worker launch. The long native waits remained. With 14 seconds of preview time, the worker trials still had a worst timer interval of 572 or 670 ms. The first WebRTC constructor took about 6 seconds after a 500 ms preview with either method. Chrome took about 1.3 seconds.
+
+I also ran 12 real application joins, using separate cold Edge processes as organizer and guest. The worker variant started the probe while the home page was idle and during invitation preview. The control was the same gallery build without the worker. Each row reports the mean of two runs per variant in seconds. Both users paused for the stated time before clicking. The sender was limited to 360p for this test.
+
+| Time on each page | Guest click to playing, control | With worker | Longest guest task, control | With worker |
+| --- | ---: | ---: | ---: | ---: |
+| 0.5 s | 16.24 | 16.19 | 5.58 | 5.54 |
+| 5.5 s | 11.54 | 11.17 | 2.45 | 6.02 |
+| 14 s | 5.21 | 5.14 | 0 | 0 |
+
+The worker moved some work between organizer and guest. At 5.5 seconds the organizer's longest measured task fell from about four seconds to below the long-task threshold, while the guest's grew. The application keeps its existing check. A fast isolated JavaScript call did not predict a reliable improvement in the meeting.
+
 ## Repeat
 
 From the meet directory, set `CHROME_PATH` to a Chromium browser executable and `PLAYWRIGHT_PATH` to an existing Playwright installation. Use `MEETING_ROOT` to test an extracted baseline with the current runner. The encoder probe is independent of the app.
@@ -36,6 +50,16 @@ npm run bench:media
 $env:ENCODERS = 'choose,choose,choose,default,choose'
 $env:COPIES = '3'
 npm run bench:encoder
+
+$env:HINTS = 'none,current,hardware,worker'
+$env:PREVIEW_MS = 500
+npm run bench:cold
+
+$env:RUNS = 1
+$env:ENTRY_TASKS = 1
+$env:HOME_MS = 500
+$env:COLD_GUEST = 1
+npm run bench:join
 ```
 
 For tracing, set `ENCODER_TRACE=1` and use one copy. The probe reports event names and durations. Tracing itself adds overhead.

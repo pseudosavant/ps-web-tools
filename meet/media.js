@@ -2,7 +2,7 @@ import { t } from './i18n.js'
 import { isMobileDevice } from './mobile.js'
 import { normalizeBlurLevel, normalizeOutputHeight, isXL, availableDetail } from './background-settings.js'
 import { detectBackgroundSupport, preferredRenderer, rememberRenderer } from './longpipe-selection.js'
-import { AdaptiveVideoQuality, maxVideoFrameRate, profiles } from './video-quality.js'
+import { AdaptiveVideoQuality, maxVideoFrameRate, processingHeight, profiles } from './video-quality.js'
 import { CameraEncoders, sameCodec } from './camera-encoding.js'
 import { cameraHealth, checkResolution, hasHeadroom, recoveryRate } from './camera-health.js'
 
@@ -347,6 +347,7 @@ export class MeetingMedia extends EventTarget {
   #local = { audio: null, camera: null, screen: null }
   #captureEvents = {}
   #cameraInput = null
+  #previewDemand = 'normal'
   #cameraError = null
   #microphoneError = null
   #inputDevices = { audio: '', camera: '' }
@@ -624,6 +625,7 @@ export class MeetingMedia extends EventTarget {
     // Ask for a smaller stream without sending device or display details.
     // Older peers ignore the optional hint and still understand the profile.
     if (this.#mobile && state.wants.camera !== 'off') state.wants.compactCamera = true
+    if (preferences.galleryCamera && state.wants.camera !== 'off') state.wants.galleryCamera = preferences.galleryCamera
     const next = JSON.stringify(state)
     if (!request && next === record.lastProfile) return
     record.lastProfile = next
@@ -648,14 +650,16 @@ export class MeetingMedia extends EventTarget {
     record.remoteSequence = data.sequence
     record.audioFirst = data.audioFirst === true
     const compactCamera = data.wants.compactCamera === true
+    const galleryCamera = ['normal', 'thumbnail'].includes(data.wants.camera) && ['medium', 'large'].includes(data.wants.galleryCamera)
+      ? data.wants.galleryCamera : null
     const demandChanged = videoKinds.some(kind => record.requests?.[kind] !== data.wants[kind]) ||
-      record.requests?.compactCamera !== compactCamera
+      record.requests?.compactCamera !== compactCamera || record.requests?.galleryCamera !== galleryCamera
     const handRaised = data.handRaised === true
     const raise = handRaised && !record.active?.handRaised
     const unchanged = !demandChanged && record.active.handRaised === handRaised &&
       kinds.every(kind => record.active[kind] === data.sources[kind]) && record.active.microphoneOn === data.microphoneOn
     if (!unchanged) {
-      record.requests = { camera: data.wants.camera, screen: data.wants.screen, compactCamera }
+      record.requests = { camera: data.wants.camera, screen: data.wants.screen, compactCamera, galleryCamera }
       record.active = { audio: data.sources.audio, camera: data.sources.camera, screen: data.sources.screen, microphoneOn: data.microphoneOn, handRaised }
       // Stop capture bytes immediately while the targeted negotiation removes the stream.
       for (const kind of videoKinds) if (record.requests[kind] === 'off') this.#unpublish(record, kind)
@@ -736,7 +740,75 @@ export class MeetingMedia extends EventTarget {
     if (!record.applying) void this.#apply(record)
   }
 
+  setPreviewDemand(value) {
+    if (this.#previewDemand === value) return
+    this.#previewDemand = value
+    this.#updateProcessingSize()
+  }
+
+  #updateProcessingSize() {
+    const work = this.#backgroundWork
+    if (!work?.effect?.setViewHeight) return
+    const next = processingHeight(this.#previewDemand, this.#records)
+    if (next < work.viewHeight) {
+      // Opening a panel or changing pins is often temporary. Reduce after
+      // the layout settles, restore on the first larger request.
+      work.sizeTimer ??= setTimeout(() => {
+        work.sizeTimer = null
+        if (work !== this.#backgroundWork) return
+        work.viewHeight = processingHeight(this.#previewDemand, this.#records)
+        work.effect.setViewHeight(work.viewHeight)
+      }, 1500)
+      return
+    }
+    clearTimeout(work.sizeTimer)
+    work.sizeTimer = null
+    if (next === work.viewHeight) return
+    clearTimeout(work.shrinkTimer)
+    clearTimeout(work.expandTimer)
+    work.previousHeight = work.viewHeight
+    work.viewHeight = next
+    // A low resolution input might never resize. Release any pending
+    // sender updates even when the dimensions stay the same.
+    work.expandTimer = setTimeout(() => this.#finishExpansion(work), 500)
+    work.effect.setViewHeight(next)
+  }
+
+  #finishExpansion(work) {
+    if (work !== this.#backgroundWork || !work.expandTimer) return
+    clearTimeout(work.expandTimer)
+    work.expandTimer = null
+    for (const record of this.#records.values()) this.#schedule(record)
+  }
+
+  #resizeSenders(work, width, height) {
+    if (this.#backgroundWork !== work || !work.effect) return
+    clearTimeout(work.shrinkTimer)
+    // A cloned canvas track can still report its previous dimensions on
+    // the first larger frame. Use the actual processed size for every copy.
+    const apply = () => {
+      if (work !== this.#backgroundWork) return
+      work.dimensions = { width, height }
+      for (const record of this.#records.values()) this.#schedule(record)
+    }
+    if (work.expandTimer) {
+      // Change thumbnail scales first. Wait a few frames for the browser
+      // to apply them before feeding it the larger image. Otherwise even
+      // a single pin can start a full-size encoder for every viewer.
+      const timer = work.expandTimer
+      apply()
+      return new Promise(resolve => setTimeout(resolve, 160)).then(() => {
+        if (timer === work.expandTimer) this.#finishExpansion(work)
+      })
+    }
+    // In the other direction, let the last large frames drain before
+    // relaxing their scale. Retain the old cap throughout that interval.
+    if (work.viewHeight <= 480) work.shrinkTimer = setTimeout(apply, 180)
+    else apply()
+  }
+
   #updateAudience({ changedViewer, sourceChanged = false } = {}) {
+    this.#updateProcessingSize()
     const tierChanged = this.#adaptive.updateAudience(this.#records.values(), this.#local)
     if (tierChanged || sourceChanged) {
       for (const record of this.#records.values()) this.#schedule(record)
@@ -988,7 +1060,12 @@ export class MeetingMedia extends EventTarget {
     const track = published.stream.getVideoTracks()[0]
     const sender = record.connection.getSenders().find(item => item.track === track)
     if (!sender) return
-    const settings = track.getSettings()
+    let settings = track.getSettings()
+    const work = kind === 'camera' && this.#backgroundWork
+    if (work?.effect && work.effect.track.id === published.signature) {
+      if (work.expandTimer && published.ready && published.limit && cap.height > work.previousHeight) return
+      if (work.dimensions) settings = { ...settings, ...work.dimensions }
+    }
     // Camera profiles use the short edge (720p, 1080p). Phones can swap
     // width and height on rotation. Scaling by the long edge in portrait
     // would resize the encoder mid-call and reduce 360p to about 202p.
@@ -1309,6 +1386,9 @@ export class MeetingMedia extends EventTarget {
     const work = this.#backgroundWork
     this.#backgroundWork = null
     clearTimeout(work?.startupTimer)
+    clearTimeout(work?.sizeTimer)
+    clearTimeout(work?.expandTimer)
+    clearTimeout(work?.shrinkTimer)
     work?.controller.abort()
     try { work?.effect?.stop?.() } catch { /* Still release the physical camera if pipeline cleanup fails. */ }
   }
@@ -1376,12 +1456,15 @@ export class MeetingMedia extends EventTarget {
     // A fixed-resolution camera can ignore capture constraints. Respect a
     // low sender cap even if the camera still supplies high-resolution video.
     const denoise = this.#background.denoise && (this.#quality.camera.height || 720) >= 720
-    const work = { controller: new AbortController(), effect: null, excludeRenderer, denoise }
+    const work = { controller: new AbortController(), effect: null, excludeRenderer, denoise,
+      viewHeight: processingHeight(this.#previewDemand, this.#records) }
     this.#backgroundWork = work
     this.#backgroundStatus = { status: 'loading', backend: null }
     const settings = {
       ...this.#background,
       renderer, excludeRenderer, denoise,
+      viewHeight: work.viewHeight,
+      onOutputResize: (width, height) => this.#resizeSenders(work, width, height),
       signal: work.controller.signal,
       onError: error => this.#backgroundFailed(work, error),
       onMaskChange: width => {
@@ -1563,11 +1646,14 @@ export class MeetingMedia extends EventTarget {
     else this.#videoMetrics = null
   }
 
-  setTileQuality(peerId, kind, quality) {
-    if (!videoKinds.includes(kind) || !Object.hasOwn(profiles[kind], quality)) return
-    const prior = this.#tilePreferences.get(peerId) ?? {}
-    if (prior[kind] === quality) return
-    this.#tilePreferences.set(peerId, { ...prior, [kind]: quality })
+  // One layout change can affect both streams. Send only the final pair
+  // so a pin never asks the other side to enlarge both at once.
+  setTileQuality(peerId, camera, screen, gallery = null) {
+    if (!Object.hasOwn(profiles.camera, camera) || !Object.hasOwn(profiles.screen, screen)) return
+    const prior = this.#tilePreferences.get(peerId)
+    const galleryCamera = camera === 'pinned' || screen === 'pinned' ? null : gallery
+    if (prior?.camera === camera && prior.screen === screen && prior.galleryCamera === galleryCamera) return
+    this.#tilePreferences.set(peerId, { camera, screen, galleryCamera })
     const record = this.#records.get(peerId)
     if (record) this.#publishProfile(record)
   }

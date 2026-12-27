@@ -142,6 +142,17 @@ async function makePage(root, client = browser, role = 'guest') {
   if (process.env.LOBBY_ONLY) {
     await page.exposeFunction('stopRelayTraffic', () => { offline = true })
   }
+  if (process.env.ENTRY_TASKS) await page.addInitScript(() => {
+    const tasks = []
+    new PerformanceObserver(list => {
+      for (const { startTime, duration } of list.getEntries()) tasks.push({ startTime, duration })
+    }).observe({ type: 'longtask', buffered: true })
+    window.entryTasks = () => {
+      const longest = rows => Math.round(Math.max(0, ...rows.map(t => t.duration)))
+      return { before: longest(tasks.filter(t => t.startTime < window.clickTime)),
+        after: longest(tasks.filter(t => t.startTime >= window.clickTime)), click: Math.round(window.clickTime) }
+    }
+  })
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text } } })
     window.pcs = []
@@ -324,6 +335,7 @@ async function run(mode, guestClient) {
     if (cycle) await cycle.prepare(host, guest)
     if (checks) await checks.prepare(host, guest)
     await load(host, home)
+    if (process.env.HOME_MS) await host.waitForTimeout(Number(process.env.HOME_MS))
     if (checks) await checks.checkMeetings(host)
     if (mode !== 'automatic') {
       await host.click('#edit-options')
@@ -366,6 +378,11 @@ async function run(mode, guestClient) {
       await host.click('#waiting-people [data-action=admit]')
     }
     const result = await measure(guest)
+    if (process.env.ENTRY_TASKS) {
+      const [a, b] = await Promise.all([host, guest].map(page => page.evaluate(() => window.entryTasks())))
+      Object.assign(result, { homeStall: a.before, createStall: a.after, createAt: a.click,
+        previewStall: b.before, joinStall: b.after, joinAt: b.click })
+    }
     if (cycle) Object.assign(result, await cycle.measureMedia(host, guest))
     if (miss) assert.ok(await (miss.startsWith('host:') ? host : guest).evaluate(() => window.missed))
     const joinLate = async (name = 'Late arrival') => {

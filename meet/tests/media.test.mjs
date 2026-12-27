@@ -1131,7 +1131,7 @@ test('hiding one incoming camera takes priority over layout requests without dis
   media.setPeerCamera('waiting', false)
   media.setPeerCamera('alice', false)
   media.setPeerCamera('alice', false)
-  media.setTileQuality('alice', 'camera', 'pinned')
+  media.setTileQuality('alice', 'pinned', 'normal')
   assert.equal(statusMessages.length, before + 1)
   assert.deepEqual(profileOf('alice'), { camera: 'off', screen: 'normal' })
   const state = media.getState()
@@ -1480,8 +1480,8 @@ test('prejoin capture publishes only after a valid current session exists', asyn
 
 test('a connected peer can receive new preferences after local admission is restored', async t => {
   const { media, admitted, statusMessages } = environment(t)
-  media.setTileQuality('alice', 'camera', 'pinned')
-  media.setTileQuality('alice', 'camera', 'thumbnail')
+  media.setTileQuality('alice', 'pinned', 'normal')
+  media.setTileQuality('alice', 'thumbnail', 'normal')
   const before = statusMessages.filter(item => item.target === 'alice').at(-1).data.sequence
 
   admitted.delete('alice')
@@ -1746,6 +1746,134 @@ test('a failed phone camera switch releases retained senders after retiring the 
   assert.equal(await media.setInputDevice('camera', 'back'), false)
   assert.equal(peers.alice.sent.has('camera'), false)
   assert.equal(media.getState().cameraOn, false)
+})
+
+test('processing requires agreement from every camera viewer and an unexpanded self view to shrink', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const sizes = []
+  const { media, peers, profile, admitted } = environment(t, {
+    backgroundEffect: async (input, settings) => {
+      sizes.push(settings.viewHeight)
+      const track = new Track('video', { processed: true, height: 480, width: 854 })
+      return { track, backend: 'longpipe-webgl', stop: () => track.stop(), setViewHeight: value => sizes.push(value) }
+    }
+  })
+  media.setPreviewDemand('thumbnail')
+  admitted.add('waiting')
+  media.syncPeers()
+  const request = (peer, n, camera) => profile(peer, n, { camera, screen: 'off' })
+  request('alice', 1, 'thumbnail')
+  request('bob', 1, 'off')
+  await media.setBackground({ mode: 'off', autoContrast: true })
+  await media.toggleCamera()
+  await untilIdle()
+  const first = peers.alice.sent.get('camera')
+  // One unknown viewer and a transient layout change must not trigger downscaling.
+  t.mock.timers.tick(2000)
+  request('waiting', 1, 'thumbnail')
+  t.mock.timers.tick(900)
+  request('waiting', 2, 'normal')
+  t.mock.timers.tick(2000)
+  assert.deepEqual(sizes, [Infinity])
+  request('waiting', 3, 'thumbnail')
+  t.mock.timers.tick(1500)
+  assert.deepEqual(sizes, [Infinity, 480])
+  request('bob', 2, 'pinned')
+  assert.equal(sizes.at(-1), Infinity)
+  request('bob', 3, 'off')
+  t.mock.timers.tick(1500)
+  assert.equal(sizes.at(-1), 480)
+  media.setPreviewDemand('normal')
+  assert.equal(sizes.at(-1), Infinity)
+  media.setPreviewDemand('thumbnail')
+  t.mock.timers.tick(1500)
+  admitted.delete('waiting')
+  media.syncPeers()
+  await untilIdle()
+  assert.deepEqual(sizes, [Infinity, 480, Infinity, 480, Infinity, 480, Infinity])
+  assert.equal(peers.alice.sent.get('camera'), first)
+  media.releaseCapture()
+  t.mock.timers.tick(2000)
+  assert.equal(sizes.length, 7)
+})
+
+test('a pin restores one camera while keeping the other copies scaled to their own grids', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  let resize
+  const { media, peers, profile, admitted } = environment(t, {
+    backgroundEffect: async (input, settings) => {
+      assert.equal(settings.viewHeight, 480)
+      resize = settings.onOutputResize
+      const track = new Track('video', { height: 480, width: 854 })
+      return { track, backend: 'longpipe-webgl', stop: () => track.stop(), setViewHeight() {} }
+    }
+  })
+  media.setPreviewDemand('large')
+  admitted.add('waiting')
+  media.syncPeers()
+  for (const peer of admitted) profile(peer, 1, { camera: 'normal', galleryCamera: 'large', screen: 'off' })
+  await media.setBackground({ mode: 'off', autoContrast: true })
+  await media.toggleCamera()
+  await untilIdle()
+  const sender = peer => peers[peer].sent.get('camera').senders[0]
+  const scale = peer => sender(peer).getParameters().encodings[0].scaleResolutionDownBy
+  assert.equal(scale('alice'), 480 / 324)
+  profile('alice', 2, { camera: 'pinned', galleryCamera: 'large', screen: 'off' })
+  await untilIdle()
+  assert.equal(scale('alice'), 480 / 324)
+  const expanding = resize(1920, 1080)
+  t.mock.timers.tick(100)
+  await untilIdle()
+  assert.equal(scale('alice'), 480 / 324)
+  assert.equal(scale('bob'), 1080 / 324)
+  t.mock.timers.tick(60)
+  await expanding
+  await untilIdle()
+  assert.equal(scale('alice'), 1080 / 900)
+  assert.equal(scale('bob'), 1080 / 324)
+  assert.equal(scale('waiting'), 1080 / 324)
+  assert.equal(sender('bob').track.getSettings().height, 480)
+  profile('alice', 3, { camera: 'normal', galleryCamera: 'large', screen: 'off' })
+  t.mock.timers.tick(1500)
+  resize(854, 480)
+  t.mock.timers.tick(170)
+  await untilIdle()
+  assert.equal(scale('bob'), 1080 / 324)
+  t.mock.timers.tick(10)
+  await untilIdle()
+  assert.equal(scale('bob'), 480 / 324)
+  media.releaseCapture()
+  resize(1280, 720)
+  await untilIdle()
+  assert.equal(peers.alice.sent.has('camera'), false)
+})
+
+test('medium gallery preference keeps the old thumbnail profile and never leaks into a pin or a hidden camera', t => {
+  const { media, statusMessages, profile } = environment(t)
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  const wants = () => statusMessages.findLast(m => m.target === 'alice').data.wants
+  const before = statusMessages.length
+  media.setTileQuality('alice', 'thumbnail', 'thumbnail', 'medium')
+  assert.equal(wants().camera, 'thumbnail')
+  assert.equal(wants().screen, 'thumbnail')
+  assert.equal(wants().galleryCamera, 'medium')
+  media.setTileQuality('alice', 'thumbnail', 'thumbnail', 'medium')
+  assert.equal(statusMessages.length, before + 1)
+  media.setTileQuality('alice', 'thumbnail', 'pinned')
+  assert.equal(wants().galleryCamera, undefined)
+  media.setTileQuality('alice', 'thumbnail', 'thumbnail', 'medium')
+  assert.equal(wants().galleryCamera, 'medium')
+  media.setReceiving('camera', false)
+  assert.equal(wants().galleryCamera, undefined)
+  media.setReceiving('camera', true)
+  assert.equal(wants().galleryCamera, 'medium')
+  media.setTileQuality('alice', 'normal', 'normal', 'large')
+  assert.equal(wants().camera, 'normal')
+  assert.equal(wants().galleryCamera, 'large')
+  media.setTileQuality('alice', 'thumbnail', 'thumbnail')
+  assert.equal(wants().galleryCamera, undefined)
+  media.setTileQuality('alice', 'pinned', 'thumbnail', 'medium')
+  assert.equal(wants().galleryCamera, undefined)
 })
 
 test('image adjustments without a background retain the remote camera and respect low camera caps', async t => {
