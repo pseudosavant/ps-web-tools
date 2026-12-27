@@ -32,7 +32,11 @@ for (let pass = 0; pass < count; pass++) for (const mode of pass % 2 ? modes.sli
         row.resolved = ms()
         row.support = r.supported
       }
-      if (mode === 'worker') {
+      if (mode === 'capabilities') {
+        const { codec, ...video } = config
+        navigator.mediaCapabilities.encodingInfo({ type: 'webrtc', video: { ...video, contentType: 'video/H264' } })
+          .then(result, () => { row.unsupported = true })
+      } else if (mode === 'worker') {
         const url = URL.createObjectURL(new Blob([
           'onmessage = ({ data }) => VideoEncoder.isConfigSupported(data).then(r => { postMessage(r); close() })'
         ], { type: 'text/javascript' }))

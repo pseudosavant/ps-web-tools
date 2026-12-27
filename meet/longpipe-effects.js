@@ -1,3 +1,5 @@
+import { createWorker } from './resources.js'
+
 // The compositor receives only a borrowed source. Camera capture and the
 // outgoing track stay on the page, so a failed worker cannot expose raw video.
 export async function startCompositeWorker({
@@ -9,7 +11,7 @@ export async function startCompositeWorker({
   if (!['webgl', 'webgpu'].includes(backend) || (!imageOnly && !['blur', 'replace'].includes(mode))) {
     throw new Error('Unsupported GPU effect')
   }
-  const worker = new Worker(new URL('./longpipe-worker.js', import.meta.url), { type: 'module' })
+  const worker = createWorker('longpipe-worker.js')
   let pending
   let failure
   let gpuMs

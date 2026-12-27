@@ -222,7 +222,24 @@
 @media (forced-colors: active) {
   .record-light { forced-color-adjust: none; }
 }
-#entry-recordings { margin-top: 12px; width: 100%; }
+#entry-recordings { margin-top: 12px; width: 100%; min-width: 0; overflow-wrap: anywhere; }
+#entry-recordings > span { min-width: 0; }
+#entry-recordings > svg {
+  width: 19px; height: 19px; flex: none; stroke: var(--accent-strong); stroke-width: 2; stroke-linecap: round;
+}
+#entry-recordings small { display: none; }
+#post-call #entry-recordings {
+  margin: 0; text-align: start; justify-content: start; gap: 11px; padding: 12px;
+  background: var(--accent-soft); border-color: var(--accent);
+}
+#post-call #entry-recordings:hover { background: var(--panel-hover); }
+#post-call #entry-recordings > svg { width: 25px; height: 25px; }
+#post-call #entry-recordings strong { color: var(--accent-strong); }
+#post-call #entry-recordings small {
+  display: block; margin-top: 3px; color: var(--muted); font-size: .84rem; line-height: 1.4; font-weight: 500;
+}
+#entry-recording-meta, .take-heading p { font-variant-numeric: tabular-nums; }
+#post-call #entry-recordings [data-storage=partial], #recordings-list [data-storage=partial] { color: var(--leave-icon); }
 #record-dialog, #recordings-dialog { width: min(480px, 100%); overflow-wrap: anywhere; line-height: 1.45; }
 #recordings-dialog .dialog-header .icon-button, #record-details .dialog-header .icon-button,
 #transcript-dialog .dialog-header .icon-button, #record-notice .dialog-header .icon-button { margin-inline: 0; }
@@ -237,9 +254,12 @@
 .take-heading, .ai-output-header {
   display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
 }
+.take-heading > div { min-width: 0; flex: 1 1 210px; }
+.take-heading small { display: block; margin-top: 3px; line-height: 1.4; }
+#recordings-list [data-storage=local] { color: var(--accent-strong); }
 #recordings-list p, #recordings-list small { color: var(--muted); font-size: .85rem; margin: 0; }
 #recordings-list p:empty, #transcript-feedback:empty { display: none; }
-#recordings-list select, #transcript-search { width: 100%; text-overflow: ellipsis; }
+#recordings-list select, #transcript-search { min-width: 0; width: 100%; text-overflow: ellipsis; }
 #recordings-list audio, #transcript-audio { display: block; width: 100%; height: 42px; min-width: 0; }
 .take-actions, .take-confirm, .record-import { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
 .take-confirm p { flex-basis: 100%; }

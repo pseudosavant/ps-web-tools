@@ -271,7 +271,11 @@ export class CallView {
     document.addEventListener('webkitfullscreenchange', () => this.#nativeFullscreenChanged())
     document.addEventListener('keydown', event => this.#callKey(event))
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.#cancelSwitch()
+      if (!document.hidden) return
+      this.#cancelSwitch()
+      // Stats display updates sleep with the page. A fresh probe on return
+      // must not count time while the browser could suspend presentation.
+      for (const tile of this.#tiles.values()) stopPlaybackProbe(tile.video)
     })
     window.addEventListener('resize', () => this.#scheduleLayout())
     if (typeof ResizeObserver === 'function') {

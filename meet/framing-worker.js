@@ -1,11 +1,11 @@
 // Only same-origin assets are fetched. Frames and landmarks stay local.
 // The player receives a horizontal crop and its timing.
+import { readAsset } from './resources.js'
 import { detector } from './framing-network.js'
 import { schedule } from './framing-motion.js'
 
 async function asset(extension, integrity) {
-  const url = new URL('./vendor/framing/yunet.' + extension, import.meta.url)
-  const response = await fetch(url, {
+  const response = await readAsset('vendor/framing/yunet.' + extension, {
     mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', integrity,
   })
   if (!response.ok) throw Error('Unavailable framing model')

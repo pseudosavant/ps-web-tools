@@ -4,9 +4,16 @@ Free private video calls. No ads, subscriptions, or apps to install.
 
 The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is available directly by URL. You can use it without an account.
 
+## Portable download
+
+Download [meet.html for 0.21.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.21.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.21.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
+
+To build it yourself, run `uv run --locked meet/build.py` from the repository root. See the [packaging and hosting guide](benchmarks/portable.md).
+
 ## Recent measurements
 
-- The [0.20.0 screen review](benchmarks/release-020.md) covers phone and desktop layouts, participant controls and startup reliability. The [portable download plan](benchmarks/portable.md) estimates the cost of a self-contained `meet.html`.
+- [0.21.0 results](benchmarks/release-021.md) cover portable calls, Edge startup, [hidden camera previews](benchmarks/hidden-work.md), invite layouts, recording recovery and [visual regression checks](benchmarks/compare-screens.md).
+- The [0.20.0 screen review](benchmarks/release-020.md) covers phone and desktop layouts, participant controls and startup reliability.
 - The [group call and recording report through 0.19.1](benchmarks/release-019.md) compares startup, frame gaps, CPU, GPU and call reliability on one Windows laptop. The [per-call data](benchmarks/groups-019.csv) includes unsuccessful trials.
 - [Edge encoder quality](benchmarks/edge-quality.md) explains the tradeoff between a sharper picture and interruptions during H.264 recovery.
 - [Camera restarts on Windows Edge](benchmarks/edge-restart.md) covers the hardware encoder delay, camera release and fresh frame checks.
@@ -29,6 +36,8 @@ From this directory, run `npm start`, then open `http://127.0.0.1:4173/meet/`. T
 Run `npm test` for the invite, admission, media, chat, and transfer tests. The application itself loads as static HTML, CSS, and JavaScript. The connection code uses a local copy of [Trystero 0.27.0](https://github.com/dmotz/trystero/releases/tag/0.27.0) with [third-party notices](vendor/LICENSE.txt). Invite QR codes use the bundled QR Code Generator. [QR Code Generator license](vendor/qrcode-generator.LICENSE.txt)
 
 Open **People → Connections → Startup timing** to see how long it took to find a discovery relay, connect to and verify the first peer in each room, enter the call, and play remote media. Each value is elapsed time since choosing to join. The time from **connection attempted** to **WebRTC connection created** measures browser setup. The interval from creation to **ICE connected** also includes negotiating with the other browser. The tab keeps these values in memory and clears them when you leave.
+
+For a slow camera, check both browsers. On the sender, compare **Outgoing camera enabled** with **First encode observed**. A long wait here can include codec setup. On the viewer, **Displayed frame received** and **Camera frame sent to display** describe a single frame when the browser reports both times. Compare intervals on the same device. Two people can join at different times. Missing rows indicate an unavailable measurement or a step that has yet to complete.
 
 Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
 
@@ -166,7 +175,7 @@ Results varied between rounds. WebGPU replacement ranged from 16.3 to 29.0 fps. 
 
 Choose **Meet now** for a new call with your mic and camera off. The pencil next to your name lets you change it, name the next meeting or choose who can start and join. The first person in the room can copy the guest link directly. **Invite** offers guest sharing during the call. Organizers can open **More options → Organizer links** for their private start link.
 
-**Create a link for later** makes a reusable invite without starting a call. Guests can open the link, scan its QR code or paste it under **Join a meeting**. Use **Download my start link** for a private text file if you need to start the meeting on another device. Anyone with this file can act as organizer.
+**Create a link for later** makes a reusable invite without starting a call. Guests can open the link, scan its QR code or paste it under **Join a meeting**. Use **Private start link → Download my start link** for a private text file if you need to start the meeting on another device. Anyone with this file can act as organizer. If saving is off or fails, the backup controls open automatically.
 
 Anyone with an open-room link can start a call. An organizer-controlled room waits for its private start link. Automatic admission is the default. The organizer can also choose to approve people or let any admitted participant approve them. Returning guests can rejoin an active session from the same browser tab. Room to Meet remembers the last display name you used in this browser. An organizer can remove a guest, lock entry, leave the call running, or end it for everyone. A removal during automatic admission switches the room to organizer approval. This lets the organizer review new requests made with the same invite.
 

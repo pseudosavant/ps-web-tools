@@ -192,7 +192,14 @@ export async function createBackgroundEffect(sourceTrack, {
   function setBlurLevel(level) {
     strength = blurStrength[normalizeBlurLevel(level)]
   }
-  const frameCeiling = () => Math.min(viewHeight <= 240 ? 10 : viewHeight <= 480 ? 15 : 30, limits.frameRate)
+  let previewOnly = false, idlePreview = false
+  let refreshAt = -Infinity
+  const frameCeiling = () => Math.min(idlePreview ? 5 : viewHeight <= 240 ? 10 : viewHeight <= 480 ? 15 : 30, limits.frameRate)
+  function setPreviewOnly(value) {
+    if (previewOnly === value) return
+    previewOnly = value
+    if (document.hidden) visibilityChanged()
+  }
   const outputLimit = () => Math.min(viewHeight, output.height)
   function setViewHeight(value) {
     viewHeight = value
@@ -373,6 +380,15 @@ export async function createBackgroundEffect(sourceTrack, {
   }
 
   function visibilityChanged() {
+    // Keep the protected preview warm without processing every camera
+    // frame while nobody can see it. Never slow a live outgoing stream.
+    const idle = previewOnly && document.hidden
+    if (idlePreview !== idle) {
+      idlePreview = idle
+      refreshAt = -Infinity
+      output.restartDelivery()
+      resolution.restartDelivery()
+    }
     if (scheduledTimer === undefined) return
     cancelScheduledFrame()
     schedule()
@@ -457,7 +473,7 @@ export async function createBackgroundEffect(sourceTrack, {
 
   async function pump() {
     const pace = imageOnly && denoise && !limits.mobile && frames.manual ? cameraPacer() : null
-    let frameInterval, refreshAt = -Infinity
+    let frameInterval
     while (!lifetime.aborted) {
       let frame, result, rendering = false
       try {
@@ -614,7 +630,7 @@ export async function createBackgroundEffect(sourceTrack, {
     onBackend?.(backend)
     lifetime.throwIfAborted()
     startReading()
-    return { track: outputTrack, stop, backend, setBlurLevel, setViewHeight,
+    return { track: outputTrack, stop, backend, setBlurLevel, setViewHeight, setPreviewOnly,
       setOutputHeight: output.setHeight, samplePressure: output.samplePressure,
       get maskWidth() { return activeSize.w } }
   } catch (error) {

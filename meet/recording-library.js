@@ -15,6 +15,38 @@ export function recordingTime(ms) {
   return prefix + ':' + String(seconds % 60).padStart(2, '0')
 }
 
+// An interrupted writer may return an earlier checkpoint even though the
+// in-tab take continued. Never promise the full take based on its ID alone.
+export function recordingStorage(take, now = Date.now()) {
+  if (take.imported) return 'import'
+  if (!take.recoveryId || take.copyMissing) return 'tab'
+  const copy = take.snapshot ? take.files : take.copy
+  if (take.copyUnknown || !Number.isFinite(copy?.expiresAt)) return 'unknown'
+  if (copy.expiresAt <= now) return take.snapshot ? 'unknown' : 'tab'
+  if (copy.interrupted || copy.count !== take.files.count || copy.durationMs !== take.files.durationMs) return 'partial'
+  return 'local'
+}
+
+function describeStorage(node, take) {
+  const state = recordingStorage(take)
+  node.dataset.storage = state
+  if (state === 'import') node.textContent = t('Opened from ZIP')
+  else if (state === 'tab') node.textContent = t(take.mixOnly
+    ? 'Mic tracks are only in this tab. Download the ZIP.'
+    : take.downloaded ? 'No recovery copy.' : 'This tab only. Download before reloading.')
+  else if (state === 'unknown') node.textContent = t('Recovery copy unconfirmed.')
+  else {
+    const expires = new Date((take.snapshot ? take.files : take.copy).expiresAt)
+    const time = expires.toLocaleString(document.documentElement.lang, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    node.textContent = t(state === 'partial' ? 'Recovery copy may be incomplete. Expires {time}.' :
+      'Recovery copy expires {time}.', { time })
+  }
+}
+
+function recordingInfo(files) {
+  return recordingTime(files.durationMs) + ' · ' + t('Mic tracks ({count})', { count: files.count })
+}
+
 function download(name, blob) {
   const link = document.createElement('a')
   link.download = name
@@ -34,9 +66,12 @@ function element(tag, label) {
 export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
   const dialog = id('recordings-dialog')
   const list = id('recordings-list')
+  const entry = id('entry-recordings')
+  const post = id('post-call')
   const takes = []
   const previews = new Map()
-  let snapshots = [], refreshId = 0
+  const labels = new WeakMap()
+  let snapshots = [], refreshId = 0, expiryTimer, scanning
   const hasAudio = () => Boolean(takes.length || snapshots.length || finalizing)
   let finalizing = 0, generation = 0, checking
   const transcripts = setupTranscripts({ showDialogue, download, protect, notify, onProgress: showProgress })
@@ -51,7 +86,8 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       takes.some(take => take.packing || take.notes?.unsaved || take.notes?.busy)
     if (risk) window.addEventListener('beforeunload', guard)
     else window.removeEventListener('beforeunload', guard)
-    id('record-unsaved').hidden = !unsaved
+    id('record-unsaved').hidden = !takes.some(take => !take.downloaded && recordingStorage(take) !== 'local')
+    id('record-finalizing').hidden = !finalizing
   }
 
   function showProgress(take, message) {
@@ -82,10 +118,12 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     download('room-to-meet-' + stamp + '-' + name, blob)
     // A browser can confirm that we requested the download, not that the
     // user kept the file. Leave the original available to download again.
+    if (!take.downloaded) take.mixOnly = Boolean(take.files.count && name === take.files.mix.name)
+    if (name === 'tracks.zip') take.mixOnly = false
     take.downloaded = true
     take.feedback = downloadStarted
     updateExport(take)
-    protect()
+    refreshControls()
   }
 
   async function exportAll(take) {
@@ -140,7 +178,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     title.textContent = take.date.toLocaleString(document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'medium' })
     const info = element('p')
     const size = (files.bytes / 1e6).toLocaleString(document.documentElement.lang, { maximumFractionDigits: 2 })
-    info.textContent = [recordingTime(files.durationMs), t('Mic tracks ({count})', { count: files.count }), size + ' MB'].join(' · ')
+    info.textContent = recordingInfo(files) + ' · ' + size + ' MB'
     const label = element('div')
     label.append(title, info)
     heading.append(label)
@@ -151,8 +189,10 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       row.append(status)
       return row
     }
-    if (recoveryId && !take.copyMissing) label.append(element('small', 'Recovery copy'))
-    if (imported) label.append(element('small', 'Opened from ZIP'))
+    const storage = element('small')
+    describeStorage(storage, take)
+    labels.set(take, storage)
+    label.append(storage)
     if (files.gaps?.length) {
       const warning = element('p')
       warning.className = 'take-warning'
@@ -252,7 +292,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
           })
           job.signal.throwIfAborted()
           if (!snapshots.includes(take) || !dialog.open) return
-          const loaded = { ...result, warning: take.warning }
+          const loaded = { ...result, copy: take.files, warning: take.warning }
           const replacement = renderTake(loaded)
           discard(take)
           takes.unshift(loaded)
@@ -323,11 +363,37 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
   }
 
   function refreshControls() {
-    const available = Boolean(takes.length || snapshots.length)
-    id('entry-recordings').hidden = id('more-recordings').hidden = !available
+    const rows = [...takes, ...snapshots]
+    const available = Boolean(rows.length)
+    entry.hidden = id('more-recordings').hidden = !available
+    const latest = rows.reduce((a, b) => !a || b.date > a.date ? b : a, null)
+    const language = document.documentElement.lang
+    id('entry-recording-count').textContent = rows.length > 1 ? '(' + rows.length.toLocaleString(language) + ')' : ''
+    id('entry-recording-meta').textContent = latest ? (rows.length > 1 ? t('Latest') + ' · ' : '') + recordingInfo(latest.files) : ''
+    const status = id('entry-recording-storage')
+    if (latest) describeStorage(status, latest)
+    else status.textContent = ''
+    let expiry = Infinity
+    const now = Date.now()
+    for (const take of rows) {
+      const label = labels.get(take)
+      if (label?.isConnected) {
+        describeStorage(label, take)
+        // One unsaved take already has the prominent warning above the list.
+        label.hidden = rows.length === 1 && label.dataset.storage === 'tab' && !take.downloaded
+      }
+      const copy = take.snapshot ? take.files : take.copy
+      if (copy?.expiresAt > now) expiry = Math.min(expiry, copy.expiresAt)
+    }
+    clearTimeout(expiryTimer)
+    if (Number.isFinite(expiry)) expiryTimer = setTimeout(() => {
+      refreshControls()
+      void refreshSnapshots()
+    }, Math.min(86400000, expiry - now + 1))
     id('record-empty').hidden = available
-    const recovery = snapshots.length > 0 || takes.some(take => take.recoveryId && !take.copyMissing)
-    id('record-retention').hidden = !available || recovery
+    const recovery = rows.some(take => ['local', 'partial'].includes(recordingStorage(take)))
+    id('record-retention').hidden = !available || recovery ||
+      !takes.some(take => take.imported || take.notes?.cues?.length || take.notes?.summary)
     id('recovery-retention').hidden = !recovery
     id('record-import').hidden = Boolean(checking)
     id('record-checking').hidden = !checking
@@ -359,33 +425,47 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     // Listing skips locked copies. Never hide a restore in progress.
     if (snapshots.some(take => take.restoring || take.deleting) || takes.some(take => take.deleting)) return
     const revision = ++refreshId
+    // Leaving, finalizing and opening the dialog can all request a scan at
+    // once. Parallel listings skip one another's locked copies. Let the last
+    // caller read fresh metadata after the previous scan releases its locks.
+    if (scanning) {
+      await scanning.catch(() => {})
+      if (revision !== refreshId) return
+    }
+    scanning = listRecoveries()
     try {
-      const entries = await listRecoveries()
+      const entries = await scanning
       if (revision !== refreshId) return
       // A copy can expire or be removed by another tab. Never discard the
       // live take, its notes or a user's download just because the copy left.
-      const saved = new Set(entries.map(entry => entry.id))
-      let changed = false
+      const saved = new Map(entries.map(entry => [entry.id, entry]))
       for (const take of takes) {
         if (!take.recoveryId) continue
-        const missing = !saved.has(take.recoveryId)
-        if (missing !== Boolean(take.copyMissing)) changed = true
-        take.copyMissing = missing
+        take.copy = saved.get(take.recoveryId)
+        take.copyMissing = !take.copy
+        take.copyUnknown = false
       }
       const known = new Set(takes.map(take => take.recoveryId))
       const next = entries.filter(entry => !known.has(entry.id)).map(entry => ({
         snapshot: true, recoveryId: entry.id, date: entry.date, files: entry,
         warning: entry.interrupted ? 'Recording interrupted. Some audio may be missing.' : '',
       }))
-      if (!changed && next.length === snapshots.length && next.every((item, i) => item.recoveryId === snapshots[i].recoveryId)) return
+      if (next.length === snapshots.length && next.every((item, i) => item.recoveryId === snapshots[i].recoveryId)) {
+        snapshots.forEach((take, i) => Object.assign(take, next[i], { copyUnknown: false }))
+        refreshControls()
+        return
+      }
       snapshots = next
       if (dialog.open) display()
       else refreshControls()
     } catch {
-      if (dialog.open && revision === refreshId) {
+      if (revision !== refreshId) return
+      for (const take of [...takes, ...snapshots]) if (take.recoveryId) take.copyUnknown = true
+      refreshControls()
+      if (dialog.open) {
         id('record-error').textContent = t('Could not check this browser for recovery copies.')
       }
-    }
+    } finally { scanning = null }
   }
 
   function open() {
@@ -430,6 +510,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
         if (dialog.open) display()
       }
       add({ files, date, warning, recoveryId })
+      if (recoveryId) void refreshSnapshots()
     }).catch(() => notify('Could not record audio on this device.')).finally(() => {
       finalizing--
       protect()
@@ -474,7 +555,21 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     checking?.abort()
     releasePlayers()
   })
-  window.addEventListener('meeting-languagechange', () => { if (dialog.open) display() })
+  window.addEventListener('meeting-languagechange', () => {
+    if (dialog.open) display()
+    else refreshControls()
+  })
+  // Keep one control in keyboard order, next to the meeting outcome after
+  // leaving and below the normal entry actions everywhere else.
+  new MutationObserver(() => {
+    if (post.hidden) {
+      if (entry.parentElement === post) id('entry-feedback').before(entry)
+    } else if (entry.parentElement !== post) {
+      id('record-finalizing').after(entry)
+      void refreshSnapshots()
+    }
+  }).observe(post, { attributes: true, attributeFilter: ['hidden'] })
+  window.addEventListener('focus', () => { if (hasAudio()) void refreshSnapshots() })
   window.addEventListener('pagehide', releasePlayers)
   refreshControls()
   void refreshSnapshots()

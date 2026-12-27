@@ -158,6 +158,78 @@ test('a direct camera already paced to 24 fps preserves its uneven frames and st
   assert.deepEqual(errors, [])
 })
 
+test('a direct hidden preview skips effect submissions and immediately resumes full cadence for viewers', async t => {
+  let pending, released = 0
+  const processor = class {
+    constructor() {
+      this.readable = { getReader: () => ({
+        read: () => new Promise(resolve => { pending = resolve }),
+        async cancel() { pending({ done: true }) },
+        releaseLock() {}
+      }) }
+    }
+  }
+  const { drawn, effect, workers, errors } = await camera(t, { mobile: false, processor })
+  const output = effect.track
+  let n = 0
+  async function second() {
+    const before = drawn.length
+    for (let i = 0; i < 30; i++) {
+      pending({ value: {
+        width: 1280, height: 720, displayWidth: 1280, displayHeight: 720,
+        timestamp: Math.round(n++ * 1000000 / 30), close() { released++ }
+      } })
+      await flush()
+    }
+    assert.equal(released, n)
+    return drawn.length - before
+  }
+  effect.setPreviewOnly(true)
+  assert.equal(await second(), 30)
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(await second(), 5)
+  effect.setPreviewOnly(false)
+  assert.equal(await second(), 30)
+  effect.setPreviewOnly(true)
+  assert.equal(await second(), 5)
+  document.hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(await second(), 30)
+  assert.equal(effect.track, output)
+  assert.equal(workers.length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('hidden fallback previews resume on a new viewer without waiting for an idle timer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const { effect, drawn, tick, errors } = await camera(t, { mobile: false })
+  effect.setPreviewOnly(true)
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  async function advance(ms) {
+    now += ms
+    t.mock.timers.tick(ms)
+    await flush()
+  }
+  await advance(200)
+  assert.equal(drawn.length, 2)
+  await advance(50)
+  assert.equal(drawn.length, 2)
+  effect.setPreviewOnly(false)
+  await advance(34)
+  assert.equal(drawn.length, 3)
+  await advance(34)
+  assert.equal(drawn.length, 4)
+  document.hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  await tick(now + 34)
+  assert.equal(drawn.length, 5)
+  assert.deepEqual(errors, [])
+})
+
 test('direct reader takes one frame at a time and recovers a rejected transfer without exposing raw video', async t => {
   let pending, cancelled = 0
   const processor = class {

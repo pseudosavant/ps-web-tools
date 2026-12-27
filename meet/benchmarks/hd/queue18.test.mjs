@@ -97,7 +97,7 @@ test('flags are composable but tracing stays opt-in on both GPU backends',async(
 test('worker acknowledgment stays separate from frame data and releases on stop',async()=>{
   const trial=await modules(['qTrace18','qGate18'])
   const source=trial.get('longpipe-effects.js').replace('export async function','async function')
-    .replace('import.meta.url','"file:///meet/longpipe-effects.js"')
+    .replace("import { createWorker } from './resources.js'",'const createWorker = () => new Worker()')
   let instance
   class FakeWorker {
     constructor() { instance=this }

@@ -13,8 +13,15 @@ const milestoneLabels = {
   admitted: 'Entered the call',
   mediaPlaying: 'First remote playback',
   audioPlaying: 'First remote audio',
+  cameraCaptured: 'Local camera opened',
+  cameraPublished: 'Outgoing camera enabled',
+  cameraEncoded: 'First encode observed',
+  cameraSent: 'First send observed',
   cameraAttached: 'Camera stream attached',
+  cameraReceived: 'Displayed frame received',
+  cameraDecoded: 'First camera frame loaded',
   cameraPlaying: 'First remote camera video',
+  cameraPresented: 'Camera frame sent to display',
   screenPlaying: 'First remote screen share',
 }
 
@@ -44,6 +51,30 @@ export function createStartupTiming(now = () => performance.now()) {
       values[stage] = Math.round(milliseconds)
       return true
     },
+    // One sender only, even in a large room. These samples are upper
+    // bounds, not a measurement of the hardware encoder alone.
+    observeSender(sender) {
+      if (!this.mark('cameraPublished') || !sender?.getStats) return
+      const track = sender.track
+      const live = () => !stopped && sender.track === track && track?.readyState === 'live' && track.enabled
+      let timer, samples = 0
+      const unregister = this.whenStopped(() => clearTimeout(timer))
+      const read = async () => {
+        if (!live() || globalThis.document?.hidden) return unregister()
+        try {
+          const reports = await sender.getStats()
+          if (!live()) return unregister()
+          for (const r of reports.values()) {
+            if (r.type !== 'outbound-rtp' || r.kind !== 'video') continue
+            if (r.framesEncoded > 0) this.mark('cameraEncoded')
+            if (r.framesSent > 0) this.mark('cameraSent')
+          }
+        } catch { return unregister() }
+        if (++samples >= 30 || values.cameraSent !== undefined) return unregister()
+        timer = setTimeout(read, samples < 6 ? 150 : 400)
+      }
+      timer = setTimeout(read, 100)
+    },
     observeMedia(event) {
       const media = event.target
       if (stopped || !media.isConnected || !media.srcObject) return
@@ -52,15 +83,33 @@ export function createStartupTiming(now = () => performance.now()) {
       const camera = !audio && !media.closest('.tile-screen')
       const at = elapsed()
       if (event.type === 'loadstart') {
-        if (camera && values.cameraPlaying === undefined) attached.set(media.srcObject, at)
+        if (camera && values.cameraPlaying === undefined) attached.set(media.srcObject, { at })
+        return
+      }
+      const stream = media.srcObject
+      if (event.type === 'loadeddata') {
+        if (camera && attached.has(stream)) attached.get(stream).decoded = at
         return
       }
       if (event.type !== 'playing') return
       this.mark('mediaPlaying', at)
       if (audio) this.mark('audioPlaying', at)
       else if (!camera) this.mark('screenPlaying', at)
-      else if (this.mark('cameraPlaying', at) && attached.has(media.srcObject)) {
-        this.mark('cameraAttached', attached.get(media.srcObject))
+      else if (this.mark('cameraPlaying', at)) {
+        const info = attached.get(stream)
+        if (info) this.mark('cameraAttached', info.at)
+        if (info?.decoded !== undefined) this.mark('cameraDecoded', info.decoded)
+        if (!media.requestVideoFrameCallback) return
+        // The receive timestamp belongs to this exact frame and uses the
+        // receiver's monotonic clock. Never subtract another device's time.
+        const token = media.requestVideoFrameCallback((time, meta) => {
+          unregister()
+          if (stopped || !media.isConnected || media.srcObject !== stream) return
+          const shown = (meta.presentationTime ?? time) - started
+          this.mark('cameraPresented', shown)
+          if (meta.receiveTime <= started + shown) this.mark('cameraReceived', meta.receiveTime - started)
+        })
+        const unregister = this.whenStopped(() => media.cancelVideoFrameCallback?.(token))
       }
     },
     read: () => ({ ...values }),

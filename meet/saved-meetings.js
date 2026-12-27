@@ -1,3 +1,4 @@
+import { entryUrl } from './resources.js'
 import { importOrganizerKeys, inviteLinks, readInvite, toToken } from './invite.js'
 import { normalizeSchedule } from './calendar.js'
 import { locale, t } from './i18n.js'
@@ -165,7 +166,7 @@ function button(label, action, style = 'secondary') {
 }
 
 export function setupSavedMeetings({ showDialogue, notify, onStart, onInvite, onEdit, onForget }) {
-  const page = new URL('./', location.href)
+  const page = entryUrl(location.href)
   const opener = document.getElementById('saved-button')
   const dialog = document.getElementById('saved-dialog')
   const content = document.getElementById('saved-content')

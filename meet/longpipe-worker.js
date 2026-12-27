@@ -1,3 +1,4 @@
+import { readAsset } from './resources.js'
 import { createTemporalMatte } from './background-models.js'
 import { createColorMeter } from './camera-color.js'
 
@@ -28,14 +29,12 @@ function cameraSource(frame, size) {
 }
 
 async function modelBytes(file, expected) {
-  const response = await fetch('./vendor/background-effects/longpipe/' + file)
+  const response = await readAsset('vendor/background-effects/longpipe/' + file)
   if (!response.ok) throw new Error('The background model could not load')
   const bytes = await response.arrayBuffer()
-  if (expected) {
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-    const hex = Array.from(digest, n => n.toString(16).padStart(2, '0')).join('')
-    if (hex !== expected) throw new Error('Unexpected background model')
-  }
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  const hex = Array.from(digest, n => n.toString(16).padStart(2, '0')).join('')
+  if (hex !== expected) throw new Error('Unexpected background model')
   return bytes
 }
 
@@ -48,7 +47,7 @@ async function loadModel(xl, hd, library) {
     return unpackWeights(bytes)
   }
   const [small, parameters] = await Promise.all([
-    modelBytes('model_small.f16.bin'),
+    modelBytes('model_small.f16.bin', '8fea35e96ee8e37d1b2b6e901a2a7f8df1ce2ec14e1a1227636df6b410e2c11f'),
     hd && modelBytes('model_hd.f16.bin', 'd774e0ff9293793e72eefe94aa0875dab39412efa30d787310ce44a1810895a7')
   ])
   const weights = (await library).loadWeightsFromBinary(small)

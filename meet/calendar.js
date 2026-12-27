@@ -1,3 +1,4 @@
+import { entryUrl } from './resources.js'
 import { guestInviteUrl, readInvite } from './invite.js'
 import { locale, t } from './i18n.js'
 
@@ -40,7 +41,7 @@ export function localSchedule(date, time, minutes, previous) {
 
 function calendarGuest(link, pageUrl) {
   const invite = typeof link === 'string' && readInvite(link)
-  const base = new URL('./', pageUrl)
+  const base = entryUrl(pageUrl)
   if (!invite || invite.isOrganizer || !['http:', 'https:'].includes(base.protocol) ||
       guestInviteUrl(invite, base) !== link) throw new Error('A guest invite is required.')
   return invite

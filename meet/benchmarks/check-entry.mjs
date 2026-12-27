@@ -11,13 +11,62 @@ assert.ok(['chromium', 'webkit', 'firefox'].includes(engine))
 const browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.CHROME_PATH || undefined } : {})
 const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', import.meta.url)))
 const baseline = process.argv.includes('--baseline')
-const home = 'https://127.0.0.1:4173/meet/'
+const single = process.env.MEET_FILE
+const home = 'https://127.0.0.1:4173/meet/' + (single ? 'standalone.html' : '')
 const { guestUrl } = await createInvite({}, home)
 const locales = ['en', 'de', 'es', 'fr', 'hi', 'ja', 'ar', 'pt-BR', 'zh-Hans']
 const sizes = [[320, 568], [360, 640], [375, 667], [390, 844], [540, 720],
   [667, 375], [768, 448], [844, 390], [1280, 800]]
 const report = { engine, version: browser.version(), sizes: {}, overflow: [], dialogs: 0, toolbars: 0, wrapped: {},
+  invites: 0, guestBelowFold: 0, scrollableInvites: 0, tallestScroll: 0, invitationHeights: [],
   micFailure: 0, cameraFailure: 0, revealFocus: 0, pickerFocus: 0, errorDescriptions: 0 }
+
+async function checkInvitation(page, fits) {
+  await page.click('#open-later')
+  await page.fill('#meeting-name', 'Studio check-in')
+  await page.click('#create-submit')
+  await page.waitForSelector('#ready-saved')
+  if (!baseline) {
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'copy-guest')
+    assert.equal(await page.isVisible('#save-start'), false)
+  }
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height })
+    const result = await page.locator('#ready-dialog').evaluate(dialog => {
+      dialog.scrollTop = 0
+      const copy = document.getElementById('copy-guest').getBoundingClientRect()
+      const bounds = dialog.getBoundingClientRect()
+      return { below: copy.bottom > bounds.bottom || copy.top < bounds.top,
+        scroll: dialog.scrollHeight - dialog.clientHeight, height: dialog.scrollHeight }
+    })
+    if (result.below) report.guestBelowFold++
+    if (result.scroll > 0) report.scrollableInvites++
+    report.tallestScroll = Math.max(report.tallestScroll, result.scroll)
+    report.invitationHeights.push(result.height)
+    report.invites++
+    await fits('invitation ' + width)
+  }
+  if (!baseline) {
+    await page.setViewportSize({ width: 667, height: 320 })
+    await page.press('#guest-qr summary', 'Enter')
+    await page.waitForSelector('#guest-qr-image')
+    assert.ok(await page.locator('#guest-qr-canvas').evaluate(canvas => {
+      const box = canvas.getBoundingClientRect()
+      const dialog = canvas.closest('dialog').getBoundingClientRect()
+      return box.width > 0 && box.top >= dialog.top && box.bottom <= dialog.bottom
+    }))
+    await page.press('#guest-qr summary', 'Enter')
+    await page.press('#meeting-calendar summary', 'Enter')
+    await page.keyboard.press('Tab')
+    assert.ok(await page.locator('.calendar-date:visible').evaluate(el => el === document.activeElement))
+    await page.setViewportSize({ width: 667, height: 240 })
+    await page.focus('#meeting-calendar .calendar-minutes')
+    await fits('short calendar')
+  }
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#ready-dialog', { state: 'hidden' })
+  await page.setViewportSize({ width: 375, height: 667 })
+}
 
 async function check(locale) {
   const context = await browser.newContext({ serviceWorkers: 'block', locale,
@@ -29,6 +78,11 @@ async function check(locale) {
   await context.route('**/*', route => {
     const url = route.request().url()
     if (url.startsWith('blob:' + new URL(home).origin + '/')) return route.continue()
+    if (single) {
+      if (url.split('#')[0] === home) return route.fulfill({ path: resolve(single), contentType: 'text/html' })
+      errors.push('Portable asset request')
+      return route.abort()
+    }
     const path = resolve(root, url.slice(home.length).split(/[?#]/)[0] || 'index.html')
     if (!url.startsWith(home) || !path.startsWith(root + sep)) {
       errors.push('Unexpected network request')
@@ -42,6 +96,8 @@ async function check(locale) {
   await page.routeWebSocket(/.*/, socket => { errors.push('Unexpected relay connection'); socket.close() })
   await page.addInitScript(() => {
     window.attempts = []
+    Object.defineProperty(navigator, 'share', { value: async () => { throw Error('Unexpected share') } })
+    Object.defineProperty(navigator, 'canShare', { value: () => true })
     Object.defineProperty(navigator, 'mediaDevices', { value: new EventTarget() })
     navigator.mediaDevices.enumerateDevices = async () => []
     navigator.mediaDevices.getUserMedia = async ({ audio }) => {
@@ -59,6 +115,7 @@ async function check(locale) {
   try {
     await page.goto(home)
     await page.waitForSelector('[data-version]:not(:empty)')
+    await checkInvitation(page, fits)
     await page.click('#open-join')
     await page.fill('#invite-input', 'incomplete')
     await page.press('#invite-input', 'Enter')
@@ -143,7 +200,7 @@ async function check(locale) {
       })
       await fits('toolbar ' + width, '.dock, .dock button')
       if (wrapped.length) report.wrapped[locale] = (report.wrapped[locale] ?? 0) + wrapped.length
-      if (locale === 'en' && !baseline) assert.deepEqual(wrapped, [], 'Wrapped at ' + width)
+      if (!baseline) assert.deepEqual(wrapped, [], locale + ' wrapped at ' + width)
       report.toolbars++
     }
     assert.deepEqual(errors, [])
@@ -161,9 +218,12 @@ async function check(locale) {
 
 try {
   for (const locale of locales) await check(locale)
+  report.medianInvitationHeight = report.invitationHeights.sort((a, b) => a - b)[Math.floor(report.invites / 2)]
+  delete report.invitationHeights
   console.log(JSON.stringify(report))
   if (!baseline) {
     assert.deepEqual(report.overflow, [])
+    assert.equal(report.guestBelowFold, 0)
     for (const [width, metric] of Object.entries(report.sizes)) {
       assert.equal(metric.fits, locales.length, 'Join is out of view at ' + width)
     }

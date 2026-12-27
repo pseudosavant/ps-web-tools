@@ -1,3 +1,5 @@
+import { createWorker } from './resources.js'
+
 import { isMobileDevice } from './mobile.js'
 
 let support, capabilities
@@ -18,7 +20,7 @@ export function detectBackgroundSupport() {
     }
     const timer = setTimeout(() => finish(), 4000)
     try {
-      worker = new Worker(new URL('./longpipe-support.js', import.meta.url), { type: 'module' })
+      worker = createWorker('longpipe-support.js')
       worker.addEventListener('message', ({ data }) => {
         webgl = data?.webgl === true
         if (!data?.pending) finish(data?.webgpu === true, data?.packedXL === true)

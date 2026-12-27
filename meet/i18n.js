@@ -1,3 +1,5 @@
+import { embedded, readAsset } from './resources.js'
+
 const languages = {
   en: { name: 'English', direction: 'ltr' },
   es: { name: 'Español', direction: 'ltr' },
@@ -141,6 +143,13 @@ async function readCatalog(response) {
 
 async function loadCatalog(tag, signal) {
   if (catalogs.has(tag)) return true
+  if (embedded) {
+    try {
+      const messages = await readCatalog(await readAsset('locales/' + tag + '.json', { signal }))
+      if (messages) catalogs.set(tag, messages)
+      return Boolean(messages)
+    } catch { return false }
+  }
   const url = new URL(`./locales/${tag}.json`, import.meta.url)
   // Cache a usable pack on the first visit, even before the service worker controls this tab.
   const cache = await globalThis.caches?.open(catalogCacheName).catch(() => null)

@@ -1,3 +1,4 @@
+import { entryUrl } from './resources.js'
 import { createInvite, meetingLabel, readInvite } from './invite.js'
 import { createCalendarPanel, createScheduleEditor } from './calendar.js'
 import { setupSavedMeetings } from './saved-meetings.js'
@@ -7,6 +8,38 @@ import { t } from './i18n.js'
 const id = name => document.getElementById(name)
 const creationError = 'A secure invite could not be generated. Open Room to Meet over HTTPS or on localhost.'
 const defaults = () => ({ title: 'Meeting', mode: 'controlled', admission: 'automatic' })
+
+// Some mobile browsers pan the page behind a software keyboard without
+// shrinking the CSS viewport. Keep the open form in the visible area.
+function fitKeyboard(dialog) {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  function reset() {
+    dialog.removeAttribute('data-keyboard')
+    dialog.style.removeProperty('--invite-top')
+    dialog.style.removeProperty('--invite-bottom')
+    dialog.style.removeProperty('--invite-height')
+  }
+  function update(event) {
+    if (viewport.scale !== 1 || innerHeight - viewport.height < 80) return reset()
+    dialog.setAttribute('data-keyboard', '')
+    dialog.style.setProperty('--invite-top', viewport.offsetTop + 'px')
+    dialog.style.setProperty('--invite-bottom', Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + 'px')
+    dialog.style.setProperty('--invite-height', viewport.height + 'px')
+    const field = document.activeElement
+    if (event?.type !== 'scroll' && dialog.contains(field) && field.matches('input, select')) {
+      field.scrollIntoView({ block: 'nearest' })
+    }
+  }
+  viewport.addEventListener('resize', update)
+  viewport.addEventListener('scroll', update)
+  dialog.addEventListener('close', () => {
+    viewport.removeEventListener('resize', update)
+    viewport.removeEventListener('scroll', update)
+    reset()
+  }, { once: true })
+  update()
+}
 
 function policy({ mode, admission }) {
   if (mode === 'open') return 'Anyone with the link can start or join.'
@@ -86,6 +119,7 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
     id('create-submit').disabled = false
     refreshForm()
     showDialogue('create-dialog')
+    fitKeyboard(create)
     id(now ? 'creator-name' : 'meeting-name').focus()
   }
 
@@ -96,13 +130,18 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
   }
 
   function savedMessage(entry) {
-    const line = id('ready-saved')
-    line.textContent = t('Saved on this device.')
-    line.hidden = !entry.saved
-    id('keep-private').hidden = Boolean(entry.saved)
-    id('open-saved').hidden = !entry.saved || Boolean(entry.links.organizerUrl)
-    id('save-start').classList.toggle('button-primary', !entry.saved)
-    id('save-start').classList.toggle('button-secondary', Boolean(entry.saved))
+    const backup = id('private-details')
+    const unsaved = !entry.saved && Boolean(entry.links.organizerUrl)
+    id('ready-saved').hidden = !entry.saved
+    id('keep-private').hidden = !unsaved
+    if (unsaved) ready.setAttribute('aria-describedby', 'keep-private')
+    else ready.removeAttribute('aria-describedby')
+    // Storage can finish after someone has already used the backup controls.
+    // Never hide a focused control, manual copy field or download feedback.
+    if (!backup.contains(document.activeElement) && !id('private-feedback').textContent &&
+        id('private-copy-field').hidden) backup.open = unsaved
+    id('save-start').classList.toggle('button-primary', unsaved)
+    id('save-start').classList.toggle('button-secondary', !unsaved)
   }
 
   id('create-form').addEventListener('input', refreshForm)
@@ -140,7 +179,7 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
     }
     id('create-submit').disabled = true
     try {
-      const links = await createInvite(options, new URL('./', location.href))
+      const links = await createInvite(options, entryUrl(location.href))
       if (editor !== form || !create.open) return
       const entry = record(links, schedule)
       setDraft(entry)
@@ -170,7 +209,7 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
     setFeedback()
     try {
       prepare()
-      const links = await createInvite(next, new URL('./', page))
+      const links = await createInvite(next, entryUrl(page))
       if (pending !== token || location.href !== page || !canStart()) return
       next = defaults()
       onStart(links, true, !saved.enabled)
@@ -201,6 +240,7 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
     // The in-call guest dialog never receives the organizer capability.
     const dialog = entry ? ready : guestDialog
     resetFields()
+    if (entry) savedMessage(entry)
     shown = { guestUrl, entry, dialog }
     id(entry ? 'ready-slot' : 'guest-slot').append(id('guest-tools'))
     const share = id('share-guest')
@@ -209,8 +249,9 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
       share.hidden = !(navigator.share && (!navigator.canShare || navigator.canShare({ url: guestUrl })))
     } catch { /* Copy and QR remain available. */ }
     showDialogue(dialog.id)
+    fitKeyboard(dialog)
     dialog.scrollTop = 0
-    if (!entry) id('copy-guest').focus()
+    id('copy-guest').focus()
   }
 
   function showCalendar(entry) {
@@ -228,7 +269,6 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
     id('ready-policy').textContent = t(policy(invite))
     id('ready-policy').hidden = created && invite.mode === 'controlled' && invite.admission === 'automatic'
     id('private-link-section').hidden = !links.organizerUrl
-    savedMessage(entry)
     showCalendar(entry)
     present(links.guestUrl, entry)
   }
@@ -269,9 +309,14 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
     ready.close()
     edit('edit', shown.entry)
   })
+  id('private-details').addEventListener('toggle', event => {
+    const details = event.currentTarget
+    if (details.open && details.contains(document.activeElement)) details.scrollIntoView({ block: 'nearest' })
+  })
   id('guest-qr').addEventListener('toggle', async event => {
     const details = event.currentTarget
     const current = shown
+    const focus = document.activeElement
     const image = id('guest-qr-image')
     const visible = () => current && shown === current && current.dialog.open && details.open && image.hidden
     if (!visible()) return
@@ -282,6 +327,7 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
       if (!visible()) return
       drawGuestInviteQr(id('guest-qr-canvas'), current.guestUrl)
       image.hidden = false
+      if (document.activeElement === focus) id('guest-qr-canvas').scrollIntoView({ block: 'nearest' })
     } catch {
       if (visible()) id('guest-qr-error').hidden = false
     }

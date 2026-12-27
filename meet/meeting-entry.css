@@ -46,16 +46,28 @@
 #revision-note { margin-top: 14px; padding: 10px; border-radius: 9px; background: var(--accent-soft); color: var(--ink); }
 #ready-dialog, #create-dialog { width: min(465px, calc(100vw - 26px)); }
 #ready-dialog h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
-#ready-dialog > .hint { margin: 6px 0 14px; }
-#ready-saved { color: var(--accent-strong); }
-#ready-dialog .private-link { margin-block: 12px; padding: 14px; }
-#ready-dialog .private-link p { font-size: .85rem; }
-#ready-dialog .private-link .button { width: 100%; }
+#ready-dialog > .hint { margin: 4px 0; }
+#ready-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
+#ready-name:empty { display: none; }
+#ready-dialog #ready-saved { color: var(--muted); font-size: .84rem; }
+#ready-saved::before { content: '✓'; color: var(--accent-strong); margin-inline-end: 6px; font-weight: 750; }
+#ready-slot { margin-top: 12px; }
+#ready-dialog :is(#meeting-calendar, #private-link-section, .dialog-actions) { border-block-start: 1px solid var(--line); }
+#ready-dialog .dialog-actions { margin-top: 0; padding-top: 14px; }
+#ready-dialog summary { width: 100%; min-height: 44px; font-size: .9rem; overflow-wrap: anywhere; }
+#ready-dialog summary:focus-visible { outline-offset: 1px; }
+#ready-dialog summary:hover { text-decoration: underline; }
+#private-details summary svg { width: 16px; height: 16px; margin-inline-end: 6px; fill: none; stroke: currentColor; stroke-width: 2; vertical-align: -.15em; }
+#ready-dialog #keep-private {
+  margin-top: 10px; padding: 8px 10px; color: var(--ink); font-size: .86rem; font-weight: 650;
+  border-inline-start: 3px solid var(--leave-icon); background: var(--surface-raised);
+}
+#ready-dialog .private-link { margin: 0 0 12px; padding: 12px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+#ready-dialog .private-link p { font-size: .85rem; margin: 0; }
+#ready-dialog .private-link .button { min-height: 44px; overflow-wrap: anywhere; }
+#ready-dialog #private-copy-value { font-size: 1rem; }
 #save-start svg { stroke: currentColor; }
-#ready-dialog #ready-saved { margin-block: 5px 10px; }
-#private-details > summary { padding-bottom: 2px; }
-#ready-dialog #private-feedback:empty { margin: 0; }
-#ready-slot { margin-top: 9px; }
+#ready-dialog #private-feedback:empty { position: absolute; }
 #guest-tools .field, #link-feedback:not(:empty) { margin-top: 10px; }
 #guest-tools .invite-qr { margin-block-start: 4px; }
 #guest-tools .invite-qr summary { padding-block: 12px; }
@@ -154,4 +166,46 @@
   #first-invite { padding: 5px 47px; }
   #first-invite > div { display: none; }
   #first-copy { width: auto; }
+}
+/* Keep a small landscape keyboard from trapping the calendar under the header. */
+@media (max-width: 480px), (max-height: 500px) {
+  :is(#create-dialog, #ready-dialog, #links-dialog) {
+    padding: 14px;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+    scroll-padding-block-end: 12px;
+  }
+  #ready-dialog :is(.button, .dialog-header h2), #create-dialog .button { overflow-wrap: anywhere; }
+  #create-dialog :is(input, select) { font-size: 1rem; }
+}
+@media (max-height: 500px) {
+  :is(#ready-dialog, #links-dialog) { scroll-padding-block-start: 12px; }
+  :is(#ready-dialog, #links-dialog) > .dialog-header { position: static; padding-top: 0; margin-bottom: 8px; }
+  #ready-dialog .dialog-actions { padding-top: 9px; }
+  #ready-slot { margin-top: 8px; }
+}
+@media (max-width: 420px) {
+  #ready-dialog .dialog-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+}
+:is(#create-dialog, #ready-dialog, #links-dialog)[data-keyboard] {
+  top: var(--invite-top);
+  bottom: var(--invite-bottom);
+  max-height: calc(var(--invite-height) - 16px);
+  scroll-padding-block: 12px;
+}
+:is(#ready-dialog, #links-dialog)[data-keyboard] > .dialog-header { position: static; }
+/* Let labels share the available space in their row. The break before
+   People keeps the order identical for keyboard and touch navigation. */
+@media (min-width: 366px) and (max-width: 1080px) {
+  body:not(.compact-toolbar) .dock { display: flex; gap: 2px; align-items: stretch; }
+  body:not(.compact-toolbar) .dock > * { flex: 1 1 max-content; }
+  body:not(.compact-toolbar) .dock .input-split > .dock-button { flex: 1 1 auto; }
+  body:not(.compact-toolbar) .dock-button { min-width: 40px; }
+}
+@media (min-width: 366px) and (max-width: 749px) {
+  body:not(.compact-toolbar) .dock::after { content: ''; order: 1; flex: 0 0 100%; }
+  body:not(.compact-toolbar) .dock > :nth-child(n + 6) { order: 2; }
+}
+@media (min-width: 750px) {
+  body:not(.compact-toolbar) .dock .input-split > .dock-button { min-width: max-content; }
 }

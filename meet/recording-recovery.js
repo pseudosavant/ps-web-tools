@@ -119,7 +119,8 @@ async function visit(db, clear = false) {
     const take = await readTake(db, id)
     if (!take) return
     const { started, durationMs, tracks, bytes, interrupted } = take
-    results.push({ id, date: new Date(started), durationMs, count: tracks.filter(Boolean).length - 1, bytes, interrupted })
+    results.push({ id, date: new Date(started), expiresAt: take.updated + lifetime,
+      durationMs, count: tracks.filter(Boolean).length - 1, bytes, interrupted })
   })))
   return results.sort((a, b) => b.date - a.date)
 }

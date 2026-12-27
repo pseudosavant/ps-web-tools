@@ -188,9 +188,13 @@ export async function record(host, guest, joinLate) {
 
 export async function afterRecording(host) {
   await host.waitForSelector('#post-call')
-  await host.waitForSelector('#entry-recordings')
+  await host.waitForSelector('#post-call #entry-recordings [data-storage=local]')
+  assert.match(await host.innerText('#entry-recording-meta'), /Mic tracks \(3\)/)
+  assert.equal(await host.innerText('#entry-recording-count'), '(2)')
   if (!await host.isVisible('#recordings-dialog')) await host.click('#entry-recordings')
   await host.waitForSelector('#recordings-list section:nth-child(2)')
+  assert.equal(await host.locator('#recordings-list [data-storage=local]').count(), 1)
+  assert.equal(await host.locator('#recordings-list [data-storage=tab]').count(), 1)
   assert.ok((await save(host, 'mix')).length > 1000)
   const zip = await save(host, 'zip')
   const files = unzip(zip)

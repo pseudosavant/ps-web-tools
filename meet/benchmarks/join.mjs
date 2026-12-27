@@ -11,11 +11,13 @@ const checks = process.argv.includes('--check-call') ? await import('./check-cal
 const recordingSoak = process.argv.includes('--record-call')
 const cycle = process.argv.includes('--media-cycle') ? await import('./media-cycle.mjs') : null
 const screens = process.argv.includes('--screens')
-const groupCall = screens ? await import('./screens.mjs') : process.argv.includes('--group') ? await import('./group-call.mjs') : null
+const portable = process.argv.includes('--portable')
+const groupCall = portable ? await import('./check-portable.mjs') :
+  screens ? await import('./screens.mjs') : process.argv.includes('--group') ? await import('./group-call.mjs') : null
 // At eight participants, mirroring seven relays through Playwright's
 // control channel can delay the test driver itself. Reuse the same relay
 // logic with direct loopback sockets for the larger browser benchmark.
-const local = groupCall && !screens && process.env.WS_PATH ? await groupCall.openRelay(relay, root) : null
+const local = groupCall?.openRelay && process.env.WS_PATH ? await groupCall.openRelay(relay, root) : null
 const home = 'http://127.0.0.1:' + (local?.port ?? 4173) + '/meet/'
 const rejoin = process.argv.includes('--rejoin')
 const removal = process.argv.includes('--check-removal')

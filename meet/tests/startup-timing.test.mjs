@@ -224,6 +224,53 @@ test('missing attachment timing, later source changes and events after leave do 
   assert.deepEqual(startupDelays(timing.read()), [])
 })
 
+test('sent frame samples follow only the first camera sender and stop on leave or replacement', async () => {
+  const target = () => ({ track: { readyState: 'live', enabled: true }, getStats() {
+    return [{ type: 'outbound-rtp', kind: 'audio', framesSent: 1 },
+      { type: 'outbound-rtp', kind: 'video', framesEncoded: 2, framesSent: 1 }]
+  } })
+  const first = target()
+  let now = 800
+  const timing = createStartupTiming(() => now)
+  const closed = createStartupTiming(() => now)
+  const changed = createStartupTiming(() => now)
+  now += 10
+  timing.observeSender(first)
+  timing.observeSender(target())
+  closed.observeSender(target())
+  const replacing = target()
+  changed.observeSender(replacing)
+  replacing.track = target().track
+  closed.stop()
+  now += 100
+  await new Promise(resolve => setTimeout(resolve, 130))
+  assert.deepEqual(timing.read(), { cameraPublished: 10, cameraEncoded: 110, cameraSent: 110 })
+  assert.deepEqual(closed.read(), { cameraPublished: 10 })
+  assert.deepEqual(changed.read(), { cameraPublished: 10 })
+  timing.stop()
+  changed.stop()
+})
+
+test('presentation uses the same local clock and excludes replaced video and other streams', () => {
+  for (const replace of [false, true]) {
+    let now = 9000, draw
+    const timing = createStartupTiming(() => now)
+    const target = player('camera')
+    target.requestVideoFrameCallback = next => { draw = next }
+    for (const type of ['loadstart', 'loadeddata', 'playing']) {
+      now += 20
+      timing.observeMedia({ target, type })
+    }
+    if (replace) target.srcObject = {}
+    draw(9100, { presentationTime: 9090, receiveTime: 9070 })
+    assert.deepEqual(timing.read(), {
+      cameraAttached: 20, cameraDecoded: 40, mediaPlaying: 60, cameraPlaying: 60,
+      ...replace ? {} : { cameraPresented: 90, cameraReceived: 70 },
+    })
+    timing.stop()
+  }
+})
+
 test('startup notes exclude discovery, admission and missing or reversed milestones', () => {
   assert.deepEqual(startupDelays({ lobbyStart: 0, lobbyConstructed: 5000, callNegotiation: 4000,
     callConstructed: 4999, cameraPlaying: 9000, cameraAttached: 9100 }), [])

@@ -10,3 +10,10 @@
   background: white;
   image-rendering: pixelated;
 }
+@media (max-height: 500px) {
+  .invite-qr canvas {
+    /* Leave enough room to scan the whole code with the phone sideways. */
+    width: round(down, min(100%, 20rem, max(var(--qr-grid-size), 100dvh - 90px)), var(--qr-grid-size));
+    scroll-margin-block: 6px;
+  }
+}

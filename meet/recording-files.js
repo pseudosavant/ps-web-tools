@@ -1,3 +1,5 @@
+import { createWorker } from './resources.js'
+
 // CRC-32, slicing by four. Streaming keeps long recordings out of the JS heap
 // and avoids building and reading a new Blob at every megabyte.
 const table = new Uint32Array(4 * 256)
@@ -54,7 +56,7 @@ export function archiveWorker(input, bytes, { signal, progress }) {
   if (bytes < 4 * 1024 ** 2 || typeof document === 'undefined' || typeof Worker === 'undefined') return null
   signal?.throwIfAborted()
   let worker
-  try { worker = new Worker(new URL('./recording-worker.js', import.meta.url), { type: 'module' }) }
+  try { worker = createWorker('recording-worker.js') }
   catch { return null }
   let cancel, timer
   return new Promise((resolve, reject) => {

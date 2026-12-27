@@ -366,12 +366,14 @@ export class MeetingMedia extends EventTarget {
   #music = false
   #handRaised = false
   #ownCaptureKnown = false
+  #startup
 
   constructor({
     isAdmitted = () => false, getSessionId = () => null, getParticipantId = peerId => peerId,
-    backgroundEffect = loadBackgroundEffect, backgroundSupport = detectBackgroundSupport
+    backgroundEffect = loadBackgroundEffect, backgroundSupport = detectBackgroundSupport, startup = () => null
   } = {}) {
     super()
+    this.#startup = startup
     this.#isAdmitted = isAdmitted
     this.#getParticipantId = getParticipantId
     this.#getSessionId = getSessionId
@@ -479,6 +481,26 @@ export class MeetingMedia extends EventTarget {
         room.onPeerJoin(() => this.syncPeers()),
         room.onPeerLeave(() => this.syncPeers())
       )
+      const page = globalThis.document
+      if (page?.addEventListener) {
+        const visibility = () => {
+          if (page.hidden) {
+            // Discard the UI samples and any outstanding receiver reads.
+            // Connection health, delivery limits and audio continue normally.
+            clearInterval(this.#speakerTimer)
+            this.#speakerTimer = null
+            for (const record of this.#records.values()) record.speaker = null
+            clearTimeout(this.#statsChangeTimer)
+            this.#statsChangeTimer = null
+            if (this.#videoMetrics) this.#videoMetrics = new WeakMap()
+          } else {
+            this.#refreshSpeakers(true)
+            this.#speakingChanged()
+          }
+        }
+        page.addEventListener('visibilitychange', visibility)
+        this.#unsubscribes.push(() => page.removeEventListener('visibilitychange', visibility))
+      }
       this.#pollTimer = setInterval(() => void this.#poll(), 1500)
     }
     this.syncPeers()
@@ -573,6 +595,8 @@ export class MeetingMedia extends EventTarget {
   }
 
   #resetPeers() {
+    clearInterval(this.#speakerTimer)
+    this.#speakerTimer = null
     clearTimeout(this.#statsChangeTimer)
     this.#statsChangeTimer = null
     if (this.#backgroundWork) {
@@ -748,6 +772,18 @@ export class MeetingMedia extends EventTarget {
 
   #updateProcessingSize() {
     const work = this.#backgroundWork
+    // A pending viewer needs normal cadence before their sender starts.
+    // Only an empty room or explicit camera opt-outs mean preview only.
+    if (work?.effect?.setPreviewOnly) {
+      let preview = true
+      for (const record of this.#records.values()) {
+        if (record.requests?.camera !== 'off' || record.sent.camera) {
+          preview = false
+          break
+        }
+      }
+      work.effect.setPreviewOnly(preview)
+    }
     if (!work?.effect?.setViewHeight) return
     const next = processingHeight(this.#previewDemand, this.#records)
     if (next < work.viewHeight) {
@@ -942,6 +978,7 @@ export class MeetingMedia extends EventTarget {
       if (this.#canShare(record) && record.sent[kind] === published && desired === signature) {
         for (const track of clones) track.enabled = true
         published.ready = true
+        if (kind === 'camera') this.#startup()?.observeSender(pc.getSenders().find(s => s.track === clones[0]))
       } else {
         if (record.sent[kind] === published) delete record.sent[kind]
         this.#removePublication(record, published)
@@ -1270,7 +1307,10 @@ export class MeetingMedia extends EventTarget {
           this.#inputDevices[kind] = replacement
         }
       }
-      if (kind === 'camera') this.#cameraInput = stream
+      if (kind === 'camera') {
+        this.#cameraInput = stream
+        this.#startup()?.mark('cameraCaptured')
+      }
       else this.#local[kind] = stream
       const events = this.#captureEvents[kind] = new AbortController()
       const { signal } = events
@@ -1749,6 +1789,7 @@ export class MeetingMedia extends EventTarget {
   }
 
   #refreshSpeakers(sample = false) {
+    if (globalThis.document?.hidden) return false
     const now = Date.now()
     let observe = false
     let changed = false
@@ -1912,6 +1953,7 @@ export class MeetingMedia extends EventTarget {
       if (this.#mobile) this.#checkMobileCamera(record, reports, audioStressed)
       if (this.#adaptive.sample(record, reports, audioStressed, camera?.motionCameraId, camera?.detail)) this.#schedule(record)
       if (pressure && pressure === this.#backgroundWork?.pressure) sampleCameraPressure(pressure, record, reports)
+      if (globalThis.document?.hidden) return
       const metrics = this.#videoMetrics
       if (metrics) {
         await Promise.all(videoKinds.flatMap(kind => [
@@ -1919,7 +1961,7 @@ export class MeetingMedia extends EventTarget {
           record.sent[kind]?.ready && updateVideoQuality(metrics, record.connection, reports, record.sent[kind], true)
         ]))
       }
-      if (this.#canShare(record) && this.#statsChangeTimer === null) {
+      if (!globalThis.document?.hidden && this.#canShare(record) && this.#statsChangeTimer === null) {
         this.#statsChangeTimer = setTimeout(() => {
           this.#statsChangeTimer = null
           this.dispatchEvent(new Event('statschange'))

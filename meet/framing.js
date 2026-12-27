@@ -1,10 +1,12 @@
+import { createWorker } from './resources.js'
+
 import { fieldOfView, positionAt } from './framing-motion.js'
 
 // CallView owns all media. Framing borrows a single video at a time and
 // writes only object-position. No additional track, capture or zoom.
 function follow(entry, available, failed) {
   const { video, view } = entry
-  const worker = new Worker(new URL('./framing-worker.js', import.meta.url), { type: 'module' })
+  const worker = createWorker('framing-worker.js')
   let useBitmap = !globalThis.VideoFrame
   let frameRequest, timer, watch, animation, plan, started, stopped = false
   let lastPaint = -Infinity, late = 0

@@ -155,7 +155,8 @@ test('multi-page recovery preserves track order, safe labels, offsets and exact 
   const bytes = Array.from({ length: 141 }, (_, i) => i)
   assert.deepEqual([...new Uint8Array(await files.microphones[0].blob.arrayBuffer())], bytes)
   assert.deepEqual([...new Uint8Array(await files.mix.blob.arrayBuffer())], bytes.reverse())
-  assert.deepEqual(await listRecoveries(), [{ id, date, interrupted: false, count: 1, durationMs: 4520, bytes: 282 }])
+  assert.deepEqual(await listRecoveries(), [{ id, date, expiresAt: saved.updated + 86400000,
+    interrupted: false, count: 1, durationMs: 4520, bytes: 282 }])
   db.chunks.delete([...db.chunks.keys()][17])
   await assert.rejects(recoverRecording(id), /Missing audio chunks/)
 })

@@ -1,3 +1,4 @@
+import { embedded, entryUrl, readAsset } from './resources.js'
 import { inviteLinks, isToken, newToken, readInvite } from './invite.js'
 import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
 import { setupInvitations } from './invitations.js'
@@ -23,7 +24,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.20.0'
+const version = '0.21.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoMetricsKey = 'ps-web-tools-meeting-video-metrics'
@@ -178,6 +179,7 @@ function freshMedia() {
   const choices = media?.getState().inputDevices
   media?.dispose()
   media = new MeetingMedia({
+    startup: () => active?.startupTiming,
     isAdmitted: peerId => active?.session?.activeCall.canShare(peerId) === true,
     getSessionId: () => active?.session?.sessionId,
     getParticipantId: peerId => active?.session?.activeCall.userIdFor(peerId),
@@ -307,7 +309,7 @@ function loadLocation() {
   setFeedback()
   try {
     invite = readInvite()
-    if (invite) links = inviteLinks(invite, new URL('./', location.href))
+    if (invite) links = inviteLinks(invite, entryUrl(location.href))
     else if (location.hash) setFeedback('This invite could not be read. Check the full link in the invitation.')
   } catch (error) {
     setFeedback(error.message)
@@ -617,6 +619,7 @@ function enterMeeting({ justCreated = false } = {}) {
   const name = meetingName(typedName)
   rememberName(typedName)
   active = run
+  if (media.getState().cameraOn) run.startupTiming.mark('cameraCaptured', 0)
   run.unsubscribers.push(watchNetwork(id('network-notice')))
   waiting('Connecting to the meeting', 'Finding the people who opened this link.')
   run.setup = connectRun(run, name, justCreated)
@@ -1142,7 +1145,7 @@ async function selectScene(name, restoring = false) {
   if (name && name !== 'default') {
     id('background-presets').setAttribute('aria-busy', 'true')
     try {
-      const response = await fetch('./backgrounds/' + name + '.webp', {
+      const response = await readAsset('backgrounds/' + name + '.webp', {
         signal: request.signal, mode: 'same-origin', redirect: 'error'
       })
       if (!response.ok) throw new Error('Missing background')
@@ -1211,7 +1214,7 @@ id('invite-form').addEventListener('submit', event => {
     const pasted = value.startsWith('#') ? new URL(value, location.href) : new URL(value)
     if (!['https:', 'http:'].includes(pasted.protocol) || !readInvite(pasted)) throw new Error()
     // Use the validated fragment on this app's own origin.
-    const target = new URL('./', location.href)
+    const target = entryUrl(location.href)
     target.hash = pasted.hash
     history.pushState(null, '', target)
     loadLocation()
@@ -1252,7 +1255,7 @@ id('rejoin').addEventListener('click', () => enterMeeting())
 id('post-copy').addEventListener('click', () => void invitations.copyGuest(links))
 function returnHome() {
   if (active || clearing) return
-  history.replaceState(null, '', new URL('./', location.href))
+  history.replaceState(null, '', entryUrl(location.href))
   loadLocation()
   id('open-create').focus()
 }
@@ -1353,7 +1356,7 @@ id('confirm-clear').addEventListener('click', async () => {
   const cleared = await Promise.all([clearMeetingData(backgroundImageSaves), recordings.clear()])
   if (cleared.every(Boolean)) {
     // A fragment-only navigation would leave the previous tab's in-memory data intact.
-    history.replaceState({ cleared: true }, '', new URL('./', location.href))
+    history.replaceState({ cleared: true }, '', entryUrl(location.href))
     location.reload()
     return
   }
@@ -1593,7 +1596,7 @@ document.addEventListener('visibilitychange', () => {
   else renderMedia()
 })
 window.addEventListener('resize', renderMedia)
-for (const type of ['loadstart', 'playing']) {
+for (const type of ['loadstart', 'loadeddata', 'playing']) {
   document.addEventListener(type, event => active?.startupTiming.observeMedia(event), true)
 }
 window.addEventListener('beforeinstallprompt', event => {
@@ -1644,6 +1647,6 @@ if (history.state?.cleared === true && !location.hash) {
   history.replaceState(null, '', location.href)
   notify('Saved data cleared.')
 }
-if (location.protocol !== 'file:' && 'serviceWorker' in navigator) {
+if (!embedded && location.protocol !== 'file:' && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {})
 }

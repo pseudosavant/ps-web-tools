@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { crc32 } from 'node:zlib'
 import { checksum, recordingFiles, storedZip, withDuration } from '../recording-files.js'
 import { openRecording, recordingDate } from '../recording-import.js'
-import { recordingTime } from '../recording-library.js'
+import { recordingTime, recordingStorage } from '../recording-library.js'
 
 const signatures = {
   webm: [26, 69, 223, 163, 159, 66, 134, 129],
@@ -18,6 +18,28 @@ function example(type) {
   return recordingFiles(['', 'Ari', 'Ari', '👋', '山田', 'يوسف', 'A/B', '𠜎'.repeat(44)]
     .map((label, i) => ({ label, blob, offsetMs: i * 123 })), 3970001, [])
 }
+
+test('the recovery label distinguishes durable audio from tab-only, incomplete and unverified copies', () => {
+  const files = example('webm')
+  const copy = { durationMs: files.durationMs, count: files.count, expiresAt: 2000, interrupted: false }
+  const active = { files, recoveryId: 'local', copy }
+  const state = overrides => recordingStorage({ ...active, ...overrides }, 1000)
+  assert.equal(state({}), 'local')
+  assert.equal(state({ recoveryId: null }), 'tab')
+  assert.equal(state({ downloaded: true, recoveryId: null }), 'tab')
+  assert.equal(state({ imported: true }), 'import')
+  assert.equal(state({ copyMissing: true }), 'tab')
+  assert.equal(state({ copyUnknown: true }), 'unknown')
+  assert.equal(state({ copy: null }), 'unknown')
+  assert.equal(state({ copy: { ...copy, expiresAt: undefined } }), 'unknown')
+  assert.equal(state({ copy: { ...copy, interrupted: true } }), 'partial')
+  assert.equal(state({ copy: { ...copy, count: copy.count - 1 } }), 'partial')
+  assert.equal(state({ copy: { ...copy, durationMs: copy.durationMs - 1 } }), 'partial')
+  assert.equal(recordingStorage(active, 2000), 'tab')
+  const snapshot = { recoveryId: 'local', snapshot: true, files: copy }
+  assert.equal(recordingStorage(snapshot, 1000), 'local')
+  assert.equal(recordingStorage(snapshot, 2000), 'unknown')
+})
 
 test('CRC matches zlib for uneven, unaligned stream chunks without buffering the entire file', async () => {
   const bytes = Uint8Array.from({ length: 1024 ** 2 + 13 }, (_, i) => i * 31)

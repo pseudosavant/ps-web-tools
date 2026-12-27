@@ -17,7 +17,9 @@ test('diagnostics summarize only known counters, browser family and relative mil
   const raw = {
     version: '0.1.0-beta.1', invite: '#meeting=secret', title: 'Private title',
     timing: { lobbyStart: 0, lobbyConstructed: 142, callConstructed: 991, callIce: 1137, mediaPlaying: 2314,
-      audioPlaying: 2314, cameraAttached: 2482, cameraPlaying: 6546, screenPlaying: 7834, unlisted: 490, admitted: Date.now() },
+      audioPlaying: 2314, cameraAttached: 2482, cameraPlaying: 6546, screenPlaying: 7834, unlisted: 490, admitted: Date.now(),
+      cameraPublished: 234, cameraEncoded: 382, cameraSent: 386, cameraCaptured: 0,
+      cameraReceived: 6572, cameraDecoded: 6543, cameraPresented: 6594 },
     relays: { ready: 3, total: 7, urls: ['wss://private.invalid'] },
     connections: new Map([
       ['secret-peer', { name: 'Marie', state: 'connected', route: 'direct', rttMs: 18, audioLossPct: 0, address: '192.0.2.1',
@@ -31,7 +33,9 @@ test('diagnostics summarize only known counters, browser family and relative mil
   const expected = {
     schemaVersion: 1, appVersion: '0.1.0-beta.1', browser: 'Edge',
     startupMs: { lobbyStart: 0, lobbyConstructed: 140, callConstructed: 990, callIce: 1140, mediaPlaying: 2310,
-      audioPlaying: 2310, cameraAttached: 2480, cameraPlaying: 6550, screenPlaying: 7830 },
+      audioPlaying: 2310, cameraAttached: 2480, cameraPlaying: 6550, screenPlaying: 7830,
+      cameraPublished: 230, cameraEncoded: 380, cameraSent: 390, cameraCaptured: 0,
+      cameraReceived: 6570, cameraDecoded: 6540, cameraPresented: 6590 },
     relays: { ready: 3, total: 7 },
     failures: { discovery: true, peers: 1, call: false },
     connections: {

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.20.0">
+  <meta name="room-to-meet-version" content="0.21.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -90,6 +90,7 @@
         </div>
         <div id="post-call" class="entry-actions" hidden>
           <h2 id="post-title" tabindex="-1">You left the meeting</h2>
+          <p id="record-finalizing" class="hint" role="status" hidden>Finishing recording…</p>
           <button id="rejoin" class="button button-primary" type="button">Rejoin</button>
           <button id="post-copy" class="button button-secondary" type="button">Copy guest link</button>
           <button id="another-meeting" class="button button-secondary" type="button">Start another meeting</button>
@@ -139,7 +140,14 @@
           <button id="exit-waiting" class="button button-secondary" type="button">Go back</button>
           <button id="waiting-help" type="button" class="button button-quiet button-small help-link" aria-haspopup="dialog">Having trouble connecting?</button>
         </div>
-        <button id="entry-recordings" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Audio recordings</button>
+        <button id="entry-recordings" class="button button-secondary" type="button" aria-haspopup="dialog" aria-controls="recordings-dialog" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4"/></svg>
+          <span>
+            <strong>Audio recordings <span id="entry-recording-count"></span></strong>
+            <small id="entry-recording-meta"></small>
+            <small id="entry-recording-storage"></small>
+          </span>
+        </button>
         <p id="entry-feedback" class="entry-feedback" role="status"></p>
       </div>
     </section>
@@ -552,25 +560,26 @@ line two
 
   <dialog id="ready-dialog" aria-labelledby="ready-title">
     <div class="dialog-header"><h2 id="ready-title">Invite ready</h2><button class="icon-button" type="button" data-close="ready-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
-    <h3 id="ready-name" dir="auto"></h3>
+    <div id="ready-context">
+      <h3 id="ready-name" dir="auto"></h3>
+      <p id="ready-saved" class="hint" role="status" hidden>Saved on this device.</p>
+    </div>
     <p id="ready-policy" class="hint"></p>
-    <section id="private-link-section" class="private-link" hidden>
-      <h3><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>Only for you</h3>
-      <p id="keep-private">Keep this link private. You’ll need it to start the call.</p>
-      <p id="ready-saved" class="hint" role="status" hidden></p>
-      <button id="save-start" type="button" class="button button-secondary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg> Download my start link</button>
-      <details id="private-details">
-        <summary>Private start link</summary>
-        <p>Save this link for yourself. Anyone with it can start and manage the call.</p>
-        <button id="copy-private" type="button" class="button button-secondary">Copy private link</button>
-        <label id="private-copy-field" class="field" hidden>Private start link <input id="private-copy-value" type="url" dir="ltr" spellcheck="false" autocomplete="off" readonly></label>
-      </details>
-      <p id="private-feedback" class="hint" role="status"></p>
-    </section>
-    <p id="open-saved" class="hint" role="status" hidden>Saved on this device.</p>
-    <h3>Share with guests</h3>
-    <div id="ready-slot"></div>
+    <section id="ready-slot" aria-label="Share with guests"></section>
     <div id="meeting-calendar" hidden></div>
+    <section id="private-link-section" hidden>
+      <p id="keep-private">Keep a copy of your start link. This meeting is only in this tab.</p>
+      <details id="private-details">
+        <summary><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>Private start link</summary>
+        <div class="private-link">
+          <p id="private-warning">Save this link for yourself. Anyone with it can start and manage the call.</p>
+          <button id="save-start" type="button" class="button button-secondary" aria-describedby="private-warning"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg> Download my start link</button>
+          <button id="copy-private" type="button" class="button button-secondary" aria-describedby="private-warning">Copy private link</button>
+          <label id="private-copy-field" class="field" hidden>Private start link <input id="private-copy-value" type="url" dir="ltr" spellcheck="false" autocomplete="off" readonly></label>
+          <p id="private-feedback" class="hint" role="status"></p>
+        </div>
+      </details>
+    </section>
     <div class="dialog-actions">
       <button id="revise-invite" type="button" class="button button-quiet">Edit meeting</button>
       <button type="button" class="button button-secondary" id="ready-done">Done</button>

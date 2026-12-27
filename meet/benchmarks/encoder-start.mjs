@@ -64,8 +64,22 @@ try {
           p.degradationPreference = 'maintain-resolution'
           await sender.setParameters(p)
           out.configured = time()
+          let watching = true
+          async function sample(pc, type, keys) {
+            do {
+              const reports = await pc.getStats()
+              const r = [...reports.values()].find(r => r.type === type && r.kind === 'video')
+              for (const key of keys) if (r?.[key] > 0) out[key] ??= time()
+              if (keys.every(key => key in out)) return
+              await new Promise(resolve => setTimeout(resolve, 75))
+            } while (watching)
+          }
+          const progress = Promise.all([sample(a, 'outbound-rtp', ['framesEncoded', 'framesSent']),
+            sample(b, 'inbound-rtp', ['framesReceived', 'framesDecoded'])])
           out.frame = await Promise.race([firstFrame, new Promise(resolve => setTimeout(() => resolve(null), 45000))])
           await new Promise(resolve => setTimeout(resolve, dwell))
+          watching = false
+          await progress
           const stats = await a.getStats()
           const r = [...stats.values()].find(r => r.type === 'outbound-rtp')
           const c = stats.get(r?.codecId)

@@ -396,6 +396,26 @@ test('switching away cancels speaker changes and the returning gallery uses curr
   assert.equal(detail.textContent, '24 fps')
 })
 
+test('leaving the page drops any pending playback stall probe until a fresh stats sample', t => {
+  const { view, video, writes } = fullscreenFixture(t, 'camera')
+  const track = { enabled: true, muted: false, readyState: 'live' }
+  video.srcObject.getVideoTracks = () => [track]
+  let probes = 0, canceled = 0
+  video.requestVideoFrameCallback = () => ++probes
+  video.cancelVideoFrameCallback = id => { canceled = id }
+  const connections = new Map([['remote', { cameraDecoded: 45 }]])
+  view.checkPlayback(connections)
+  assert.equal(probes, 1)
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(canceled, 1)
+  document.hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  view.checkPlayback(connections)
+  assert.equal(probes, 2)
+  assert.equal(writes.streams, 1)
+})
+
 test('camera resize refreshes dimensions without redrawing the call or overriding measured rates', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { byId } = stage(t)

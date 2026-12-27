@@ -13,9 +13,13 @@ export async function checkMeetings(page) {
   await page.fill('#meeting-name', 'Weekly meeting')
   await click('#create-submit')
   await page.waitForSelector('#ready-saved')
+  assert.equal(await page.isVisible('#keep-private'), false)
+  assert.equal(await page.isVisible('#save-start'), false)
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'copy-guest')
   await click('#copy-guest')
   const guest = await page.evaluate(() => window.copied)
   await click('#private-details summary')
+  assert.ok(await page.isVisible('#save-start'))
   await click('#copy-private')
   const organizer = await page.evaluate(() => window.copied)
   assert.notEqual(guest, organizer)
@@ -25,6 +29,25 @@ export async function checkMeetings(page) {
   await page.fill('#meeting-calendar .calendar-date', '2032-06-14')
   await page.fill('#meeting-calendar .calendar-time', '10:15')
   await page.fill('#meeting-calendar .calendar-minutes', '45')
+  // Simulate a keyboard that shrinks and pans only the visual viewport.
+  assert.ok(await page.evaluate(() => {
+    const viewport = window.visualViewport
+    const form = document.getElementById('ready-dialog')
+    const minutes = form.querySelector('.calendar-minutes')
+    minutes.focus()
+    try {
+      Object.defineProperty(viewport, 'height', { configurable: true, value: 180 })
+      Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: 60 })
+      viewport.dispatchEvent(new Event('resize'))
+      const box = form.getBoundingClientRect()
+      const field = minutes.getBoundingClientRect()
+      return box.top >= 60 && box.bottom <= 240 && field.top >= box.top && field.bottom <= box.bottom
+    } finally {
+      delete viewport.height
+      delete viewport.offsetTop
+      viewport.dispatchEvent(new Event('resize'))
+    }
+  }))
   const [file] = await Promise.all([page.waitForEvent('download'), click('[data-calendar=download]')])
   const event = (await readFile(await file.path(), 'utf8')).replaceAll('\r\n ', '')
   assert.ok(event.includes('URL:' + guest) && !event.includes(organizer))
@@ -63,13 +86,54 @@ export async function checkMeetings(page) {
   await page.uncheck('#save-meetings')
   await click('#open-later')
   await click('#create-submit')
+  await page.waitForSelector('#keep-private')
+  assert.ok(await page.isVisible('#save-start'))
+  assert.ok(await page.isVisible('#copy-private'))
+  assert.equal(await page.isVisible('#ready-saved'), false)
+  assert.equal(await page.getAttribute('#ready-dialog', 'aria-describedby'), 'keep-private')
+  await click('#copy-guest')
+  const unsavedGuest = await page.evaluate(() => window.copied)
+  const [backup] = await Promise.all([page.waitForEvent('download'), click('#save-start')])
+  const privateLink = (await readFile(await backup.path(), 'utf8')).trim()
+  assert.notEqual(privateLink, unsavedGuest)
+  await click('#copy-private')
+  assert.equal(await page.evaluate(url => window.copied === url, privateLink), true)
   await click('#ready-done')
   await click('#reopen-invite')
+  await page.waitForSelector('#save-start')
+  assert.ok(await page.isVisible('#keep-private'))
   await page.keyboard.press('Escape')
   await page.reload()
   await page.waitForFunction(() => !document.querySelector('#save-meetings').checked)
   assert.equal(await page.isVisible('#saved-button'), false)
   assert.equal(await page.isVisible('#reopen-invite'), false)
   await page.check('#save-meetings')
+  // A failed storage write must leave the start link accessible even when
+  // the preference says to save meetings. Only affect this page's test DB.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name !== 'rooms') return put.apply(this, args)
+      IDBObjectStore.prototype.put = put
+      this.transaction.abort()
+    }
+  })
+  await click('#open-later')
+  await click('#create-submit')
+  await page.waitForSelector('#ready-dialog [role=alert]')
+  assert.ok(await page.isVisible('#keep-private'))
+  assert.ok(await page.isVisible('#save-start'))
+  assert.equal(await page.isVisible('#ready-saved'), false)
+  await click('#ready-done')
+  await page.waitForSelector('#ready-dialog', { state: 'hidden' })
+  await click('#open-later')
+  await click('#room-options summary')
+  await page.selectOption('#room-type', 'open')
+  await click('#create-submit')
+  await page.waitForSelector('#ready-saved')
+  assert.equal(await page.isVisible('#private-link-section'), false)
+  assert.equal(await page.isVisible('#keep-private'), false)
+  await click('#ready-done')
+  await page.reload()
   await page.setViewportSize({ width: 800, height: 660 })
 }

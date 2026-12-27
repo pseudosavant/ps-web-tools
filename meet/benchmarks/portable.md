@@ -1,44 +1,50 @@
-# Plan for a portable Room to Meet
+# Portable Room to Meet
 
-Keep the normal Pages app at `/ps-web-tools/meet/`. Offer one self-contained `meet.html` download for people who want to host the same release. This is a design and size study. There is no portable build yet.
+Download [meet.html](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.21.0/meet.html) from the [0.21.0 release](https://github.com/pseudosavant/ps-web-tools/releases/tag/room-to-meet-v0.21.0). The single file is 16,895,450 bytes. Its optional [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.21.0/meet.html.sha256) is for verification. Only the HTML file goes on your server.
 
-## Distribution
+## Host a copy
 
-- Build from the same tagged source as the site. Publish a versioned GitHub Release asset named `meet.html` and a separate SHA-256 checksum. Link to the asset from the tool's own README. Keep generated megabytes out of the normal Pages update, app cache and Git history.
-- Support an arbitrary filename or subdirectory on a dedicated static HTTPS origin. Use localhost for testing. Check secure context and permissions before opening devices. Treat double-clicking a file as unsupported for sharing. A local path isn't a remotely reachable invitation. [Media capture requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)
-- All app resources travel in the file. Calls still need discovery and ICE connectivity. Keep the existing relay list, invite protocol and admission defaults. Keep provider requests optional and explicit. Defer TURN, sidecars, custom relays and install metadata.
-- No service worker registration or install prompt in the portable build. Registration requires an HTTP or HTTPS worker script. Never unregister another app's worker. A separate origin also isolates storage from other tools and avoids an existing worker controlling the page. [Registration restrictions](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerContainer/register)
+1. Put the file on a static HTTPS server. Serve it as UTF-8 HTML. Use a dedicated origin you trust. Other scripts and service workers on the same origin can affect stored organizer links, saved provider keys and recovery copies.
+2. Open that address and create an invitation. A URL such as `https://calls.example.org/tools/video.html` works. The filename and path stay in the link. The query is removed. Meeting details and credentials use the fragment. Keep private start links to yourself.
+3. Replace the file at the same address to upgrade. Use revalidation for the HTML so browsers pick up new releases. Keep a previous copy for rollback. Open calls keep using the version already loaded. Do not rewrite, minify or inject scripts into the file after building. That can break its content security policy.
 
-## Footprint
+Use localhost for development. A double-clicked local file has no address that other people can open. [Media capture requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)
 
-Run `node benchmarks/portable-size.mjs` in `meet/`. Values are approximate decimal MB for the 0.20.0 sources.
+The file carries its own code, images, model weights and translations. Meetings still need WebRTC connectivity, public discovery relays and ICE. Optional AI requests go to the selected provider when you request processing. The app creates a manifest in memory. Browser installation support varies. The portable version registers no service worker and leaves other registrations alone. The normal Pages deployment continues to use separate assets, on-demand models and its update worker. [Worker registration requirements](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerContainer/register)
 
-| Payload | Source bytes in MB | Encoded estimate in MB |
-| --- | ---: | ---: |
-| App, libraries, icons and notices | 1.31 | 0.55 |
-| Eight additional languages | 0.54 | 0.20 |
-| Background images and thumbnails | 0.32 | 0.43 |
-| Framing weights, kernels and license | 0.21 | 0.26 |
-| Longpipe, Small and HD | 2.90 | 3.18 |
-| XL weights | 8.03 | 10.10 |
-| **All** | **13.30** | **14.72** |
+## Build with uv
 
-The estimate compares per-file gzip and raw bytes, keeps the smaller result and accounts for base64. HTTP gzip of that combined representation is about 11.1 MB. Plain text plus base64 binaries would be about 17.0 MB. These are payload estimates. Final markup, bundling, escaping, inline startup code, duplication across workers and server compression will move the result.
+From the repository root with [uv](https://docs.astral.sh/uv/guides/scripts/) installed, run
 
-Excluding XL would bring the encoded payload to about 4.6 MB. Keep XL in the first download to preserve the best effect quality. The hosted version still wins for people who never use effects. They can skip those bytes entirely.
+```powershell
+uv run --locked meet/build.py
+```
 
-## Implementation sequence
+This produces `meet/meet.html` and `meet/meet.html.sha256`. Both are ignored by Git. To pick a different destination, add `--output ./dist/video.html`. To verify the default outputs with a warm cache, run
 
-1. **Fix URL handling first.** Add one entry URL helper for creation, history, paste, saved meetings, calendar validation, clear data and return home. The current directory resolution in `app.js`, `invitations.js`, `calendar.js` and `saved-meetings.js` would drop the filename. Keep the path and strip query and fragment in portable mode. Continue emitting directory URLs in Pages mode. Rebuild pasted invites on the current origin. Test organizer and guest round trips, calendar exports and QR codes. Keep private capabilities out of guest exports.
-2. **Bundle a minimal working call.** Use a pinned build-only bundler under the tool. Inline a single module, the ordered CSS, icon sprite and notices. Generate a content security policy with build-time hashes for exact inline code and styles. Escape HTML end tags before hashing and normalize line endings. Avoid runtime evaluation, external scripts, remote fonts and inline event handlers. Keep the current network allowlist and no-referrer policy. [CSP hashes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP)
-3. **Provide a small asset reader.** Package named, inert data blocks with a release manifest of lengths and digests. Use explicit mappings for catalogs, thumbnails, full-size presets, models and framing. Decode just the requested asset. Use gzip only where smaller, restore the original bytes before integrity checks and bound intermediate allocations. Avoid decoding all models into one permanent buffer. Keep external fetches such as transcription out of this reader. [Streaming decompression](https://developer.mozilla.org/en-US/docs/Web/API/DecompressionStream)
-4. **Bundle the four worker entry points separately.** Cover capability probes, Longpipe, framing and ZIP processing. Resolve static and dynamic imports at build time, including Longpipe chunks. A Blob worker cannot rely on the hosted relative paths. Transfer requested model buffers on demand. Release object URLs and terminate workers on error, stop and meeting exit. Permit Blob workers only in the portable policy. Verify WebAssembly compilation for framing against the inherited policy. Test a narrowly scoped Wasm permission if necessary. Keep general string evaluation disabled. [Worker origins and policy](https://developer.mozilla.org/en-US/docs/Web/API/Worker/Worker)
-5. **Package and verify.** Include the Trystero, QR, Longpipe code and weight notices and the YuNet license. Verify a deterministic build twice. Exclude all keys, saved links, recordings, review captures, benchmark data and development files. Publish only after the checks below pass.
+```powershell
+uv run --offline --locked meet/build.py --check
+```
 
-## Release checks
+The verifier rebuilds in a temporary folder and compares both files byte for byte. The initial run can download Python and the platform-specific [esbuild-bin](https://pypi.org/project/esbuild-bin/) wheel. The script pins the package. The adjacent lockfile records the wheel hashes. This package distributes the esbuild binary for Python. No Node installation, project environment or npm install is needed to package the app. The browser test harness still uses Node and Playwright.
 
-- Serve one file from a clean nested path and return 404 for every other local URL. Fail on any unexpected asset request or CSP violation. Check that no relay opens before Join. Verify provider calls with mocks only.
-- Exercise a renamed file, a second origin, both portable and hosted clients in one meeting, and an ordinary hosted upgrade. Inspect copied URLs, QR payloads, history, downloaded private links and calendar content.
-- Run the same screen matrix, real browser calls, camera switching, rotation, blur, replacement, framing, file transfers, local recording, ZIP reopening and mocked transcripts. Simulate a damaged model. A requested background effect must fail closed.
-- Compare first usable UI, first decoded frame, peak memory, effect startup and teardown with the hosted release. Include a real iPhone and a midrange Android phone before recommending the download for mobile use.
-- Document manual upgrades by replacing the file at the same path. Retain the previous release asset for rollback.
+## Packaging
+
+- Use the normal source files with a [portable resource adapter](../portable/resources.js) in an isolated build folder. The regular deployment uses [resources.js](../resources.js). Bundle the app and each of four module workers separately. Reject unresolved imports.
+- Inline the ordered stylesheets, thumbnails, icons and manifest. Embed eight translated catalogs plus English UI strings, four WebP scenes, YuNet, its Wasm runtime, and Longpipe Small, HD and XL. Include the third-party notices. Model data stays encoded until requested. A worker requests just the data it needs over a private message port.
+- Use SHA-256 hashes of the inline code and CSS in the policy. Allow Blob workers and Wasm compilation. Keep provider destinations restricted. Verify the expected model bytes before use.
+- Fail at 20,000,000 bytes, on a mismatched app version, on stray shell assets or on additional module dependencies. Keep the versioned binary in GitHub Releases. The [earlier size model](portable-size.mjs) is useful for compression experiments. The actual file is the release size measurement.
+
+## Check a release
+
+After building, run from `meet` with the usual Playwright setup.
+
+```powershell
+npm run test:portable
+$env:MEET_FILE = 'meet.html'
+npm run test:entry
+$env:ENTRY_BROWSER = 'webkit'
+npm run test:entry
+```
+
+The [portable test](check-portable.mjs) serves a renamed file under a nested HTTPS path on a different origin from the normal app. It blocks unexpected requests, checks the digest and embedded resources, exercises every language, verifies organizer backup and guest calendar links, and opens a three-person call with local simulated relays. It tests camera and chat interoperability, blur and replacement on supported devices, worker startup, a large ZIP job, audio export and reopening, and a simulated transcription and summary. It corrupts model bytes in a separate synthetic preview to check that the camera shuts down. Test desktops and phone layouts separately. A real phone is still needed to check keyboard behavior, memory pressure, media interruptions and installation.

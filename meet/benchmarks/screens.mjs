@@ -22,6 +22,11 @@ export async function run({ makePage, joined, load, home }) {
   }
   async function shoot(name, page = host) {
     console.log(name)
+    if (name === 'Camera' || name === 'Camera-picker') {
+      // The first local GPU probe may take several seconds on a cold machine.
+      await page.waitForFunction(() =>
+        !document.querySelector('#background-support').textContent.includes('Checking background effects'))
+    }
     for (const [device, size] of Object.entries({ desktop, phone })) {
       await page.setViewportSize(size)
       if (name === 'Calendar-services') await page.locator('#ready-dialog').evaluate(el => { el.scrollTop = el.scrollHeight })
