@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.19.1">
+  <meta name="room-to-meet-version" content="0.20.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -66,7 +66,7 @@
         <div>
           <h1 id="entry-title">Free private video calls.</h1>
           <p id="entry-description">No ads, subscriptions, or apps to install.</p>
-          <button id="entry-help" type="button" class="help-link" aria-haspopup="dialog">Privacy &amp; help</button>
+          <button id="entry-help" type="button" class="button button-quiet button-small help-link" aria-haspopup="dialog">Privacy &amp; help</button>
         </div>
       </div>
 
@@ -130,14 +130,14 @@
             <button id="join-button" class="button button-primary" type="submit">Join meeting</button>
             <button id="manage-invite" class="button button-secondary" type="button" hidden>Invite settings</button>
           </div>
-          <a class="entry-back button button-quiet" href="./">Back to home</a>
+          <button id="preview-home" class="entry-back button button-quiet" type="button">Back to home</button>
         </form>
 
         <div id="waiting" class="waiting" aria-live="polite" hidden>
           <div id="waiting-indicator" class="waiting-indicator" aria-hidden="true"></div>
           <div><h2 id="waiting-heading" tabindex="-1" aria-describedby="waiting-description">Connecting to the meeting</h2><p id="waiting-description"></p></div>
           <button id="exit-waiting" class="button button-secondary" type="button">Go back</button>
-          <button id="waiting-help" type="button" class="help-link" aria-haspopup="dialog">Having trouble connecting?</button>
+          <button id="waiting-help" type="button" class="button button-quiet button-small help-link" aria-haspopup="dialog">Having trouble connecting?</button>
         </div>
         <button id="entry-recordings" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Audio recordings</button>
         <p id="entry-feedback" class="entry-feedback" role="status"></p>
@@ -186,14 +186,19 @@ line two
             </form>
           </section>
           <section id="panel-people" class="panel-body panel-scroll" aria-label="People" tabindex="-1" hidden>
+            <section id="waiting-list" class="people-section" aria-labelledby="waiting-list-heading" hidden><h3 id="waiting-list-heading" tabindex="-1">Waiting room</h3><ul id="waiting-people"></ul></section>
             <div class="people-view" role="group" aria-label="View">
               <button id="view-gallery" type="button" aria-pressed="true"><span class="view-icon" aria-hidden="true"></span>Gallery</button>
               <button id="view-speaker" type="button" aria-pressed="false" aria-describedby="speaker-hint"><span class="view-icon" aria-hidden="true"></span>Speaker</button>
             </div>
             <p class="hint" id="speaker-hint" hidden>Show the person speaking. Pinned tiles take priority.</p>
-            <div class="people-actions">
-              <button id="rename-button" type="button" class="button button-secondary" aria-haspopup="dialog">Rename</button>
-            </div>
+            <section class="people-section" aria-labelledby="people-list-heading">
+              <div class="people-actions">
+                <h3 id="people-list-heading" tabindex="-1">In the meeting</h3>
+                <button id="rename-button" type="button" class="button button-quiet button-small" aria-haspopup="dialog">Rename</button>
+              </div>
+              <ul id="people-list"></ul>
+            </section>
             <div id="organizer-controls" class="moderation-box" hidden>
               <label class="field">Guest admission
                 <select id="live-admission">
@@ -219,8 +224,6 @@ line two
                 <button class="button button-secondary" type="button" data-diagnostics>Save diagnostics</button>
               </div>
             </details>
-            <section id="waiting-list" class="people-section" aria-labelledby="waiting-list-heading" hidden><h3 id="waiting-list-heading" tabindex="-1">Waiting room</h3><ul id="waiting-people"></ul></section>
-            <section class="people-section" aria-labelledby="people-list-heading"><h3 id="people-list-heading" tabindex="-1">In the meeting</h3><ul id="people-list"></ul></section>
           </section>
           <section id="panel-files" class="panel-body panel-scroll" aria-label="Files" hidden>
             <section id="incoming-files" class="incoming-files" aria-labelledby="incoming-files-heading" hidden>
@@ -400,7 +403,7 @@ line two
     </label>
     <div class="ai-key-row">
       <p id="ai-key-status" class="hint" role="status"></p>
-      <button type="button" class="help-link" id="ai-forget" hidden>Remove key</button>
+      <button type="button" class="button button-quiet button-small" id="ai-forget" hidden>Remove key</button>
     </div>
     <label class="check" id="ai-temporary-option"><input type="checkbox" id="ai-temporary" autocomplete="off"> Use only in this tab</label>
     <p>Use an API key with billing enabled. A chat subscription alone may not cover API use.</p>
@@ -417,7 +420,7 @@ line two
     <div class="dialog-header"><h2 id="transcript-title">Transcript and summary</h2><button class="icon-button" type="button" data-close="transcript-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
     <p id="transcript-take" class="hint"></p>
     <div class="ai-service-row"><strong id="transcript-provider" dir="ltr"></strong>
-      <button type="button" class="help-link" id="transcript-settings" aria-haspopup="dialog">Change provider or key</button>
+      <button type="button" class="button button-quiet button-small" id="transcript-settings" aria-haspopup="dialog">Change provider or key</button>
     </div>
     <div id="transcript-start" class="ai-request">
       <p id="transcript-disclosure"></p>
@@ -430,7 +433,7 @@ line two
       </details>
       <p class="hint" id="microphone-warning" hidden>Selected microphones may pick up other voices.</p>
       <div id="transcript-estimate">
-        <button type="button" class="help-link" id="estimate" aria-describedby="estimate-hint">Estimate before sending</button>
+        <button type="button" class="button button-quiet button-small" id="estimate" aria-describedby="estimate-hint">Estimate before sending</button>
         <p class="hint" id="estimate-hint">Check speech on this device. No audio is uploaded.</p>
       </div>
       <div id="estimate-result" role="status" aria-atomic="true" hidden>
@@ -452,7 +455,7 @@ line two
     <p id="transcript-error" role="alert"></p>
     <section id="transcript-output" hidden>
       <div class="ai-output-header"><h3 id="transcript-heading">Transcript</h3>
-        <button type="button" class="help-link" id="transcript-copy">Copy transcript</button>
+        <button type="button" class="button button-quiet button-small" id="transcript-copy">Copy transcript</button>
       </div>
       <audio controls preload="metadata" id="transcript-audio" aria-label="Meeting mix" aria-describedby="transcript-listen"></audio>
       <p class="hint" id="transcript-listen">Select a timestamp to listen to the mix.</p>
@@ -464,7 +467,7 @@ line two
       </div>
       <p class="hint" id="transcript-no-match" role="status" hidden>No matching lines</p>
       <p id="transcript-partial" class="hint" hidden>Some speakers may be missing from this partial transcript.</p>
-      <button type="button" id="transcript-skip" class="help-link">Skip transcript</button>
+      <button type="button" id="transcript-skip" class="button button-quiet button-small">Skip transcript</button>
       <div id="transcript-nav" hidden>
         <div id="transcript-pages">
           <button type="button" id="transcript-prev" aria-label="Previous page" title="Previous page" aria-controls="transcript-cues"><span aria-hidden="true">‹</span></button>
@@ -472,7 +475,7 @@ line two
           <button type="button" id="transcript-next" aria-label="Next page" title="Next page" aria-controls="transcript-cues"><span aria-hidden="true">›</span></button>
         </div>
         <span class="hint" role="status" id="transcript-count" hidden></span>
-        <button type="button" class="help-link" id="transcript-current" aria-controls="transcript-cues" disabled>Show current line</button>
+        <button type="button" class="button button-quiet button-small" id="transcript-current" aria-controls="transcript-cues" disabled>Show current line</button>
       </div>
       <span class="visually-hidden" id="transcript-keys">Use the up and down arrows to move between lines. Press Enter to play.</span>
       <div class="ai-output" role="region" aria-labelledby="transcript-heading" aria-describedby="transcript-keys" id="transcript-cues"></div>
@@ -488,11 +491,11 @@ line two
     </div>
     <section id="summary-output" aria-labelledby="summary-heading" hidden>
       <div class="ai-output-header"><h3 id="summary-heading" tabindex="-1">Summary</h3>
-        <button type="button" class="help-link" id="summary-copy">Copy summary</button>
+        <button type="button" class="button button-quiet button-small" id="summary-copy">Copy summary</button>
       </div>
       <div id="summary-tools" hidden>
         <select id="summary-jump" aria-label="Jump to section" aria-controls="summary-text"></select>
-        <button type="button" class="help-link" id="summary-pause" aria-controls="transcript-audio" disabled>Pause playback</button>
+        <button type="button" class="button button-quiet button-small" id="summary-pause" aria-controls="transcript-audio" disabled>Pause playback</button>
       </div>
       <div class="ai-output" role="region" tabindex="0" aria-labelledby="summary-heading" id="summary-text" dir="auto"></div>
       <div class="ai-exports">
@@ -836,6 +839,16 @@ line two
     <dl id="shortcut-list" class="shortcut-list"></dl>
     <label class="check"><input id="enable-keyboard-shortcuts" type="checkbox" checked> Enable keyboard shortcuts</label>
     <div class="dialog-actions"><button class="button button-primary" type="button" data-close="shortcuts-dialog">Done</button></div>
+  </dialog>
+
+  <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-person remove-policy">
+    <div class="dialog-header"><h2 id="remove-title">Remove from meeting?</h2><button class="icon-button" type="button" data-close="remove-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <p><strong id="remove-person" dir="auto"></strong></p>
+    <p id="remove-policy">Guests will need approval to join this call.</p>
+    <div class="dialog-actions">
+      <button type="button" class="button button-secondary" data-close="remove-dialog" autofocus>Cancel</button>
+      <button type="button" class="button button-danger" id="confirm-remove">Remove</button>
+    </div>
   </dialog>
 
   <dialog id="leave-dialog" aria-labelledby="leave-title" aria-describedby="leave-description">

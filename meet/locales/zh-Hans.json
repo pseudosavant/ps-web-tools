@@ -1,4 +1,6 @@
 {
+  "Remove from meeting?": "要将此人移出会议吗？",
+  "Guests will need approval to join this call.": "访客需要获得批准才能加入本次通话。",
   "Audio recordings": "录音",
   "Stop recording": "停止录音",
   "Resume recording": "继续录音",

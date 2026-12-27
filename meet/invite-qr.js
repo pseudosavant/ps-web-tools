@@ -33,22 +33,3 @@ export function drawGuestInviteQr(canvas, guestUrl) {
     }
   }
 }
-
-export function clearGuestQr() {
-  document.getElementById('guest-qr').open = false
-  document.getElementById('guest-qr-image').hidden = true
-  document.getElementById('guest-qr-error').hidden = true
-  const canvas = document.getElementById('guest-qr-canvas')
-  canvas.width = canvas.height = 1
-}
-
-export function renderGuestQr(guestUrl, expanded = false) {
-  clearGuestQr()
-  try {
-    drawGuestInviteQr(document.getElementById('guest-qr-canvas'), guestUrl)
-    document.getElementById('guest-qr-image').hidden = false
-  } catch {
-    document.getElementById('guest-qr-error').hidden = false
-  }
-  document.getElementById('guest-qr').open = expanded
-}

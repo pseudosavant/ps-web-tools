@@ -10,11 +10,12 @@ const root = resolve(process.env.MEETING_ROOT || fileURLToPath(new URL('../', im
 const checks = process.argv.includes('--check-call') ? await import('./check-call.mjs') : null
 const recordingSoak = process.argv.includes('--record-call')
 const cycle = process.argv.includes('--media-cycle') ? await import('./media-cycle.mjs') : null
-const groupCall = process.argv.includes('--group') ? await import('./group-call.mjs') : null
+const screens = process.argv.includes('--screens')
+const groupCall = screens ? await import('./screens.mjs') : process.argv.includes('--group') ? await import('./group-call.mjs') : null
 // At eight participants, mirroring seven relays through Playwright's
 // control channel can delay the test driver itself. Reuse the same relay
 // logic with direct loopback sockets for the larger browser benchmark.
-const local = groupCall && process.env.WS_PATH ? await groupCall.openRelay(relay, root) : null
+const local = groupCall && !screens && process.env.WS_PATH ? await groupCall.openRelay(relay, root) : null
 const home = 'http://127.0.0.1:' + (local?.port ?? 4173) + '/meet/'
 const rejoin = process.argv.includes('--rejoin')
 const removal = process.argv.includes('--check-removal')
@@ -285,8 +286,12 @@ async function checkRemoval(host, guest, joinLate) {
     window.beforeRotation = video.srcObject
     return true
   })))
-  const start = performance.now()
   await host.locator('#people-list li').filter({ hasText: 'Removed' }).locator('[data-action=remove]').click()
+  await host.waitForSelector('#remove-dialog')
+  assert.equal(await host.textContent('#remove-person'), 'Removed')
+  assert.ok(await host.isVisible('#remove-dialog [autofocus]:focus'))
+  const start = performance.now()
+  await host.click('#confirm-remove')
   await removed.waitForFunction(() => document.querySelector('#entry-feedback').textContent.includes('removed'))
   await Promise.all(retained.map(page => page.waitForFunction(() =>
     [...document.querySelectorAll('.tile:not(.tile-self) video')].some(video =>

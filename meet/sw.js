@@ -1,5 +1,5 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const version = '0.19.1'
+const version = '0.20.0'
 const cacheName = cachePrefix + version
 let superseded = false
 const shell = './index.html'
@@ -40,7 +40,7 @@ function cacheableModel(response, pathname) {
 }
 
 async function fetchModel(cache, request, pathname) {
-  const cached = await cache.match(request)
+  const cached = await cache.match(request).catch(() => undefined)
   if (cached) {
     if (cacheableModel(cached, pathname)) return cached
     await cache.delete(request).catch(() => {})
@@ -80,15 +80,25 @@ self.addEventListener('activate', event => {
   })())
 })
 
-async function navigate(event, cache) {
+// Storage can become unavailable after a worker is installed. A failed
+// local read must not prevent an online meeting from loading.
+async function openCache() {
+  try { return await caches.open(cacheName) } catch { return null }
+}
+
+async function navigate(event) {
   // Use a fixed URL even for invitations. One conditional request checks
   // the entire release without revalidating dozens of modules on every visit.
   const key = new Request(new URL(shell, self.registration.scope), { cache: 'no-cache', referrerPolicy: 'no-referrer' })
-  const installed = await cache.match(key)
+  const lookup = openCache().then(async cache => {
+    if (!cache) return {}
+    return { cache, installed: await cache.match(key) }
+  }).catch(() => ({}))
   let page
   try {
     page = await fetch(key)
   } catch (error) {
+    const { installed } = await lookup
     if (installed && !superseded) return installed
     throw error
   }
@@ -101,8 +111,14 @@ async function navigate(event, cache) {
     // that and the browser's navigation check update the registration.
     // Starting another update inside this fetch can race the page load.
     superseded = true
-  } else if (!installed && !superseded && !self.registration.installing && !self.registration.waiting) {
-    event.waitUntil(cacheShell(cache).catch(() => {}))
+  } else {
+    // The network already supplied this release. Don't hold up the HTML
+    // for a local read that is only needed to repair an evicted shell.
+    event.waitUntil(lookup.then(({ cache, installed }) => {
+      if (cache && !installed && !superseded && !self.registration.installing && !self.registration.waiting) {
+        return cacheShell(cache)
+      }
+    }).catch(() => {}))
   }
   return page
 }
@@ -132,11 +148,11 @@ self.addEventListener('fetch', event => {
   if (!navigation && !assetPaths.has(url.pathname) && !modelAsset) return
 
   event.respondWith((async () => {
-    const cache = await caches.open(cacheName)
-    if (navigation) return navigate(event, cache)
-    const response = superseded ? await fetch(request, { cache: 'no-cache' }) :
+    if (navigation) return navigate(event)
+    const cache = superseded ? null : await openCache()
+    const response = !cache || superseded ? await fetch(request, { cache: 'no-cache' }) :
       modelAsset ? await fetchModel(cache, request, url.pathname).catch(() => Response.error()) :
-      await cache.match(request) ?? await fetch(request, { cache: 'no-cache' })
+      await cache.match(request).catch(() => undefined) ?? await fetch(request, { cache: 'no-cache' })
     return /\.(?:js|css)$/.test(url.pathname) ? scopedResponse(response) : response
   })())
 })

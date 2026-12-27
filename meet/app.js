@@ -23,7 +23,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.19.1'
+const version = '0.20.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoMetricsKey = 'ps-web-tools-meeting-video-metrics'
@@ -223,6 +223,7 @@ function freshMedia() {
 
 function showCall(visible) {
   if (!visible && id('participant-menu').open) id('participant-menu').close()
+  if (!visible && id('remove-dialog').open) id('remove-dialog').close()
   setCallSession(visible ? active.sessionId : null)
   id('entry').hidden = visible
   id('entry-footer').hidden = visible
@@ -702,13 +703,45 @@ function choosePanel(name, toggle = false) {
   }
 }
 
+// Bind confirmation to this exact participant and session. A stale dialog
+// must never apply to a replacement connection, even with an identical name.
+function confirmRemoval(session, peerId, userId, person) {
+  const dialog = id('remove-dialog')
+  text(id('remove-person'), person.name)
+  id('confirm-remove').onclick = async () => {
+    dialog.close()
+    if (active?.session !== session || active.exiting ||
+        session.activeCall.userIdFor(peerId) !== userId) return
+    const current = session.state.participants.find(entry => entry.userId === userId)
+    try {
+      if (current?.peerId === person.peerId && current.name === person.name &&
+          await session.remove(current.peerId)) return
+      notify('This participant or room setting has changed.')
+    } catch {
+      notify('The room action could not be completed.')
+    }
+  }
+  showDialogue('remove-dialog')
+}
+
+id('remove-dialog').addEventListener('close', event => {
+  if (event.target.open) return
+  id('confirm-remove').onclick = null
+  text(id('remove-person'), '')
+})
+
 async function performPersonAction(action, peerId) {
   const session = active?.session
   if (!session) return
   try {
     const userId = action === 'admit' || action === 'decline' ? null : session.activeCall.userIdFor(peerId)
-    const lobbyPeerId = userId && session.state.participants.find(person => person.userId === userId)?.peerId
-    if (!await session[action]?.(lobbyPeerId || peerId)) notify('This participant or room setting has changed.')
+    const person = userId && session.state.participants.find(person => person.userId === userId)
+    if (action === 'remove') {
+      if (person && session.state.isOrganizer) confirmRemoval(session, peerId, userId, person)
+      else notify('This participant or room setting has changed.')
+      return
+    }
+    if (!await session[action]?.(person?.peerId || peerId)) notify('This participant or room setting has changed.')
   } catch {
     notify('The room action could not be completed.')
   }
@@ -1223,6 +1256,11 @@ function returnHome() {
   loadLocation()
   id('open-create').focus()
 }
+id('preview-home').addEventListener('click', () => {
+  if (active || closing || clearing) return
+  media.releaseCapture()
+  returnHome()
+})
 id('post-home').addEventListener('click', returnHome)
 id('another-meeting').addEventListener('click', () => {
   returnHome()

@@ -81,9 +81,14 @@
 #view-speaker .view-icon { background-size: 100% 8px, 0, 7px 4px, 7px 4px; }
 #speaker-hint { margin-block: 6px 0; }
 .people-actions {
-  display: grid;
-  margin-block: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-block: 10px 7px;
 }
+.people-section .people-actions h3 { margin: 0; }
 .people-actions button, .people-view button {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -232,14 +237,13 @@
 .take-heading, .ai-output-header {
   display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
 }
-.take-heading .help-link, .ai-output-header .help-link { margin: 0; min-height: 36px; padding: 5px 2px; }
 #recordings-list p, #recordings-list small { color: var(--muted); font-size: .85rem; margin: 0; }
 #recordings-list p:empty, #transcript-feedback:empty { display: none; }
 #recordings-list select, #transcript-search { width: 100%; text-overflow: ellipsis; }
 #recordings-list audio, #transcript-audio { display: block; width: 100%; height: 42px; min-width: 0; }
 .take-actions, .take-confirm, .record-import { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
 .take-confirm p { flex-basis: 100%; }
-#recordings-list .button { font-size: .87rem; padding-inline: 10px; flex: 1 1 142px; }
+#recordings-list .button:not(.button-small) { font-size: .87rem; padding-inline: 10px; flex: 1 1 142px; }
 #recordings-list [data-record=notes] { flex-basis: 100%; }
 #recordings-list [data-record=delete], #recordings-list [role=alert], #recordings-list .take-warning,
 #record-error:not(:empty) { color: var(--leave-icon); }
@@ -277,7 +281,7 @@
 }
 #services-dialog .ai-key-row { margin-top: 6px; }
 .ai-key-row p { flex: 1; min-width: 120px; }
-#services-dialog .help-link, .ai-service-row .help-link { min-height: 32px; padding: 3px; margin: 0; }
+#ai-forget { color: var(--leave-icon); }
 .ai-disclosure, .ai-request {
   padding: 13px; border: 1px solid var(--line); background: var(--surface-raised); border-radius: 12px;
 }
@@ -295,7 +299,7 @@
 #transcript-estimate, #estimate-result {
   padding-block: 8px; border-block: 1px solid var(--line); font-variant-numeric: tabular-nums;
 }
-#transcript-estimate .help-link { margin: 0; min-height: 32px; padding: 0; }
+#estimate { margin-bottom: 6px; }
 #transcript-dialog #estimate-hint, #transcript-dialog #estimate-details { margin: 0; }
 .ai-request { display: grid; gap: 8px; font-size: .92rem; margin-block: 12px; }
 #transcript-percent { font-size: .84rem; font-variant-numeric: tabular-nums; }
@@ -331,7 +335,7 @@
 .ai-exports .button { flex: 1 1 120px; padding-inline: 7px; font-size: .84rem; }
 #summary-output, #transcript-output { margin-block: 14px; }
 #transcript-skip:not(:focus) {
-  position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; margin: 0;
+  position: absolute; width: 1px; height: 1px; min-height: 0; border: 0; padding: 0; margin: 0;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 #transcript-cues > div {
@@ -344,7 +348,7 @@
 }
 #transcript-speaker { flex: 1 1 145px; text-overflow: ellipsis; max-width: 100%; }
 #transcript-search { flex: 2 1 190px; }
-#transcript-current { margin: 0; margin-inline-start: auto; padding: 4px 0; min-height: 36px; font-size: .84rem; }
+#transcript-current { margin-inline-start: auto; }
 #transcript-pages { display: flex; align-items: center; gap: 5px; max-width: 100%; }
 #transcript-page {
   width: 10rem; min-height: 36px; padding: 4px 6px; font-size: .84rem; font-variant-numeric: tabular-nums;
@@ -356,7 +360,6 @@
 #transcript-pages button:hover:not(:disabled) { border-color: currentColor; }
 #summary-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 #summary-jump { flex: 1 1 155px; min-width: 0; width: 100%; text-overflow: ellipsis; }
-#summary-pause { margin: 0; padding: 4px 0; min-height: 36px; }
 #summary-text h4 { margin: 0 0 5px; font-size: .95rem; color: var(--accent-strong); }
 #summary-text h4:not(:first-child) { margin-top: 12px; padding-top: 10px; border-block-start: 1px solid var(--line); }
 #summary-text ul { padding-inline-start: 19px; margin: 5px 0; }

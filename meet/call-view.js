@@ -48,6 +48,17 @@ function personAction(label, kind, person, danger = false) {
   return button
 }
 
+// Keep unrelated controls connected, including between pointer down and up.
+// Remove obsolete rows before reconciling the order so a departure does not
+// move every remaining button or clear the keyboard focus.
+function reconcilePeople(list, rows) {
+  const retained = new Set(rows)
+  for (const row of [...list.children]) if (!retained.has(row)) row.remove()
+  for (const [index, row] of rows.entries()) {
+    if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null)
+  }
+}
+
 function stageIcon(name) {
   const span = el('span', `stage-icon stage-icon-${name}`)
   span.setAttribute('aria-hidden', 'true')
@@ -219,6 +230,8 @@ export class CallView {
   #unread = 0
   #readingHistory = false
   #peopleKey = ''
+  #peopleRows = new Map()
+  #waitingRows = new Map()
   #renderNames = new Map()
   #fileRows = new Map()
   #latestFileRows = []
@@ -607,6 +620,7 @@ export class CallView {
 
   setPanel(name, { enter = false } = {}) {
     const openingFiles = name === 'files' && this.#panel !== 'files'
+    const showWaiting = name === 'people' && this.#panel !== 'people' && !byId('waiting-list').hidden
     this.#panel = name
     byId('side-panel').hidden = !name
     byId('header-people').setAttribute('aria-expanded', String(name === 'people'))
@@ -619,6 +633,7 @@ export class CallView {
     if (name === 'chat' && !this.#readingHistory) this.#jumpChat()
     this.#scheduleLayout()
     if (openingFiles) byId('panel-files').scrollTop = 0
+    if (showWaiting) byId('panel-people').scrollTop = 0
     if (!enter || !name) return
     const first = name === 'chat' ? 'chat-log' : name === 'people' ? 'panel-people' :
       byId('incoming-files').hidden ? 'file-share-heading' : 'incoming-files-heading'
@@ -1161,7 +1176,7 @@ export class CallView {
   }
 
   renderPeople(state) {
-    const signature = JSON.stringify([locale(), state.participants, state.waiting, state.canApprove, state.isOrganizer])
+    const signature = JSON.stringify([locale(), state.selfPeerId, state.participants, state.waiting, state.canApprove, state.isOrganizer])
     if (signature === this.#peopleKey) return
     this.#peopleKey = signature
     const people = byId('people-list')
@@ -1169,9 +1184,9 @@ export class CallView {
     const focused = document.activeElement?.closest('button[data-action]')
     const wasWaiting = waiting.contains(focused)
     const restoreFocus = wasWaiting || people.contains(focused)
-    people.replaceChildren()
-    waiting.replaceChildren()
-    byId('waiting-list').hidden = !state.canApprove || !state.waiting.length
+    const nextPeople = new Map()
+    const nextWaiting = new Map()
+    byId('waiting-list').toggleAttribute('hidden', !state.canApprove || !state.waiting.length)
     const waitingCount = state.canApprove ? state.waiting.length : 0
     showCount('waiting-count', waitingCount)
     showCount('dock-waiting', waitingCount)
@@ -1184,6 +1199,15 @@ export class CallView {
     for (const person of state.participants) {
       this.#renderNames.set(person.peerId, person.name)
       const self = person.isSelf || person.peerId === state.selfPeerId
+      const id = person.userId ?? person.peerId
+      const key = JSON.stringify([locale(), person.peerId, person.name, self, person.connected, person.muted,
+        person.isOrganizer, state.isOrganizer])
+      const current = this.#peopleRows.get(id)
+      if (current?.key === key) {
+        nextPeople.set(id, current)
+        if (current.status) this.#personStatus.set(id, current.status)
+        continue
+      }
       const row = el('li', 'person')
       const name = el('div', 'person-name')
       name.append(el('strong', '', self ? t('{name} (you)', { name: person.name }) : person.name))
@@ -1194,7 +1218,7 @@ export class CallView {
         const status = el('span', 'person-connection')
         status.hidden = true
         name.append(status)
-        this.#personStatus.set(person.userId ?? person.peerId, status)
+        this.#personStatus.set(id, status)
       }
       row.append(name)
       if (!self && person.connected !== false) {
@@ -1207,21 +1231,33 @@ export class CallView {
         if (state.isOrganizer && !person.isOrganizer) controls.append(personAction('Remove', 'remove', person, true))
         if (controls.firstElementChild) row.append(controls)
       }
-      people.append(row)
+      nextPeople.set(id, { key, row, status: this.#personStatus.get(id) })
     }
     if (state.canApprove) {
       for (const person of state.waiting) {
+        const key = JSON.stringify([locale(), person.name])
+        const current = this.#waitingRows.get(person.peerId)
+        if (current?.key === key) {
+          nextWaiting.set(person.peerId, current)
+          continue
+        }
         const row = el('li', 'person')
         const name = el('strong', 'person-name', person.name)
         name.dir = 'auto'
         row.append(name)
         const controls = el('div', 'row-actions')
-        controls.append(personAction('Admit', 'admit', person), personAction('Decline', 'decline', person))
+        const admit = personAction('Admit', 'admit', person)
+        admit.className = 'button button-primary'
+        controls.append(admit, personAction('Decline', 'decline', person))
         row.append(controls)
-        waiting.append(row)
+        nextWaiting.set(person.peerId, { key, row })
       }
     }
-    if (restoreFocus) {
+    reconcilePeople(people, Array.from(nextPeople.values(), item => item.row))
+    reconcilePeople(waiting, Array.from(nextWaiting.values(), item => item.row))
+    this.#peopleRows = nextPeople
+    this.#waitingRows = nextWaiting
+    if (restoreFocus && document.activeElement !== focused) {
       const { action, id } = focused.dataset
       const otherActions = Array.from(byId('panel-people').querySelectorAll('button[data-action]'))
         .filter(button => button.dataset.id === id)
@@ -1406,6 +1442,8 @@ export class CallView {
     this.#visibleShares.clear()
     this.#clearAutomaticPins()
     this.#peopleKey = ''
+    this.#peopleRows.clear()
+    this.#waitingRows.clear()
     byId('people-list').replaceChildren()
     byId('waiting-people').replaceChildren()
     byId('waiting-list').hidden = true

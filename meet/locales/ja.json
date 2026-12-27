@@ -1,4 +1,6 @@
 {
+  "Remove from meeting?": "参加者を退出させますか？",
+  "Guests will need approval to join this call.": "この通話に参加するには承認が必要になります。",
   "Audio recordings": "音声の録音",
   "Stop recording": "録音を停止",
   "Resume recording": "録音を再開",

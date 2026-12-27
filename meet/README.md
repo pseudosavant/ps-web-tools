@@ -6,6 +6,7 @@ The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is
 
 ## Recent measurements
 
+- The [0.20.0 screen review](benchmarks/release-020.md) covers phone and desktop layouts, participant controls and startup reliability. The [portable download plan](benchmarks/portable.md) estimates the cost of a self-contained `meet.html`.
 - The [group call and recording report through 0.19.1](benchmarks/release-019.md) compares startup, frame gaps, CPU, GPU and call reliability on one Windows laptop. The [per-call data](benchmarks/groups-019.csv) includes unsuccessful trials.
 - [Edge encoder quality](benchmarks/edge-quality.md) explains the tradeoff between a sharper picture and interruptions during H.264 recovery.
 - [Camera restarts on Windows Edge](benchmarks/edge-restart.md) covers the hardware encoder delay, camera release and fresh frame checks.

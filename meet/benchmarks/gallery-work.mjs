@@ -94,6 +94,37 @@ async function check(size) {
     })
     if (!videos[1].parentElement.querySelector('.tile-detail').textContent.includes('949 kbps')) throw Error('Stale bitrate')
     result.tileMs = run(redraw)
+    session.canApprove = session.isOrganizer = true
+    session.waiting = [{ name: 'Guest', peerId: 'waiting' }]
+    view.renderPeople(session)
+    result.peopleStableMs = run(() => view.renderPeople(session))
+    result.peopleMuteMs = run(i => {
+      participants[1].muted = Boolean(i % 2)
+      view.renderPeople(session)
+    })
+    view.setPanel('people')
+    const panel = byId('panel-people')
+    const admit = panel.querySelector('[data-action=admit]')
+    admit.focus()
+    observer.observe(panel, { childList: true, subtree: true })
+    participants[1].muted = false
+    view.renderPeople(session)
+    result.peopleWrites = observer.takeRecords().length
+    observer.disconnect()
+    result.keptAdmit = document.activeElement === admit
+    if (!panel.querySelector('[data-id="1"][data-action=mute]')) throw Error('Stale mute action')
+    session.waiting = []
+    view.renderPeople(session)
+    if (!byId('waiting-list').hidden || panel.querySelector('[data-action=admit]')) throw Error('Stale waiting list')
+    participants.reverse()
+    participants[0].name = 'New name'
+    view.renderPeople(session)
+    if (byId('people-list').firstChild.querySelector('strong').textContent !== 'New name') throw Error('Stale order')
+    participants.reverse()
+    session.isOrganizer = false
+    view.renderPeople(session)
+    if (panel.querySelector('[data-action=remove]')) throw Error('Stale organizer controls')
+    view.setPanel(null)
     // Count localized number formatting separately from the timing runs.
     const number = Intl.NumberFormat.prototype
     const format = Object.getOwnPropertyDescriptor(number, 'format')
@@ -172,6 +203,8 @@ async function check(size) {
     assert.equal(result.unchangedFormats, 0)
     assert.equal(result.oneRateFormats, 4)
     assert.equal(result.hiddenWrites, 0)
+    assert.ok(result.keptAdmit)
+    assert.ok(result.peopleWrites <= 2)
     assert.equal(result.speakerStyleReads, 0)
     assert.equal(result.speakerWidthReads, 0)
     assert.ok(result.progressWrites <= 2)

@@ -9,7 +9,7 @@ const modelRoot = scope + 'vendor/background-effects/longpipe/'
 const current = JSON.parse(await readFile(new URL('../package.json', import.meta.url))).version
 const marker = `<meta name="room-to-meet-version" content="${current}">`
 
-function worker({ active = null, waiting = null } = {}) {
+function worker({ active = null, waiting = null, storage = {} } = {}) {
   const listeners = new Map()
   const entries = new Map()
   const network = new Map()
@@ -26,7 +26,10 @@ function worker({ active = null, waiting = null } = {}) {
         entries.set(request.url, new Response(path))
       }
     },
-    match: async request => entries.get(request.url)?.clone(),
+    match: async request => {
+      await storage.match?.()
+      return entries.get(request.url)?.clone()
+    },
     delete: async request => entries.delete(request.url),
     put: async (request, response) => entries.set(request.url, response)
   }
@@ -39,7 +42,7 @@ function worker({ active = null, waiting = null } = {}) {
       actions.push(['settle', ms])
       queueMicrotask(callback)
     },
-    caches: { open: async () => cache },
+    caches: { open: async () => { await storage.open?.(); return cache } },
     self: {
       registration: { scope, active, waiting, update: async () => actions.push('update') },
       skipWaiting: async () => actions.push('skipWaiting'),
@@ -77,6 +80,37 @@ function worker({ active = null, waiting = null } = {}) {
     }
   }
 }
+
+test('a storage failure does not strand an online invite or send its parameters', async () => {
+  for (const method of ['open', 'match']) {
+    const app = worker({ storage: { [method]() { throw new Error('Storage disabled') } } })
+    app.network.set(scope + 'index.html', new Response(marker))
+    app.network.set(scope + 'app.js', new Response('online'))
+    app.network.set(modelRoot + 'model.js', new Response('weights'))
+    assert.equal(await (await app.request(scope + '?private#secret', { mode: 'navigate' })).text(), marker)
+    const script = await app.request(scope + 'app.js')
+    assert.equal(script.headers.get('cache-control'), 'no-store')
+    assert.equal(await script.text(), 'online')
+    assert.equal(await (await app.request(modelRoot + 'model.js')).text(), 'weights')
+    await Promise.all(app.pending)
+    assert.equal(app.entries.size, 0)
+    assert.deepEqual(app.requests, ['index.html', 'app.js', 'vendor/background-effects/longpipe/model.js']
+      .map(name => [scope + name, 'no-cache']))
+  }
+})
+
+test('a slow cache read stays off the online navigation path and still repairs a missing shell', async () => {
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  const app = worker({ storage: { match: () => held } })
+  app.network.set(scope + 'index.html', new Response(marker))
+  const page = await app.request(scope, { mode: 'navigate' })
+  assert.equal(await page.text(), marker)
+  assert.equal(app.entries.size, 0)
+  release()
+  await Promise.all(app.pending)
+  assert.ok(app.entries.has(scope + 'app.js'))
+})
 
 test('the nested Pages install has a separate app identity and a complete local shell', async () => {
   const app = worker()

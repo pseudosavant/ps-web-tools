@@ -1,5 +1,4 @@
 import { createInvite, meetingLabel, readInvite } from './invite.js'
-import { clearGuestQr, renderGuestQr } from './invite-qr.js'
 import { createCalendarPanel, createScheduleEditor } from './calendar.js'
 import { setupSavedMeetings } from './saved-meetings.js'
 import { initials } from './call-view.js'
@@ -188,7 +187,10 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
   id('open-create').addEventListener('click', meetNow)
 
   function resetFields() {
-    clearGuestQr()
+    id('guest-qr').open = false
+    id('guest-qr-image').hidden = id('guest-qr-error').hidden = true
+    const canvas = id('guest-qr-canvas')
+    canvas.width = canvas.height = 1
     id('guest-copy-field').hidden = id('private-copy-field').hidden = true
     id('private-details').open = false
     id('guest-link').value = id('private-copy-value').value = ''
@@ -267,9 +269,21 @@ export function setupInvitations({ showDialogue, notify, setFeedback, canStart, 
     ready.close()
     edit('edit', shown.entry)
   })
-  id('guest-qr').addEventListener('toggle', event => {
-    if (event.currentTarget.open && shown?.dialog.open && id('guest-qr-error').hidden && id('guest-qr-canvas').width === 1) {
-      renderGuestQr(shown.guestUrl, true)
+  id('guest-qr').addEventListener('toggle', async event => {
+    const details = event.currentTarget
+    const current = shown
+    const image = id('guest-qr-image')
+    const visible = () => current && shown === current && current.dialog.open && details.open && image.hidden
+    if (!visible()) return
+    id('guest-qr-error').hidden = true
+    try {
+      // A slow or unavailable QR library must never block joining a call.
+      const { drawGuestInviteQr } = await import('./invite-qr.js')
+      if (!visible()) return
+      drawGuestInviteQr(id('guest-qr-canvas'), current.guestUrl)
+      image.hidden = false
+    } catch {
+      if (visible()) id('guest-qr-error').hidden = false
     }
   })
   id('share-guest').addEventListener('click', async () => {

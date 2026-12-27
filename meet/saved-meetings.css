@@ -2,13 +2,6 @@
   width: min(510px, calc(100vw - 26px));
   padding: clamp(14px, 4vw, 22px);
 }
-#saved-dialog .dialog-header {
-  position: sticky;
-  top: -1px;
-  z-index: 1;
-  background: var(--card);
-  padding-block: 4px;
-}
 #saved-content {
   display: grid;
   gap: 12px;

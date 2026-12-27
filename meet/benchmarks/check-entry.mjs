@@ -16,7 +16,7 @@ const { guestUrl } = await createInvite({}, home)
 const locales = ['en', 'de', 'es', 'fr', 'hi', 'ja', 'ar', 'pt-BR', 'zh-Hans']
 const sizes = [[320, 568], [360, 640], [375, 667], [390, 844], [540, 720],
   [667, 375], [768, 448], [844, 390], [1280, 800]]
-const report = { engine, version: browser.version(), sizes: {}, overflow: [], dialogs: 0,
+const report = { engine, version: browser.version(), sizes: {}, overflow: [], dialogs: 0, toolbars: 0, wrapped: {},
   micFailure: 0, cameraFailure: 0, revealFocus: 0, pickerFocus: 0, errorDescriptions: 0 }
 
 async function check(locale) {
@@ -127,6 +127,25 @@ async function check(locale) {
       assert.equal(await page.textContent('#ai-key-error'), '')
     }
     assert.deepEqual(await page.evaluate(() => window.attempts), ['audio', 'camera', 'audio', 'audio'])
+    // Layout only. Keep the isolated page offline and never join a room.
+    await page.evaluate(() => {
+      for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close()
+      document.getElementById('entry').hidden = true
+      document.getElementById('call').hidden = false
+      document.body.classList.add('is-in-call')
+    })
+    for (const width of [320, 360, 366, 375, 390, 412, 460, 461, 540, 768, 844, 1280]) {
+      await page.setViewportSize({ width, height: 740 })
+      const wrapped = await page.evaluate(() => {
+        const labels = [...document.querySelectorAll('.dock-button > span:not([class])')]
+        return labels.filter(el => el.offsetHeight > parseFloat(getComputedStyle(el).fontSize) * 1.8)
+          .map(el => el.parentElement.id)
+      })
+      await fits('toolbar ' + width, '.dock, .dock button')
+      if (wrapped.length) report.wrapped[locale] = (report.wrapped[locale] ?? 0) + wrapped.length
+      if (locale === 'en' && !baseline) assert.deepEqual(wrapped, [], 'Wrapped at ' + width)
+      report.toolbars++
+    }
     assert.deepEqual(errors, [])
   } catch (error) {
     console.error(locale, errors, await page.evaluate(() => ({

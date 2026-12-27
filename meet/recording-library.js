@@ -226,7 +226,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       }, 'button button-danger')
       heading.after(confirmActions)
       cancel.focus()
-    }, 'help-link')
+    }, 'button button-quiet button-small')
 
     let restore
     if (snapshot) {
