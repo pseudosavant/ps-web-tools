@@ -10,7 +10,7 @@ assert.ok(['chromium', 'firefox', 'webkit'].includes(engine))
 const archive = process.env.RECORDING_ARCHIVE
 assert.ok(archive, 'Set RECORDING_ARCHIVE to a Room to Meet ZIP.')
 const home = 'http://127.0.0.1:4173/'
-const modules = ['recording-files.js', 'recording-worker.js', 'recording-import.js', 'speech-audio.js']
+const modules = ['recording-files.js', 'resources.js', 'recording-worker.js', 'recording-import.js', 'speech-audio.js']
 const browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.CHROME_PATH || undefined } : {})
 try {
   const page = await browser.newPage({ serviceWorkers: 'block' })

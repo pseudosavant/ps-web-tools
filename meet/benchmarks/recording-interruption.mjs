@@ -19,7 +19,7 @@ const browser = await playwright[engine].launch({
 try {
   const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 390, height: 780 } })
   const home = 'http://127.0.0.1:4173/'
-  const modules = ['invite.js', 'recording-audio.js', 'recording-files.js', 'recording-import.js',
+  const modules = ['invite.js', 'recording-audio.js', 'recording-files.js', 'resources.js', 'recording-import.js',
     'recording-worker.js', 'recording-recovery.js', 'recording-session.js']
   await page.route('**/*', route => {
     const url = route.request().url()

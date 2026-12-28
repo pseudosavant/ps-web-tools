@@ -32,7 +32,7 @@ async function openContext() {
   await context.route('**/*', route => {
     const url = route.request().url()
     if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<button>Start</button>' })
-    for (const file of ['recording-audio.js', 'recording-recovery.js', 'recording-files.js', 'recording-worker.js', 'recording-import.js']) {
+    for (const file of ['recording-audio.js', 'recording-recovery.js', 'recording-files.js', 'resources.js', 'recording-worker.js', 'recording-import.js']) {
       if (url === origin + file) return route.fulfill({ path: fileURLToPath(new URL('../' + file, import.meta.url)) })
     }
     return route.abort()
