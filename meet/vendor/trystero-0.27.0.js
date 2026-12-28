@@ -29,6 +29,14 @@ export function forgetRoomKeys(password, appId, roomId) {
   Do.delete(JSON.stringify([password, appId, roomId]))
 }
 
+// Meeting integration. These two per-document caches would otherwise
+// retain peer signing identities and verified public keys across meetings.
+// Drop the cache references only after the final lobby has shut down.
+export function releasePeerCaches() {
+  xs.clear()
+  Fo.clear()
+}
+
 // Expose the bundled topic adapter and the existing Nostr strategy for Meeting.
 export { qi as createTopicStrategy, meetingNostrTopics as nostrTopics }
 

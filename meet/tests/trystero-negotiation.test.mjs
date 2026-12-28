@@ -6,8 +6,21 @@ import { setImmediate as flush } from 'node:timers/promises'
 // Expose the pinned bundle's peer constructor only in this in-memory module.
 // This runs Trystero's actual negotiation logic without a browser or relays.
 const source = await readFile(new URL('../vendor/trystero-0.27.0.js', import.meta.url), 'utf8')
-const fixture = Buffer.from(`${source}\nexport { Mi as createPeer }\n//# sourceURL=trystero-fixture.js`)
-const { createPeer } = await import(`data:text/javascript;base64,${fixture.toString('base64')}`)
+const fixture = Buffer.from(`${source}
+export { Mi as createPeer }
+export function seedCaches() { xs.set('test', {}); Fo.set('test', {}) }
+export function peerCacheSize() { return xs.size + Fo.size }
+//# sourceURL=trystero-fixture.js`)
+const { createPeer, releasePeerCaches, seedCaches, peerCacheSize } =
+  await import(`data:text/javascript;base64,${fixture.toString('base64')}`)
+
+test('the pinned transport releases both peer caches when the final lobby closes', () => {
+  seedCaches()
+  assert.equal(peerCacheSize(), 2)
+  releasePeerCaches()
+  releasePeerCaches()
+  assert.equal(peerCacheSize(), 0)
+})
 
 async function answeringPeer(blockAt) {
   const gate = Promise.withResolvers()

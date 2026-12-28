@@ -1,6 +1,6 @@
 import {
   createTopicStrategy, createUserIdentity, deferredNostrRelays, exportUserIdentity, forgetRoomKeys, getRelaySockets,
-  importUserIdentity, nostrTopics, prepareRoomKeys,
+  importUserIdentity, nostrTopics, prepareRoomKeys, releasePeerCaches,
 } from './vendor/trystero-0.27.0.js'
 import { CallDiscovery } from './call-discovery.js'
 import { importOrganizerKeys, isToken, toToken } from './invite.js'
@@ -241,6 +241,8 @@ function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, d
   return room
 }
 
+let activeLobbies = 0
+
 export async function connectMeeting(invite, { signal, timing } = {}) {
   signal?.throwIfAborted()
   // Verify the invite locally before signaling opens connections to the discovery relays.
@@ -248,19 +250,25 @@ export async function connectMeeting(invite, { signal, timing } = {}) {
   signal?.throwIfAborted()
   const { identity, release, fresh } = await loadIdentity(invite.roomId, signal)
   const lobby = lobbyRecovery(signal)
+  const rendezvous = lobbyRendezvous(invite)
+  activeLobbies++
+  let released = false
+  function releaseIdentity() {
+    if (released) return
+    released = true
+    lobby.stop()
+    forgetRoomKeys(invite.secret, lobbyAppId, rendezvous)
+    release?.()
+    if (--activeLobbies === 0) releasePeerCaches()
+  }
   try {
     signal?.throwIfAborted()
-    const rendezvous = lobbyRendezvous(invite)
     const room = joinMeetingRoom(lobbyAppId, rendezvous, invite.secret, identity, timing, 'lobby', null, signal, lobby)
     if (fresh) {
       try { sessionStorage.setItem(identityPrefix + invite.roomId, exportUserIdentity(identity)) } catch {}
     }
     return {
-      room, organizerKeys, syncRecovery: lobby.sync, releaseIdentity() {
-        lobby.stop()
-        forgetRoomKeys(invite.secret, lobbyAppId, rendezvous)
-        release?.()
-      },
+      room, organizerKeys, syncRecovery: lobby.sync, releaseIdentity,
       async joinCall({ id, secret } = {}, { signal: callSignal, discovery } = {}) {
         signal?.throwIfAborted()
         callSignal?.throwIfAborted()
@@ -273,8 +281,7 @@ export async function connectMeeting(invite, { signal, timing } = {}) {
       },
     }
   } catch (error) {
-    lobby.stop()
-    release?.()
+    releaseIdentity()
     throw error
   }
 }

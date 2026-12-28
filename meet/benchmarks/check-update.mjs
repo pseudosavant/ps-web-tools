@@ -20,7 +20,7 @@ function previous(tag) {
   if (archives.has(tag)) return archives.get(tag)
   const id = versions[tag]
   const names = execFileSync('git', ['-c','core.safecrlf=false','diff','--diff-filter=M','--name-only','--relative',id, '--', '.'], { encoding:'utf8' })
-  const files = names.trim().split('\n').filter(name => /^[\w.-]+\.(?:html|js|css)$/.test(name))
+  const files = names.trim().split('\n').filter(name => /^(?:vendor\/)?[\w.-]+\.(?:html|js|css)$/.test(name))
   const archive = new Map(files.map(file => [file, execFileSync('git', ['show', id+':meet/'+file])]))
   archives.set(tag, archive)
   return archive

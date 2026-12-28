@@ -77,4 +77,25 @@ try {
       await page.context().close()
     }
   }
+  // A transient missing module must not leave buttons that appear usable
+  // but ignore clicks. A normal reload of the invite must still recover.
+  const page = await browser.newPage({ serviceWorkers: 'block' })
+  let missing = true
+  await page.route('**/*', route => {
+    const url = route.request().url()
+    const name = url.slice(site.length).split(/[?#]/)[0] || 'index.html'
+    const path = resolve(source, name)
+    if (!url.startsWith(site) || !path.startsWith(source + sep)) return route.abort()
+    if (missing && name === 'media.js') return route.abort()
+    return route.fulfill({ path })
+  })
+  await page.goto(guestUrl)
+  await page.waitForSelector('#entry-loading .hint', { timeout: 15000 })
+  assert.equal(await page.isVisible('#open-create'), false)
+  assert.equal(await page.isVisible('#entry-settings'), false)
+  missing = false
+  await page.reload()
+  await page.waitForSelector('#join-button')
+  assert.equal(await page.isVisible('#entry-loading'), false)
+  console.log('Missing module and reload passed')
 } finally { await browser.close() }
