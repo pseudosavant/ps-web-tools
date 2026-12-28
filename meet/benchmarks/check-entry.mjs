@@ -117,6 +117,18 @@ async function check(locale) {
     await page.waitForSelector('[data-version]:not(:empty)')
     await checkInvitation(page, fits)
     await page.click('#open-join')
+    const checkCleared = async selector => {
+      for (const key of ['Control+z', 'Control+y', 'Control+Shift+z']) {
+        await page.press(selector, key)
+        assert.ok(!await page.inputValue(selector), 'An old value was restored in ' + selector)
+      }
+    }
+    if (!baseline && locale === 'en') {
+      await page.fill('#invite-input', guestUrl)
+      await page.click('#back-from-invite')
+      await page.click('#open-join')
+      await checkCleared('#invite-input')
+    }
     await page.fill('#invite-input', 'incomplete')
     await page.press('#invite-input', 'Enter')
     await page.waitForSelector('#invite-input[aria-invalid=true]')
@@ -182,6 +194,11 @@ async function check(locale) {
       await page.fill('#ai-key', 'invalid-fixture')
       assert.equal(await page.getAttribute('#ai-key', 'aria-invalid'), null)
       assert.equal(await page.textContent('#ai-key-error'), '')
+      if (locale === 'en') {
+        await page.keyboard.press('Escape')
+        await page.click('#settings-ai')
+        await checkCleared('#ai-key')
+      }
     }
     assert.deepEqual(await page.evaluate(() => window.attempts), ['audio', 'camera', 'audio', 'audio'])
     // Layout only. Keep the isolated page offline and never join a room.

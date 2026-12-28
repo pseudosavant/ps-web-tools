@@ -1,6 +1,7 @@
 import { clearSavedMeetings, savePreference } from './saved-meetings.js'
 import { clearRenderers } from './longpipe-selection.js'
 import { recentHealth } from './call-health.js'
+import { replaceLocalizedField } from './i18n.js'
 
 // Only Room to Meet's preferences are in scope on this shared origin.
 const preferences = [
@@ -23,6 +24,17 @@ const preferences = [
   savePreference,
 ]
 const storageTimeout = 3000
+
+// Reset only between uses. Setting the value alone leaves an editor undo
+// stack in some browsers. WebKit can restore text even after a detach.
+// Bind events on the containing form or rebind them to the new control.
+export function clearPrivateField(field) {
+  field.value = ''
+  const fresh = field.cloneNode(false)
+  field.replaceWith(fresh)
+  replaceLocalizedField(field, fresh)
+  return fresh
+}
 
 function clearRejoinData() {
   const store = globalThis.sessionStorage

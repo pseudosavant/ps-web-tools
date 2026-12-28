@@ -5,13 +5,14 @@ import { t } from './i18n.js'
 import { configured, temporaryKey, selectedService, serviceName, saveService, removeKey, ServiceError, summarize } from './ai-services.js'
 import { parallelClips, transcriptSpeakers, editCue, clean, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
 import { meetingArchive } from './meeting-archive.js'
+import { clearPrivateField } from './privacy-tools.js'
 
 const id = name => document.getElementById(name)
 
 export function setupTranscripts({ showDialogue, download, protect, notify, onProgress, saveArchive }) {
   const services = id('services-dialog')
   const picker = id('ai-provider')
-  const input = id('ai-key')
+  let input = id('ai-key')
   const temporary = id('ai-temporary')
   const dialog = id('transcript-dialog')
   const feedback = id('transcript-feedback')
@@ -40,7 +41,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       input.value.trim() || !configured(picker.value) ? 'Save key' : 'Use this provider')
   }
   function resetKey() {
-    input.value = ''
+    input = clearPrivateField(input)
     const saved = configured(picker.value)
     id('ai-forget').hidden = !saved
     temporary.checked = temporaryKey(picker.value)
@@ -68,10 +69,10 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   id('settings-ai').onclick = id('transcript-settings').onclick = configure
   picker.onchange = resetKey
   temporary.onchange = keyLabel
-  input.oninput = keyLabel
-  input.onkeydown = event => {
-    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); save() }
-  }
+  services.addEventListener('input', event => { if (event.target === input) keyLabel() })
+  services.addEventListener('keydown', event => {
+    if (event.target === input && event.key === 'Enter' && !event.isComposing) { event.preventDefault(); save() }
+  })
   id('ai-save').onclick = save
   id('ai-forget').onclick = () => {
     try {
@@ -83,7 +84,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     } catch (error) { id('ai-key-error').textContent = t(error.message) }
   }
   services.addEventListener('close', () => {
-    input.value = ''
+    if (!services.open) input = clearPrivateField(input)
     render()
   })
 
@@ -342,8 +343,8 @@ function setupReview(audio, preview, showDialogue, changed) {
   const current = id('transcript-current')
   const edit = id('transcript-edit')
   const editor = id('edit-line-dialog')
-  const name = id('edit-line-speaker')
-  const line = id('edit-line-text')
+  let name = id('edit-line-speaker')
+  let line = id('edit-line-text')
   const save = id('edit-line-save')
   const clock = document.createElement('bdi')
   clock.dir = 'ltr'
@@ -374,7 +375,7 @@ function setupReview(audio, preview, showDialogue, changed) {
     validate()
     showDialogue('edit-line-dialog')
   }
-  name.oninput = line.oninput = validate
+  editor.addEventListener('input', validate)
   save.onclick = () => {
     if (!correcting || !take || !editor.open) return
     const cue = correcting
@@ -397,7 +398,9 @@ function setupReview(audio, preview, showDialogue, changed) {
   editor.addEventListener('close', () => {
     if (editor.open) return
     correcting = null
-    name.value = line.value = id('edit-line-time').textContent = ''
+    name = clearPrivateField(name)
+    line = clearPrivateField(line)
+    id('edit-line-time').textContent = ''
   })
   edit.onclick = () => {
     editing = !editing

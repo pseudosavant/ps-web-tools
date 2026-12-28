@@ -1,4 +1,5 @@
 import { t } from './i18n.js'
+import { clearPrivateField } from './privacy-tools.js'
 
 const id = name => document.getElementById(name)
 
@@ -67,7 +68,7 @@ function chatViewport() {
 export function setupChatHistory(notify) {
   const log = id('chat-log')
   const tools = id('chat-tools')
-  const field = id('chat-search')
+  let field = id('chat-search')
   const count = id('chat-matches')
   const back = id('chat-previous')
   const forward = id('chat-next')
@@ -139,9 +140,9 @@ export function setupChatHistory(notify) {
   function step(direction) {
     if (matches.length) display(matches[(matches.indexOf(selected) + direction + matches.length) % matches.length], true)
   }
-  field.addEventListener('input', () => search(true))
-  field.addEventListener('keydown', event => {
-    if (event.isComposing) return
+  tools.addEventListener('input', event => { if (event.target === field) search(true) })
+  tools.addEventListener('keydown', event => {
+    if (event.target !== field || event.isComposing) return
     if (event.key === 'Enter') {
       event.preventDefault()
       step(event.shiftKey ? 1 : -1)
@@ -205,7 +206,8 @@ export function setupChatHistory(notify) {
       tools.hidden = true
       markCurrent(null)
       messages.length = 0
-      field.value = ''
+      field = clearPrivateField(field)
+      clearPrivateField(id('chat-input'))
       search(false)
     },
     clearSearch() {

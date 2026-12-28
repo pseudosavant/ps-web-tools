@@ -107,12 +107,18 @@ function readSnapshot() {
       if (!source?.trim()) continue
       entries.push({
         node: element, source, last: source,
-        read: () => element.getAttribute(name),
-        write: value => element.setAttribute(name, value),
+        read() { return this.node.getAttribute(name) },
+        write(value) { this.node.setAttribute(name, value) },
       })
     }
   }
   return entries
+}
+
+// A private editor can be replaced between calls to discard its undo
+// history. Keep translating its original labels and placeholder.
+export function replaceLocalizedField(previous, next) {
+  for (const entry of snapshot) if (entry.node === previous) entry.node = next
 }
 
 export function staticSources() {

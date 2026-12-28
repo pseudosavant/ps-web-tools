@@ -1,6 +1,6 @@
 import { embedded, entryUrl, readAsset } from './resources.js'
 import { inviteLinks, isToken, newToken, readInvite } from './invite.js'
-import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
+import { clearMeetingData, clearPrivateField, downloadDiagnostics } from './privacy-tools.js'
 import { CallHealth } from './call-health.js'
 import { setupInvitations } from './invitations.js'
 import { clearTemporaryKeys, configured } from './ai-services.js'
@@ -302,8 +302,7 @@ function displayMeetingTitle(title) {
 }
 
 function clearInvitePaste() {
-  const input = id('invite-input')
-  input.value = ''
+  const input = clearPrivateField(id('invite-input'))
   input.removeAttribute('aria-invalid')
 }
 
@@ -1258,7 +1257,8 @@ function saveBackgroundImage(image, revision) {
 id('open-join').addEventListener('click', () => openEntryStep('invite', 'invite-input'))
 id('back-from-invite').addEventListener('click', () => openEntryStep('home', 'open-join'))
 
-id('invite-input').addEventListener('input', event => {
+id('invite-form').addEventListener('input', event => {
+  if (event.target.id !== 'invite-input') return
   event.target.removeAttribute('aria-invalid')
   setFeedback()
 })
@@ -1614,7 +1614,8 @@ id('panel-tabs').addEventListener('keydown', event => navigateTabs(event, panelT
 }))
 id('close-panel').addEventListener('click', closePanel)
 id('chat-form').addEventListener('submit', sendChat)
-id('chat-input').addEventListener('keydown', event => {
+id('chat-form').addEventListener('keydown', event => {
+  if (event.target.id !== 'chat-input') return
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 ||
     window.matchMedia('(pointer: coarse)').matches) return
   event.preventDefault()
