@@ -9,6 +9,22 @@ function format() {
 
 export function canRecord() { return Boolean(format()) }
 
+const recordingLimit = 3 * 1024 ** 3
+const mixBitrate = 48000
+const micBitrate = 32000
+
+// Browser quota is an estimate for this origin, not free disk space. Allow
+// for 15 minutes of the requested mono bitrates or observed growth if higher.
+export function recordingPressure({ bytes = 0, microphones, recovery, failed }, elapsed, estimate) {
+  const rate = Math.max((mixBitrate + micBitrate * microphones) / 8, elapsed >= 30000 ? bytes * 1000 / elapsed : 0)
+  const reserve = Math.max(16 * 1024 ** 2, rate * 900)
+  if (bytes >= recordingLimit - reserve) return 'Recording near the size limit. Stop and download it soon.'
+  if (failed) return 'Could not save the recovery copy. Recording continues in this tab.'
+  if (recovery && Number.isFinite(estimate?.quota) && Number.isFinite(estimate.usage) &&
+      estimate.quota - estimate.usage < reserve) return 'Browser storage is low. The recovery copy may be incomplete.'
+  return ''
+}
+
 export function recordingInput(person, data) {
   const remote = data.remote.get(person.peerId)
   const live = person.isSelf ? data.localMicrophoneOn : remote?.microphoneOn
@@ -28,7 +44,8 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
   const channels = new Map()
   const gaps = []
   const page = globalThis.document
-  let mix, limiter, clock, start, checkpoint, closed = false, bytes = 0, failed = false, shared = false
+  const storage = { bytes: 0, microphones: 0, recovery }
+  let mix, limiter, clock, start, checkpoint, closed = false, failed = false, shared = false
   let pause, frozen = false, startup, deadline, automatic, lastFlush = -Infinity
   const elapsed = () => start === undefined ? 0 : pause?.atMs ?? Math.round((context.currentTime - start) * 1000)
   // A laptop can sleep without a freeze or audio state event. Detect a
@@ -158,10 +175,10 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
         if (!index && !closed) sampleClock()
         if (!event.data.size) return
         parts.push(event.data)
-        bytes += event.data.size
+        storage.bytes += event.data.size
         checkpoint?.append(index, label, row.offsetMs, event.data.type || mimeType, elapsed(), event.data)
         // Leave headroom below the classic ZIP size limit for final chunks.
-        if (bytes > 3 * 1024 ** 3) fail()
+        if (storage.bytes > recordingLimit) fail()
       }
       recorder.onerror = fail
       recorder.onstop = () => {
@@ -171,6 +188,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
     })
     recorder.start(3000)
     tracks.push(row)
+    storage.microphones = index
     return row
   }
 
@@ -215,7 +233,7 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
       clock.start()
       start = context.currentTime
       sampleClock(true)
-      mix = addTrack('', 48000)
+      mix = addTrack('', mixBitrate)
       limiter = context.createDynamicsCompressor()
       limiter.threshold.value = -6
       limiter.knee.value = 6
@@ -223,14 +241,17 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
       limiter.attack.value = .003
       limiter.release.value = .15
       limiter.connect(mix.destination)
-      if (recovery) checkpoint = startRecovery(onRecoveryError, gaps)
+      if (recovery) checkpoint = startRecovery(() => {
+        storage.failed = true
+        onRecoveryError?.()
+      }, gaps)
     }
     const present = new Set()
     for (const person of people) {
       present.add(person.userId)
       let row = channels.get(person.userId)
       if (!row) {
-        row = addTrack(person.name, 32000)
+        row = addTrack(person.name, micBitrate)
         channels.set(person.userId, row)
       }
       setInput(row, recordingInput(person, data), person.isSelf ? undefined : leases?.get(person.peerId))
@@ -285,5 +306,5 @@ export function createAudioRecording(onFailure, { recovery = false, onRecoveryEr
     }
   }
 
-  return { ready, update, elapsed, resume, finish }
+  return { ready, update, elapsed, resume, finish, storage }
 }

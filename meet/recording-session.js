@@ -24,7 +24,7 @@ export function createRecordingSession({ openRoom, getState, getMedia, send, cha
 
   function status() {
     if (owner) return { role: 'owner', phase: owner.ready ? 'live' : 'starting',
-      elapsed: owner.audio.elapsed(), excluded: owner.excluded, interrupted: owner.interrupted }
+      elapsed: owner.audio.elapsed(), excluded: owner.excluded, interrupted: owner.interrupted, storage: owner.audio.storage }
     if (guest) return { role: 'guest', phase: 'live', name: guest.name, id: guest.id }
     return null
   }

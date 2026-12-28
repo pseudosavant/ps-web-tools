@@ -58,7 +58,7 @@ export function dualRenderer(source,settings) {
 }
 
 export async function overrides16(trial,opts,dir) {
-  const load=async name=>trial.get(name)??await readFile(resolve(dir,name),'utf8')
+  const load=async name=>trial.get(name)??(await readFile(resolve(dir,name),'utf8')).replaceAll('\r\n','\n')
   if(opts.encoder) trial.set('vendor/background-effects/longpipe/model_small.f16.bin',await readFile(resolve(process.env.LAB,'encoder',opts.encoder+'.bin')))
   if(opts.dual) trial.set('longpipe-webgl.js',dualRenderer(await load('longpipe-webgl.js'),opts.dual))
   if(opts.gpu) {

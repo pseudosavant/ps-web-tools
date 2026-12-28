@@ -2,6 +2,7 @@ import { listRecoveries, recoverRecording, deleteRecovery, clearRecoveries } fro
 import { t } from './i18n.js'
 import { setupTranscripts } from './transcript-view.js'
 import { openRecording, recordingDate } from './recording-import.js'
+import { openTranscript } from './meeting-archive.js'
 import { createPreview } from './recording-player.js'
 
 const id = name => document.getElementById(name)
@@ -74,7 +75,10 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
   let snapshots = [], refreshId = 0, expiryTimer, scanning
   const hasAudio = () => Boolean(takes.length || snapshots.length || finalizing)
   let finalizing = 0, generation = 0, checking
-  const transcripts = setupTranscripts({ showDialogue, download, protect, notify, onProgress: showProgress })
+  const transcripts = setupTranscripts({
+    showDialogue, download, protect, notify, onProgress: showProgress,
+    saveArchive: (take, blob) => save(take, 'meeting.zip', blob),
+  })
 
   function guard(event) {
     event.preventDefault()
@@ -119,7 +123,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     // A browser can confirm that we requested the download, not that the
     // user kept the file. Leave the original available to download again.
     if (!take.downloaded) take.mixOnly = Boolean(take.files.count && name === take.files.mix.name)
-    if (name === 'tracks.zip') take.mixOnly = false
+    if (name.endsWith('.zip')) take.mixOnly = false
     take.downloaded = true
     take.feedback = downloadStarted
     updateExport(take)
@@ -356,7 +360,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     row.append(actions, meter, feedback, status, progress)
     previews.set(take, { player, feedback, status, meter, zip, progress })
     updateExport(take)
-    showProgress(take, take.notes?.busy ? (take.notes.progress ?
+    showProgress(take, take.notes?.busy ? (take.notes.progress && !take.notes.packing ?
       t(take.notes.estimating ? 'Checking microphone {current} of {total} on this device' :
         'Transcribing microphone {current} of {total}', take.notes.progress) : t(take.notes.message)) : '')
     return row
@@ -537,7 +541,9 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
         progress(value) { meter.value = value },
       })
       job.signal.throwIfAborted()
-      add({ files, date: recordingDate(file), imported: true, downloaded: true })
+      const notes = await openTranscript(files)
+      job.signal.throwIfAborted()
+      add({ files, notes, date: recordingDate(file), imported: true, downloaded: true })
       list.querySelector('select')?.focus()
     } catch {
       if (!job.signal.aborted) id('record-error').textContent = t(archiveError)

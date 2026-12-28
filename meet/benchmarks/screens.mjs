@@ -30,6 +30,7 @@ export async function run({ makePage, joined, load, home }) {
     for (const [device, size] of Object.entries({ desktop, phone })) {
       await page.setViewportSize(size)
       if (name === 'Calendar-services') await page.locator('#ready-dialog').evaluate(el => { el.scrollTop = el.scrollHeight })
+      if (name === 'Meeting-archive') await page.locator('#transcript-dialog').evaluate(el => { el.scrollTop = el.scrollHeight })
       if (name === 'Transcript' || name === 'Summary') await page.locator('#' + name.toLowerCase() + '-output')
         .evaluate(el => { el.closest('dialog').scrollTop += el.getBoundingClientRect().top - el.closest('dialog').getBoundingClientRect().top - 16 })
       await page.mouse.move(1, 1)
@@ -313,8 +314,8 @@ export async function run({ makePage, joined, load, home }) {
     const { initializeLocalization } = await import('./i18n.js')
     await initializeLocalization()
     const ui = setupTranscripts({
-      showDialogue: () => document.querySelector('#transcript-dialog').showModal(),
-      download() {}, protect() {}, notify() {}, onProgress() {},
+      showDialogue: name => document.getElementById(name).showModal(),
+      download() {}, protect() {}, notify() {}, onProgress() {}, saveArchive() {},
     })
     const microphones = ['Alex', 'Jordan'].map(label => ({ label, offsetMs: 0, blob: new Blob() }))
     const cues = ['Can we review the timeline?', 'I’ll send our draft on Monday.', 'Thanks. Let’s check in on Tuesday.']
@@ -328,12 +329,22 @@ export async function run({ makePage, joined, load, home }) {
     for (const [at, value] of [[4, bytes.length - 8], [16, 16], [20, 65537], [24, 8000], [28, 8000],
       [32, 524289], [40, bytes.length - 44]]) view.setUint32(at, value, true)
     const blob = new Blob([bytes], { type: 'audio/wav' })
+    for (const mic of microphones) mic.blob = blob
     ui.open({ date: new Date(), files: { durationMs: 9500, mix: { blob }, microphones },
-      notes: { complete: true, cues, summary } })
+      notes: { complete: true, cues, summary, track: microphones.length, receipts: new Map() } })
   })
   await viewer.waitForFunction(() => document.querySelector('#transcript-audio').readyState >= 1)
   await shoot('Transcript', viewer)
   await shoot('Summary', viewer)
+  await viewer.waitForSelector('#meeting-archive')
+  await shoot('Meeting-archive', viewer)
+  await viewer.click('#transcript-edit')
+  await viewer.locator('#transcript-cues .edit-line').first().click()
+  await viewer.waitForSelector('#edit-line-dialog')
+  await shoot('Edit-transcript', viewer)
+  await viewer.fill('#edit-line-speaker', 'Jordan')
+  await viewer.waitForSelector('#edit-line-conflict')
+  await shoot('Duplicate-speaker', viewer)
   const problems = report.filter(row => row.overflow > 1 || row.clipped.length)
   console.log({ captures: report.length, output, problems })
   assert.equal(problems.length, 0)

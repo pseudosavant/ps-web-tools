@@ -70,7 +70,7 @@ export function temporalReplay18(item,source) {
 
 // Worker timing trials share the renderer's timestamp and reset semantics.
 export async function temporalPass18(trial,dir) {
-  const read=async path=>trial.get(path)??await readFile(resolve(dir,path),'utf8')
+  const read=async path=>trial.get(path)??(await readFile(resolve(dir,path),'utf8')).replaceAll('\r\n','\n')
   const name='longpipe-webgl.js'
   let source=await read(name)
   source=change(source,'resetHistory() { history.reset?.() }',

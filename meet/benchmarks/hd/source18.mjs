@@ -17,7 +17,7 @@ export function beta17(name) {
   return modules.get(name)
 }
 export function original18(name) {
-  return files18.includes(name)?beta17(name):readFile(new URL(name,base),'utf8')
+  return files18.includes(name)?beta17(name):readFile(new URL(name,base),'utf8').then(text=>text.replaceAll('\r\n','\n'))
 }
 
 export function pin18(trial,config) {

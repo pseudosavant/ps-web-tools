@@ -1,5 +1,5 @@
 import { t } from './i18n.js'
-import { estimateSpeech, speakers } from './transcript.js'
+import { estimateSpeech, transcriptSpeakers } from './transcript.js'
 
 // A retry cursor refers to positions in the original upload plan, including
 // successful responses that arrived out of order. Keep that plan immutable.
@@ -16,7 +16,7 @@ export function transcriptionFiles(take, indices = chosen(take)) {
   if (!indices.length) throw Error('No microphones selected')
   // Assign unique names before removing any track. Review, speaker filters
   // and isolated playback all use the numbering of the complete recording.
-  const names = speakers(microphones)
+  const names = transcriptSpeakers(take)
   return { durationMs, microphones: indices.map(i => ({ ...microphones[i], label: names[i] })) }
 }
 
@@ -91,7 +91,7 @@ export function setupInputs(panel, refresh) {
     if (current !== take) {
       clear()
       current = take
-      speakers(files.microphones).forEach((name, i) => {
+      transcriptSpeakers(take).forEach((name, i) => {
         const label = document.createElement('label')
         label.className = 'check'
         const input = document.createElement('input')

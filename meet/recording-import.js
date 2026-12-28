@@ -3,6 +3,8 @@ import { archiveWorker, checksum } from './recording-files.js'
 // Only the flat, uncompressed layout emitted by storedZip is accepted. No
 // filesystem extraction, path handling, decompression, URLs or external media.
 const metadataLimit = 2 * 1024 ** 2
+export const attachmentLimit = 8 * 1024 ** 2
+const attachments = ['transcription.json', 'transcript.txt', 'transcript.srt', 'transcript.vtt', 'summary.txt', 'summary.md']
 const audioTypes = { webm: 'audio/webm', m4a: 'audio/mp4', ogg: 'audio/ogg' }
 
 function check(condition) {
@@ -33,14 +35,14 @@ async function readDirectory(file, signal) {
   const directory = await viewOf(file, start, length)
   const decode = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   const entries = []
-  let pos = 0, offset = 0, extension
+  let pos = 0, offset = 0, extension, manifestIndex
   for (let i = 0; i < count; i++) {
     signal?.throwIfAborted()
     check(pos + 46 <= length && directory.getUint32(pos, true) === 0x02014b50)
     const size = directory.getUint32(pos + 20, true)
     const nameLength = directory.getUint16(pos + 28, true)
     const crc = directory.getUint32(pos + 16, true)
-    check(directory.getUint32(pos + 8, true) === 0x0800 && size >= 8 &&
+    check(directory.getUint32(pos + 8, true) === 0x0800 && size > 0 &&
       directory.getUint32(pos + 24, true) === size && nameLength > 0 && nameLength <= 255 &&
       pos + 46 + nameLength <= length && directory.getUint32(pos + 30, true) === 0 &&
       directory.getUint16(pos + 34, true) === 0 && directory.getUint32(pos + 42, true) === offset)
@@ -53,9 +55,15 @@ async function readDirectory(file, signal) {
     for (let j = 0; j < nameLength; j++) check(local.getUint8(30 + j) === directory.getUint8(pos + 46 + j))
 
     let label = '', type = 'application/json'
-    if (i === count - 1) {
-      check(name === 'timing.json' && size <= metadataLimit)
+    if (manifestIndex !== undefined) {
+      // Optional meeting exports have a fixed, bounded set of extra files.
+      // Never open a path or interpret their Markdown or captions as HTML.
+      check(name === attachments[i - manifestIndex - 1] && size <= attachmentLimit)
+    } else if (name === 'timing.json') {
+      check(i >= 2 && size <= metadataLimit && [0, 1, 4, 6].includes(count - i - 1))
+      manifestIndex = i
     } else {
+      check(size >= 8)
       if (i === 0) {
         extension = /^mix\.(webm|m4a|ogg)$/.exec(name)?.[1]
         check(extension)
@@ -72,8 +80,8 @@ async function readDirectory(file, signal) {
     offset = dataStart + size
     pos += 46 + nameLength
   }
-  check(pos === length && offset === start)
-  return entries
+  check(pos === length && offset === start && manifestIndex !== undefined)
+  return { entries: entries.slice(0, manifestIndex), manifest: entries[manifestIndex], extra: entries.slice(manifestIndex + 1) }
 }
 
 export async function openRecording(file, { signal, progress } = {}) {
@@ -83,9 +91,9 @@ export async function openRecording(file, { signal, progress } = {}) {
     const result = await pending
     if (result) return result
   }
-  const entries = await readDirectory(file, signal)
-  const manifest = entries.pop()
+  const { entries, manifest, extra } = await readDirectory(file, signal)
   check(await checksum(manifest.blob, signal) === manifest.crc)
+  for (const entry of extra) check(await checksum(entry.blob, signal) === entry.crc)
   const { durationMs, files, gaps = [] } = JSON.parse(await manifest.blob.text())
   check(Number.isSafeInteger(durationMs) && durationMs > 0 && Array.isArray(files) && files.length === entries.length)
   // A gap is a position in the encoded audio plus skipped wall time. Old
@@ -113,13 +121,15 @@ export async function openRecording(file, { signal, progress } = {}) {
     check(crc === entry.crc)
   }
   const [mix, ...microphones] = entries
-  return { mix, microphones, count: microphones.length, durationMs, gaps: interruptions, bytes: total + manifest.blob.size }
+  const result = { mix, microphones, count: microphones.length, durationMs, gaps: interruptions, bytes: total + manifest.blob.size }
+  if (extra.length) result.transcription = extra[0].blob
+  return result
 }
 
 // A renamed archive may no longer include a recording time. In that case
 // show its local modification date rather than making up a start time.
 export function recordingDate(file) {
-  const match = /^room-to-meet-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-tracks/.exec(file.name)
+  const match = /^room-to-meet-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(?:tracks|meeting)/.exec(file.name)
   const date = match && new Date(match[1] + ':' + match[2] + ':' + match[3] + 'Z')
   return date && Number.isFinite(date.getTime()) ? date : new Date(file.lastModified || Date.now())
 }

@@ -202,7 +202,8 @@
 #record-detail-time { font-size: 1.5rem; font-weight: 680; color: var(--ink); }
 #record-details { width: min(420px, 100%); overflow-wrap: anywhere; }
 #record-details h2::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-inline-end: 9px; background: #e33957; border-radius: 50%; }
-#record-excluded { color: var(--leave-icon); font-weight: 600; }
+#record-excluded, #recovery-pressure, #record-pressure { color: var(--leave-icon); font-weight: 600; }
+#recovery-pressure { margin-top: 7px; font-size: .89rem; }
 #call > #record-bar, .tile #record-bar {
   position: fixed; inset-inline-start: max(12px, env(safe-area-inset-left)); inset-block-start: max(12px, env(safe-area-inset-top));
   z-index: 8; max-width: min(34vw, 190px); box-shadow: 0 1px 6px #0004;
@@ -366,6 +367,16 @@
 #transcript-filters, #transcript-nav {
   display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 8px;
 }
+#transcript-verify { margin-bottom: 5px; }
+#transcript-save { display: grid; gap: 7px; margin-block: 16px; padding-top: 13px; border-top: 1px solid var(--line); }
+#transcript-edit { margin-inline-start: auto; }
+#transcript-edit[aria-pressed=true] { background: var(--accent); color: var(--accent-text); }
+#transcript-cues .edit-line { min-height: 32px; margin-inline-start: 5px; padding: 2px 7px; font-size: .82rem; }
+#edit-line-dialog { width: min(465px, 100%); overflow-wrap: anywhere; }
+#edit-line-dialog :is(input, textarea) { font-size: 1rem; }
+#edit-line-dialog textarea { display: block; width: 100%; margin-top: 6px; resize: vertical; }
+#edit-line-time { font-variant-numeric: tabular-nums; }
+#edit-line-conflict, #edit-line-warning { color: var(--leave-icon); }
 #transcript-speaker { flex: 1 1 145px; text-overflow: ellipsis; max-width: 100%; }
 #transcript-search { flex: 2 1 190px; }
 #transcript-current { margin-inline-start: auto; }

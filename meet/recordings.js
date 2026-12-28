@@ -1,7 +1,7 @@
 import { supportsRecovery } from './recording-recovery.js'
 import { setupRecordingLibrary, recordingTime as time } from './recording-library.js'
 import { t } from './i18n.js'
-import { canRecord, recordingInput } from './recording-audio.js'
+import { canRecord, recordingInput, recordingPressure } from './recording-audio.js'
 import { createRecordingSession } from './recording-session.js'
 
 const id = name => document.getElementById(name)
@@ -10,8 +10,9 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
   const bar = id('record-bar')
   const details = id('record-details')
   const notice = id('record-notice')
-  let announced, noticeTimer, presented
+  let announced, noticeTimer, noticeFrame, presented
   let session, timer
+  let watching, pressure = '', estimateId = 0
   const startAllowed = (state = getState()) => state?.isOrganizer || getRun()?.invite.mode === 'open'
   const { finished, protect, hasAudio, clear } = setupRecordingLibrary({
     showDialogue, notify, isOwner: () => session?.status()?.role === 'owner',
@@ -25,17 +26,59 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
       'record-info record-privacy' : 'record-info record-silent record-privacy')
   }
 
+  async function availableStorage() {
+    try { return await navigator.storage?.estimate?.() }
+    catch { return null }
+  }
+
+  id('record-recovery').onchange = async event => {
+    const revision = ++estimateId
+    const warning = id('recovery-pressure')
+    warning.hidden = true
+    if (!event.target.checked) return
+    const estimate = await availableStorage()
+    if (revision !== estimateId || !id('record-dialog').open) return
+    const microphones = getState()?.participants.length || 1
+    warning.hidden = !recordingPressure({ microphones, recovery: true }, 0, estimate)
+  }
+
+  function checkStorage({ storage, elapsed }) {
+    if (!storage) return
+    if (watching?.storage !== storage) watching = { storage, next: 0 }
+    const now = performance.now()
+    if (storage.recovery && !storage.failed && now >= watching.next) {
+      const current = watching
+      current.next = now + 60000
+      void availableStorage().then(estimate => {
+        if (watching === current && current.next === now + 60000) current.estimate = estimate
+      })
+    }
+    const warning = recordingPressure(storage, elapsed, watching.estimate)
+    if (pressure === warning) return
+    pressure = warning
+    render()
+    // A failed write already triggers its own immediate notice.
+    if (pressure && !storage.failed) notify(pressure, 12000)
+  }
+
   function tick() {
     session?.sync()
     const state = session?.status()
     if (state?.role === 'owner') {
+      checkStorage(state)
       id('record-time').textContent = time(state.elapsed)
       if (details.open) id('record-detail-time').textContent = time(state.elapsed)
     }
   }
 
-  function hideNotice() {
+  function clearNoticeTimers() {
     clearTimeout(noticeTimer)
+    if (noticeFrame !== undefined) cancelAnimationFrame(noticeFrame)
+    noticeFrame = undefined
+  }
+
+  function hideNotice() {
+    clearNoticeTimers()
     if (notice.hidePopover && notice.matches(':popover-open')) notice.hidePopover()
     notice.hidden = true
   }
@@ -49,7 +92,7 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
   function announce() {
     // Keep the announcement nonmodal. Give background tabs the full interval
     // on their return. The red header button stays for the entire recording.
-    clearTimeout(noticeTimer)
+    clearNoticeTimers()
     if (!announced || document.hidden) return
     view.revealRecordingNotice()
     notice.hidden = false
@@ -57,11 +100,18 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
       try { notice.showPopover() }
       catch { notice.removeAttribute('popover') }
     }
-    noticeTimer = setTimeout(dismissWhenIdle, 12000)
+    // A slow join can block the main thread after setting the text. Don't
+    // count time spent waiting for the first paint as time to read it.
+    noticeFrame = requestAnimationFrame(() => {
+      noticeFrame = requestAnimationFrame(() => {
+        noticeFrame = undefined
+        if (!document.hidden && !notice.hidden) noticeTimer = setTimeout(dismissWhenIdle, 12000)
+      })
+    })
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) clearTimeout(noticeTimer)
+    if (document.hidden) clearNoticeTimers()
     else if (announced && (!notice.hidden || !presented)) {
       presented = true
       announce()
@@ -79,6 +129,10 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
   function render() {
     const state = session?.status()
     if (state && id('record-dialog').open) id('record-dialog').close()
+    if (state?.role !== 'owner') {
+      pressure = ''
+      watching = null
+    }
     protect()
     if (timer && !state) { clearInterval(timer); timer = null }
     if (state && !timer) timer = setInterval(tick, 1000)
@@ -99,10 +153,13 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     bar.dataset.phase = paused ? 'paused' : state.phase
     bar.querySelector('.record-label').textContent = t(paused ? 'Recording paused' : 'Recording')
     id('record-paused').hidden = id('record-resume').hidden = !paused
-    if (state.excluded && id('record-warning').hidden) notify('Some microphones are excluded. Everyone needs an up-to-date version.')
-    id('record-excluded').hidden = id('record-warning').hidden = !state.excluded
+    if (state.excluded && id('record-excluded').hidden) notify('Some microphones are excluded. Everyone needs an up-to-date version.')
+    id('record-warning').hidden = !state.excluded && !pressure
+    id('record-excluded').hidden = !state.excluded
+    id('record-pressure').hidden = !pressure
+    id('record-pressure').textContent = t(pressure)
     details.setAttribute('aria-describedby', [paused && 'record-paused', 'record-description',
-      state.excluded && 'record-excluded'].filter(Boolean).join(' '))
+      state.excluded && 'record-excluded', pressure && 'record-pressure'].filter(Boolean).join(' '))
     id('record-time').hidden = state.role !== 'owner' || starting
     if (state.role === 'owner') id('record-time').textContent = time(state.elapsed)
     const label = paused ? t('Recording paused') : starting ? t('Starting recording…') :
@@ -110,7 +167,7 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     id('record-status').textContent = label
     id('record-detail-time').hidden = id('record-time').hidden
     id('record-details-title').textContent = label
-    const hint = [label, state.excluded && t('Some microphones are excluded. Everyone needs an up-to-date version.'), t('Recording options')].filter(Boolean).join(' · ')
+    const hint = [label, state.excluded && t('Some microphones are excluded. Everyone needs an up-to-date version.'), t(pressure), t('Recording options')].filter(Boolean).join(' · ')
     bar.title = hint
     bar.setAttribute('aria-label', hint)
     id('record-stop').textContent = t(starting ? 'Cancel' : 'Stop recording')
@@ -155,6 +212,8 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     if (!canRecord()) return notify('Could not record audio on this device.')
     checkInputs()
     id('recovery-option').hidden = !supportsRecovery()
+    estimateId++
+    id('recovery-pressure').hidden = true
     id('record-recovery').checked = false
     showDialogue('record-dialog')
   }

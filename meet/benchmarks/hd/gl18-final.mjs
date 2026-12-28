@@ -79,7 +79,8 @@ export function variant(source) {
   }
   source=source.replaceAll('\r\n','\n')
   const marker='// Specialize only after'
-  replace(marker,packedMatrix.toString()+'\n\n'+testMatrix.toString()+'\n\n'+marker)
+  const text=fn=>fn.toString().replaceAll('\r\n','\n')
+  replace(marker,text(packedMatrix)+'\n\n'+text(testMatrix)+'\n\n'+marker)
   replace('const { op, program } = pending','const { op, program, matrix } = pending')
   replace('      pending = null',`      // One driver failure is enough. Let the remaining layers specialize
       // normally without retrying the same texture or shader capability.

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.23.0">
+  <meta name="room-to-meet-version" content="0.24.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -372,6 +372,7 @@ line two
     <div id="recovery-option" hidden>
       <label class="check"><input type="checkbox" id="record-recovery" autocomplete="off" aria-describedby="recovery-hint"> Keep a recovery copy on this device</label>
       <p id="recovery-hint" class="hint">Audio and speaker names are saved in this browser. Other apps on this site can read them. Copies expire after 24 hours and are removed when you next open the app.</p>
+      <p id="recovery-pressure" role="status" hidden>Browser storage is low. The recovery copy may be incomplete.</p>
     </div>
     <p class="ai-disclosure">Check that you have permission to record and share this audio.</p>
     <div class="dialog-actions">
@@ -389,6 +390,7 @@ line two
     <p id="record-description">Shared microphones are saved as a mix and separate tracks. The recorder can use a cloud service for transcripts and summaries.</p>
     <p id="record-paused" class="take-warning" hidden>Audio capture stopped. Try resuming or stop to save the audio recorded so far.</p>
     <p id="record-excluded" hidden>Some microphones are excluded. Everyone needs an up-to-date version.</p>
+    <p id="record-pressure" role="status" hidden></p>
     <div class="dialog-actions">
       <button type="button" class="button button-secondary" data-close="record-details">Done</button>
       <button id="record-resume" class="button button-primary" type="button" hidden>Resume recording</button>
@@ -448,6 +450,7 @@ line two
       </details>
       <p class="hint" id="microphone-warning" hidden>Selected microphones may pick up other voices.</p>
       <div id="transcript-estimate">
+        <p id="transcript-verify" hidden>Estimate the remaining audio to check the saved timing before you resume.</p>
         <button type="button" class="button button-quiet button-small" id="estimate" aria-describedby="estimate-hint">Estimate before sending</button>
         <p class="hint" id="estimate-hint">Check speech on this device. No audio is uploaded.</p>
       </div>
@@ -470,6 +473,7 @@ line two
     <p id="transcript-error" role="alert"></p>
     <section id="transcript-output" hidden>
       <div class="ai-output-header"><h3 id="transcript-heading">Transcript</h3>
+        <button type="button" class="button button-quiet button-small" id="transcript-edit" aria-controls="transcript-cues" aria-pressed="false" hidden>Edit transcript</button>
         <button type="button" class="button button-quiet button-small" id="transcript-copy">Copy transcript</button>
       </div>
       <audio controls preload="metadata" id="transcript-audio" aria-label="Meeting mix" aria-describedby="transcript-listen"></audio>
@@ -518,9 +522,33 @@ line two
         <button type="button" class="button button-secondary" id="summary-markdown">Download Markdown</button>
       </div>
     </section>
+    <div id="transcript-save" hidden>
+      <button class="button button-secondary" type="button" id="meeting-archive" aria-describedby="archive-hint">Download meeting ZIP</button>
+      <p id="archive-hint" class="hint">This unencrypted ZIP includes every mic, even those you skipped, plus the mix, transcript progress and any summary. Open it here to continue.</p>
+    </div>
     <p id="transcript-feedback" role="status"></p>
     <p class="hint">Check the transcript and summary for mistakes.</p>
     <div class="dialog-actions"><button type="button" class="button button-primary" data-close="transcript-dialog">Done</button></div>
+  </dialog>
+
+  <dialog id="edit-line-dialog" aria-labelledby="edit-line-title edit-line-time">
+    <div class="dialog-header">
+      <h2 id="edit-line-title">Edit transcript</h2>
+      <bdi dir="ltr" id="edit-line-time"></bdi>
+    </div>
+    <label class="field">Speaker name
+      <input id="edit-line-speaker" type="text" dir="auto" required maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="edit-line-hint edit-line-conflict">
+    </label>
+    <p class="hint" id="edit-line-hint">Changing the name updates every line from this microphone.</p>
+    <p id="edit-line-conflict" role="alert" hidden>Another microphone already uses this name.</p>
+    <label class="field">Transcript line
+      <textarea id="edit-line-text" dir="auto" required rows="4" maxlength="65536" autocomplete="off" spellcheck="false" autofocus></textarea>
+    </label>
+    <p class="take-warning" id="edit-line-warning" hidden>Saving changes clears the previous summary.</p>
+    <div class="dialog-actions">
+      <button class="button button-secondary" type="button" data-close="edit-line-dialog">Cancel</button>
+      <button class="button button-primary" type="button" id="edit-line-save">Save changes</button>
+    </div>
   </dialog>
 
   <dialog id="recordings-dialog" aria-labelledby="recordings-title">

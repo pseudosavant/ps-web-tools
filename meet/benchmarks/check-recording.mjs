@@ -36,6 +36,10 @@ async function start(host, guest, recovery = false) {
   if (recovery) {
     await host.check('#record-recovery')
     assert.ok(await host.isVisible('#recovery-hint'))
+    await host.waitForSelector('#recovery-pressure')
+    await host.uncheck('#record-recovery')
+    assert.ok(await host.isHidden('#recovery-pressure'))
+    await host.check('#record-recovery')
   }
   const dimensions = page => page.evaluate(() => ['.topbar', '#stage'].map(sel =>
     document.querySelector(sel).getBoundingClientRect().height))
@@ -159,6 +163,11 @@ export async function record(host, guest, joinLate) {
   await host.waitForFunction(() => window.preview.paused && !window.preview.hasAttribute('src'))
   await host.click('#mic-button')
   assert.equal(await host.evaluate(async () => (await (await import('./recording-recovery.js')).listRecoveries()).length), 0)
+  // Simulate little quota without filling the profile. The local warning
+  // must never change the recording or appear on another participant.
+  await host.evaluate(() => {
+    navigator.storage.estimate = async () => ({ usage: 999000, quota: 1000000 })
+  })
   await start(host, guest, true)
   await guest.click('#record-dismiss')
   await host.waitForSelector('#record-bar[data-phase=live]')
@@ -178,11 +187,34 @@ export async function record(host, guest, joinLate) {
   await host.click('#fullscreen-call')
   await host.waitForSelector('.topbar #record-bar')
   const late = await joinLate()
-  await late.waitForSelector('#record-notice')
+  const joinedAt = Date.now()
+  // A late participant may still be outside the call when the recording
+  // is already running. Time admission and notice delivery separately.
+  try {
+    await late.waitForSelector('#call:not([hidden])', { timeout: 45000 })
+    const admitted = Date.now()
+    await late.waitForSelector('#record-notice', { timeout: 15000 })
+    console.log({ admissionMs: admitted - joinedAt, recordingNoticeMs: Date.now() - admitted })
+  } catch (error) {
+    console.error('Late join failed', await late.evaluate(() => ({
+      inCall: !document.querySelector('#call').hidden, hidden: document.hidden,
+      recording: !document.querySelector('#record-bar').hidden,
+      connected: window.pcs.filter(pc => pc.connectionState === 'connected').length,
+      peers: document.querySelectorAll('.tile:not(.tile-self)').length,
+    })))
+    throw error
+  }
   assert.match(await late.innerText('#record-who'), /Alex is recording audio/)
   assert.equal(await late.isVisible('#record-leave'), true)
   await late.waitForTimeout(750)
   for (const page of [host, guest, late]) await page.waitForSelector('#record-bar[data-phase=live]')
+  await host.waitForSelector('#record-warning')
+  await host.click('#record-bar')
+  await host.waitForSelector('#record-pressure')
+  assert.match(await host.textContent('#record-pressure'), /storage is low/)
+  assert.ok(await guest.isHidden('#record-warning'))
+  await host.keyboard.press('Escape')
+  await host.evaluate(() => { delete navigator.storage.estimate })
   await host.waitForTimeout(1600)
 }
 

@@ -3,11 +3,12 @@ import { createPreview } from './recording-player.js'
 import { indexCues, setupRecap, summaryText } from './recap.js'
 import { t } from './i18n.js'
 import { configured, temporaryKey, selectedService, serviceName, saveService, removeKey, ServiceError, summarize } from './ai-services.js'
-import { parallelClips, speakers, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
+import { parallelClips, transcriptSpeakers, editCue, clean, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
+import { meetingArchive } from './meeting-archive.js'
 
 const id = name => document.getElementById(name)
 
-export function setupTranscripts({ showDialogue, download, protect, notify, onProgress }) {
+export function setupTranscripts({ showDialogue, download, protect, notify, onProgress, saveArchive }) {
   const services = id('services-dialog')
   const picker = id('ai-provider')
   const input = id('ai-key')
@@ -16,7 +17,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   const feedback = id('transcript-feedback')
   const audio = id('transcript-audio')
   const preview = createPreview(audio, flash)
-  const review = setupReview(audio, preview)
+  const review = setupReview(audio, preview, showDialogue, () => { protect(); render() })
   const inputs = setupInputs(id('transcript-inputs'), render)
   const parallel = id('parallel-clips')
   parallel.onchange = () => { if (selected) selected.notes.parallel = parallel.checked }
@@ -75,7 +76,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   id('ai-forget').onclick = () => {
     try {
       removeKey(picker.value)
-      if (job?.provider === picker.value) job.controller.abort()
+      if (job?.provider === picker.value && !job.take.notes.packing) job.controller.abort()
       resetKey()
       if (!configured(picker.value)) id('ai-key-status').textContent = t('Key removed.')
       input.focus()
@@ -119,6 +120,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   }
 
   function progressText(notes) {
+    if (notes.packing) return t('Preparing ZIP…')
     return t(notes.estimating ? 'Checking microphone {current} of {total} on this device' :
       'Transcribing microphone {current} of {total}', notes.progress)
   }
@@ -141,14 +143,18 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     id('parallel-option').hidden = provider !== 'openai' || (notes.estimate?.count ?? Infinity) <= 1
     parallel.checked = notes.parallel !== false
     id('parallel-label').textContent = t('Send up to {count} clips at a time', { count: parallelClips })
-    id('transcript-sent').hidden = !busy || complete || notes.estimating
+    id('transcript-sent').hidden = !busy || complete || notes.estimating || notes.packing
     const resumable = Boolean(notes.clips || notes.track || notes.receipts?.size)
+    id('transcript-save').hidden = !saveArchive || busy || (!resumable && !cues.length)
+    id('meeting-archive').disabled = Boolean(job)
+    id('transcript-verify').hidden = !notes.verify
+    id('transcript-stop').textContent = t(notes.packing ? 'Cancel export' : 'Stop processing')
     id('transcribe').textContent = resumable ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name })
     const countSelected = complete ? 0 : inputs.render(selected)
     showEstimate(notes.estimate, provider, countSelected)
     // A stop can race the last successful response. Let the user finish
     // walking the local cursor even if no billable work remains.
-    id('transcribe').disabled = !countSelected || !ready || Boolean(job) || (notes.estimate?.count === 0 && !resumable)
+    id('transcribe').disabled = !countSelected || !ready || Boolean(job) || Boolean(notes.verify) || (notes.estimate?.count === 0 && !resumable)
     id('transcript-working').hidden = id('transcript-background').hidden = !busy
     showProgress(busy && progress)
     id('transcript-status').textContent = busy && progress ?
@@ -171,12 +177,14 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     const provider = selectedService()
     // Storage can change in another tab before its event is delivered.
     // Require a fresh click if the destination differs from the label.
-    if (id('transcript-provider').textContent !== serviceName(provider)) return render()
+    const packing = action === 'archive'
+    if (!packing && id('transcript-provider').textContent !== serviceName(provider)) return render()
     const isSummary = action === 'summary'
     const estimating = action === 'estimate'
-    if (!estimating && !configured(provider)) return configure()
+    if (!packing && !estimating && !configured(provider)) return configure()
     const { notes, files } = take
-    if (isSummary !== notes.complete || notes.summary) return
+    if (!packing && (isSummary !== notes.complete || notes.summary)) return
+    if (notes.verify && action === 'transcribe') return
     if (!isSummary && (notes.excluded?.size || 0) >= files.microphones.length) return
     const controller = new AbortController()
     const { signal } = controller
@@ -184,16 +192,31 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     preview.pause()
     flash('')
     notes.estimating = estimating
+    notes.packing = packing
     notes.busy = true
     notes.error = ''
-    notes.message = isSummary ? 'Creating summary…' : ''
+    notes.message = packing ? 'Preparing ZIP…' : isSummary ? 'Creating summary…' : ''
     notes.progress = null
     onProgress(take, t(notes.message))
     protect()
     render()
     id('transcript-stop').focus()
     try {
-      if (isSummary) {
+      if (packing) {
+        const blob = await meetingArchive(take, {
+          signal,
+          progress(fraction) {
+            notes.progress = { fraction }
+            onProgress(take, progressText(notes))
+            if (selected === take && dialog.open) showProgress(notes.progress)
+          },
+        })
+        signal.throwIfAborted()
+        saveArchive(take, blob)
+        notes.saved = notes.cues.length
+        notes.summarySaved = Boolean(notes.summary)
+        notes.unsaved = false
+      } else if (isSummary) {
         const result = await summarize(provider, captions(notes.cues, 'txt'), signal)
         notes.summary = result
         notes.unsaved = true
@@ -208,22 +231,27 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
             if (id('transcript-status').textContent !== status) id('transcript-status').textContent = status
           }
         }
-        if (estimating) notes.estimate = await estimateInputs(take, signal, report)
-        else await transcribe(transcriptionFiles(take), notes, provider, signal, report)
+        if (estimating) {
+          notes.estimate = await estimateInputs(take, signal, report)
+          notes.verify = false
+        } else await transcribe(transcriptionFiles(take), notes, provider, signal, report)
       }
-      notes.message = estimating ? 'Estimate ready' : ''
+      notes.message = packing ? 'Download started. Check your downloads before closing this tab.' : estimating ? 'Estimate ready' : ''
     } catch (error) {
       notes.message = ''
-      if (signal.aborted) notes.message = isSummary || estimating ? 'Processing stopped.' : 'Transcription stopped. You can resume from the last completed clip.'
+      if (packing) {
+        if (signal.aborted) notes.message = 'ZIP export canceled.'
+        else notes.error = 'Could not prepare the ZIP. Download the mix instead.'
+      } else if (signal.aborted) notes.message = isSummary || estimating ? 'Processing stopped.' : 'Transcription stopped. You can resume from the last completed clip.'
       else if (error.name === 'EncodingError') notes.error = 'This browser could not read a microphone track. You can still download the audio.'
       else notes.error = error instanceof ServiceError ? error.message : 'The provider returned an unreadable response.'
     } finally {
       const refocus = document.activeElement === id('transcript-stop')
-      notes.busy = notes.estimating = false
+      notes.busy = notes.packing = notes.estimating = false
       job = null
       onProgress(take, '')
       if (!signal.aborted && (!dialog.open || selected !== take)) {
-        notify(notes.error || (estimating ? 'Estimate ready' : isSummary ? 'Summary ready' : notes.cues.length ? 'Transcript ready' : 'No speech detected.'))
+        notify(notes.error || notes.message || (isSummary ? 'Summary ready' : notes.cues.length ? 'Transcript ready' : 'No speech detected.'))
       }
       render()
       protect()
@@ -267,6 +295,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   id('summary-download').onclick = () => exportText('txt', true)
   id('summary-markdown').onclick = () => exportText('md', true)
   id('estimate').onclick = () => process(selected, 'estimate')
+  id('meeting-archive').onclick = () => process(selected, 'archive')
   id('transcribe').onclick = () => process(selected, 'transcribe')
   id('summarize').onclick = () => process(selected, 'summary')
   id('transcript-stop').onclick = () => job?.controller.abort()
@@ -280,7 +309,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   window.addEventListener('meeting-languagechange', render)
   window.addEventListener('storage', event => {
     if (event.key && !event.key.startsWith('ps-web-tools-meeting-ai-')) return
-    if (job && !job.take.notes.estimating && !temporaryKey(job.provider) && (!event.key || event.key === 'ps-web-tools-meeting-ai-' + job.provider)) job.controller.abort()
+    if (job && !job.take.notes.estimating && !job.take.notes.packing && !temporaryKey(job.provider) && (!event.key || event.key === 'ps-web-tools-meeting-ai-' + job.provider)) job.controller.abort()
     render()
   })
   window.addEventListener('pagehide', () => { job?.controller.abort(); preview.clear() })
@@ -302,7 +331,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
 
 // Search covers the entire transcript. Only the current page needs buttons,
 // accessible descriptions and layout. Copy and downloads use the original cues.
-function setupReview(audio, preview) {
+function setupReview(audio, preview, showDialogue, changed) {
   const search = id('transcript-search')
   const speaker = id('transcript-speaker')
   const micOnly = id('mic-only')
@@ -311,6 +340,11 @@ function setupReview(audio, preview) {
   const next = id('transcript-next')
   const page = id('transcript-page')
   const current = id('transcript-current')
+  const edit = id('transcript-edit')
+  const editor = id('edit-line-dialog')
+  const name = id('edit-line-speaker')
+  const line = id('edit-line-text')
+  const save = id('edit-line-save')
   const clock = document.createElement('bdi')
   clock.dir = 'ltr'
   const recap = setupRecap(audio, { playAt: ms => listen(ms), pause: preview.pause })
@@ -318,7 +352,60 @@ function setupReview(audio, preview) {
   let take, timeline, tracks, language, renderedCount
   let source, isolated, started = false
   let matches = [], buttons = [], marked = new Set()
-  let first = 0, here = -1
+  let first = 0, here = -1, editing = false, correcting
+
+  function validate() {
+    if (!correcting) return
+    const proposed = clean(name.value)
+    const duplicate = proposed !== correcting.speaker && tracks.has(proposed)
+    id('edit-line-conflict').hidden = !duplicate
+    name.setAttribute('aria-invalid', String(duplicate))
+    const text = clean(line.value)
+    save.disabled = duplicate || !proposed || !text || proposed === correcting.speaker && text === correcting.text
+  }
+  function correct(cue) {
+    if (!take.notes.complete || take.notes.busy) return
+    preview.pause()
+    correcting = cue
+    name.value = cue.speaker
+    line.value = cue.text
+    id('edit-line-time').textContent = stamp(cue.start)
+    id('edit-line-warning').hidden = !take.notes.summary
+    validate()
+    showDialogue('edit-line-dialog')
+  }
+  name.oninput = line.oninput = validate
+  save.onclick = () => {
+    if (!correcting || !take || !editor.open) return
+    const cue = correcting
+    const original = cue.speaker
+    if (!editCue(take, cue, name.value, line.value)) return
+    editor.close()
+    if (isolated === original) isolated = cue.speaker
+    take.notes.message = take.notes.error = ''
+    renderedCount = null
+    const filtered = speaker.value === original
+    changed()
+    if (filtered) {
+      speaker.value = cue.speaker
+      filter()
+    }
+    const index = matches.indexOf(cue)
+    if (index >= 0) focusLine(index)
+    else search.focus()
+  }
+  editor.addEventListener('close', () => {
+    if (editor.open) return
+    correcting = null
+    name.value = line.value = id('edit-line-time').textContent = ''
+  })
+  edit.onclick = () => {
+    editing = !editing
+    edit.setAttribute('aria-pressed', String(editing))
+    const top = list.scrollTop
+    showPage(Math.floor(first / pageSize))
+    list.scrollTop = top
+  }
 
   function playhead() {
     return Math.round(audio.currentTime * 1000) + (source?.offsetMs || 0)
@@ -416,6 +503,18 @@ function setupReview(audio, preview) {
       text.textContent = cue.text
       time.setAttribute('aria-describedby', text.id)
       row.append(time, ' ', who, ' ', text)
+      if (editing) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.tabIndex = time.tabIndex
+        button.className = 'button button-quiet edit-line'
+        button.setAttribute('aria-haspopup', 'dialog')
+        button.setAttribute('aria-describedby', text.id)
+        button.textContent = t('Edit')
+        button.setAttribute('aria-label', t('Edit') + ' · ' + time.textContent + ' · ' + cue.speaker)
+        button.onclick = () => correct(cue)
+        row.append(button)
+      }
       group.append(row)
     }
     list.replaceChildren(content)
@@ -467,15 +566,20 @@ function setupReview(audio, preview) {
     void listen(cue.start, micOnly.checked && cue.speaker)
   }
   list.addEventListener('focusin', event => {
-    if (!buttons.includes(event.target)) return
+    const time = event.target.closest('p')?.firstElementChild
+    if (!buttons.includes(time)) return
     const previous = buttons.find(button => !button.tabIndex)
-    if (previous === event.target) return
-    if (previous) previous.tabIndex = -1
-    event.target.tabIndex = 0
+    if (previous === time) return
+    if (previous) {
+      previous.tabIndex = -1
+      if (editing) previous.parentElement.lastElementChild.tabIndex = -1
+    }
+    time.tabIndex = 0
+    if (editing) time.parentElement.lastElementChild.tabIndex = 0
   })
   search.onkeydown = list.onkeydown = event => {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    const index = first + buttons.indexOf(event.target)
+    const index = first + buttons.indexOf(event.target.closest('p')?.firstElementChild)
     const last = matches.length - 1
     const actions = event.target === search ? { Enter: 0, ArrowDown: 0, ArrowUp: last } : {
       ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: last,
@@ -492,13 +596,20 @@ function setupReview(audio, preview) {
       take = recording
     }
     const { cues } = take.notes
+    edit.hidden = !take.notes.complete
+    edit.disabled = Boolean(take.notes.busy)
+    if (editing && take.notes.busy) {
+      editing = false
+      edit.setAttribute('aria-pressed', 'false')
+      renderedCount = null
+    }
     recap.render(take)
     if (renderedCount === cues.length && language === document.documentElement.lang) return sync()
     renderedCount = cues.length
     language = document.documentElement.lang
     timeline = indexCues(cues, language)
     const mics = take.files.microphones || []
-    tracks = new Map(speakers(mics).map((name, i) => [name, mics[i]]))
+    tracks = new Map(transcriptSpeakers(take).map((name, i) => [name, mics[i]]))
     id('mic-only-option').hidden = tracks.size < 2
     id('transcript-bleed').hidden = timeline.names.size < 2 || !possibleCrosstalk(cues)
     listen(undefined, isolated)
@@ -516,6 +627,9 @@ function setupReview(audio, preview) {
   }
 
   function clear() {
+    if (editor.open) editor.close()
+    editing = false
+    edit.setAttribute('aria-pressed', 'false')
     started = micOnly.checked = false
     take = timeline = tracks = source = isolated = renderedCount = null
     preview.clear()

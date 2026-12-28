@@ -154,10 +154,10 @@ export function recordingFiles(tracks, durationMs, gaps = []) {
   const manifest = JSON.stringify({ durationMs, files, gaps }, null, 2)
   entries.push({ name: 'timing.json', blob: new Blob([manifest], { type: 'application/json' }) })
   return {
-    mix: entries[0], durationMs, gaps, count: files.length - 1,
+    mix: { ...entries[0], offsetMs: files[0].offsetMs }, durationMs, gaps, count: files.length - 1,
     microphones: tracks.slice(1).filter(row => row.blob.size).map(({ label, offsetMs, blob }) => ({ label, offsetMs, blob })),
     bytes: entries.reduce((n, entry) => n + entry.blob.size, 0),
-    archive: options => storedZip(entries, options),
+    archive: (options, attachments = []) => storedZip([...entries, ...attachments], options),
   }
 }
 

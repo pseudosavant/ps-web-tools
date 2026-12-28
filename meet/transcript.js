@@ -1,7 +1,7 @@
 import { speechClips, speechRanges } from './speech-audio.js'
 import { transcribeClip } from './ai-services.js'
 
-function clean(text) {
+export function clean(text) {
   return typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ').replaceAll('-->', '→').trim() : ''
 }
@@ -66,6 +66,37 @@ export function timedCues(speaker, start, end, result) {
 
 export function newTranscript() {
   return { cues: [], track: 0, clips: 0, checkpoint: 0, complete: false, summary: '', busy: false, unsaved: false }
+}
+
+// Preserve track identity across edits, even with duplicate display names or
+// microphones excluded from transcription. Never rename the original audio.
+export function transcriptSpeakers(take) {
+  return take.notes?.names ?? speakers(take.files.microphones || [])
+}
+
+export function editCue(take, cue, name, line) {
+  const { notes } = take
+  const names = transcriptSpeakers(take)
+  const index = names.indexOf(cue.speaker)
+  const speaker = clean(name)
+  const text = clean(line)
+  if (notes.busy || !notes.complete || index < 0 || !notes.cues.includes(cue)) return false
+  if (!speaker || speaker.length > 256 || !text || text.length > 65536) return false
+  if (speaker === cue.speaker && text === cue.text) return true
+  if (speaker !== cue.speaker) {
+    if (names.includes(speaker)) return false
+    const original = cue.speaker
+    notes.names = [...names]
+    notes.names[index] = speaker
+    for (const row of notes.cues) if (row.speaker === original) row.speaker = speaker
+  }
+  cue.text = text
+  // A renamed microphone can affect every attribution in the summary.
+  notes.summary = ''
+  notes.summarySaved = false
+  notes.saved = 0
+  notes.unsaved = true
+  return true
 }
 
 // Scan and upload walk exactly the same intervals. A scan gets a private
