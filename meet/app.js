@@ -656,7 +656,7 @@ function enterMeeting({ justCreated = false } = {}) {
 
 async function connectRun(run, name, justCreated) {
   try {
-    const { room, releaseIdentity, organizerKeys, joinCall, syncRecovery } = await connectMeeting(run.invite, {
+    const { room, releaseIdentity, organizerKeys, joinCall, syncRecovery, rediscover } = await connectMeeting(run.invite, {
       signal: run.connectionSetup.signal, timing: run.startupTiming,
     })
     run.room = room
@@ -665,7 +665,7 @@ async function connectRun(run, name, justCreated) {
     if (run.exiting) return
     run.unsubscribers.push(room.onError(error => reportRoomError(run, error)))
     const session = await createSession(room, run.invite, {
-      name, organizerKeys, joinCall,
+      name, organizerKeys, joinCall, rediscover,
       // Only Meet now owns a brand-new invite. Saved links must first look for a live call.
       startupDelay: justCreated ? 0 : undefined,
       onChange: state => onSessionChange(run, state),

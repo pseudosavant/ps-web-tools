@@ -13,6 +13,7 @@ const cycle = process.argv.includes('--media-cycle') ? await import('./media-cyc
 const screens = process.argv.includes('--screens')
 const portable = process.argv.includes('--portable')
 const groupCall = process.argv.includes('--health') ? await import('./check-health.mjs') :
+  process.argv.includes('--partial-join') ? await import('./partial-join.mjs') :
   process.argv.includes('--repeat') ? await import('./check-repeat.mjs') :
   process.argv.includes('--endurance') ? await import('./endurance.mjs') :
   process.argv.includes('--outages') ? await import('./check-outages.mjs') :
@@ -64,11 +65,11 @@ function matches(event, filters) {
       event.tags.some(([tag, value]) => tag === key.slice(1) && values.includes(value))))
 }
 
-function relay(route) {
+function relay(route, page) {
   const host = new URL(route.url()).host
   if (!relays.has(host)) relays.set(host, new Set())
   const group = relays.get(host)
-  const client = { route, subscriptions: new Map() }
+  const client = { route, page, subscriptions: new Map() }
   group.add(client)
   route.onClose(() => group.delete(client))
   const send = (target, data) => {
@@ -86,6 +87,7 @@ function relay(route) {
       if (offline) return
       send(client, ['OK', id.id, true, ''])
       for (const target of group) {
+        if (groupCall?.block?.(page, target.page)) continue
         for (const [key, rules] of target.subscriptions) {
           if (matches(id, rules)) send(target, ['EVENT', key, id])
         }
@@ -154,7 +156,7 @@ async function makePage(root, client = browser, role = 'guest') {
   })
   else await page.routeWebSocket(/.*/, route => {
     assert.ok(joined.has(page), 'A relay opened before Join')
-    relay(route)
+    relay(route, page)
   })
   if (process.env.LOBBY_ONLY) {
     await page.exposeFunction('stopRelayTraffic', () => { offline = true })

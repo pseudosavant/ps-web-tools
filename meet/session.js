@@ -6,6 +6,7 @@ import { callCredential, lobbySummary, organizerChallenge, readLobbySummary, sig
 const protocolVersion = 2
 const controlLimit = 256 * 1024
 const reconnectWindow = 90_000
+const discoveryRetries = [4000, 12000, 20000, 32000]
 const closedCalls = new Set()
 const peerName = (value, fallback = 'Guest') => meetingLabel(value, 40, fallback)
 const isUserId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -81,6 +82,7 @@ async function delegationKey(storage, name) {
  */
 export async function createSession(room, invite, {
   name, onChange = () => {}, onNotice = () => {}, storage = browserStorage(), startupDelay = 1_100, organizerKeys, joinCall,
+  rediscover,
 } = {}) {
   const self = await room.getSelf()
   if (!isUserId(self?.userId) || !isUserId(self?.peerId)) throw new Error('The browser did not initialize a meeting identity.')
@@ -93,6 +95,7 @@ export async function createSession(room, invite, {
   const peers = new Map()
   const members = new Map()
   const muted = new Map()
+  const seeking = new Map()
   const rejected = new Set()
   const claimedSessions = new Set()
   const stopListening = []
@@ -275,6 +278,7 @@ export async function createSession(room, invite, {
     rejected.delete(userId)
     for (const [id, candidate] of peers) if (candidate.userId === userId && !candidate.connected) peers.delete(id)
     peers.set(peerId, peer)
+    seeking.delete(userId)
     void hello(peer)
     retrySoon()
     if (old?.ready) changed()
@@ -409,6 +413,7 @@ export async function createSession(room, invite, {
     policy = null
     started = null
     members.clear()
+    seeking.clear()
     for (const peer of peers.values()) {
       peer.ready = null
       peer.sent = null
@@ -498,6 +503,7 @@ export async function createSession(room, invite, {
     lobby = lobbySummary(candidate)
     started = candidate.startedAt
     members.clear()
+    seeking.clear()
     rejected.clear()
     for (const [id, pub] of roster) members.set(id, { key: pub, proof: [] })
     for (const peer of peers.values()) {
@@ -739,6 +745,14 @@ export async function createSession(room, invite, {
     changed()
   }
 
+  // A delegation can arrive before there is a direct lobby route to the
+  // other person. They have no tile yet, so disconnect recovery cannot see
+  // them. Only a verified grant can request a short discovery retry.
+  function seek(userId) {
+    if (!rediscover || userId === self.userId || knownPeers().some(peer => peer.userId === userId)) return
+    seeking.set(userId, { since: Date.now(), step: 0 })
+  }
+
   async function accepted(peer, message) {
     const candidate = await authenticatedPolicy(message.policy)
     if (!candidate || candidate.closed || !maySwitch(candidate, peer) ||
@@ -753,7 +767,10 @@ export async function createSession(room, invite, {
     const waiting = phase !== 'active'
     phase = 'active'
     useCredential(nextCredential)
-    if (waiting) notice('admitted', peer)
+    if (waiting) {
+      if (candidate.host !== peer.userId) seek(candidate.host)
+      notice('admitted', peer)
+    }
     announce()
     changed()
   }
@@ -769,6 +786,7 @@ export async function createSession(room, invite, {
     credential = null
     started = null
     members.clear()
+    seeking.clear()
     muted.clear()
     clearTimeout(startupTimer)
     clearTimeout(retryTimer)
@@ -852,6 +870,7 @@ export async function createSession(room, invite, {
       const member = await certified(policy, message.userId, message.proof)
       if (member && isCurrentPeer(peer)) {
         members.set(message.userId, member)
+        seek(message.userId)
         for (const candidate of knownPeers()) if (candidate.userId === message.userId) presence(candidate)
         changed()
       }
@@ -1025,6 +1044,20 @@ export async function createSession(room, invite, {
     quickRetry = true
     const transports = room.getPeers()
     refreshTransports(transports)
+    if (seeking.size) {
+      const now = Date.now()
+      let due = false
+      for (const [id, retry] of seeking) {
+        const age = now - retry.since
+        if (age > 40000 || age < 0) seeking.delete(id)
+        else if (age >= discoveryRetries[retry.step]) {
+          due = true
+          while (age >= discoveryRetries[retry.step]) retry.step++
+          if (retry.step === discoveryRetries.length) seeking.delete(id)
+        }
+      }
+      if (due) rediscover()
+    }
     // Keep the tile through short outages. If a tab vanished without
     // sending Leave, retire just its transport record on the existing
     // retry clock. Admission, exclusions and mute state live separately.

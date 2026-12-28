@@ -7,6 +7,7 @@
     "test": "node --test",
     "test:call": "node benchmarks/join.mjs --check-call",
     "test:outages": "node benchmarks/join.mjs --outages",
+    "test:partial-join": "node benchmarks/join.mjs --partial-join",
     "bench:impairment": "node benchmarks/join.mjs --impairment",
     "bench:endurance": "node benchmarks/join.mjs --endurance",
     "test:health": "node benchmarks/join.mjs --health",

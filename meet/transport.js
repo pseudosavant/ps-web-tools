@@ -165,13 +165,16 @@ function lobbyRecovery(signal) {
       return topics.publishTopic(client, topic, payload, context)
     },
   })
-  function refresh() {
-    if (signal?.aborted || !needed || Date.now() - last < 3500 || !pending.size || globalThis.navigator?.onLine === false) return
+  // Share one rate limit across outage recovery and newly proven members
+  // without a direct route. The relay never receives a list of missing IDs.
+  function rediscover() {
+    if (signal?.aborted || Date.now() - last < 3500 || !pending.size || globalThis.navigator?.onLine === false) return
     last = Date.now()
     for (const announce of pending.values()) {
       try { Promise.resolve(announce()).catch(() => {}) } catch { /* Standard discovery continues. */ }
     }
   }
+  const refresh = () => { if (needed) rediscover() }
   const resume = () => { if (!globalThis.document?.hidden) refresh() }
   function stop() {
     clearTimeout(timer)
@@ -204,7 +207,7 @@ function lobbyRecovery(signal) {
       timer = setTimeout(retry, delays.shift())
     }
   }
-  return { join, sync, stop }
+  return { join, sync, stop, rediscover }
 }
 
 function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, discovery, signal, lobby) {
@@ -268,7 +271,7 @@ export async function connectMeeting(invite, { signal, timing } = {}) {
       try { sessionStorage.setItem(identityPrefix + invite.roomId, exportUserIdentity(identity)) } catch {}
     }
     return {
-      room, organizerKeys, syncRecovery: lobby.sync, releaseIdentity,
+      room, organizerKeys, syncRecovery: lobby.sync, rediscover: lobby.rediscover, releaseIdentity,
       async joinCall({ id, secret } = {}, { signal: callSignal, discovery } = {}) {
         signal?.throwIfAborted()
         callSignal?.throwIfAborted()

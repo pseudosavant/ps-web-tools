@@ -890,6 +890,26 @@ test('a solo open call can join an older client that cannot report whether its c
   assert.equal(host.controller.sessionId, proposed.id, 'A solo proposal should not move an active group')
 })
 
+test('a verified delegated join retries only the missing direct route, then stops', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const network = new InMemoryNetwork()
+  const link = await createInvite({}, page)
+  const attempts = { host: 0, first: 0, late: 0 }
+  const options = role => ({ startupDelay: 0, rediscover() { attempts[role]++ } })
+  const host = await join(t, network, link.organizerUrl, 'Host', options('host'))
+  t.mock.timers.tick(1)
+  const first = await join(t, network, link.guestUrl, 'First', options('first'))
+  await until(() => bothReady(host, first), 'The direct guest was not admitted')
+  const late = await join(t, network, link.guestUrl, 'Late', { ...options('late'), blocked: ['Host'] })
+  await until(() => bothReady(first, late), 'Delegated admission failed')
+  t.mock.timers.tick(3000)
+  assert.deepEqual(attempts, { host: 0, first: 0, late: 0 })
+  for (let i = 0; i < 35; i++) t.mock.timers.tick(2000)
+  assert.deepEqual(attempts, { host: 4, first: 0, late: 4 })
+  assert.equal(host.controller.canShare(late.peerId), false)
+  assert.equal(late.controller.canShare(host.peerId), false)
+})
+
 test('two early guests stop polling rapidly and can still join automatically over a partial lobby', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
   const lobby = new InMemoryNetwork()

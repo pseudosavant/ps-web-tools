@@ -92,11 +92,11 @@ export async function until(check, reason) {
 }
 
 export async function join(t, network, link, user, { blocked = [], storage = null, startupDelay = 10, onChange, calls,
-  session = createSession } = {}) {
+  session = createSession, rediscover } = {}) {
   const room = network.room(user, blocked)
   const notices = []
   const controller = await session(room, readInvite(link), {
-    name: user, startupDelay, storage, onChange, onNotice: notice => notices.push(notice),
+    name: user, startupDelay, storage, onChange, rediscover, onNotice: notice => notices.push(notice),
     joinCall: calls && ((credential, options) => calls.join(user, credential, options)),
   })
   t.after(() => controller.leave())
