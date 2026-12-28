@@ -10,6 +10,22 @@ const permissionHint = {
   audio: 'This briefly turns on your microphone to list devices. Nothing is shared.',
 }
 
+// Bound device enumeration and silent output probes. A browser permission
+// prompt may stay open as long as the user needs to make a choice.
+async function deviceResult(promise, signal) {
+  let timer, abort
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Device did not respond')), 2500)
+    abort = () => reject(signal.reason)
+    signal?.addEventListener('abort', abort, { once: true })
+  })
+  try { return await Promise.race([promise, deadline]) }
+  finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
 // Keep the browser default separate from choosing a specific device. Some
 // browsers expose the same mic twice, once under the special ID "default".
 export function inputChoices(devices, kind, selected = '', active = '') {
@@ -42,13 +58,19 @@ export function inputChoices(devices, kind, selected = '', active = '') {
 export async function revealInputs(devices, kind, signal) {
   if (signal.aborted) return []
   const stream = await devices.getUserMedia({ audio: kind === 'audio', video: kind === 'camera' && { frameRate: { max: maxVideoFrameRate } } })
-  const stop = () => { for (const track of stream.getTracks()) track.stop() }
+  let stopped = false
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    for (const track of stream.getTracks()) track.stop()
+  }
   signal.addEventListener('abort', stop, { once: true })
-  const timer = setTimeout(stop, 2500)
   try {
-    return signal.aborted ? [] : await devices.enumerateDevices()
+    return signal.aborted ? [] : await deviceResult(devices.enumerateDevices(), signal)
+  } catch (error) {
+    if (signal.aborted) return []
+    throw error
   } finally {
-    clearTimeout(timer)
     signal.removeEventListener('abort', stop)
     stop()
   }
@@ -64,9 +86,12 @@ function savedDevices() {
 
 // Audio from a new participant or shared screen starts muted when a specific
 // output was requested. A failed route never falls through to a public speaker.
-export function createAudioOutput(selected, onChange, onUnavailable) {
+export function createAudioOutput(selected, onChange, onUnavailable, canRoute = true) {
   const pending = new WeakSet()
-  let paused = false
+  // A previously selected headset may outlive routing support. Require
+  // an explicit fallback before playing meeting audio on another output.
+  let paused = !!selected && !canRoute
+  let revision = 0
   function unavailable() {
     if (paused) return
     paused = true
@@ -76,6 +101,7 @@ export function createAudioOutput(selected, onChange, onUnavailable) {
   function ready(media) {
     if (paused || pending.has(media)) return false
     const device = selected
+    const token = revision
     if ((media.sinkId || '') === device) return true
     pending.add(media)
     // Serialize switches on each element. A late result must be checked
@@ -85,7 +111,7 @@ export function createAudioOutput(selected, onChange, onUnavailable) {
         await media.setSinkId(device)
         if (media.sinkId !== device) throw new Error('Output unchanged')
       } catch {
-        if (media.isConnected && device === selected) unavailable()
+        if (media.isConnected && token === revision) unavailable()
       } finally {
         pending.delete(media)
         if (media.isConnected && !paused) onChange()
@@ -94,6 +120,7 @@ export function createAudioOutput(selected, onChange, onUnavailable) {
     return false
   }
   function select(value) {
+    revision++
     selected = value
     paused = false
     onChange(true)
@@ -118,17 +145,17 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
   remember.checked = !!initial
   const canRoute = typeof globalThis.HTMLMediaElement?.prototype.setSinkId === 'function'
   const canRequest = typeof devices?.selectAudioOutput === 'function'
-  const output = createAudioOutput(canRoute ? initial?.output ?? '' : '', changed => {
+  const output = createAudioOutput(initial?.output ?? '', changed => {
     if (changed) {
       outputError = ''
       saveDevices()
     }
     onOutputChange()
-  }, () => notify(outputFailure))
+  }, () => notify(outputFailure), canRoute)
   const outputSelect = id('audio-output')
   const outputButton = id('output-reveal')
-  id('output-picker').hidden = !canRoute
-  outputButton.hidden = !canRequest
+  id('output-picker').hidden = !canRoute && !initial?.output
+  outputButton.hidden = !canRoute || !canRequest
   let outputError = ''
   let outputBusy = false
   let lastOutput
@@ -141,6 +168,8 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
   let request
   let lastRender
   let lastBackground
+  let routeRevision = 0
+  let suspendedKind
 
   function saveDevices() {
     if (!remember.checked) return
@@ -171,8 +200,8 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
   })
 
   function renderOutput() {
-    if (!canRoute) return
-    const { choices, missing } = inputChoices(inventory ?? [], 'output', output.selected)
+    if (!canRoute && !initial?.output) return
+    const { choices, missing } = inputChoices(canRoute ? inventory ?? [] : [], 'output', output.selected)
     const message = t(outputBusy ? 'Switching devices…' : output.paused ? outputFailure : outputError)
     const snapshot = JSON.stringify([[...choices], output.selected, message, missing, outputBusy, output.paused])
     if (lastOutput === snapshot) return
@@ -199,6 +228,7 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
 
   async function chooseOutput(value) {
     if (outputBusy) return
+    const focused = document.activeElement === outputSelect
     outputBusy = true
     outputError = ''
     renderOutput()
@@ -208,16 +238,27 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
       if (value === undefined) {
         const device = await devices.selectAudioOutput({ deviceId: output.selected })
         if (token !== panelRevision || !id('settings-dialog').open) return
+        if (!device?.deviceId) throw new Error('Missing output')
         value = device.deviceId === 'default' ? '' : device.deviceId
         inventory = [...(inventory ?? []), device]
       }
-      if (value) await document.createElement('audio').setSinkId(value)
-      if (token === panelRevision && id('settings-dialog').open) output.select(value)
+      if (value) {
+        const probe = document.createElement('audio')
+        await deviceResult(probe.setSinkId(value))
+        if (probe.sinkId !== value) throw new Error('Output unchanged')
+      }
+      if (token === panelRevision && id('settings-dialog').open) {
+        routeRevision++
+        output.select(value)
+      }
     } catch (cause) {
       if (token === panelRevision && cause.name !== 'AbortError') outputError = 'Could not switch speakers. Check browser permissions or choose another output.'
     } finally {
-      outputBusy = false
-      renderOutput()
+      if (token === panelRevision) {
+        outputBusy = false
+        renderOutput()
+        if (focused && id('settings-dialog').open && document.activeElement === document.body) outputSelect.focus()
+      }
     }
   }
   outputSelect.addEventListener('change', () => void chooseOutput(outputSelect.value))
@@ -243,7 +284,8 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
     const busy = state.pending.has(kind)
     const reveal = quick ? id('input-reveal') : id(kind + '-reveal')
     const hint = quick ? id('input-hint') : id(kind + '-input-hint')
-    const canReveal = inventory && needsAccess && devices?.getUserMedia && devices?.enumerateDevices
+    const capturing = kind === 'camera' ? state.cameraOn : state.local?.audio
+    const canReveal = inventory && !capturing && needsAccess && devices?.getUserMedia && devices?.enumerateDevices
     const guide = canReveal ? t(permissionHint[kind]) : using
     // Camera settings already show a specific failure next to Retry camera.
     const failure = kind === 'audio' ? state.microphoneError : quick && state.cameraError
@@ -272,8 +314,10 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
         return button
       }))
       if (focused !== null) {
-        const target = [...list.children].find(button => button.value === focused && !button.disabled)
-        target?.focus({ preventScroll: true })
+        const target = [...list.children].find(button => button.value === focused && !button.disabled) ??
+          list.querySelector('button[aria-pressed=true]:enabled') ?? list.querySelector('button:enabled')
+        if (target) target.focus({ preventScroll: true })
+        else if (!busy) id('input-settings').focus({ preventScroll: true })
       }
       position()
     } else {
@@ -307,6 +351,7 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
   async function refresh(reveal = false, opening = false) {
     if (!visibleKind || document.hidden || request) return
     const token = ++revision
+    const focused = document.activeElement
     error = ''
     if (reveal) {
       request = new AbortController()
@@ -315,7 +360,7 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
     try {
       const available = reveal
         ? await revealInputs(devices, visibleKind, request.signal)
-        : await devices.enumerateDevices()
+        : await deviceResult(devices.enumerateDevices())
       if (token !== revision) return
       inventory = available
       if (reveal && inputChoices(inventory, visibleKind).needsAccess) error = 'Check your browser permissions and try again.'
@@ -326,20 +371,24 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
     } finally {
       if (token === revision) {
         request = null
+        // Keep keyboard focus on a control the user moved to while waiting.
+        const restore = document.activeElement === focused || document.activeElement === document.body
         render()
-        if (dialog.open && (opening || (reveal && !error))) {
+        if (restore && dialog.open && (opening || (reveal && !error))) {
           // A delayed device list must not steal focus from a quick action.
           if (!background.contains(document.activeElement) && document.activeElement !== id('input-settings')) {
             const target = list.querySelector('button[aria-pressed=true]:enabled') ?? list.querySelector('button:enabled')
             target?.focus({ preventScroll: true })
           }
-        } else if (reveal && !error) id(visibleKind + '-input').focus()
+        } else if (restore && reveal && !error && id('settings-dialog').open) id(visibleKind + '-input').focus()
       }
     }
   }
 
   function show(kind) {
     panelRevision++
+    outputBusy = false
+    outputError = ''
     revision++
     request?.abort()
     request = null
@@ -363,15 +412,22 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
   async function choose(kind, value) {
     const current = getMedia()
     const source = dialog.open ? dialog : id('settings-dialog')
+    const token = panelRevision
+    const select = id(kind + '-input')
+    const focused = source === dialog ? list.contains(document.activeElement) : document.activeElement === select
     error = ''
     const changed = await current.setInputDevice(kind, value)
     if (changed && current === getMedia()) saveDevices()
-    if (current !== getMedia() || visibleKind !== kind || !source.open) return
+    if (token !== panelRevision || current !== getMedia() || visibleKind !== kind || !source.open) return
     if (changed && source === dialog) dialog.close()
     else {
       if (!changed) error = 'Could not switch devices. Try another input.'
       lastRender = null
       render()
+      if (focused && (document.activeElement === document.body || document.activeElement === source)) {
+        const target = source === dialog ? list.querySelector('button[aria-pressed=true]:enabled') : select
+        target?.focus({ preventScroll: true })
+      }
     }
   }
 
@@ -429,23 +485,39 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
     if (!dialog.open && !id('settings-dialog').open) show(null)
   })
   async function devicesChanged() {
+    getMedia?.()?.checkCapture?.()
+    const token = ++routeRevision
+    if (document.hidden) return
     if (visibleKind) void refresh()
     const selected = output.selected
-    if (!selected || output.paused || outputBusy || !devices?.enumerateDevices) return
+    if (!selected || output.paused || !devices?.enumerateDevices) return
     try {
-      const available = await devices.enumerateDevices()
-      if (selected === output.selected && !available.some(d => d.kind === 'audiooutput' && d.deviceId === selected)) output.unavailable()
+      const available = await deviceResult(devices.enumerateDevices())
+      if (token === routeRevision && selected === output.selected && !available.some(d => d.kind === 'audiooutput' && d.deviceId === selected)) output.unavailable()
     } catch { /* A blocked list is not proof of disconnection. */ }
   }
   devices?.addEventListener?.('devicechange', devicesChanged)
+  window.addEventListener('focus', () => getMedia?.()?.checkCapture?.())
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       revision++
+      routeRevision++
       request?.abort()
       request = null
+      render()
     } else void devicesChanged()
   })
-  window.addEventListener('pagehide', () => show(null))
+  window.addEventListener('pagehide', () => {
+    suspendedKind = visibleKind
+    routeRevision++
+    show(null)
+  })
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return
+    if (suspendedKind && (dialog.open || id('settings-dialog').open)) show(suspendedKind)
+    suspendedKind = null
+    void devicesChanged()
+  })
   window.addEventListener('resize', position)
   return { render, show, renderBackground, initialInputs, output, forget }
 }

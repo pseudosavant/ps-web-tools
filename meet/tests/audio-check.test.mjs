@@ -219,6 +219,31 @@ test('a delayed autoplay decision cannot start a sound after cancellation', asyn
   assert.equal(contexts[0].tone, undefined)
 })
 
+test('a speaker test never runs on a different output after a silent routing failure', async t => {
+  const { contexts, update, preview } = setup(t, null, { selected: 'headset' })
+  AudioContext.prototype.setSinkId = async function () { this.sinkId = '' }
+  update()
+  preview.button.click()
+  await Promise.resolve()
+  assert.equal(contexts[0].tone, undefined)
+  assert.equal(contexts[0].state, 'closed')
+  assert.equal(preview.status.textContent, 'Could not play the test sound.')
+})
+
+test('restoring a page never reconnects an old meter or restarts a speaker test', t => {
+  const { contexts, window, preview, update } = setup(t)
+  update({})
+  preview.button.click()
+  window.dispatchEvent(new Event('pagehide'))
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+  assert.ok(contexts.every(context => context.state === 'closed'))
+  assert.equal(preview.label.textContent, 'Microphone muted')
+  assert.equal(preview.status.textContent, '')
+  update({})
+  assert.equal(contexts.length, 3)
+  assert.equal(contexts[2].state, 'running')
+})
+
 test('blocked Web Audio reports a recoverable failure and releases pending contexts', t => {
   const { update, contexts, preview } = setup(t, () => new Promise(() => {}))
   update({})

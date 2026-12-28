@@ -71,7 +71,6 @@ function inputFailure(kind, error) {
 
 const preferences = enabled => Object.fromEntries(processingKeys.map(key => [key, enabled]))
 const automaticQuality = () => ({ height: null, frameRate: null, bitrate: null })
-const currentTracks = stream => stream?.getTracks().filter(track => track.readyState === 'live') ?? []
 const mainTracks = (stream, kind) => (kind === 'audio' ? stream?.getAudioTracks() : stream?.getVideoTracks()) ?? []
 const microphoneOn = stream => mainTracks(stream, 'audio').some(track => track.readyState === 'live' && track.enabled && !track.muted)
 // Edge can leave a receiver track marked muted after renegotiation while
@@ -83,6 +82,18 @@ function receivingMic(record, track) {
 }
 
 const stopTracks = stream => stream?.getTracks().forEach(track => track.stop())
+
+function wrongDevice(track, requested) {
+  if (!requested || requested === 'default' || requested === 'communications') return false
+  const actual = track.getSettings().deviceId
+  return Boolean(actual && actual !== requested)
+}
+
+function stopEffect(effect, input) {
+  try { effect?.stop?.() } catch { /* Still revoke an orphaned output track. */ }
+  if (effect?.track !== input && effect?.track?.readyState === 'live') effect.track.stop()
+}
+
 const serialId = value => typeof value === 'string' && value.length > 0 && value.length <= 128
 const number = value => Number.isFinite(value) ? value : null
 
@@ -142,10 +153,12 @@ async function setEncodingLimits(sender, limits, preference, codec, force = fals
 }
 
 function canUseScreenAudio(video, audio, identifyOwnTab) {
-  const handle = video.getCaptureHandle?.()?.handle
-  if (handle === captureHandle) return false
-  if (audio.getSettings().restrictOwnAudio === true) return true
-  return identifyOwnTab && video.getSettings().displaySurface === 'browser' && typeof video.getCaptureHandle === 'function'
+  try {
+    const handle = video.getCaptureHandle?.()?.handle
+    if (handle === captureHandle) return false
+    if (audio.getSettings().restrictOwnAudio === true) return true
+    return identifyOwnTab && video.getSettings().displaySurface === 'browser' && typeof video.getCaptureHandle === 'function'
+  } catch { return false }
 }
 
 const pixels = (width, height) => (width || 0) * (height || 0)
@@ -362,6 +375,9 @@ export class MeetingMedia extends EventTarget {
   #hiddenSession = null
   #local = { audio: null, camera: null, screen: null }
   #captureEvents = {}
+  #captureChecks = {}
+  #grantedTracks = new WeakMap()
+  #audioRevision = 0
   #cameraInput = null
   #previewDemand = 'normal'
   #cameraError = null
@@ -795,7 +811,9 @@ export class MeetingMedia extends EventTarget {
 
   #desired(record, kind) {
     if (kind !== 'audio' && (!record.requests || record.requests[kind] === 'off')) return []
-    return currentTracks(this.#local[kind])
+    const stream = this.#local[kind]
+    const granted = this.#grantedTracks.get(stream)
+    return granted ? stream.getTracks().filter(track => track.readyState === 'live' && granted.includes(track)) : []
   }
 
   #schedule(record) {
@@ -1225,6 +1243,10 @@ export class MeetingMedia extends EventTarget {
       const video = this.#cameraSettings()
       if (deviceId) video.deviceId = { exact: deviceId }
       const stream = await devices.getUserMedia({ audio: false, video })
+      if (this.#pending.get('camera') !== token || this.#disposed) {
+        stopTracks(stream)
+        return null
+      }
       const track = stream.getVideoTracks()[0]
       if (track?.readyState === 'live') {
         // Permission may have stayed open while the output preference changed.
@@ -1260,6 +1282,27 @@ export class MeetingMedia extends EventTarget {
 
   #captured(kind) { return kind === 'camera' ? this.#cameraInput : this.#local[kind] }
 
+  // A stream's membership can change. Keep the original grant as the
+  // publication boundary even before an addtrack event reaches the page.
+  #registerTracks(stream, signal) {
+    const granted = stream.getTracks()
+    this.#grantedTracks.set(stream, granted)
+    stream.addEventListener('addtrack', () => {
+      for (const track of stream.getTracks()) if (!granted.includes(track)) {
+        track.stop()
+        stream.removeTrack(track)
+      }
+    }, { signal })
+  }
+
+  // A suspended page may miss the final source event. Reconcile only
+  // existing captures on return. Never request a new input from here.
+  checkCapture() {
+    for (const kind of kinds) this.#captureChecks[kind]?.()
+    const work = this.#backgroundWork
+    if (work?.effect?.track?.readyState === 'ended') this.#backgroundFailed(work, { code: 'processing' })
+  }
+
   #resetInput(kind) {
     // A disconnected headset must never turn on the built-in mic by itself.
     // Reset only this tab's selection and wait for another explicit start.
@@ -1272,6 +1315,7 @@ export class MeetingMedia extends EventTarget {
   async setInputDevice(kind, deviceId) {
     if (this.#disposed || !Object.hasOwn(this.#inputDevices, kind) || typeof deviceId !== 'string' ||
         this.#pending.has(kind)) return false
+    this.#captureChecks[kind]?.()
     if (this.#inputDevices[kind] === deviceId) return true
     const stream = this.#captured(kind)
     // Choosing a source is never permission to turn on a muted or idle device.
@@ -1309,6 +1353,7 @@ export class MeetingMedia extends EventTarget {
       return false
     }
     const token = Symbol(kind)
+    const audioRevision = this.#audioRevision
     if (kind === 'camera') this.#cameraError = null
     if (kind === 'audio') this.#microphoneError = null
     this.#pending.set(kind, token)
@@ -1339,6 +1384,8 @@ export class MeetingMedia extends EventTarget {
           return false
         }
       }
+      // A change listener can synchronously cancel a pending request.
+      if (this.#pending.get(kind) !== token || this.#disposed) return false
       stream = await getStream(token)
       if (this.#pending.get(kind) !== token || this.#disposed) {
         stopTracks(stream)
@@ -1348,10 +1395,15 @@ export class MeetingMedia extends EventTarget {
       // Never retain or publish its audio without a live screen track.
       const track = mainTracks(stream, kind)[0]
       if (track?.readyState !== 'live') throw new Error('No live input track')
+      // Only a display share may include audio alongside its main track.
+      for (const extra of stream.getTracks()) {
+        if (extra === track || (kind === 'screen' && extra.kind === 'audio')) continue
+        extra.stop()
+        stream.removeTrack(extra)
+      }
       if (kind !== 'screen') {
         const requested = replacement ?? this.#inputDevices[kind]
-        const actual = track.getSettings().deviceId
-        if (requested && actual && requested !== actual && !['default', 'communications'].includes(requested)) {
+        if (wrongDevice(track, requested)) {
           throw new DOMException('Selected input unavailable', 'NotFoundError')
         }
         prepare?.(stream)
@@ -1367,46 +1419,13 @@ export class MeetingMedia extends EventTarget {
       else this.#local[kind] = stream
       const events = this.#captureEvents[kind] = new AbortController()
       const { signal } = events
-      if (kind === 'screen') prepare(stream, signal)
-      for (const track of mainTracks(stream, kind)) {
-        const updated = () => {
-          if (this.#captured(kind) !== stream) return
-          if (kind === 'audio') {
-            for (const record of this.#records.values()) this.#publishProfile(record)
-          }
-          this.#change()
-        }
-        track.addEventListener('mute', updated, { signal })
-        track.addEventListener('unmute', updated, { signal })
-        const ended = () => {
-          if (this.#captured(kind) !== stream) return
-          // An old input can disappear while its replacement is opening.
-          // An explicit mute, key release or leave still cancels that request.
-          const switching = this.#pending.has(kind) && this.#pending.get(kind) !== token
-          this.#release([kind], switching)
-          if (switching) return
-          if (this.#inputDevices[kind]) {
-            const message = this.#resetInput(kind)
-            if (kind === 'audio') this.#microphoneError = message
-            else this.#cameraError = message
-            this.#notice(t(message))
-            this.#change()
-            return
-          }
-          const label = captureLabels[kind]
-          this.#notice(kind === 'screen' ? 'Screen sharing stopped.' : t('The {source} stopped. You can turn it on again when the device is available.', { source: t(label) }))
-        }
-        track.addEventListener('ended', ended, { once: true, signal })
-        stream.addEventListener('removetrack', () => {
-          // Removing a live track need not end it. It is no longer included
-          // in the stream's getTracks() when the other tracks are released.
-          if (stream.getTracks().includes(track)) return
-          track.stop()
-          ended()
-        }, { signal })
-      }
+      const verifyAudio = kind === 'screen' ? prepare(stream, signal) : null
+      if (signal.aborted) return false
+      this.#registerTracks(stream, signal)
+      this.#watchCapture(kind, stream, track, token, signal, verifyAudio)
       if (kind === 'camera') void this.#refreshCamera()
       else this.#updateAudience({ sourceChanged: true })
+      if (kind === 'audio' && audioRevision !== this.#audioRevision) void this.#applyAudioSettings()
       return true
     } catch (error) {
       if (stream && this.#captured(kind) === stream) this.#retireCapture(kind)
@@ -1436,10 +1455,56 @@ export class MeetingMedia extends EventTarget {
     }
   }
 
+  #watchCapture(kind, stream, track, token, signal, verifyAudio) {
+    const ended = () => {
+      if (this.#captured(kind) !== stream) return
+      // An old input can disappear while its replacement is opening.
+      // An explicit mute, key release or leave still cancels that request.
+      const switching = this.#pending.has(kind) && this.#pending.get(kind) !== token
+      this.#release([kind], switching)
+      if (switching) return
+      if (this.#inputDevices[kind]) {
+        const message = this.#resetInput(kind)
+        if (kind === 'audio') this.#microphoneError = message
+        else this.#cameraError = message
+        this.#notice(t(message))
+        this.#change()
+        return
+      }
+      const label = captureLabels[kind]
+      this.#notice(kind === 'screen' ? 'Screen sharing stopped.' : t('The {source} stopped. You can turn it on again when the device is available.', { source: t(label) }))
+    }
+    const check = this.#captureChecks[kind] = () => {
+      if (this.#captured(kind) !== stream) return false
+      if (track.readyState === 'live' && stream.getTracks().includes(track) && !wrongDevice(track, this.#inputDevices[kind])) {
+        verifyAudio?.()
+        return true
+      }
+      // A removed live track is absent when we release the stream.
+      if (track.readyState === 'live') track.stop()
+      ended()
+      return false
+    }
+    const updated = () => {
+      if (!check()) return
+      if (kind === 'audio') {
+        for (const record of this.#records.values()) this.#publishProfile(record)
+      }
+      this.#change()
+    }
+    track.addEventListener('ended', ended, { once: true, signal })
+    track.addEventListener('mute', updated, { signal })
+    track.addEventListener('unmute', updated, { signal })
+    track.addEventListener('configurationchange', check, { signal })
+    stream.addEventListener('removetrack', check, { signal })
+    stream.addEventListener('inactive', check, { signal })
+  }
+
   #retireCapture(kind, replacing = false, quickRestart = false) {
     const stream = this.#captured(kind)
     this.#captureEvents[kind]?.abort()
     delete this.#captureEvents[kind]
+    delete this.#captureChecks[kind]
     this.#local[kind] = null
     if (kind === 'audio') this.#microphoneError = null
     if (kind === 'camera') {
@@ -1492,7 +1557,7 @@ export class MeetingMedia extends EventTarget {
     clearTimeout(work?.expandTimer)
     clearTimeout(work?.shrinkTimer)
     work?.controller.abort()
-    try { work?.effect?.stop?.() } catch { /* Still release the physical camera if pipeline cleanup fails. */ }
+    stopEffect(work?.effect, work?.input)
   }
 
   #hideCamera(replacing = false) {
@@ -1580,6 +1645,7 @@ export class MeetingMedia extends EventTarget {
     try {
       if (this.#backgroundWork !== work) return
       const input = source.getVideoTracks()[0]
+      work.input = input
       if (input?.readyState !== 'live') {
         this.#backgroundFailed(work, { code: 'camera-frame' })
         return
@@ -1587,10 +1653,11 @@ export class MeetingMedia extends EventTarget {
       work.startupTimer = setTimeout(() => this.#backgroundFailed(work, { code: 'model' }), backgroundStartupDeadline)
       const effect = await this.#createBackgroundEffect(input, settings)
       if (this.#backgroundWork !== work) {
-        effect.stop()
+        stopEffect(effect, input)
         return
       }
       work.effect = effect
+      if (!this.#captureChecks.camera?.()) return
       work.renderer = backgroundRenderers.get(effect.backend)
       if (!work.renderer || work.renderer === excludeRenderer || effect.track === input ||
           effect.track?.kind !== 'video' || effect.track.readyState !== 'live') {
@@ -1606,6 +1673,7 @@ export class MeetingMedia extends EventTarget {
       }
       effect.track.addEventListener('ended', settings.onError, { once: true, signal: work.controller.signal })
       this.#local.camera = new MediaStream([effect.track])
+      this.#registerTracks(this.#local.camera, work.controller.signal)
       this.#backgroundStatus = { status: 'active', backend: effect.backend }
       if (settings.mode !== 'off' && isXL(settings.detail)) this.#backgroundStatus.maskWidth = effect.maskWidth
       this.#updateAudience({ sourceChanged: true })
@@ -1708,7 +1776,11 @@ export class MeetingMedia extends EventTarget {
           this.#change()
         }
       }
-      const verifyAudio = () => removeAudio(stream.getAudioTracks().filter(track => !audio || !canUseScreenAudio(video, track, this.#ownCaptureKnown)), audio)
+      const verifyAudio = () => {
+        const unsafe = stream.getAudioTracks().filter(track =>
+          track.readyState !== 'live' || !audio || !canUseScreenAudio(video, track, this.#ownCaptureKnown))
+        removeAudio(unsafe, audio && unsafe.some(track => track.readyState === 'live'))
+      }
       video.addEventListener('capturehandlechange', verifyAudio, { signal })
       for (const track of stream.getAudioTracks()) {
         track.addEventListener('configurationchange', verifyAudio, { signal })
@@ -1718,6 +1790,7 @@ export class MeetingMedia extends EventTarget {
         }, { signal })
       }
       verifyAudio()
+      return verifyAudio
     })
   }
 
@@ -1803,6 +1876,7 @@ export class MeetingMedia extends EventTarget {
   }
 
   async #applyAudioSettings() {
+    const revision = ++this.#audioRevision
     const track = this.#local.audio?.getAudioTracks()[0]
     if (track) {
       const copies = Array.from(this.#records.values()).flatMap(record => record.sent.audio?.stream.getAudioTracks() ?? [])
@@ -1812,7 +1886,9 @@ export class MeetingMedia extends EventTarget {
         if ('contentHint' in current) current.contentHint = hint
         await current.applyConstraints(settings)
       })
-      if ((await Promise.allSettled(updates))[0].status === 'rejected') this.#notice('The microphone could not apply all requested audio settings.')
+      const [source] = await Promise.allSettled(updates)
+      if (revision !== this.#audioRevision || track !== this.#local.audio?.getAudioTracks()[0]) return
+      if (source.status === 'rejected') this.#notice('The microphone could not apply all requested audio settings.')
     }
     this.#change()
   }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { resolve, sep } from 'node:path'
+import { checkDeviceLifecycle } from './device-lifecycle.mjs'
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
@@ -12,7 +13,7 @@ const key = 'ps-web-tools-meeting-devices'
 const errors = []
 try {
   const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 320, height: 568 }, locale: 'en' })
-  page.setDefaultTimeout(8000)
+  page.setDefaultTimeout(15000)
   page.on('pageerror', error => errors.push(error.message))
   await page.route('**/*', route => {
     const url = route.request().url()
@@ -28,6 +29,7 @@ try {
   })
   await page.routeWebSocket(/.*/, socket => { errors.push('Unexpected relay connection'); socket.close() })
   await page.addInitScript(() => {
+    if (location.protocol === 'about:') return
     const items = [
       { kind: 'videoinput', deviceId: 'camera', label: 'USB Webcam' },
       { kind: 'audioinput', deviceId: 'mic', label: 'USB Microphone' },
@@ -48,9 +50,11 @@ try {
     window.unplug = () => { items.pop(); devices.dispatchEvent(new Event('devicechange')) }
     Object.defineProperty(navigator, 'mediaDevices', { value: devices })
     if (sessionStorage.noRouting) delete HTMLMediaElement.prototype.setSinkId
-    else HTMLMediaElement.prototype.setSinkId = async id => {
+    else HTMLMediaElement.prototype.setSinkId = async function (id) {
       if (id === 'bad') throw new DOMException('Unavailable', 'NotFoundError')
+      Object.defineProperty(this, 'sinkId', { configurable: true, value: id })
     }
+    window.SilentContext = window.AudioContext
     Object.defineProperty(window, 'AudioContext', { value: class {
       state = 'running'
       currentTime = 0
@@ -115,15 +119,27 @@ try {
   assert.equal(await page.evaluate(() => window.prompts), 0)
   await page.uncheck('#remember-devices')
   assert.equal(await stored(), null)
+  const lifecycle = await checkDeviceLifecycle(page, home)
   await page.evaluate(() => { sessionStorage.noRouting = 'true' })
+  await page.goto('about:blank')
   await open()
   assert.equal(await page.inputValue('#camera-input'), '')
   await page.click('#audio-settings-tab')
   assert.equal(await page.isVisible('#output-picker'), false)
   assert.equal(await page.isVisible('#settings-audio-check button'), true)
+  await page.evaluate(name => localStorage.setItem(name, JSON.stringify({ camera: '', audio: '', output: 'wired' })), key)
+  await open()
+  await page.click('#audio-settings-tab')
+  await page.waitForSelector('#audio-output:enabled')
+  assert.equal(await page.inputValue('#audio-output'), 'wired')
+  assert.equal(await page.getAttribute('#settings-audio-check button', 'aria-disabled'), 'true')
+  assert.equal(await page.isVisible('#output-reveal'), false)
+  await page.selectOption('#audio-output', '')
+  assert.equal(await page.getAttribute('#settings-audio-check button', 'aria-disabled'), 'false')
+  assert.equal((await stored()).output, '')
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ browser: browser.version(), widths: [320, 1280], remembered: 3, captureAttempts: 0,
-    explicitOutputPrompts: 1, automaticPrompts: 0, disabledOnUnplug: true, forgottenOnReload: true }))
+  console.log(JSON.stringify({ browser: browser.version(), widths: [320, 1280], remembered: 3, unexpectedCaptures: 0,
+    automaticPrompts: 0, disabledOnUnplug: true, disabledOnLostRouting: true, forgottenOnReload: true, lifecycle }))
 } finally {
   await browser.close()
 }

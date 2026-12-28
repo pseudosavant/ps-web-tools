@@ -793,10 +793,20 @@ function setPressed(button, enabled, iconName) {
   if (iconName) button.firstElementChild.className = `icon icon-${iconName}`
 }
 
-function setCaptureBusy(button, busy, available = true) {
+function setCaptureBusy(button, cancel, available = true) {
   button.disabled = !available || Boolean(active?.exiting)
-  if (busy && !button.disabled) button.setAttribute('aria-disabled', 'true')
-  else button.removeAttribute('aria-disabled')
+  // Permission may remain unanswered indefinitely. A second press always
+  // cancels our pending intent, even if the browser keeps its prompt open.
+  if (cancel) {
+    button.dataset.capturePending = ''
+    button.setAttribute('aria-label', cancel)
+    button.firstElementChild.className = 'icon icon-close'
+  } else if (button.hasAttribute('data-capture-pending')) {
+    delete button.dataset.capturePending
+    if (button.id === 'preview-mic') button.setAttribute('aria-label', t('Microphone'))
+    else if (button.id === 'preview-camera') button.setAttribute('aria-label', t('Camera'))
+    else button.removeAttribute('aria-label')
+  }
 }
 
 function releasePushToTalk() {
@@ -893,21 +903,26 @@ function renderMedia() {
   const cameraInterrupted = Boolean(data.interrupted?.has('camera'))
   const startingBackground = data.background.status === 'loading'
   const failedBackground = data.background.status === 'error'
+  const cancelMic = !microphone && data.pending.has('audio') && t('Cancel microphone request')
+  const cancelCamera = !camera && data.pending.has('camera') && t('Cancel camera request')
+  const cancelScreen = data.pending.has('screen') && t('Cancel screen sharing request')
 
   for (const button of [id('preview-mic'), id('mic-button')]) {
     setPressed(button, microphone, microphone ? 'mic' : 'mic-off')
-    setCaptureBusy(button, data.pending.has('audio') && !microphone)
+    setCaptureBusy(button, cancelMic)
   }
   const micButton = id('mic-button')
-  id('preview-mic').title = t(microphone ? 'Turn off microphone' : 'Turn on microphone')
+  id('preview-mic').title = cancelMic || t(microphone ? 'Turn off microphone' : 'Turn on microphone')
   if (data.pushToTalkActive) micButton.title = t('Release Space to mute.')
+  else if (cancelMic) setControlTitle(micButton, cancelMic)
   else setControlTitle(micButton, t('Toggle mic'), shortcutsEnabled.checked ? t('Hold Space to talk.') : '')
   for (const button of [id('preview-camera'), id('camera-button')]) {
     setPressed(button, camera, camera ? 'camera' : 'camera-off')
-    setCaptureBusy(button, data.pending.has('camera') && !camera)
+    setCaptureBusy(button, cancelCamera)
   }
-  setControlTitle(id('camera-button'), t(camera ? 'Turn off camera' : 'Turn on camera'))
-  id('preview-camera').title = t(camera ? 'Turn off camera' : 'Turn on camera')
+  const cameraTitle = cancelCamera || t(camera ? 'Turn off camera' : 'Turn on camera')
+  setControlTitle(id('camera-button'), cameraTitle)
+  id('preview-camera').title = cameraTitle
   text(id('preview-avatar'), initials(meetingName()))
   const preview = id('preview-video')
   const previewStream = id('entry').hidden || id('join-form').hidden ? null : data.local.camera
@@ -918,14 +933,14 @@ function renderMedia() {
     startingBackground ? 'Starting camera effects…' : cameraInterrupted ? 'Camera temporarily paused' : ''
   text(id('preview-camera-status'), t(data.cameraError ?? previewStatus))
   text(id('preview-mic-status'), t(data.microphoneError))
-  setPressed(id('screen-button'), sharing)
+  setPressed(id('screen-button'), sharing, 'screen')
   id('sharing-bar').hidden = !sharing
   setPressed(id('reaction-hand'), data.handRaised)
   id('dock-hand').hidden = !data.handRaised
   text(id('reaction-hand-label'), t(data.handRaised ? 'Lower hand' : 'Raise hand'))
-  setCaptureBusy(id('screen-button'), data.pending.has('screen'), data.screenAvailable)
+  setCaptureBusy(id('screen-button'), cancelScreen, data.screenAvailable)
   id('screen-note').hidden = data.screenAvailable
-  if (data.screenAvailable) setControlTitle(id('screen-button'), t(sharing ? 'Stop sharing screen' : 'Share screen'))
+  if (data.screenAvailable) setControlTitle(id('screen-button'), cancelScreen || t(sharing ? 'Stop sharing screen' : 'Share screen'))
   else id('screen-button').title = t('Screen capture is unavailable in this browser.')
   text(id('screen-note'), t('Screen capture is unavailable in this browser.'))
   id('receive-camera').checked = data.receiving.camera
@@ -1269,12 +1284,8 @@ id('invite-form').addEventListener('submit', event => {
 
 id('join-form').addEventListener('submit', event => { event.preventDefault(); void enterMeeting() })
 id('display-name').addEventListener('input', renderMedia)
-id('preview-mic').addEventListener('click', event => {
-  if (event.currentTarget.getAttribute('aria-disabled') !== 'true') void media.toggleMicrophone()
-})
-id('preview-camera').addEventListener('click', event => {
-  if (event.currentTarget.getAttribute('aria-disabled') !== 'true') void media.toggleCamera()
-})
+id('preview-mic').addEventListener('click', () => void media.toggleMicrophone())
+id('preview-camera').addEventListener('click', () => void media.toggleCamera())
 id('exit-waiting').addEventListener('click', () => void goBack())
 id('invite-button').addEventListener('click', () => invitations.guest(links))
 id('manage-invite').addEventListener('click', () => invitations.organizer(links))
@@ -1322,17 +1333,14 @@ id('another-meeting').addEventListener('click', () => {
   void invitations.meetNow()
 })
 
-id('mic-button').addEventListener('click', async event => {
-  if (event.currentTarget.getAttribute('aria-disabled') === 'true') return
+id('mic-button').addEventListener('click', async () => {
   const session = active?.session
   if (await media.toggleMicrophone() && session?.state.selfMuted) await session.unmuteSelf()
 })
-id('camera-button').addEventListener('click', event => {
-  if (event.currentTarget.getAttribute('aria-disabled') !== 'true') void media.toggleCamera()
-})
-id('screen-button').addEventListener('click', event => {
-  if (event.currentTarget.getAttribute('aria-disabled') === 'true') return
-  if (media.getState().local.screen) void media.toggleScreen()
+id('camera-button').addEventListener('click', () => void media.toggleCamera())
+id('screen-button').addEventListener('click', () => {
+  const { local, pending } = media.getState()
+  if (local.screen || pending.has('screen')) void media.toggleScreen()
   else {
     id('share-audio').checked = false
     showDialogue('share-dialog')

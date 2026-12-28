@@ -34,13 +34,17 @@ function runAudio(start, onFinish, sink = '') {
       if (closed) return
       let destination = context.destination
       if (sink) {
-        if (context.setSinkId) await context.setSinkId(sink)
-        else {
+        if (context.setSinkId) {
+          await context.setSinkId(sink)
+          if (closed) return
+          if ('sinkId' in context && context.sinkId !== sink) throw Error('Output unchanged')
+        } else {
           // Some browsers only support routing a media element.
           // This isolated stream is never attached to the meeting or recorder.
           player = document.createElement('audio')
           await player.setSinkId(sink)
           if (closed) return
+          if (player.sinkId !== sink) throw Error('Output unchanged')
           destination = context.createMediaStreamDestination()
           player.srcObject = destination.stream
           await player.play()
@@ -240,6 +244,11 @@ export function createAudioCheck({ isJoiningOrInCall, getAudioOutput = () => nul
   }
   dialog.addEventListener('close', () => render())
   document.addEventListener('visibilitychange', () => render())
-  window.addEventListener('pagehide', stop)
+  window.addEventListener('pagehide', () => {
+    stop()
+    stream = null
+    sending = false
+  })
+  window.addEventListener('pageshow', event => { if (event.persisted) render() })
   return { render }
 }

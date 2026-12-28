@@ -1171,6 +1171,55 @@ test('an already-ended picker result never starts or leaves screen audio running
   assert.equal(peers.alice.sent.has('screen'), false)
 })
 
+test('resuming a screen share rechecks audio isolation without ending the display', async t => {
+  const { media, peers, profile } = environment(t, { screenAudioSafe: true })
+  profile('alice', 1, { camera: 'off', screen: 'normal' })
+  for (const change of ['ended', 'restriction', 'unreadable']) {
+    await media.toggleScreen({ audio: true })
+    await untilIdle()
+    const stream = media.getState().local.screen
+    const video = stream.getVideoTracks()[0]
+    const mic = stream.getAudioTracks()[0]
+    const copy = peers.alice.sent.get('screen').stream.getAudioTracks()[0]
+    if (change === 'ended') mic.stop()
+    if (change === 'restriction') mic.settings.restrictOwnAudio = false
+    if (change === 'unreadable') video.getCaptureHandle = () => { throw Error('Capture changed') }
+    media.checkCapture()
+    assert.equal(mic.readyState, 'ended')
+    assert.equal(copy.readyState, 'ended')
+    assert.equal(media.getState().screenAudio, false)
+    assert.equal(video.readyState, 'live')
+    await untilIdle()
+    assert.equal(peers.alice.sent.get('screen').stream.getAudioTracks().length, 0)
+    await media.toggleScreen()
+  }
+})
+
+test('late additions cannot expand the camera, screen or microphone grant', async t => {
+  const { media, peers, profile } = environment(t, { screenAudioSafe: true })
+  await media.toggleScreen()
+  await media.toggleCamera()
+  await media.toggleMicrophone()
+  const captures = media.getState().local
+  const extra = {}
+  for (const [kind, stream] of Object.entries(captures)) {
+    extra[kind] = new Track(kind === 'audio' ? 'video' : 'audio', { restrictOwnAudio: true })
+    stream.addTrack(extra[kind])
+  }
+  profile('bob', 1, { camera: 'normal', screen: 'normal' })
+  await untilIdle()
+  for (const [kind, stream] of Object.entries(captures)) {
+    const sending = peers.bob.sent.get(kind).stream.getTracks()
+    assert.equal(sending.length, 1)
+    assert.equal(sending[0].kind, kind === 'audio' ? 'audio' : 'video')
+    stream.dispatchEvent(new Event('addtrack'))
+    assert.equal(extra[kind].readyState, 'ended')
+    assert.equal(stream.getTracks().length, 1)
+  }
+  media.releaseCapture()
+  for (const stream of Object.values(captures)) assert.equal(getEventListeners(stream, 'addtrack').length, 0)
+})
+
 test('a running share can always stop and releases listeners on all its tracks', async t => {
   const { media, peers, profile } = environment(t, { screenAudioSafe: true })
   profile('alice', 1, { camera: 'off', screen: 'normal' })
@@ -2305,6 +2354,215 @@ test('leaving during permission waits stops the resulting webcam before publishi
   assert.equal(track.readyState, 'ended')
   assert.equal(peers.alice.sent.has('camera'), false)
 })
+
+test('canceling from a pending-state update prevents the browser request itself', async t => {
+  const getUserMedia = t.mock.fn()
+  const { media } = environment(t, { getUserMedia })
+  media.addEventListener('change', () => {
+    if (media.getState().pending.size) media.releaseCapture()
+  })
+  assert.equal(await media.toggleCamera(), false)
+  assert.equal(await media.toggleMicrophone(), false)
+  assert.equal(getUserMedia.mock.callCount(), 0)
+})
+
+test('an input that ends silently is released before choosing an idle replacement', async t => {
+  const captures = []
+  const { media, peers, profile } = environment(t, { getUserMedia: async ({ audio }) => {
+    const track = new Track(audio ? 'audio' : 'video')
+    captures.push(track)
+    return new Stream([track])
+  } })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.toggleMicrophone()
+  await media.toggleCamera()
+  await untilIdle()
+  const before = [...peers.alice.sent.values()].flatMap(row => row.stream.getTracks())
+  assert.equal(before.length, 2)
+  for (const track of captures) track.stop()
+  await media.setInputDevice('audio', 'headset')
+  media.checkCapture()
+  assert.equal(captures.length, 2)
+  assert.equal(media.getState().cameraOn, false)
+  assert.equal(media.getState().local.audio, null)
+  assert.ok(before.every(track => track.readyState === 'ended'))
+  assert.equal(peers.alice.sent.size, 0)
+})
+
+test('device changes cannot substitute the built-in mic or webcam for a chosen USB device', async t => {
+  const captures = []
+  const { media, peers, profile } = environment(t, { getUserMedia: async ({ audio, video }) => {
+    const track = new Track(audio ? 'audio' : 'video', { deviceId: (audio || video).deviceId.exact })
+    captures.push(track)
+    return new Stream([track])
+  } })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  await media.setInputDevice('camera', 'usb-camera')
+  await media.setInputDevice('audio', 'usb-mic')
+  await media.toggleMicrophone()
+  await media.toggleCamera()
+  await untilIdle()
+  const sent = [...peers.alice.sent.values()].flatMap(row => row.stream.getTracks())
+  const [mic, camera] = captures
+  mic.mute(true)
+  media.checkCapture()
+  assert.equal(media.getState().localMicrophoneOn, false)
+  assert.equal(mic.readyState, 'live')
+  mic.settings.deviceId = 'internal'
+  mic.mute(false)
+  assert.equal(media.getState().local.audio, null)
+  camera.settings.deviceId = 'integrated'
+  camera.dispatchEvent(new Event('configurationchange'))
+  media.checkCapture()
+  assert.equal(captures.length, 2)
+  assert.ok([...captures, ...sent].every(track => track.readyState === 'ended'))
+  assert.equal(media.getState().cameraOn, false)
+  assert.match(media.getState().microphoneError, /default microphone/)
+  assert.match(media.getState().cameraError, /default camera/)
+})
+
+test('a late mic grant uses the latest processing options and drops any unrequested video', async t => {
+  const gate = Promise.withResolvers()
+  const { media, peers } = environment(t, { getUserMedia: () => gate.promise })
+  const opening = media.toggleMicrophone()
+  await media.setMusicMode(true)
+  await media.setProcessing('echoCancellation', true)
+  const mic = new Track('audio')
+  const camera = new Track('video')
+  gate.resolve(new Stream([mic, camera]))
+  assert.ok(await opening)
+  await untilIdle()
+  assert.equal(camera.readyState, 'ended')
+  assert.equal(media.getState().local.audio.getTracks().length, 1)
+  assert.equal(peers.alice.sent.get('audio').senders.length, 1)
+  for (const track of [mic, peers.alice.sent.get('audio').senders[0].track]) {
+    assert.equal(track.contentHint, 'music')
+    assert.equal(track.getSettings().echoCancellation, true)
+    assert.equal(track.getSettings().noiseSuppression, false)
+  }
+})
+
+test('late background results and throwing cleanup cannot strand an output or revive an ended input', async t => {
+  const gates = []
+  const { media, peers, profile } = environment(t, { backgroundEffect: (source, settings) => {
+    const gate = { ...Promise.withResolvers(), source, settings }
+    gates.push(gate)
+    return gate.promise
+  } })
+  profile('alice', 1, { camera: 'normal', screen: 'off' })
+  const output = () => ({
+    backend: 'longpipe-webgl', track: new Track('video', { processed: true }),
+    stop() { throw Error('Renderer cleanup failed') },
+  })
+  await media.setBackground({ mode: 'blur' })
+  await media.toggleCamera()
+  const second = media.setBackground({ mode: 'replace' })
+  const current = output()
+  gates[1].resolve(current)
+  await second
+  await untilIdle()
+  const old = output()
+  gates[0].resolve(old)
+  await untilIdle()
+  assert.equal(old.track.readyState, 'ended')
+  assert.equal(current.track.readyState, 'live')
+  const publication = peers.alice.sent.get('camera').senders[0].track
+  assert.ok(publication.getSettings().processed)
+  const third = media.setBackground({ mode: 'blur' })
+  assert.equal(publication.readyState, 'ended')
+  assert.equal(current.track.readyState, 'ended')
+  gates[2].source.stop()
+  const expired = output()
+  gates[2].resolve(expired)
+  await third
+  await untilIdle()
+  assert.equal(expired.track.readyState, 'ended')
+  assert.equal(media.getState().cameraOn, false)
+  assert.equal(peers.alice.sent.has('camera'), false)
+})
+
+for (const mobile of [false, true]) {
+  test('160 delayed, canceled and superseded ' + (mobile ? 'mobile' : 'desktop') + ' input requests', async t => {
+    const captures = []
+    const outputs = []
+    let delayed
+    const { media, profile, peers } = environment(t, {
+      mobile,
+      getUserMedia({ audio, video }) {
+        const track = new Track(audio ? 'audio' : 'video', { deviceId: (audio || video).deviceId.exact })
+        captures.push(track)
+        if (delayed) {
+          delayed.track = track
+          return delayed.promise
+        }
+        return Promise.resolve(new Stream([track]))
+      },
+      async backgroundEffect(input) {
+        const track = new Track('video', { processed: true, deviceId: input.getSettings().deviceId })
+        outputs.push(track)
+        return { backend: 'longpipe-webgl', track, stop: () => track.stop() }
+      },
+    })
+    for (const peer of ['alice', 'bob']) profile(peer, 1, { camera: 'normal', screen: 'off' })
+    for (let i = 0; i < 160; i++) {
+      const kind = i & 1 ? 'camera' : 'audio'
+      const replacing = Boolean(i & 2)
+      const useEffect = kind === 'camera' && Boolean(i & 4)
+      const toggle = () => kind === 'camera' ? media.toggleCamera() : media.toggleMicrophone()
+      const mode = useEffect ? (i & 8 ? 'replace' : 'blur') : 'off'
+      await media.setBackground({ mode })
+      await media.setInputDevice(kind, 'original')
+      if (replacing) {
+        assert.ok(await toggle())
+        await untilIdle()
+      }
+      const gate = delayed = Promise.withResolvers()
+      const pending = replacing ? media.setInputDevice(kind, 'delayed') : toggle()
+      await untilIdle()
+      delayed = null
+      assert.ok(media.getState().pending.has(kind))
+      const stale = gate.track
+      assert.ok(stale)
+      if (replacing && (i & 8)) {
+        captures.at(-2).stop()
+        media.checkCapture()
+      }
+      if (i & 16) media.releaseCapture()
+      else if (kind === 'audio' && (i & 8)) media.applyRoomMute()
+      else assert.equal(await toggle(), false)
+      assert.equal(media.getState().pending.size, 0)
+      const restart = async () => {
+        await media.setInputDevice(kind, 'current')
+        assert.ok(await toggle())
+        await untilIdle()
+      }
+      if (i & 32) await restart()
+      if (i & 64) {
+        // A denied request never actually returns a hardware track.
+        stale.stop()
+        gate.reject(new DOMException('Canceled', 'NotAllowedError'))
+      } else gate.resolve(new Stream([stale]))
+      assert.equal(await pending, false)
+      if (!(i & 32)) await restart()
+      await untilIdle()
+      assert.equal(stale.readyState, 'ended')
+      const state = media.getState()
+      assert.equal(state.activeInputDevices[kind], 'current')
+      assert.equal(state.microphoneError, null)
+      assert.equal(state.cameraError, null)
+      const clones = ['alice', 'bob'].map(peer => peers[peer].sent.get(kind).senders[0].track)
+      for (const track of clones) {
+        assert.equal(track.readyState, 'live')
+        assert.equal(track.getSettings().deviceId, 'current')
+        assert.equal(Boolean(track.getSettings().processed), useEffect)
+      }
+      media.releaseCapture()
+      assert.ok([...clones, ...captures, ...outputs].every(track => track.readyState === 'ended'))
+      captures.length = outputs.length = 0
+      assert.equal(peers.waiting.sent.size, 0)
+    }
+  })
+}
 
 test('a temporary camera failure retries once at lower resolution and still requires processed video', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })

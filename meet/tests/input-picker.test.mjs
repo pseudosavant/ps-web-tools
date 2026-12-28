@@ -51,6 +51,41 @@ test('unavailable headphones keep all streams muted until an explicit fallback',
   assert.equal(output.selected, '')
 })
 
+test('losing support for a remembered output does not automatically enable speakers', () => {
+  const remote = { isConnected: true, sinkId: '' }
+  const output = createAudioOutput('headset', () => {}, assert.fail, false)
+  assert.equal(output.paused, true)
+  assert.equal(output.selected, 'headset')
+  assert.equal(output.ready(remote), false)
+  output.resume()
+  assert.equal(output.selected, '')
+  assert.equal(output.ready(remote), true)
+  assert.equal(createAudioOutput('', () => {}, assert.fail, false).ready(remote), true)
+})
+
+test('a late route failure cannot mark a deliberately reselected headset unavailable', async t => {
+  const stale = Promise.withResolvers()
+  const notify = t.mock.fn()
+  const output = createAudioOutput('headset', () => {}, notify)
+  let calls = 0
+  const remote = { isConnected: true, sinkId: '', setSinkId(id) {
+    if (!calls++) return stale.promise
+    this.sinkId = id
+    return Promise.resolve()
+  } }
+  assert.equal(output.ready(remote), false)
+  output.select('')
+  output.select('headset')
+  stale.reject(new Error('Previous route was unplugged'))
+  await Promise.resolve()
+  assert.equal(output.paused, false)
+  assert.equal(notify.mock.callCount(), 0)
+  assert.equal(output.ready(remote), false)
+  await Promise.resolve()
+  assert.equal(output.ready(remote), true)
+  assert.equal(remote.sinkId, 'headset')
+})
+
 test('lists only the requested input kind, distinguishes identical models and identifies the active default', () => {
   const mic = inputChoices(devices, 'audio', '', 'default')
   assert.deepEqual([...mic.choices.keys()], ['', 'headset', 'built-in'])
@@ -109,6 +144,29 @@ test('closing the selector while the browser prompts releases any late stream wi
   assert.deepEqual(await request, [])
   assert.equal(stop.mock.callCount(), 1)
   assert.equal(api.enumerateDevices.mock.callCount(), 0)
+})
+
+test('a stuck device list releases the temporary camera and returns control to the picker', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { api, stop } = permissionRequest(t)
+  api.enumerateDevices = () => new Promise(() => {})
+  const request = revealInputs(api, 'camera', new AbortController().signal)
+  await Promise.resolve()
+  t.mock.timers.tick(2501)
+  await assert.rejects(request, /did not respond/)
+  assert.equal(stop.mock.callCount(), 1)
+})
+
+test('aborting a pending device list releases the temporary microphone synchronously', async t => {
+  const { api, stop } = permissionRequest(t)
+  const controller = new AbortController()
+  api.enumerateDevices = () => new Promise(() => {})
+  const request = revealInputs(api, 'audio', controller.signal)
+  await Promise.resolve()
+  controller.abort()
+  assert.equal(stop.mock.callCount(), 1)
+  assert.deepEqual(await request, [])
+  assert.equal(stop.mock.callCount(), 1)
 })
 
 test('quick background actions keep a saved effect selected during a failed support check', t => {
