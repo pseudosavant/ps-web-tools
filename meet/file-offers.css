@@ -17,6 +17,10 @@
 .file-drop[data-dragging] > * { pointer-events: none; }
 .file-drop[data-dragging] .hint { color: var(--accent-strong); font-weight: 650; }
 
+.file-detail, .file-speed { font-variant-numeric: tabular-nums; }
+.file-speed { font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+.file-row .file-error { color: var(--leave-icon); }
+
 @media (any-pointer: coarse) and (not (any-pointer: fine)) {
   .file-drop:not([data-dragging]) { padding: 0; border: 0; }
   .file-drop:not([data-dragging]) .hint { display: none; }

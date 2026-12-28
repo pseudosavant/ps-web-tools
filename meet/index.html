@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.22.0">
+  <meta name="room-to-meet-version" content="0.23.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -173,6 +173,13 @@
             <button id="close-panel" type="button" class="icon-button" aria-label="Close panel"><span class="icon icon-close" aria-hidden="true"></span></button>
           </div>
           <section id="panel-chat" class="panel-body panel-chat" aria-label="Chat">
+            <div id="chat-tools" hidden>
+              <input type="search" id="chat-search" aria-label="Search chat" placeholder="Search chat" aria-controls="chat-log" maxlength="200" spellcheck="false" autocomplete="off">
+              <span id="chat-matches" role="status" dir="ltr" hidden></span>
+              <button id="chat-previous" type="button" class="icon-button" title="Previous match" aria-label="Previous match" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 15 7-7 7 7"/></svg></button>
+              <button id="chat-next" type="button" class="icon-button" title="Next match" aria-label="Next match" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button>
+              <button id="chat-save" type="button" class="icon-button" aria-label="Save recent chat as text" title="Save recent chat as text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></button>
+            </div>
             <div id="chat-log" class="chat-log" role="log" aria-label="Messages" tabindex="0"><p id="chat-empty" class="hint">Chat lasts for this call.</p></div>
             <button id="chat-jump" type="button" class="button button-secondary" aria-controls="chat-log" aria-describedby="unread-description" hidden></button>
             <form id="chat-form" class="chat-form">
@@ -588,10 +595,9 @@ line two
 
   <dialog id="share-dialog" aria-labelledby="share-heading">
     <div class="dialog-header"><h2 id="share-heading">Share your screen</h2><button class="icon-button" type="button" data-close="share-dialog" aria-label="Close screen sharing"><span class="icon icon-close" aria-hidden="true"></span></button></div>
-    <p>Choose a window to share one app. Switch tabs or windows without showing the rest of your desktop.</p>
-    <p>Choose a tab to share its audio. Sharing the entire screen can show notifications.</p>
-    <label class="check"><input id="share-audio" type="checkbox"> Include source audio when available</label>
-    <p>Share a separate tab for tab audio. System audio is shared when the browser can exclude meeting playback.</p>
+    <p>Share a tab or window to keep other apps private. Sharing your entire screen can reveal notifications.</p>
+    <label class="check"><input id="share-audio" type="checkbox" aria-describedby="share-audio-help"> Include source audio when available</label>
+    <p class="hint" id="share-audio-help">Share a separate tab for tab audio. System audio is shared when the browser can exclude meeting playback.</p>
     <div class="dialog-actions"><button class="button button-secondary" type="button" data-close="share-dialog">Cancel</button><button id="start-share" class="button button-primary" type="button">Choose what to share</button></div>
   </dialog>
 

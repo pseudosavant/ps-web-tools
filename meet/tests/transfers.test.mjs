@@ -244,6 +244,27 @@ test('a negotiated window bounds outstanding chunks and receives them out of ord
   assert.deepEqual(new Uint8Array(await downloaded.arrayBuffer()), bytes)
 })
 
+test('a confirmed prefix refills the window before the last chunk returns', async t => {
+  const last = Promise.withResolvers()
+  const network = makeNetwork(frame => {
+    if (frame.name === chunkAction && frame.metadata.offset === 3 * chunkSize) return last.promise
+  })
+  const sender = network.addPeer('sender')
+  const receiver = network.addPeer('receiver')
+  for (const peer of [sender, receiver]) t.after(() => peer.transfers.dispose())
+  t.after(last.resolve)
+  sender.transfers.offer(new File([new Uint8Array(8 * chunkSize)], 'sliding.bin'), 'receiver')
+  await receiver.transfers.accept((await until(receiver.first)).id)
+  const chunks = () => network.messages.filter(frame => frame.name === chunkAction)
+  await until(() => chunks().length === 7)
+  await flush()
+  assert.equal(chunks().length, 7, 'no more than four outstanding')
+  assert.equal(sender.first().bytes, 3 * chunkSize)
+  assert.equal(receiver.first().bytes, 3 * chunkSize)
+  last.resolve()
+  await until(() => sender.first().status === 'completed')
+})
+
 test('a receiver without window negotiation gets one chunk at a time', async t => {
   const first = Promise.withResolvers()
   const network = makeNetwork(frame => {
@@ -336,6 +357,47 @@ test('simultaneous file progress is reported together after the throttle interva
   t.mock.timers.tick(80)
   assert.equal(updates.length, before + 1)
   assert.deepEqual(updates.at(-1).map(row => row.bytes), [partialBytes, partialBytes])
+})
+
+test('rates use acknowledged bytes and pending transfers stop showing stale estimates', async t => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const next = Promise.withResolvers()
+  const network = makeNetwork(frame => {
+    if (frame.name === offerAction) delete frame.payload.chunkWindow
+    if (frame.name !== chunkAction) return
+    if (frame.metadata.offset === 0) return first.promise
+    if (frame.metadata.offset === chunkSize) {
+      next.resolve()
+      return second.promise
+    }
+  })
+  const sender = network.addPeer('sender')
+  const receiver = network.addPeer('receiver')
+  for (const peer of [sender, receiver]) t.after(() => peer.transfers.dispose())
+  t.after(first.resolve)
+  t.after(second.resolve)
+  sender.transfers.offer(new File([new Uint8Array(2 * chunkSize)], 'speed.bin'), 'receiver')
+  const offer = await until(receiver.first)
+  t.mock.timers.enable({apis: ['setTimeout', 'Date']})
+  await receiver.transfers.accept(offer.id)
+  t.mock.timers.tick(1000)
+  first.resolve()
+  await next.promise
+  for (const peer of [sender, receiver]) {
+    assert.equal(peer.first().bytesPerSecond, chunkSize)
+    assert.equal(peer.first().bytes, chunkSize)
+  }
+  t.mock.timers.tick(8000)
+  for (const peer of [sender, receiver]) {
+    assert.equal(peer.first().stalled, true)
+    assert.equal(peer.first().bytesPerSecond, 0)
+  }
+  second.resolve()
+  await flush()
+  await flush()
+  assert.equal(sender.first().status, 'completed')
+  assert.equal(receiver.first().stalled, false)
 })
 
 test('wrong-session, unadmitted, and premature payloads are refused', async t => {
@@ -483,8 +545,12 @@ test('the sender pauses for audio, then resumes and completes the transfer', asy
 test('audio congestion stops further dispatch within a negotiated batch', async t => {
   let congested = false
   let sent = 0
+  const recovery = Promise.withResolvers()
+  t.after(recovery.resolve)
   const network = makeNetwork(frame => {
-    if (frame.name === chunkAction && ++sent === 1) congested = true
+    if (frame.name !== chunkAction) return
+    if (++sent === 1) congested = true
+    if (sent === 2) return recovery.promise
   })
   const sender = network.addPeer('sender', {audioHealth: () => congested})
   const receiver = network.addPeer('receiver')
@@ -496,6 +562,10 @@ test('audio congestion stops further dispatch within a negotiated batch', async 
   assert.equal(sent, 1)
   assert.equal(receiver.first().bytes, chunkSize)
   congested = false
+  await until(() => sent >= 2)
+  await flush()
+  assert.equal(sent, 2, 'the first chunk after a pause goes alone')
+  recovery.resolve()
   await until(() => sender.first().status === 'completed')
   assert.equal(receiver.first().status, 'completed')
 })
@@ -677,6 +747,33 @@ test('a scheduled chunk for one peer does not block a different peer', async t =
   await until(() => sender.transfers.getState().every(row => row.status === 'completed'))
 })
 
+test('canceling a stuck read immediately frees the same peer for a second file', async t => {
+  const network = makeNetwork()
+  const sender = network.addPeer('sender')
+  const receiver = network.addPeer('receiver')
+  for (const peer of [sender, receiver]) t.after(() => peer.transfers.dispose())
+  const reading = Promise.withResolvers()
+  const hold = Promise.withResolvers()
+  t.after(hold.resolve)
+  class Slow extends File {
+    slice() {
+      reading.resolve()
+      return {arrayBuffer: () => hold.promise}
+    }
+  }
+  const ids = sender.transfers.offerFiles([new Slow(['a'], 'slow.txt'), new File(['b'], 'next.txt')], 'receiver')
+  await until(() => receiver.transfers.getState().length === 2)
+  await Promise.all(receiver.transfers.getState().map(row => receiver.transfers.accept(row.id)))
+  await reading.promise
+  sender.transfers.cancel(ids[0])
+  await until(() => sender.transfers.getState()[1].status === 'completed')
+  hold.resolve(new ArrayBuffer(1))
+  await flush()
+  assert.equal(sender.first().status, 'canceled')
+  assert.equal(receiver.first().status, 'canceled')
+  assert.equal(network.messages.filter(m => m.name === chunkAction && m.size).length, 1)
+})
+
 test('a delayed cancellation takes precedence over the resulting request failure', async t => {
   const pendingChunk = Promise.withResolvers()
   const delayedCancel = Promise.withResolvers()
@@ -697,9 +794,76 @@ test('a delayed cancellation takes precedence over the resulting request failure
   receiver.transfers.cancel(offered.id)
   pendingChunk.resolve()
   await until(() => sender.first().status === 'failed')
+  assert.equal(sender.first().canRetry, true)
   delayedCancel.resolve()
   await until(() => sender.first().status === 'canceled')
+  assert.equal(sender.first().canRetry, false)
+  assert.equal(sender.first().canceledByPeer, true)
+  assert.equal(receiver.first().canceledByPeer, false)
   assert.equal(receiver.first().status, 'canceled')
+})
+
+async function interrupted(t, options, final = false) {
+  let stop = true
+  const network = makeNetwork(frame => {
+    if (stop && frame.name === chunkAction && (!final || !frame.size)) {
+      stop = false
+      throw Object.assign(new Error('Interrupted'), {kind: 'timeout'})
+    }
+  })
+  const sender = network.addPeer('sender', options)
+  const receiver = network.addPeer('receiver')
+  for (const peer of [sender, receiver]) t.after(() => peer.transfers.dispose())
+  sender.transfers.offer(new File(['data'], 'notes.txt'), 'receiver')
+  await receiver.transfers.accept((await until(receiver.first)).id)
+  await until(() => sender.first().status === 'failed' && receiver.first().status === 'failed')
+  return {sender, receiver, messages: network.messages}
+}
+
+test('a retry sends only a fresh offer to the original peer and needs a second acceptance', async t => {
+  const {sender, receiver, messages} = await interrupted(t)
+  const old = sender.first()
+  assert.equal(old.canRetry, true)
+  assert.equal(sender.transfers.retry(old.id), true)
+  assert.equal(sender.transfers.retry(old.id), false)
+  const fresh = await until(() => receiver.transfers.getState()[1])
+  assert.notEqual(fresh.id, receiver.first().id)
+  assert.equal(fresh.status, 'offered')
+  assert.equal(messages.filter(frame => frame.name === chunkAction).length, 1)
+  await receiver.transfers.accept(fresh.id)
+  await until(() => sender.first().status === 'completed')
+  assert.equal(await (await fetch(receiver.transfers.getState()[1].downloadUrl)).text(), 'data')
+})
+
+test('a retry can never transfer an offer to another room, user or connection', async t => {
+  t.mock.timers.enable({apis: ['Date']})
+  for (const mode of ['leave', 'identity', 'transport', 'session', 'permission', 'clear', 'expire', 'dispose']) {
+    let allowed = true
+    let session = 'first-call'
+    const {sender, receiver, messages} = await interrupted(t, {allowed: () => allowed, getSessionId: () => session})
+    const old = sender.first()
+    assert.equal(old.canRetry, true)
+    const before = messages.length
+    if (mode === 'leave') sender.transfers.peerLeft('receiver')
+    if (mode === 'identity') receiver.transport.userId = 'someone-else'
+    if (mode === 'transport') receiver.transport.connection = {}
+    if (mode === 'session') session = 'another-call'
+    if (mode === 'permission') allowed = false
+    if (mode === 'clear') sender.transfers.remove(old.id)
+    if (mode === 'expire') t.mock.timers.tick(5 * 60 * 1000)
+    if (mode === 'dispose') sender.transfers.dispose()
+    assert.equal(sender.transfers.retry(old.id), false, mode)
+    assert.ok(!sender.first()?.canRetry, mode)
+    await flush()
+    assert.equal(messages.length, before, mode)
+  }
+})
+
+test('an ambiguous final receipt never prompts a duplicate delivery', async t => {
+  const {sender} = await interrupted(t, {}, true)
+  assert.match(sender.first().error, /Check with the recipient/)
+  assert.equal(sender.first().canRetry, false)
+  assert.equal(sender.transfers.retry(sender.first().id), false)
 })
 
 test('declining and clearing an offer keeps a duplicate from appearing again', async t => {

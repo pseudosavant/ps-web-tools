@@ -18,7 +18,7 @@ const limits = { channel: 32, stablePercent: 0.2, patchPixels: 512, livePercent:
 const live = new Set((
   'Copy-manually Video-preview Waiting-room Admit People Confirm-removal Rename Connections Gallery Pinned ' +
   'Video-fullscreen Meeting-fullscreen Participant Reactions Share-screen Sharing Shared-screen Chat-empty ' +
-  'Chat Formatting Files File-offer Offered-file More Recording-setup Recording-notice Recording-live ' +
+  'Share-with-audio Zoomed-screen Chat Chat-search Formatting Files File-offer Offered-file More Recording-setup Recording-notice Recording-live ' +
   'Recording-details Recordings Delete-recording Transcription Track-selection Leave'
 ).split(' '))
 

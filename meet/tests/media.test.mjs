@@ -1136,6 +1136,14 @@ test('revocation stops a target track even while publishing is in flight', async
   assert.equal(peers.bob.sent.get('audio').stream.getAudioTracks()[0].enabled, true)
 })
 
+test('screen shares preserve the detail hint when copied to a sender', async t => {
+  const { media, peers, profile } = environment(t)
+  profile('alice', 1, { camera: 'normal', screen: 'normal' })
+  await media.toggleScreen()
+  await untilIdle()
+  assert.equal(peers.alice.sent.get('screen').stream.getVideoTracks()[0].contentHint, 'detail')
+})
+
 test('screen audio stays off if the browser cannot exclude the meeting', async t => {
   const { media, peers, profile } = environment(t)
   profile('alice', 1, { camera: 'normal', screen: 'normal' })
@@ -3270,20 +3278,24 @@ test('fresh microphone levels batch speaker changes without requesting receiver 
   t.mock.timers.enable({ apis: ['setInterval', 'Date'] })
   const { media, peers, profile, session, receiveStream } = environment(t)
   let samples = 0
+  let lookups = 0
   let reports = 0
   let level = 0
   let stale
   for (const peerId of ['alice', 'bob']) {
     const track = new Track('audio')
     const microphone = new Stream([track])
-    peers[peerId].connection.getReceivers = () => [{
-      track,
-      getSynchronizationSources() {
-        samples++
-        return [{ timestamp: stale ?? Date.now(), audioLevel: level }]
-      },
-      async getStats() { reports++; return new Map() }
-    }]
+    peers[peerId].connection.getReceivers = () => {
+      lookups++
+      return [{
+        track,
+        getSynchronizationSources() {
+          samples++
+          return [{ timestamp: stale ?? Date.now(), audioLevel: level }]
+        },
+        async getStats() { reports++; return new Map() }
+      }]
+    }
     receiveStream(microphone, { peerId, metadata: { kind: 'audio', source: microphone.id, sessionId: session.id } })
     profile(peerId, 1, { camera: 'normal', screen: 'normal' }, { audio: microphone.id, camera: null, screen: null })
   }
@@ -3292,8 +3304,10 @@ test('fresh microphone levels batch speaker changes without requesting receiver 
   media.addEventListener('speakingchange', event => highlights.push([...event.detail]))
   media.addEventListener('change', () => changes++)
   level = 0.08
+  const first = lookups
   for (let i = 0; i < 20; i++) t.mock.timers.tick(180)
   assert.equal(samples, 42)
+  assert.equal(lookups, first, 'sampling unchanged tracks avoids receiver enumeration')
   assert.equal(reports, 0)
   assert.deepEqual(highlights, [['alice', 'bob']])
   stale = Date.now()

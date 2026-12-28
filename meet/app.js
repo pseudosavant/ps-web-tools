@@ -24,7 +24,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.22.0'
+const version = '0.23.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoMetricsKey = 'ps-web-tools-meeting-video-metrics'
@@ -86,6 +86,7 @@ let backgroundImageSaves = Promise.resolve()
 let backgroundSupport
 let entryFeedback = { message: '', reason: '', values: {} }
 const view = new CallView({
+  notify,
   getAudioOutput: () => inputPicker.output,
   onPin: renderMedia,
   onGrid: updateTileDemand,
@@ -693,7 +694,7 @@ async function sendChat(event) {
   if (state?.phase !== 'active' || run.exiting || !message.trim()) return
   if (!run.chat || !targets.length) { notify('Wait for another participant to connect before sending a message.'); return }
   input.value = ''
-  view.addChat('You', message, true)
+  view.addChat(state.participants.find(person => person.isSelf)?.name || t('You'), message, true)
   try {
     await run.chat.send({ sessionId: state.sessionId, id: newToken(), text: message }, { target: targets })
   } catch {
@@ -1287,7 +1288,10 @@ id('camera-button').addEventListener('click', event => {
 id('screen-button').addEventListener('click', event => {
   if (event.currentTarget.getAttribute('aria-disabled') === 'true') return
   if (media.getState().local.screen) void media.toggleScreen()
-  else showDialogue('share-dialog')
+  else {
+    id('share-audio').checked = false
+    showDialogue('share-dialog')
+  }
 })
 id('stop-sharing').addEventListener('click', () => {
   if (media.getState().local.screen) {

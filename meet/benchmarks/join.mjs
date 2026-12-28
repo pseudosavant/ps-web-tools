@@ -14,6 +14,7 @@ const screens = process.argv.includes('--screens')
 const portable = process.argv.includes('--portable')
 const groupCall = process.argv.includes('--outages') ? await import('./check-outages.mjs') :
   portable ? await import('./check-portable.mjs') :
+  process.argv.includes('--files') ? await import('./check-transfers.mjs') :
   screens ? await import('./screens.mjs') : process.argv.includes('--group') ? await import('./group-call.mjs') : null
 // At eight participants, mirroring seven relays through Playwright's
 // control channel can delay the test driver itself. Reuse the same relay

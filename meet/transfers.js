@@ -5,6 +5,9 @@ const memoryBudget = 2 * memoryFileLimit
 const maxRows = 64
 const maxPendingOffers = 4
 const progressInterval = 80
+const rateInterval = 500
+const stallDelay = 8_000
+const retryLifetime = 5 * 60_000
 const chunkTimeout = 90_000
 const offerRetries = [0, 600, 1_200, 2_000]
 const offerTimeout = 2_500
@@ -118,7 +121,8 @@ export function createTransfers({
     return {
       row: {
         id: key(direction, peerId, wireId, sessionId), direction, peerId, name, size,
-        bytes: 0, status: 'offered', error: '', downloadUrl: '', saved: false, preparing: false,
+        bytes: 0, bytesPerSecond: 0, stalled: false, canRetry: false, canceledByPeer: false,
+        status: 'offered', error: '', downloadUrl: '', saved: false, preparing: false,
       },
       wireId,
       sessionId,
@@ -128,8 +132,20 @@ export function createTransfers({
     }
   }
 
-  function release(entry) {
+  function forgetRetry(entry) {
+    clearTimeout(entry.retryTimer)
+    entry.retryFile = null
+    entry.row.canRetry = false
+  }
+
+  function clearProgressWatch(entry) {
     clearTimeout(entry.watchdog)
+    clearTimeout(entry.stallTimer)
+  }
+
+  function release(entry) {
+    clearProgressWatch(entry)
+    forgetRetry(entry)
     entry.controller.abort()
     entry.announcement?.abort()
     for (const pending of entry.pending?.values() ?? []) {
@@ -168,8 +184,8 @@ export function createTransfers({
   function markFinished(entry, status, error = '') {
     if (!active(entry)) return false
     if (entry.row.direction === 'send' && entry.row.status === 'offered') scheduleOffers()
-    clearTimeout(entry.watchdog)
-    Object.assign(entry.row, {status, error, preparing: false})
+    clearProgressWatch(entry)
+    Object.assign(entry.row, {status, error, preparing: false, stalled: false, bytesPerSecond: 0})
     if (status === 'completed') {
       entry.source = null
       entry.parts = null
@@ -183,10 +199,30 @@ export function createTransfers({
     if (markFinished(entry, status, error)) changed()
   }
 
+  function resetRate(entry) {
+    entry.row.bytesPerSecond = 0
+    entry.row.stalled = false
+    entry.sampleTime = Date.now()
+    entry.sampleBytes = entry.row.bytes
+  }
+
   function progress(entry, bytes) {
+    const now = Date.now()
+    const elapsed = now - entry.sampleTime
+    if (elapsed < 0 || entry.row.stalled) {
+      resetRate(entry)
+      entry.sampleBytes = bytes
+    } else if (elapsed >= rateInterval) {
+      const speed = 1000 * (bytes - entry.sampleBytes) / elapsed
+      const previous = entry.row.bytesPerSecond
+      entry.row.bytesPerSecond = Math.round(previous ? .6 * previous + .4 * speed : speed)
+      entry.sampleBytes = bytes
+      entry.sampleTime = now
+    }
     entry.row.bytes = bytes
+    expectProgress(entry)
     // Each callback renders the whole transfer list, so batch progress across files.
-    const remaining = progressInterval - Math.max(0, Date.now() - lastChange)
+    const remaining = progressInterval - Math.max(0, now - lastChange)
     if (bytes === entry.row.size || remaining <= 0) changed()
     else if (progressTimer === undefined) progressTimer = setTimeout(changed, remaining)
   }
@@ -198,25 +234,68 @@ export function createTransfers({
     }, {target: entry.row.peerId, signal})
   }
 
-  function fail(entry, error) {
+  function fail(entry, error, notifyPeer = true) {
     if (!active(entry)) return
-    finish(entry, 'failed', error)
-    void sendControl(entry, 'failed').catch(() => {})
+    // Retain only the local File, never a chunk, partial download or writer.
+    // Once finalizing, the recipient may already have saved their copy.
+    const file = entry.row.status !== 'finalizing' && connected(entry) && entry.source?.file
+    markFinished(entry, 'failed', error)
+    if (file) {
+      entry.retryFile = file
+      entry.row.canRetry = true
+      entry.retryUntil = Date.now() + retryLifetime
+      entry.retryTimer = setTimeout(() => {
+        forgetRetry(entry)
+        changed()
+      }, retryLifetime)
+    }
+    changed()
+    if (notifyPeer) void sendControl(entry, 'failed').catch(() => {})
+  }
+
+  function retry(id) {
+    const old = entries.get(id)
+    if (!old?.retryFile || old.row.status !== 'failed') return false
+    if (Date.now() >= old.retryUntil || !connected(old)) {
+      forgetRetry(old)
+      old.row.error = 'Choose the recipient and offer the file again.'
+      changed()
+      return false
+    }
+    // No automatic retry or resume. Bind a fresh offer to the exact
+    // authenticated peer, transport and session. Acceptance is required again.
+    const {peerId, name, size} = old.row
+    const next = makeEntry('send', peerId, crypto.randomUUID(), old.sessionId, name, size, old.connection)
+    next.row.status = 'queued'
+    next.source = {file: old.retryFile, offset: -1, chunk: null}
+    forget(old)
+    remember(next)
+    promoteOffers()
+    changed()
+    return true
   }
 
   function expectProgress(entry) {
-    clearTimeout(entry.watchdog)
+    clearProgressWatch(entry)
     if (entry.row.status !== 'transferring') return
     // The sender has its own request timeout. Recover receive buffers and disk writers
     // independently if the sender vanishes mid-file without closing the connection.
-    entry.watchdog = setTimeout(() => fail(entry, remoteErrors.failed), chunkTimeout)
+    if (entry.row.direction === 'receive') {
+      entry.watchdog = setTimeout(() => fail(entry, 'The transfer timed out. Ask the sender to offer the file again.'), chunkTimeout)
+    }
+    entry.stallTimer = setTimeout(() => {
+      entry.row.stalled = true
+      entry.row.bytesPerSecond = 0
+      changed()
+    }, stallDelay)
   }
 
   function setPaused(entry, paused) {
     const status = paused ? 'paused' : 'transferring'
     if (entry.row.status === status) return
     entry.row.status = status
-    if (entry.row.direction === 'receive') expectProgress(entry)
+    resetRate(entry)
+    expectProgress(entry)
     changed()
   }
 
@@ -238,30 +317,55 @@ export function createTransfers({
     const complete = offset === entry.row.size
     const maySend = () => stillCurrent(entry) && (complete || !audioHealth(peerId))
     const pending = outgoing.get(peerId) ?? Promise.resolve()
+    async function sendWindow(reject) {
+      // Refill as each contiguous chunk is acknowledged. Drain and yield
+      // when another file queues for this peer. No competing transfer can
+      // bypass the receiver's outstanding byte limit.
+      const pendingChunks = []
+      let next = offset
+      let acknowledged = offset
+      while (stillCurrent(entry)) {
+        const limit = Date.now() < entry.easeInUntil ? 1 : entry.window
+        while (pendingChunks.length < limit && next < entry.row.size &&
+            (next - offset < limit * chunkSize || outgoing.get(peerId) === tail) && maySend()) {
+          const end = Math.min(next + chunkSize, entry.row.size)
+          const message = await readChunk(entry.source, next, end)
+          if (!maySend()) break
+          const inFlight = requestChunk(entry, next, end, message)
+          // An RPC can fail while another read or acknowledgement is pending.
+          void inFlight.catch(reject)
+          pendingChunks.push({inFlight, end})
+          next = end
+        }
+        if (!pendingChunks.length) break
+        const {inFlight, end} = pendingChunks.shift()
+        await inFlight
+        if (!stillCurrent(entry)) break
+        acknowledged = end
+        progress(entry, acknowledged)
+      }
+      return acknowledged === offset ? skippedChunk : acknowledged
+    }
     const request = pending.then(async () => {
       if (!maySend()) return skippedChunk
       if (complete) {
+        clearProgressWatch(entry)
         entry.row.status = 'finalizing'
         changed()
         await requestChunk(entry, offset, offset, new Uint8Array())
         return offset
       }
-      // Share one bounded batch across all transfers to this recipient.
-      const batch = []
-      let next = offset
-      while (batch.length < entry.window && next < entry.row.size && maySend()) {
-        const end = Math.min(next + chunkSize, entry.row.size)
-        const message = await readChunk(entry.source, next, end)
-        if (!maySend()) break
-        const inFlight = requestChunk(entry, next, end, message)
-        // A request can fail while the next Blob slice is still being read.
-        void inFlight.catch(() => {})
-        batch.push(inFlight)
-        next = end
+      // A canceled file read may never return. Release this peer's queue
+      // as soon as the turn is canceled or any request in the window fails.
+      const {signal} = entry.controller
+      const {promise, reject} = Promise.withResolvers()
+      const cancel = () => reject(signal.reason)
+      signal.addEventListener('abort', cancel, {once: true})
+      try {
+        return await Promise.race([sendWindow(reject), promise])
+      } finally {
+        signal.removeEventListener('abort', cancel)
       }
-      if (!batch.length) return skippedChunk
-      await Promise.all(batch)
-      return next
     })
     const tail = request.catch(() => {})
     outgoing.set(peerId, tail)
@@ -285,13 +389,16 @@ export function createTransfers({
           continue
         }
         if (entry.row.status === 'paused') {
+          // Avoid immediately filling the channel on a transient recovery.
+          await wait(signal, 400)
+          if (!stillCurrent(entry) || audioHealth(entry.row.peerId)) continue
+          entry.easeInUntil = Date.now() + 1500
           setPaused(entry, false)
           void sendControl(entry, 'resume', {}, signal).catch(() => {})
         }
         const next = await queueChunks(entry, offset)
         if (!stillCurrent(entry)) break
         if (next === skippedChunk) continue
-        progress(entry, next)
         if (complete) {
           finish(entry, 'completed')
           return
@@ -299,10 +406,16 @@ export function createTransfers({
       }
       fail(entry, 'The recipient left before the transfer finished.')
     } catch (error) {
-      const message = error?.kind === 'timeout'
-        ? 'The recipient stopped responding.'
-        : 'The transfer stopped before the recipient confirmed it.'
-      fail(entry, message)
+      if (entry.row.status === 'finalizing') {
+        fail(entry, 'Delivery could not be confirmed. Check with the recipient.')
+      } else if (['NotFoundError', 'NotReadableError'].includes(error?.name)) {
+        entry.source = null
+        fail(entry, 'Could not read this file. Choose it again.')
+      } else {
+        fail(entry, error?.kind === 'timeout'
+          ? 'The recipient stopped responding.'
+          : 'The transfer stopped before the recipient confirmed it.')
+      }
     }
   }
 
@@ -386,9 +499,13 @@ export function createTransfers({
         }
         if (!waiting()) break
         if (reply?.status === 'received') return
-        if (reply?.status === 'declined' || reply?.status === 'canceled' || reply?.status === 'failed') {
-          const reason = reply.status === 'failed' ? remoteErrors.failed : reasonText(reply.reason)
-          finish(entry, reply.status, reason)
+        if (reply?.status === 'failed') {
+          fail(entry, remoteErrors.failed, false)
+          return
+        }
+        if (reply?.status === 'declined' || reply?.status === 'canceled') {
+          entry.row.canceledByPeer = reply.status === 'canceled'
+          finish(entry, reply.status, reasonText(reply.reason))
           return
         }
       }
@@ -411,7 +528,8 @@ export function createTransfers({
     const entry = entries.get(key(direction, peerId, message.id, message.sessionId))
     if (!entry || entry.row.status === 'queued' || !connected(entry) || saving(entry)) return
     if (message.type === 'cancel' && entry.row.status === 'failed') {
-      Object.assign(entry.row, {status: 'canceled', error: ''})
+      forgetRetry(entry)
+      Object.assign(entry.row, {status: 'canceled', canceledByPeer: true, error: ''})
       changed()
       return
     }
@@ -421,6 +539,8 @@ export function createTransfers({
         if (direction !== 'send' || entry.row.status !== 'offered') return
         entry.window = chunkWindow(message.chunkWindow)
         entry.row.status = 'transferring'
+        resetRate(entry)
+        expectProgress(entry)
         entry.announcement?.abort()
         scheduleOffers()
         changed()
@@ -432,10 +552,11 @@ export function createTransfers({
         }
         return
       case 'cancel':
+        entry.row.canceledByPeer = true
         finish(entry, 'canceled')
         return
       case 'failed':
-        finish(entry, 'failed', remoteErrors.failed)
+        fail(entry, remoteErrors.failed, false)
         return
       case 'pause':
       case 'resume':
@@ -504,7 +625,6 @@ export function createTransfers({
         const next = offset + part.message.byteLength
         entry.pending.delete(offset)
         part.resolve({offset: next, complete: false})
-        expectProgress(entry)
         progress(entry, next)
       }
       if (entry.pending.size) throw new Error('This transfer was interrupted.')
@@ -518,7 +638,7 @@ export function createTransfers({
   async function finishReceiving(entry) {
     entry.writing = true
     try {
-      clearTimeout(entry.watchdog)
+      clearProgressWatch(entry)
       entry.row.status = 'finalizing'
       changed()
       if (!stillCurrent(entry)) throw new Error('This transfer was interrupted.')
@@ -645,6 +765,7 @@ export function createTransfers({
       }
       entry.pending = new Map()
       entry.row.status = 'transferring'
+      resetRate(entry)
       expectProgress(entry)
       changed()
       const signal = entry.controller.signal
@@ -695,6 +816,11 @@ export function createTransfers({
     let updated = false
     for (const entry of entries.values()) {
       if (entry.row.peerId !== peerId || saving(entry)) continue
+      if (entry.retryFile) {
+        forgetRetry(entry)
+        entry.row.error = 'The other participant left the meeting.'
+        updated = true
+      }
       if (markFinished(entry, 'failed', 'The other participant left the meeting.')) updated = true
     }
     if (updated) changed()
@@ -729,5 +855,5 @@ export function createTransfers({
     changed()
   }
 
-  return {offer, offerFiles, accept, decline, cancel, remove, peerLeft, dispose, getState}
+  return {offer, offerFiles, accept, decline, cancel, retry, remove, peerLeft, dispose, getState}
 }

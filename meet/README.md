@@ -6,12 +6,13 @@ The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is
 
 ## Portable download
 
-Download [meet.html for 0.22.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.22.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.22.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
+Download [meet.html for 0.23.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.23.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.23.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
 
 To build it yourself, run `uv run --locked meet/build.py` from the repository root. See the [packaging and hosting guide](benchmarks/portable.md).
 
 ## Recent measurements
 
+- [0.23.0 results](benchmarks/release-023.md) cover screen-share zoom, [file transfers](benchmarks/file-transfers.md), chat, motion tests and [two to eight participants](benchmarks/group-022.md).
 - [0.22.0 results](benchmarks/release-022.md) cover [data saver](benchmarks/data-saver.md), reconnecting, speaker selection and portable size checks.
 - [0.21.0 results](benchmarks/release-021.md) cover portable calls, Edge startup, [hidden camera previews](benchmarks/hidden-work.md), invite layouts, recording recovery and [visual regression checks](benchmarks/compare-screens.md).
 - The [0.20.0 screen review](benchmarks/release-020.md) covers phone and desktop layouts, participant controls and startup reliability.
@@ -340,11 +341,15 @@ Use **Fullscreen** in the toolbar to expand the call. Use the button on a camera
 
 **Pin** keeps a tile prominent alongside the others. New incoming screen shares pin automatically by default. **Settings → Display** has the auto-pin option and **Show video metrics on tiles**. Camera tiles use a centered crop. Use the tile's frame control to show the full picture. A crossed-out microphone on a participant's tile means they aren't sending mic audio.
 
+On someone else's shared screen, use **Zoom in** to enlarge details up to 5× just for you. Drag to pan and select the percentage to fit the whole picture again. You can also double-click a detail or pinch on a pinned or fullscreen share. With a zoom control focused, use the arrow keys to pan, **+** and **-** to zoom, and **0** to fit. Zoom resets when the share stops. On an iPhone, zoom in before expanding the tile to keep these controls in the browser. The system video player has its own controls.
+
 Where screen capture is available, share a separate tab for tab audio. Room to Meet sends system audio when the browser can apply its own-audio exclusion to the capture. Wear headphones when speakers would feed sound back through the microphone. [W3C Screen Capture](https://www.w3.org/TR/screen-capture/#dom-mediatrackconstraintset-restrictownaudio)
 
 Music mode starts with camera and screen sharing off and exposes the microphone's speech-processing controls. Measure one-way sound delay by recording a test click at the sending microphone and the receiving wired headphone output on the same recorder. Keep the devices close enough to record both signals and try both a local network and two distinct internet connections such as home Wi-Fi and a hotspot. Record the browser and headset used with the result. The round-trip network time in **Connections** is a separate diagnostic.
 
 ## Chat and files
+
+Use **Search chat** to find a person or phrase without hiding the surrounding messages. Enter moves to an older match. Shift+Enter moves to a newer one. Escape clears the search. The copy button by a message copies the original text, including Markdown. The download button beside the empty search field saves the last 200 messages still in this tab with UTC times. The file is plain text. Keep it private.
 
 Open **Formatting help** in Chat for examples of bold, italic, underline, inline code, quotes, fenced code blocks, and lists. Web addresses and HTML appear as text. Press Shift+Enter for a new line with a keyboard.
 

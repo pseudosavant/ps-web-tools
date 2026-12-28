@@ -1,12 +1,14 @@
 import { renderChatMarkdown } from './chat-markdown.js'
+import { setupChatHistory } from './chat-history.js'
 import { needsPlaybackRestart, stopPlaybackProbe } from './camera-playback.js'
 import { locale, t } from './i18n.js'
 import { galleryDemand, gridProfile } from './video-quality.js'
+import { createShareZoom } from './share-zoom.js'
 
 const byId = id => document.getElementById(id)
 
 const fileStatus = {
-  paused: 'Paused to protect call audio', declined: 'Declined', canceled: 'Canceled', failed: 'Transfer failed',
+  paused: 'Paused to protect call audio', declined: 'Declined', failed: 'Transfer failed',
 }
 const cameraRatios = [1, 3 / 2, 16 / 9]
 const tileGap = 10
@@ -16,11 +18,13 @@ const fileProgressStatuses = new Set(['transferring', 'paused', 'finalizing'])
 const interruptedPaths = new Set(['failed', 'closed', 'disconnected'])
 const interrupted = stats => interruptedPaths.has(stats?.state) || interruptedPaths.has(stats?.iceState)
 
-function fileStatusText(row) {
+function fileStatusText(row, peer) {
   const incoming = row.direction === 'receive'
   if (row.preparing) return t('Choosing where to save')
   if (row.status === 'offered') return incoming ? '' : t('Waiting for acceptance')
   if (row.status === 'queued') return t('Queued')
+  if (row.status === 'canceled') return row.canceledByPeer ? t('Canceled by {name}', { name: peer }) : t('You canceled')
+  if (row.status === 'transferring' && row.stalled) return t('Waiting for progress…')
   if (row.status === 'transferring') return t(incoming ? 'Receiving' : 'Sending')
   if (row.status === 'finalizing') return t(incoming ? 'Finishing download' : 'Confirming receipt')
   if (row.status === 'completed') return t(incoming ? (row.saved ? 'Saved to this device' : 'Received. Use Download if needed.') : 'Delivered')
@@ -93,14 +97,14 @@ function presentVideo(video, signal, ended) {
   }
 }
 
-function watchFullscreenControls(tile, signal) {
+function watchTileControls(tile, signal) {
   let timer
   const reveal = () => {
     clearTimeout(timer)
     tile.classList.remove('tile-controls-idle')
     timer = setTimeout(() => tile.classList.add('tile-controls-idle'), 3200)
   }
-  for (const event of ['pointermove', 'pointerdown', 'focusin', 'keydown']) {
+  for (const event of ['pointermove', 'pointerdown', 'wheel', 'focusin', 'keydown']) {
     tile.addEventListener(event, reveal, { signal, passive: true })
   }
   signal.addEventListener('abort', () => {
@@ -152,6 +156,17 @@ function sizeText(bytes) {
   if (bytes < 1024 ** 2) return t('{value} KB', { value: Math.round(bytes / 1024) })
   if (bytes < 1024 ** 3) return t('{value} MB', { value: Math.round(bytes / 1024 ** 2 * 10) / 10 })
   return t('{value} GB', { value: Math.round(bytes / 1024 ** 3 * 100) / 100 })
+}
+
+const durations = new Map()
+function fileSpeed(row) {
+  if (row.status !== 'transferring' || row.stalled || !(row.bytesPerSecond > 0) || row.bytes >= row.size) return ''
+  const seconds = (row.size - row.bytes) / row.bytesPerSecond
+  const [unit, scale] = seconds < 60 ? ['second', 1] : seconds < 3600 ? ['minute', 60] : ['hour', 3600]
+  const key = locale() + unit
+  if (!durations.has(key)) durations.set(key, new Intl.NumberFormat(locale(), { style: 'unit', unit }))
+  const time = durations.get(key).format(Math.max(1, Math.round(seconds / scale)))
+  return t('{rate}/s · about {time} left', { rate: sizeText(row.bytesPerSecond), time })
 }
 
 function chatTime(date) {
@@ -231,6 +246,7 @@ export class CallView {
   #unread = 0
   #readingHistory = false
   #peopleKey = ''
+  #chat
   #peopleRows = new Map()
   #waitingRows = new Map()
   #renderNames = new Map()
@@ -241,7 +257,8 @@ export class CallView {
   #fileLanguage
   #percent
 
-  constructor({ onPin, onGrid, onPersonAction, onFileAction, getAudioOutput }) {
+  constructor({ onPin, onGrid, onPersonAction, onFileAction, getAudioOutput, notify }) {
+    this.#chat = setupChatHistory(notify)
     this.#getAudioOutput = getAudioOutput
     this.#redrawStage = onPin
     this.#onGrid = onGrid
@@ -390,6 +407,7 @@ export class CallView {
   }
 
   refreshLanguage() {
+    this.#chat.refreshLanguage()
     this.#peopleKey = ''
     this.#reflectFullscreen()
     this.#updateChatCount()
@@ -538,7 +556,8 @@ export class CallView {
     this.#fullscreen.push(item)
     if (tile) {
       item.listeners = new AbortController()
-      if (item.fallback && !fullscreenElement()) {
+      // A native video-only player cannot preserve a viewer's zoom and pan.
+      if (item.fallback && !fullscreenElement() && !tile.zoom?.active) {
         // Keep the viewport layout underneath in case WebKit silently declines.
         // A call already in viewport mode can still present an individual video.
         item.exitPlayer = presentVideo(tile.video, item.listeners.signal, () => {
@@ -547,7 +566,7 @@ export class CallView {
           this.#leaveFullscreen()
         })
       }
-      watchFullscreenControls(target, item.listeners.signal)
+      watchTileControls(target, item.listeners.signal)
     }
     if (!current && item.fallback && !item.exitPlayer && document.webkitFullscreenEnabled && target.webkitRequestFullscreen) {
       try {
@@ -658,6 +677,7 @@ export class CallView {
   }
 
   #jumpChat() {
+    this.#chat.clearSearch()
     const log = byId('chat-log')
     const first = this.#unread && log.children[log.childElementCount - this.#unread]
     this.#unread = 0
@@ -682,7 +702,8 @@ export class CallView {
 
   addChat(name, message, own = false) {
     const log = byId('chat-log')
-    const follow = own || (!this.#unread && this.#chatVisible() && this.#atLatest())
+    const follow = own || (!this.#chat.searching && !this.#unread && this.#chatVisible() && this.#atLatest())
+    if (own) this.#chat.clearSearch()
     const now = new Date()
     const label = el('div', 'chat-byline')
     const author = el('bdi', '', own ? t('You') : name)
@@ -698,7 +719,7 @@ export class CallView {
     entry.append(label, body)
     byId('chat-empty').hidden = true
     log.append(entry)
-    if (log.childElementCount > 201) log.children[1].remove()
+    this.#chat.append(entry, label, name, time.dateTime, message)
     if (follow) {
       this.#unread = 0
       this.#readingHistory = false
@@ -828,9 +849,10 @@ export class CallView {
     fullscreen.type = 'button'
     fullscreen.dataset.tileFullscreen = key
     fullscreen.append(stageIcon('expand'))
+    const zoom = kind === 'screen' && !self ? createShareZoom(element, video, controls, watchTileControls) : null
     controls.append(fit, pin, fullscreen)
     element.append(video, avatar, meta, controls)
-    tile = { peerId, kind, element, video, avatar, name, hand, microphone, detail, speaking, pin, fit, fullscreen, options, fullFrame: null }
+    tile = { peerId, kind, element, video, avatar, name, hand, microphone, detail, speaking, pin, fit, fullscreen, options, zoom, fullFrame: null }
     this.#tiles.set(key, tile)
     return tile
   }
@@ -843,6 +865,7 @@ export class CallView {
     tile.labels = { language, name, self, pinned, expanded, fullFrame }
     const display = self ? t('{name} (you)', { name }) : name
     const title = kind === 'screen' ? t('{name} · screen share', { name: display }) : display
+    tile.zoom?.label(title, expanded)
     setText(tile.name, title)
     tile.name.title = title
     if (tile.options) {
@@ -1086,6 +1109,7 @@ export class CallView {
       const screen = kind === 'screen'
       tile.self = self
       tile.userId = person.userId ?? person.peerId
+      tile.zoom?.update(self ? null : stream, tile.userId)
       tile.connected = person.connected !== false
       tile.microphoneMuted = microphoneMuted
       if (tile.pendingStream !== (stream || null)) {
@@ -1125,6 +1149,7 @@ export class CallView {
         clearTimeout(tile.restoreTimer)
         clearTimeout(tile.reactionTimer)
         clearTimeout(tile.videoHintTimer)
+        tile.zoom?.update(null)
         this.#stream(tile.video, null, true)
         tile.element.remove()
         this.#tiles.delete(key)
@@ -1211,7 +1236,12 @@ export class CallView {
       stage.style.setProperty('--stage-focus-height', `${focusHeight}px`)
       stage.style.setProperty('--stage-strip-height', `${stripHeight + scrollbarSpace}px`)
       this.#sizeTile(focused, width, focusHeight, shareRatio ?? ratio)
-      tiles.forEach((tile, index) => this.#sizeTile(tile, Math.min(250, width), stripHeight, ratios[index] ?? 3 / 2))
+      // Share the row evenly when all the thumbnails can stay readable.
+      // In larger rooms let the strip scroll rather than shrinking controls.
+      const share = (width + tileGap) / Math.max(1, tiles.length) - tileGap
+      const cell = Math.min(250, width, share >= 112 ? share : 3 * stripHeight / 2)
+      const cameraRatio = cell < stripHeight * 1.3 ? 1 : 3 / 2
+      tiles.forEach((tile, index) => this.#sizeTile(tile, cell, stripHeight, ratios[index] ?? cameraRatio))
       return
     }
 
@@ -1374,6 +1404,7 @@ export class CallView {
     const pendingList = byId('file-offers')
     const visible = new Set()
     let restoreFocus = false
+    let announcement = ''
     for (const row of rows) {
       visible.add(row.id)
       const incoming = row.direction === 'receive'
@@ -1386,14 +1417,15 @@ export class CallView {
         element.tabIndex = -1
         const description = el('p', 'file-description')
         const detail = el('p', 'file-detail')
+        const speed = el('p', 'file-speed')
         const error = el('p', 'file-error')
         const progress = el('progress')
         const controls = el('div', 'row-actions')
         controls.setAttribute('role', 'group')
         const filename = el('strong', '', row.name)
         filename.dir = 'auto'
-        element.append(filename, description, detail, error, progress, controls)
-        item = { element, description, detail, error, progress, controls, mode: '' }
+        element.append(filename, description, detail, speed, error, progress, controls)
+        item = { element, description, detail, speed, error, progress, controls, mode: '' }
         this.#fileRows.set(row.id, item)
       }
       const focused = item.element.contains(document.activeElement)
@@ -1404,26 +1436,37 @@ export class CallView {
       }
       // Every transfer reports a new snapshot of every row. Update only
       // the moving progress bar when everyone else's status is unchanged.
-      const mode = `${row.status}:${row.downloadUrl}:${Boolean(row.preparing)}:${language}`
+      const mode = `${row.status}:${row.downloadUrl}:${Boolean(row.preparing)}:${Boolean(row.canRetry)}:${language}`
       const inProgress = row.size > 0 && fileProgressStatuses.has(row.status)
-      if (item.mode !== mode || item.peer !== peer || item.saved !== row.saved || item.message !== row.error) {
+      if (item.mode !== mode || item.peer !== peer || item.saved !== row.saved || item.message !== row.error ||
+          item.stalled !== row.stalled) {
         item.peer = peer
         item.saved = row.saved
         item.message = row.error
-        item.status = fileStatusText(row)
+        item.stalled = row.stalled
+        item.status = fileStatusText(row, peer)
+        if (item.state && row.status !== item.state && ['failed', 'canceled', 'completed'].includes(row.status)) {
+          announcement = [row.name, item.status, t(row.error)].filter(Boolean).join(' · ')
+        }
+        item.state = row.status
         item.progress.setAttribute('aria-label', t(incoming ? 'Receiving {file}' : 'Sending {file}', { file: row.name }))
-        item.controls.setAttribute('aria-label', t('Actions for {file}', { file: row.name }))
-        setText(item.description, [t(incoming ? 'From {name}' : 'To {name}', { name: peer }), sizeText(row.size)].filter(Boolean).join(' · '))
+        const participant = t(incoming ? 'From {name}' : 'To {name}', { name: peer })
+        item.controls.setAttribute('aria-label', [t('Actions for {file}', { file: row.name }), participant].join(' · '))
+        setText(item.description, [participant, sizeText(row.size)].filter(Boolean).join(' · '))
         item.detail.hidden = !item.status && !inProgress
         setText(item.error, t(row.error))
         item.error.hidden = !row.error
         item.progress.hidden = !inProgress
         item.progress.max = row.size || 1
-      } else if (item.bytes === row.bytes) continue
+      } else if (item.bytes === row.bytes && item.rate === row.bytesPerSecond) continue
       item.bytes = row.bytes
+      item.rate = row.bytesPerSecond
       if (inProgress) this.#percent ??= new Intl.NumberFormat(language, { style: 'percent' })
-      const progressText = inProgress ? this.#percent.format(row.bytes / row.size) : ''
+      const progressText = inProgress ? this.#percent.format(row.bytes < row.size ? Math.min(.99, row.bytes / row.size) : 1) : ''
       setText(item.detail, [item.status, progressText].filter(Boolean).join(' · '))
+      const speed = fileSpeed(row)
+      setText(item.speed, speed)
+      item.speed.toggleAttribute('hidden', !speed)
       item.progress.value = row.bytes
       if (item.mode === mode) continue
       item.mode = mode
@@ -1437,6 +1480,7 @@ export class CallView {
       } else if (pending || ['queued', 'transferring', 'paused'].includes(row.status)) {
         item.controls.append(action('Cancel', 'cancel', row.id))
       } else if (row.status !== 'finalizing') {
+        if (!incoming && row.canRetry) item.controls.append(action('Offer again', 'retry', row.id))
         if (row.downloadUrl) {
           const save = el('a', 'button button-primary', t('Download'))
           save.href = row.downloadUrl
@@ -1468,6 +1512,7 @@ export class CallView {
     const count = pendingList.childElementCount
     byId('incoming-files').toggleAttribute('hidden', !count)
     byId('file-transfers').toggleAttribute('hidden', !list.childElementCount)
+    if (!rows.length || (announcement && count === this.#fileCount)) setText(byId('file-announcement'), announcement)
     this.#updateFileOffers(count)
     if (restoreFocus && this.#panel === 'files') {
       byId(count ? 'incoming-files-heading' : 'file-share-heading').focus({ preventScroll: true })
@@ -1490,6 +1535,7 @@ export class CallView {
       clearTimeout(tile.restoreTimer)
       clearTimeout(tile.reactionTimer)
       clearTimeout(tile.videoHintTimer)
+      tile.zoom?.update(null)
       this.#stream(tile.video, null, true)
       tile.element.remove()
     }
@@ -1522,6 +1568,7 @@ export class CallView {
     this.#readingHistory = false
     this.#updateChatCount()
     this.setPanel(null)
+    this.#chat.clear()
     byId('chat-log').replaceChildren(byId('chat-empty'))
     byId('chat-empty').hidden = false
     byId('chat-form').reset()

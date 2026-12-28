@@ -13,6 +13,9 @@ const viewers = Number(process.env.VIEWERS ?? 6)
 const duration = Number(process.env.DURATION_MS ?? 5000)
 const profile = process.env.PROFILE || 'normal'
 const kind = process.env.SOURCE || 'camera'
+const fidelity = process.env.FIDELITY === '1'
+const bitrate = Number(process.env.BITRATE_KBPS || 0)
+if (kind === 'screen' && process.env.MOTION_COMPARE === '1') builds.push(['motion', root, { motion: true }])
 // Compare the real opt-in path with equal-budget motion and detail
 // alternatives, using the same synthetic source for every fresh sender.
 if (process.env.SAVER_COMPARE === '1') {
@@ -30,7 +33,7 @@ const browser = await chromium.launch({
   args: ['--disable-features=WebRtcHideLocalIpsWithMdns', '--use-fake-device-for-media-stream']
 })
 
-async function measure({ viewers, duration, kind, profile, limits }) {
+async function measure({ viewers, duration, kind, profile, limits, fidelity, bitrate }) {
   const { MeetingMedia } = await import('./media.js')
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   const until = async condition => {
@@ -57,12 +60,20 @@ async function measure({ viewers, duration, kind, profile, limits }) {
     paint.fillRect(random(1600), random(720), 8 + random(100), 8 + random(80))
   }
   let frame = 0
-  const draw = () => {
-    ctx.drawImage(texture, -Math.round(160 + 155 * Math.sin(frame / 43)), 0)
-    ctx.fillStyle = 'white'
-    ctx.font = '48px sans-serif'
-    ctx.fillText('Room to Meet ' + frame++, 60, 100)
+  function scene(target, id) {
+    target.drawImage(texture, -Math.round(160 + 155 * Math.sin(id / 43)), 0)
+    target.fillStyle = 'white'
+    target.font = '48px sans-serif'
+    target.fillText('Room to Meet ' + id, 60, 100)
+    if (!fidelity) return
+    // A visual frame number lets us compare the received picture against
+    // the right input even when the encoder delays or skips frames.
+    for (let i = 0; i < 12; i++) {
+      target.fillStyle = id & (1 << i) ? 'white' : 'black'
+      target.fillRect(32 * i, 0, 32, 32)
+    }
   }
+  const draw = () => scene(ctx, frame++)
   draw()
   const timer = setInterval(draw, 1000 / 30)
   const capture = () => Promise.resolve(canvas.captureStream(30))
@@ -73,6 +84,7 @@ async function measure({ viewers, duration, kind, profile, limits }) {
     const remote = new RTCPeerConnection({ iceServers: [] })
     const video = document.createElement('video')
     video.muted = video.autoplay = true
+    if (fidelity && i === 0) document.body.append(video)
     remote.ontrack = ({ streams }) => { video.srcObject = streams[0] }
     return { connection, remote, video, peerId: 'viewer' + i }
   })
@@ -92,6 +104,7 @@ async function measure({ viewers, duration, kind, profile, limits }) {
     async addStream(stream, { target }) {
       const pair = peers[target]
       const { connection, remote } = pair
+      if (limits?.motion) stream.getVideoTracks()[0].contentHint = 'motion'
       pair.sender = connection.addTrack(stream.getVideoTracks()[0], stream)
       for (const [from, to] of [[connection, remote], [remote, connection]]) {
         await from.setLocalDescription()
@@ -108,8 +121,9 @@ async function measure({ viewers, duration, kind, profile, limits }) {
   media.addEventListener('notice', event => errors.push(event.detail))
   media.setRoom(room)
   try {
-    if (limits?.saver) media.setDataSaver(true)
-    else if (limits) await media.setQuality(kind, limits)
+    if (bitrate) await media.setQuality(kind, { bitrate })
+    else if (limits?.saver) media.setDataSaver(true)
+    else if (limits && !limits.motion) await media.setQuality(kind, limits)
     for (const { peerId } of pairs) {
       receive({ sessionId, sequence: 1, wants: { camera: 'off', screen: 'off', [kind]: profile },
         sources: { audio: null, camera: null, screen: null } }, { peerId })
@@ -125,8 +139,35 @@ async function measure({ viewers, duration, kind, profile, limits }) {
         cap: sender.getParameters().encodings[0].maxBitrate }
     }))
     await wait(3000)
+    const samples = []
+    let sampler, lastDecoded
+    if (fidelity) {
+      const context = () => new OffscreenCanvas(1280, 720).getContext('2d', { willReadFrequently: true })
+      const input = context(), received = context()
+      let last = -1
+      sampler = setInterval(() => {
+        received.drawImage(pairs[0].video, 0, 0, 1280, 720)
+        const tag = received.getImageData(0, 16, 384, 1).data
+        let id = 0
+        for (let i = 0; i < 12; i++) if (tag[4 * (32 * i + 16)] > 127) id |= 1 << i
+        lastDecoded = id
+        if (id <= last || id >= frame || id < frame - 60) return
+        last = id
+        scene(input, id)
+        const a = input.getImageData(128, 64, 1024, 576).data
+        const b = received.getImageData(128, 64, 1024, 576).data
+        let error = 0
+        for (let i = 0; i < b.length; i += 4) {
+          const d = .2126 * (a[i] - b[i]) + .7152 * (a[i+1] - b[i+1]) + .0722 * (a[i+2] - b[i+2])
+          error += d * d
+        }
+        samples.push(10 * Math.log10(255 * 255 * b.length / (4 * Math.max(error, 1))))
+      }, 250)
+    }
     const start = await snapshot()
     await wait(duration)
+    clearInterval(sampler)
+    if (fidelity && samples.length < 4) throw Error('Too few decoded frames ' + JSON.stringify({ frame, lastDecoded, count: samples.length }))
     const end = await snapshot()
     const rate = key => end.reduce((sum, item, i) =>
       sum + (item[key] - start[i][key]) * 1000 / (item.timestamp - start[i].timestamp), 0)
@@ -138,6 +179,7 @@ async function measure({ viewers, duration, kind, profile, limits }) {
       encodeMsPerSecond: Math.round(rate('totalEncodeTime') * 1000),
       fpsPerViewer: Math.round(rate('framesEncoded') * 10 / viewers) / 10,
       capKbps: end.reduce((sum, item) => sum + item.cap, 0) / 1000,
+      ...(fidelity ? { lumaPSNR: Number((samples.reduce((sum, n) => sum + n, 0) / samples.length).toFixed(2)), samples: samples.length } : {}),
       dimensions: [...new Set(end.map(item => item.frameWidth + 'x' + item.frameHeight))].join(', ')
     }
   } finally {
@@ -156,6 +198,7 @@ try {
   for (let run = 1; run <= runs; run++) {
     for (const [build, folder, limits] of run % 2 ? builds : [...builds].reverse()) {
       const page = await browser.newPage({ serviceWorkers: 'block' })
+      page.once('pageerror', error => console.error(error.message))
       await page.route('**/*', route => {
         const url = route.request().url()
         if (url === home) return route.fulfill({ contentType: 'text/html', body: '<!doctype html>' })
@@ -164,7 +207,7 @@ try {
         return route.fulfill({ path })
       })
       await page.goto(home)
-      const result = await page.evaluate(measure, { viewers, duration, profile, kind, limits })
+      const result = await page.evaluate(measure, { viewers, duration, profile, kind, limits, fidelity, bitrate })
       await page.close()
       assert.ok(Object.values(result).every(value => typeof value === 'string' || Number.isFinite(value)))
       rows.push({ build, run, ...result })
@@ -179,6 +222,7 @@ try {
   for (const [build] of builds) {
     const data = rows.filter(row => row.build === build)
     const keys = ['payloadKbps', 'encodeMsPerSecond', 'fpsPerViewer', 'capKbps']
+    if (fidelity) keys.push('lumaPSNR')
     console.log(build, 'median', Object.fromEntries(keys.map(key => [key, median(data.map(row => row[key]))])))
   }
 } finally {

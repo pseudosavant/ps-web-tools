@@ -1,10 +1,11 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const version = '0.22.0'
+const version = '0.23.0'
 const cacheName = cachePrefix + version
 let superseded = false
 const shell = './index.html'
 const assets = [
   './resources.js',
+  './share-zoom.js', './chat-history.js',
   shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js', './camera-encoding.js', './camera-health.js',
   './framing.js', './framing-motion.js', './camera-color.js',
   './transfers.js', './input-picker.js', './manifest.webmanifest', './controls.png', './icon-192.png', './icon-512.png',

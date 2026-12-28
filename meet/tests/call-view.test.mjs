@@ -190,6 +190,37 @@ test('WebKit presents a live screen from the tap even in viewport mode, then ret
   assert.equal(call.getAttribute('aria-pressed'), 'false')
 })
 
+test('a zoomed share keeps inline pan controls on WebKit and resets with a new stream', t => {
+  const { view, tile, video, click, remote, render } = fullscreenFixture(t)
+  let entered = 0, disconnected = 0
+  video.webkitEnterFullscreen = () => { entered++ }
+  Object.assign(video, { clientWidth: 640, clientHeight: 360, videoWidth: 1280, videoHeight: 720, style: {} })
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() { disconnected++ }
+  }
+  t.after(() => { delete globalThis.ResizeObserver })
+  tile.find('share-zoom-in').dispatchEvent(new Event('click'))
+  assert.match(video.style.transform, /scale\(1\.25\)/)
+  t.mock.timers.tick(3250)
+  assert.ok(tile.classes.has('tile-controls-idle'))
+  tile.dispatchEvent(new Event('pointerdown'))
+  assert.ok(!tile.classes.has('tile-controls-idle'))
+  click()
+  assert.equal(view.fullscreenTile, 'remote/screen')
+  assert.equal(entered, 0)
+  assert.ok(tile.classes.has('meeting-fullscreen-fallback'))
+  assert.match(video.style.transform, /scale\(1\.25\)/)
+  click()
+  remote.screen.stream = {}
+  render()
+  assert.equal(video.style.transform, '')
+  assert.equal(disconnected, 1)
+  assert.equal(tile.find('share-zoom-reset').hidden, true)
+  click()
+  assert.equal(entered, 1)
+})
+
 test('a recording notice returns from a system video player that cannot overlay the indicator', t => {
   const { view, video, click } = fullscreenFixture(t)
   let exits = 0
@@ -587,6 +618,31 @@ test('file progress refreshes changed rows while preserving the pending count an
   assert.equal(writes.downloads, 1)
   view.renderFiles([])
   assert.equal(byId('file-transfers').hidden, true)
+})
+
+test('file speed, stalls and safe retry controls track the current state only', t => {
+  const { byId } = stage(t)
+  const list = byId('file-list')
+  byId('incoming-files').append(byId('file-offers'))
+  byId('file-transfers').append(list)
+  const view = new CallView({})
+  const row = { id: 'one', direction: 'send', name: 'large.pdf', status: 'transferring',
+    size: 8 * 2 ** 20, bytes: 2 * 2 ** 20, bytesPerSecond: 2 ** 20 }
+  const update = changes => view.renderFiles([{ ...Object.assign(row, changes) }])
+  update()
+  assert.match(list.find('file-speed').textContent, /1 MB\/s · about 6 sec/)
+  update({ stalled: true })
+  assert.equal(list.find('file-speed').hidden, true)
+  assert.match(list.find('file-detail').textContent, /Waiting for progress/)
+  update({ status: 'paused', stalled: false })
+  assert.equal(list.find('file-speed').hidden, true)
+  update({ status: 'failed', canRetry: true, error: 'The recipient stopped responding.' })
+  assert.equal(list.find('row-actions').children[0].dataset.action, 'retry')
+  assert.match(byId('file-announcement').textContent, /large.pdf.*Transfer failed/)
+  update({ canRetry: false })
+  assert.equal(list.find('row-actions').children[0].dataset.action, 'remove')
+  view.renderFiles([])
+  assert.equal(byId('file-announcement').textContent, '')
 })
 
 test('reconnect notices follow the admitted user across peer changes without announcing brief rekeys', t => {

@@ -1675,7 +1675,8 @@ export class MeetingMedia extends EventTarget {
       })
     }, (stream, signal) => {
       const video = stream.getVideoTracks()[0]
-      if ('contentHint' in video) video.contentHint = 'detail'
+      // Favor legibility. A rejected hint should never cancel capture.
+      try { if ('contentHint' in video) video.contentHint = 'detail' } catch {}
       const removeAudio = (tracks, notify) => {
         if (this.#local.screen !== stream) return
         for (const track of tracks) {
@@ -1868,8 +1869,11 @@ export class MeetingMedia extends EventTarget {
       }
       // Trust the interval tick. Checking a second wall-clock deadline skips samples on small timer jitter.
       if (!speaker.pending && (first || sample)) {
-        let receiver
-        try { receiver = record.connection.getReceivers().find(item => item.track === track) } catch { continue }
+        // A receiver owns its track for its lifetime. This speaker record
+        // is dropped on mute, a new track, a hidden tab or disconnect.
+        // Keep retrying if the stream arrived before its receiver.
+        try { speaker.receiver ??= record.connection.getReceivers().find(item => item.track === track) } catch { continue }
+        const receiver = speaker.receiver
         const level = recentMicLevel(receiver, now)
         if (level === null) {
           void this.#readSpeakerStats(record, speaker, receiver, now)

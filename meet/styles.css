@@ -384,7 +384,28 @@ html:has(body.is-in-call), .meeting-fullscreen-active #call {
 .panel-header .icon-button { width: 38px; height: 38px; }
 .panel-body { flex: 1; min-height: 0; }
 .panel-scroll { overflow: auto; padding: 14px; }
+#share-dialog:not(:has(#share-audio:checked)) #share-audio-help { display: none; }
 .panel-chat { display: flex; flex-direction: column; }
+#chat-tools { display: flex; gap: 5px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+#chat-matches { margin-inline-start: 5px; }
+#chat-search { min-width: 0; flex: 1; height: 36px; min-height: 36px; padding: 5px 9px; font-size: .88rem; }
+#chat-matches { color: var(--muted); font-size: .77rem; font-variant-numeric: tabular-nums; }
+#chat-tools button, .chat-copy { width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--line); color: var(--accent-strong); }
+#chat-tools svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#chat-tools button:disabled { opacity: .5; }
+.chat-match { background: var(--panel-hover); border-radius: 6px; outline: 2px solid var(--accent-strong); outline-offset: 3px; }
+.chat-byline bdi { min-width: 0; }
+.chat-byline time { flex-shrink: 0; }
+.chat-byline .chat-copy { position: relative; margin-block: -3px; margin-inline-start: auto; width: 30px; height: 30px; padding: 0; align-self: center; }
+.chat-copy::before, .chat-copy::after { content: ""; position: absolute; border: 1.5px solid currentColor; width: 10px; height: 12px; border-radius: 2px; }
+.chat-copy::before { transform: translate(-2px,-2px); }
+.chat-copy::after { transform: translate(2px,2px); background: var(--card); }
+@media (pointer: coarse) {
+  #chat-search { font-size: 16px; }
+  #chat-tools button, #chat-search { height: 42px; }
+  #chat-tools button { width: 42px; }
+  .chat-byline .chat-copy { width: 36px; height: 36px; }
+}
 .chat-log { flex: 1; padding: 14px; overflow: auto; }
 #chat-jump { align-self: center; margin: 3px 8px; min-height: 36px; padding: 6px 12px; font-size: .81rem; color: var(--accent-strong); }
 #chat-log:focus-visible, #panel-people:focus-visible { outline-offset: -2px; }
@@ -574,6 +595,7 @@ dialog > .link-feedback { margin: 9px 0 0; min-height: 1.15rem; }
   .device-picker .button { grid-column: 2; grid-row: 1; }
 }
 .device-picker .field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
+#audio-settings .device-picker .field { grid-template-columns: clamp(84px, 28%, 108px) minmax(0, 1fr); overflow-wrap: anywhere; }
 .device-picker select { margin-top: 0; }
 .device-picker .hint { grid-column: 1 / -1; }
 #camera-input { width: 100%; }
