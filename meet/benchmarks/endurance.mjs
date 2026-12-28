@@ -7,6 +7,15 @@ const duration = Number(process.env.SOAK_SECONDS || 120)
 const period = Number(process.env.SOAK_PERIOD || 720)
 assert.ok(duration >= 60 && duration <= 43200 && period >= 60 && period <= 1800)
 
+const partial = Number(process.env.SOAK_PARTIAL_MS || 0)
+assert.ok(partial >= 0 && partial <= 12000)
+
+let isolated
+export function block(a, b) {
+  return isolated && performance.now() < isolated.until &&
+    ((a === isolated.host && b === isolated.late) || (a === isolated.late && b === isolated.host))
+}
+
 function instrumentation() {
   const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
   const tracks = new Set()
@@ -91,10 +100,11 @@ export async function run({ browser, makePage, home, joined, load, setRelayOutag
   await host.click('#first-copy')
   const link = await host.evaluate(() => window.copied)
   assert.ok(link.startsWith(home + '#'))
-  async function join(page, name) {
+  async function join(page, name, partialMs = 0) {
     await load(page, link)
     await page.fill('#display-name', name)
     joined.add(page)
+    if (partialMs) isolated = { host, late: page, until: performance.now() + partialMs }
     await page.click('#join-button')
     await page.waitForSelector('.tile:not(.tile-self)', { timeout: 60000 })
   }
@@ -197,8 +207,11 @@ export async function run({ browser, makePage, home, joined, load, setRelayOutag
       await step('arrival', async () => {
         await init(late)
         await late.setViewportSize({ width: 390, height: 844 })
-        await join(late, 'Third')
+        const partialMs = round % 2 === 0 ? partial : 0
+        await join(late, 'Third', partialMs)
+        const joinedAt = Date.now()
         await late.waitForSelector('#record-bar[data-phase=live]')
+        log('notice', { partialMs, ms: Date.now() - joinedAt })
         await mic(late)
       })
       await step('layout', async () => {
@@ -226,7 +239,10 @@ export async function run({ browser, makePage, home, joined, load, setRelayOutag
         await guest.waitForSelector('.tile-screen', { state: 'detached' })
       })
       await until(.4)
-    } finally { await late.context().close() }
+    } finally {
+      isolated = undefined
+      await late.context().close()
+    }
     await step('export', async () => {
       await host.click('#record-bar')
       await host.click('#record-stop')
