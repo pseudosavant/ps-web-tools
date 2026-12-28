@@ -1,4 +1,7 @@
 {
+  "The connection is struggling. Try Data saver in Display settings or turn off video.": "La connexion est instable. Activez l’économie de données dans les réglages d’affichage ou coupez la vidéo.",
+  "Your camera is active, but video has stopped encoding. Try turning the camera off and on.": "La caméra est active, mais l’encodage vidéo s’est arrêté. Essayez de désactiver puis de réactiver la caméra.",
+  "Save the last two minutes of connection and video activity. No names, links, audio or images are included.": "Enregistrez les données de connexion et de vidéo des deux dernières minutes. Le rapport ne contient ni noms, ni liens, ni son, ni images.",
   "Restart this meeting": "Relancer cette réunion",
   "Use invite again": "Réutiliser l’invitation",
   "Search chat": "Rechercher dans le chat",

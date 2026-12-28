@@ -1,4 +1,7 @@
 {
+  "The connection is struggling. Try Data saver in Display settings or turn off video.": "الاتصال ضعيف. جرّب تفعيل توفير البيانات في إعدادات العرض أو إيقاف الفيديو.",
+  "Your camera is active, but video has stopped encoding. Try turning the camera off and on.": "الكاميرا تعمل لكن ترميز الفيديو توقف. جرّب إيقاف الكاميرا ثم تشغيلها من جديد.",
+  "Save the last two minutes of connection and video activity. No names, links, audio or images are included.": "احفظ مؤشرات الاتصال والفيديو لآخر دقيقتين. لا يتضمن التقرير أسماء أو روابط أو أصواتًا أو صورًا.",
   "Restart this meeting": "بدء هذا الاجتماع من جديد",
   "Use invite again": "استخدام الدعوة مرة أخرى",
   "Search chat": "البحث في الدردشة",

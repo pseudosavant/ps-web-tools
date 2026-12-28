@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { needsPlaybackRestart, stopPlaybackProbe } from '../camera-playback.js'
+import { needsPlaybackRestart, recentlyPresented, stopPlaybackProbe } from '../camera-playback.js'
 
 function camera(t) {
   const track = { readyState: 'live', enabled: true, muted: false }
@@ -25,6 +25,21 @@ test('advancing decoded frames with no painted frames allow one bounded restart 
   const { sample } = camera(t)
   assert.deepEqual(Array.from({ length: 9 }, (_, i) => sample(i)),
     [false, false, false, true, false, false, false, false, false])
+})
+
+test('a restarted track reports recovered playback until hidden, replaced or stale', t => {
+  const { sample, paint, video } = camera(t)
+  for (let i = 0; i < 4; i++) assert.equal(sample(i), i === 3)
+  assert.equal(sample(4), false)
+  paint()
+  assert.equal(recentlyPresented(video), true)
+  assert.equal(sample(5), false)
+  assert.equal(recentlyPresented(video), true)
+  assert.equal(recentlyPresented(video, performance.now() + 3600), false)
+  video.srcObject = { ...video.srcObject }
+  assert.equal(recentlyPresented(video), false)
+  stopPlaybackProbe(video)
+  assert.equal(recentlyPresented(video), false)
 })
 
 test('healthy playback, paused input, missing stats and offscreen tiles do not restart', t => {

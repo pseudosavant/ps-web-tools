@@ -1,6 +1,7 @@
 import { embedded, entryUrl, readAsset } from './resources.js'
 import { inviteLinks, isToken, newToken, readInvite } from './invite.js'
 import { clearMeetingData, downloadDiagnostics } from './privacy-tools.js'
+import { CallHealth } from './call-health.js'
 import { setupInvitations } from './invitations.js'
 import { clearTemporaryKeys, configured } from './ai-services.js'
 import { setupRecordings } from './recordings.js'
@@ -219,8 +220,9 @@ function freshMedia() {
   media.addEventListener('statschange', event => {
     if (event.target !== media || !active || active.exiting) return
     const connectionsVisible = view.panel === 'people' && id('people-connections').open
-    const data = media.getState()
-    view.checkPlayback(data.connections)
+    const data = metrics.checked ? media.getState() : { connections: media.connectionSnapshot() }
+    const playback = view.checkPlayback(data.connections)
+    active.health.observe(data.connections, playback, media.effectProgress)
     if (metrics.checked) view.renderMetrics(data)
     if (connectionsVisible || active.failures.size) renderConnections(data)
   })
@@ -401,10 +403,12 @@ function formatWait(state) {
 function reportRoomError(run, error) {
   if (active !== run) return
   if (error.code === 'relay-failed') {
+    run.health.mark('discovery')
     run.discoveryFailed = true
     if (id('call').hidden) setFeedback('Room discovery is temporarily unavailable. The app will keep retrying.', 'discovery')
     else notify('Room discovery is temporarily unavailable.')
   } else if (error.code === 'peer-connect-failed') {
+    run.health.mark('connection')
     const person = callState(run.session)?.participants.find(item => item.peerId === error.peerId || item.lobbyPeerId === error.peerId)
     const peer = person?.name || error.peerId?.slice(0, 7) || t('A participant')
     const message = 'A direct connection to {peer} could not be established.'
@@ -412,6 +416,7 @@ function reportRoomError(run, error) {
     if (id('call').hidden) setFeedback(message, 'peer-connection', { peer })
     else notify(t(message, { peer }))
   } else if (error.code === 'handshake-failed') {
+    run.health.mark('verification')
     run.failures.set(error.peerId, { message: 'A connection was blocked because peer verification failed.' })
     if (id('call').hidden) setFeedback('A connection was blocked because peer verification failed.')
   }
@@ -420,6 +425,7 @@ function reportRoomError(run, error) {
 }
 
 function releaseRun(run) {
+  run.health.clear()
   setCallSession(null)
   discardPreviewKeys?.()
   discardPreviewKeys = null
@@ -630,7 +636,7 @@ function enterMeeting({ justCreated = false } = {}) {
   setFeedback()
   const run = {
     invite, allowed: new Set(), failures: new Map(), recentMessages: new Set(), unsubscribers: [],
-    callRoom: null, callUnsubscribers: [], startupTiming: createStartupTiming(),
+    callRoom: null, callUnsubscribers: [], startupTiming: createStartupTiming(), health: new CallHealth(),
     connectionSetup: new AbortController(), discoveryFailed: false, wasMuted: false,
   }
   const typedName = id('display-name').value.trim()
@@ -871,6 +877,7 @@ window.addEventListener('blur', releasePushToTalk)
 function renderMedia() {
   if (!media) return
   const data = media.getState()
+  active?.health.interruptions(data.interrupted)
   const microphone = Boolean(data.local.audio)
   const camera = data.cameraOn
   if (camera || data.pending.has('camera')) restoreScene()
@@ -968,6 +975,8 @@ function setConnectionWarning(visible) {
 
 function resetConnectionsPanel() {
   id('people-connections').open = false
+  id('health-tip').hidden = true
+  text(id('health-tip'), '')
   setConnectionWarning(false)
   text(id('relay-status'), '')
   renderStartupTiming(id('startup-timing'), null, t, locale())
@@ -987,7 +996,7 @@ function renderConnections(data, sessionState) {
     if (id('call').hidden && entryFeedback.reason === 'discovery') setFeedback()
   }
   const state = sessionState ?? callState(run.session)
-  const connections = (data ?? media.getState()).connections
+  const connections = data?.connections ?? media.connectionSnapshot()
   const targets = run.allowed.size
   for (const peerId of run.failures.keys()) {
     if (run.allowed.has(peerId) && connections.get(peerId)?.state === 'connected') run.failures.delete(peerId)
@@ -1009,6 +1018,11 @@ function renderConnections(data, sessionState) {
     text(id('call-status'), [countLabel, connectionLabel, roomMute].filter(Boolean).join(' · '))
   }
   if (view.panel !== 'people' || !id('people-connections').open) return
+  const hint = run.health.hint
+  const help = id('health-tip')
+  help.hidden = !hint
+  text(help, hint === 'network' ? t('The connection is struggling. Try Data saver in Display settings or turn off video.')
+    : hint === 'camera' ? t('Your camera is active, but video has stopped encoding. Try turning the camera off and on.') : '')
   renderStartupTiming(id('startup-timing'), run.startupTiming, t, locale())
   text(id('relay-status'), ready ? t('{ready} of {total} discovery relays connected.', { ready, total }) : t('Searching for a public discovery relay.'))
   renderPeerConnections(id('connections-list'), state, connections, run.failures)
@@ -1356,7 +1370,7 @@ for (const button of document.querySelectorAll('[data-diagnostics]')) {
   button.addEventListener('click', () => {
     try {
       downloadDiagnostics({
-        version, timing: active?.startupTiming.read(), connections: media.getState().connections,
+        version, timing: active?.startupTiming.read(), connections: media.connectionSnapshot(), history: active?.health,
         relays: active ? relayStatus() : null, failures: active?.failures.size,
         discoveryFailed: active?.discoveryFailed, callFailed: Boolean(active?.session?.activeCall.error),
       })
@@ -1626,7 +1640,10 @@ window.addEventListener('pagehide', () => {
   discardPreviewKeys = null
   void goBack({ disconnect: true })
 })
+for (const event of ['offline', 'online']) window.addEventListener(event, () => active?.health.mark(event))
+document.addEventListener('resume', () => active?.health.mark('resume'))
 document.addEventListener('visibilitychange', () => {
+  active?.health.mark(document.hidden ? 'hidden' : 'visible')
   if (document.hidden) releasePushToTalk()
   else renderMedia()
 })
@@ -1678,6 +1695,8 @@ void readBackgroundImage().then(image => {
   renderMedia()
 }).catch(() => {})
 loadLocation()
+id('entry-loading').hidden = true
+id('entry-help').hidden = false
 if (history.state?.cleared === true && !location.hash) {
   history.replaceState(null, '', location.href)
   notify('Saved data cleared.')

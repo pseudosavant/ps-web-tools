@@ -165,6 +165,9 @@ body:has(:is(#settings-dialog, #help-dialog)[open]) #entry-footer { visibility: 
 }
 .entry-card h2 { font-size: 1.37rem; margin-bottom: 20px; }
 .entry-actions { display: grid; gap: 12px; }
+#entry-loading { display: grid; justify-items: center; align-content: center; gap: 16px; min-height: min(340px, 50vh); text-align: center; }
+#entry-loading .hint { animation: show-reload 0s 8s backwards; }
+@keyframes show-reload { from { visibility: hidden; } to { visibility: visible; } }
 .entry-actions .button { min-height: 46px; border-radius: 11px; font-size: .96rem; }
 .entry-card [type=submit].button-primary, .entry-actions .button-primary { box-shadow: 0 5px 12px -5px var(--accent); }
 .optional { font-size: .77rem; font-weight: 400; color: var(--muted); margin-inline-start: 5px; }

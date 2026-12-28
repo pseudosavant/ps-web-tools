@@ -673,6 +673,41 @@ async function timedRoom(t, options = {}) {
   return { host, lobby, calls, guest, link, tick: ms => t.mock.timers.tick(ms) }
 }
 
+test('an absent tile expires without revoking approval or announcing a deliberate leave', async t => {
+  const { host, guest, tick } = await timedRoom(t, { admission: 'organizer' })
+  const person = await guest()
+  await until(() => host.controller.state.waiting.length, 'Approval not requested')
+  await host.controller.admit(person.peerId)
+  await until(() => bothReady(host, person), 'First join failed')
+  await person.controller.disconnect()
+  tick(89_000)
+  assert.equal(host.controller.state.participants.length, 2)
+  assert.equal(host.controller.state.participants[1].connected, false)
+  tick(2500)
+  assert.equal(host.controller.state.participants.length, 1)
+  assert.equal(host.notices.some(event => event.type === 'left'), false)
+  const back = await guest()
+  assert.notEqual(person.peerId, back.peerId)
+  await until(() => bothReady(host, back), 'Approval should survive an interruption')
+  assert.equal(host.controller.state.waiting.length, 0)
+  assert.equal(host.controller.state.participants.length, 2)
+  assert.equal(host.notices.filter(event => event.type === 'joined').length, 2)
+})
+
+test('retiring an old connection never drops a replacement or another guest', async t => {
+  const { host, guest, tick } = await timedRoom(t)
+  const first = await guest()
+  const other = await guest('Other')
+  await until(() => bothReady(host, first) && bothReady(host, other), 'Participants could not connect')
+  await first.controller.disconnect()
+  tick(60_000)
+  const back = await guest()
+  await until(() => bothReady(host, back), 'Rejoin failed')
+  tick(92_000)
+  assert.equal(host.controller.state.participants.length, 3)
+  assert.ok(bothReady(host, back) && bothReady(host, other))
+})
+
 test('the initial handshake avoids duplicate grants and repairs one-sided presence loss', async t => {
   const { host, lobby, guest, tick } = await timedRoom(t)
   let missed = 0

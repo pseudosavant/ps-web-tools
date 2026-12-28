@@ -3,8 +3,15 @@
 const stallMs = 4500
 const samples = new WeakMap()
 const retried = new WeakSet()
+const presented = new WeakMap()
+
+export function recentlyPresented(video, now = performance.now()) {
+  const latest = presented.get(video)
+  return !!latest && latest.stream === video.srcObject && now - latest.at <= 3500
+}
 
 export function stopPlaybackProbe(video) {
+  presented.delete(video)
   const sample = samples.get(video)
   if (!sample) return
   samples.delete(video)
@@ -15,7 +22,7 @@ export function needsPlaybackRestart(video, decoded, now = performance.now()) {
   const stream = video.srcObject
   const track = stream?.getVideoTracks()[0]
   if (!Number.isFinite(decoded) || !video.requestVideoFrameCallback || !video.isConnected ||
-      !track?.enabled || track.muted || track.readyState !== 'live' || retried.has(track)) {
+      !track?.enabled || track.muted || track.readyState !== 'live') {
     stopPlaybackProbe(video)
     return false
   }
@@ -25,7 +32,9 @@ export function needsPlaybackRestart(video, decoded, now = performance.now()) {
     if (decoded === previous.decoded) return false
     previous.last = now
     previous.decoded = decoded
-    if (now - previous.since < stallMs) return false
+    // A successful restart still needs presentation evidence. Leave a
+    // pending observer alone if this track already had its single retry.
+    if (now - previous.since < stallMs || retried.has(track)) return false
     stopPlaybackProbe(video)
 
     // Background tabs, scrolled-out thumbnails and fullscreen siblings can
@@ -39,10 +48,13 @@ export function needsPlaybackRestart(video, decoded, now = performance.now()) {
     return true
   }
 
-  stopPlaybackProbe(video)
+  if (previous) stopPlaybackProbe(video)
   const sample = { track, decoded, since: now, last: now }
   sample.id = video.requestVideoFrameCallback(() => {
-    if (samples.get(video) === sample) samples.delete(video)
+    if (samples.get(video) === sample) {
+      presented.set(video, { stream, at: performance.now() })
+      samples.delete(video)
+    }
   })
   samples.set(video, sample)
   return false

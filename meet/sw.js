@@ -4,7 +4,7 @@ const cacheName = cachePrefix + version
 let superseded = false
 const shell = './index.html'
 const assets = [
-  './resources.js',
+  './resources.js', './call-health.js',
   './share-zoom.js', './chat-history.js',
   './meeting-archive.js',
   shell, './styles.css', './app.js', './call-view.js', './invite.js', './session.js', './transport.js', './media.js', './camera-encoding.js', './camera-health.js',

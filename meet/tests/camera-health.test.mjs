@@ -58,7 +58,7 @@ test('camera health uses interval counters, expires history and omits local iden
   assert.equal(read(0).stats.kbps,null)
   const result = read(1)
   assert.deepEqual(result.stats, { codec:'H264', width:1920, height:1080, efficient:true, fps:30,
-    target:3500, kbps:400, ms:20, rates:[400] })
+    target:3500, kbps:400, ms:20, rates:[400], framesChanged:true, sourceChanged:null, transportChanged:null })
   assert.equal(result.rate,undefined)
   assert.equal(read(2).rate,2200000)
   for(let i=3;i<=50;i++)read(i)
@@ -116,7 +116,8 @@ test('inbound monitoring uses decoded frames and received bytes without guessing
   reports.set('C',{mimeType:'video/Unrecognized'})
   read(0,{framesDecoded:1,bytesReceived:400,totalDecodeTime:.4},false)
   const {stats,rate}=read(1,{framesDecoded:31,bytesReceived:150400,totalDecodeTime:.55},false)
-  assert.deepEqual(stats,{codec:null,width:1920,height:1080,efficient:null,fps:20,target:null,kbps:800,ms:5,rates:[800]})
+  assert.deepEqual(stats,{codec:null,width:1920,height:1080,efficient:null,fps:20,target:null,kbps:800,ms:5,rates:[800],
+    framesChanged:true, sourceChanged:null, transportChanged:null})
   assert.equal(rate,undefined)
 })
 

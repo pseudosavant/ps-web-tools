@@ -5,6 +5,7 @@ import { callCredential, lobbySummary, organizerChallenge, readLobbySummary, sig
 
 const protocolVersion = 2
 const controlLimit = 256 * 1024
+const reconnectWindow = 90_000
 const closedCalls = new Set()
 const peerName = (value, fallback = 'Guest') => meetingLabel(value, 40, fallback)
 const isUserId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -278,6 +279,8 @@ export async function createSession(room, invite, {
     // Only announce a departure on an explicit leave. A transport can recover.
     peer.connected = false
     peer.ready = null
+    peer.connection = null
+    peer.disconnectedAt = Date.now()
     if (!peer.admitted) peers.delete(peerId)
     changed()
   }
@@ -1015,6 +1018,20 @@ export async function createSession(room, invite, {
     quickRetry = true
     const transports = room.getPeers()
     refreshTransports(transports)
+    // Keep the tile through short outages. If a tab vanished without
+    // sending Leave, retire just its transport record on the existing
+    // retry clock. Admission, exclusions and mute state live separately.
+    if (globalThis.navigator?.onLine !== false) {
+      const cutoff = Date.now() - reconnectWindow
+      let removed = false
+      for (const [id, peer] of peers) {
+        if (!peer.connected && peer.disconnectedAt <= cutoff) {
+          peers.delete(id)
+          if (!peer.left) removed = true
+        }
+      }
+      if (removed) changed()
+    }
     for (const peer of knownPeers(transports)) {
       if (peer.decision) {
         const { message } = peer.decision

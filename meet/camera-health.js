@@ -14,9 +14,11 @@ export function cameraHealth(entry, reports, report, sending) {
   const time = sending ? report.totalEncodeTime : report.totalDecodeTime
   const bytes = sending ? report.bytesSent : report.bytesReceived
   const { id, timestamp } = report
+  const source = sending && reports.get(report.mediaSourceId)
   const old = history.get(entry)
   const elapsed = timestamp - old?.timestamp
   const sample = { id, timestamp, name, frames, time, bytes, signature: entry.signature, codecId: report.codecId, qp: report.qpSum,
+    sourceFrames: source?.frames, transferred: sending ? report.framesSent : report.framesReceived,
     target: report.targetBitrate, width: report.frameWidth, height: report.frameHeight }
   const prev = old && old.id === id && old.signature === sample.signature && old.name === name &&
     old.codecId === sample.codecId && elapsed > 0 && elapsed < 6000 &&
@@ -41,10 +43,18 @@ export function cameraHealth(entry, reports, report, sending) {
     width: rounded(report.frameWidth), height: rounded(report.frameHeight), fps, kbps,
     target: sending && valid(report.targetBitrate) ? rounded(report.targetBitrate / 1000) : null,
     ms: count > 0 && processing !== null ? rounded(1000 * processing / count) : null,
-    rates: points.map(point => point.kbps)
+    // The chart is only needed while Connections is open.
+    get rates() { return points.map(point => point.kbps) },
+    framesChanged: count === null ? null : count > 0,
+    sourceChanged: advanced(sample, prev, 'sourceFrames'),
+    transportChanged: advanced(sample, prev, 'transferred')
   }
 }
 
+function advanced(sample, prev, field) {
+  const increase = delta(sample, prev, field)
+  return increase === null ? null : increase > 0
+}
 
 // A single retry is reserved for the startup failure measured on HD H.264.
 // Keep the original transport, track, resolution and negotiated codec family.

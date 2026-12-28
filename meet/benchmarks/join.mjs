@@ -12,7 +12,10 @@ const recordingSoak = process.argv.includes('--record-call')
 const cycle = process.argv.includes('--media-cycle') ? await import('./media-cycle.mjs') : null
 const screens = process.argv.includes('--screens')
 const portable = process.argv.includes('--portable')
-const groupCall = process.argv.includes('--outages') ? await import('./check-outages.mjs') :
+const groupCall = process.argv.includes('--health') ? await import('./check-health.mjs') :
+  process.argv.includes('--repeat') ? await import('./check-repeat.mjs') :
+  process.argv.includes('--endurance') ? await import('./endurance.mjs') :
+  process.argv.includes('--outages') ? await import('./check-outages.mjs') :
   portable ? await import('./check-portable.mjs') :
   process.argv.includes('--files') ? await import('./check-transfers.mjs') :
   screens ? await import('./screens.mjs') : process.argv.includes('--group') ? await import('./group-call.mjs') : null

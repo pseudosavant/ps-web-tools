@@ -1,4 +1,7 @@
 {
+  "The connection is struggling. Try Data saver in Display settings or turn off video.": "Die Verbindung ist instabil. Aktiviere den Datensparmodus unter „Anzeige“ oder schalte das Video aus.",
+  "Your camera is active, but video has stopped encoding. Try turning the camera off and on.": "Deine Kamera ist aktiv, aber das Video wird nicht mehr kodiert. Schalte die Kamera kurz aus und wieder ein.",
+  "Save the last two minutes of connection and video activity. No names, links, audio or images are included.": "Speichere Verbindungs- und Videowerte der letzten zwei Minuten. Namen, Links, Ton und Bilder sind nicht enthalten.",
   "Restart this meeting": "Diese Besprechung neu starten",
   "Use invite again": "Einladung erneut verwenden",
   "Search chat": "Chat durchsuchen",

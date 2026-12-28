@@ -1,4 +1,7 @@
 {
+  "The connection is struggling. Try Data saver in Display settings or turn off video.": "连接不稳定。请在显示设置中开启省流量模式，或关闭视频。",
+  "Your camera is active, but video has stopped encoding. Try turning the camera off and on.": "摄像头已开启，但视频编码已停止。请尝试关闭摄像头后重新开启。",
+  "Save the last two minutes of connection and video activity. No names, links, audio or images are included.": "保存最近两分钟的连接和视频运行数据。不含姓名、链接、音频或图像。",
   "Restart this meeting": "重新开始此会议",
   "Use invite again": "再次使用邀请链接",
   "Search chat": "搜索聊天",

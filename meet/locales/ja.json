@@ -1,4 +1,7 @@
 {
+  "The connection is struggling. Try Data saver in Display settings or turn off video.": "接続が不安定です。表示設定でデータ節約をオンにするか、映像をオフにしてみてください。",
+  "Your camera is active, but video has stopped encoding. Try turning the camera off and on.": "カメラは動作していますが、映像のエンコードが止まりました。カメラを一度オフにしてからオンにしてください。",
+  "Save the last two minutes of connection and video activity. No names, links, audio or images are included.": "直近2分間の接続と映像の動作状況を保存します。名前、リンク、音声、画像は含まれません。",
   "Restart this meeting": "この会議を再開",
   "Use invite again": "招待リンクをもう一度使う",
   "Search chat": "チャットを検索",

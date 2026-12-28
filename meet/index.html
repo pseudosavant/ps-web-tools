@@ -28,6 +28,9 @@
   <link rel="modulepreload" href="transport.js">
   <link rel="modulepreload" href="vendor/trystero-0.27.0.js">
   <link rel="modulepreload" href="session.js">
+  <link rel="modulepreload" href="recording-library.js">
+  <link rel="modulepreload" href="transcript-view.js">
+  <link rel="modulepreload" href="transcript.js">
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -41,7 +44,7 @@
       </div>
     </div>
     <div class="topbar-options">
-      <button id="entry-settings" class="icon-button" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog"><span class="icon icon-settings" aria-hidden="true"></span></button>
+      <button id="entry-settings" class="icon-button" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog" hidden><span class="icon icon-settings" aria-hidden="true"></span></button>
       <div id="call-actions" class="top-actions" hidden>
         <button id="record-bar" type="button" aria-haspopup="dialog" aria-controls="record-details" hidden>
           <span class="record-light" aria-hidden="true"></span>
@@ -66,12 +69,17 @@
         <div>
           <h1 id="entry-title">Free private video calls.</h1>
           <p id="entry-description">No ads, subscriptions, or apps to install.</p>
-          <button id="entry-help" type="button" class="button button-quiet button-small help-link" aria-haspopup="dialog">Privacy &amp; help</button>
+          <button id="entry-help" type="button" class="button button-quiet button-small help-link" aria-haspopup="dialog" hidden>Privacy &amp; help</button>
         </div>
       </div>
 
       <div class="entry-card">
-        <div id="entry-actions" class="entry-actions">
+        <div id="entry-loading" role="status" translate="no">
+          <div class="waiting-indicator" aria-hidden="true"></div>
+          <strong>Loading Room to Meet…</strong>
+          <p class="hint">If this takes too long, check your connection and reload the page.</p>
+        </div>
+        <div id="entry-actions" class="entry-actions" hidden>
           <button id="edit-options" class="identity" type="button" aria-haspopup="dialog" title="Edit name and meeting options">
             <span id="home-initials" class="avatar" aria-hidden="true"></span>
             <span><strong id="home-name" dir="auto"></strong><small>Mic and camera off</small></span>
@@ -228,6 +236,7 @@ line two
               <summary><span class="connections-summary"><span id="people-connection-dot" class="connection-dot" aria-hidden="true"></span>Connections<span id="people-connection-warning" class="connections-warning" hidden>Connection issue</span></span></summary>
               <div class="connections-body">
                 <p id="relay-status" class="hint"></p>
+                <p id="health-tip" class="hint" role="status" hidden></p>
                 <ul id="connections-list" class="connections-list" aria-label="Peer connections"></ul>
                 <p id="connection-feedback" class="hint" role="status" hidden></p>
                 <section id="startup-timing" class="startup-timing" aria-labelledby="startup-timing-heading" hidden>
@@ -236,7 +245,8 @@ line two
                   <p class="hint" data-startup-delays hidden></p>
                   <dl></dl>
                 </section>
-                <button class="button button-secondary" type="button" data-diagnostics>Save diagnostics</button>
+                <p class="hint" id="diagnostics-hint">Save the last two minutes of connection and video activity. No names, links, audio or images are included.</p>
+                <button class="button button-secondary" type="button" data-diagnostics aria-describedby="diagnostics-hint">Save diagnostics</button>
               </div>
             </details>
           </section>

@@ -1,5 +1,6 @@
 import { clearSavedMeetings, savePreference } from './saved-meetings.js'
 import { clearRenderers } from './longpipe-selection.js'
+import { recentHealth } from './call-health.js'
 
 // Only Room to Meet's preferences are in scope on this shared origin.
 const preferences = [
@@ -94,8 +95,9 @@ function browserFamily() {
 // Construct a new, bounded report from a fixed list of fields. Never copy
 // peer keys, raw stats, exception strings or application state into the file.
 export function createDiagnostics({
-  version, timing, connections, relays, failures, discoveryFailed, callFailed,
+  version, timing, connections, relays, failures, discoveryFailed, callFailed, history,
 } = {}) {
+  const recent = recentHealth(history)
   const startupMs = {}
   for (const stage of stages) {
     const value = timing?.[stage]
@@ -116,7 +118,8 @@ export function createDiagnostics({
     }
   }
   return {
-    schemaVersion: 1,
+    schemaVersion: recent ? 2 : 1,
+    ...(recent && { recent }),
     appVersion: typeof version === 'string' && /^v?\d{1,3}\.\d{1,3}\.\d{1,3}(?:[- ](?:alpha|beta|rc)(?:[.-]?\d{1,3})?)?$/i.test(version) ? version : null,
     browser: browserFamily(),
     startupMs,

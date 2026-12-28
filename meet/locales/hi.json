@@ -1,4 +1,7 @@
 {
+  "The connection is struggling. Try Data saver in Display settings or turn off video.": "कनेक्शन कमज़ोर है। डिसप्ले सेटिंग में डेटा सेवर चालू करें या वीडियो बंद करें।",
+  "Your camera is active, but video has stopped encoding. Try turning the camera off and on.": "कैमरा चालू है, लेकिन वीडियो एन्कोडिंग रुक गई है। कैमरा बंद करके फिर चालू करें।",
+  "Save the last two minutes of connection and video activity. No names, links, audio or images are included.": "पिछले दो मिनट के कनेक्शन और वीडियो के आँकड़े सेव करें। इनमें नाम, लिंक, ऑडियो या तस्वीरें शामिल नहीं हैं।",
   "Restart this meeting": "यह मीटिंग फिर से शुरू करें",
   "Use invite again": "न्योता फिर से इस्तेमाल करें",
   "Search chat": "चैट खोजें",

@@ -402,6 +402,24 @@ export class MeetingMedia extends EventTarget {
 
   #notice(message) { this.dispatchEvent(new CustomEvent('notice', { detail: message })) }
 
+  #connectionStats(record) {
+    const { connectionState: state, iceConnectionState: iceState } = record.connection
+    return record.stats.state === state && record.stats.iceState === iceState
+      ? record.stats : { state, iceState }
+  }
+
+  // Sampling playback does not need to enumerate tracks or read device settings.
+  connectionSnapshot() {
+    const sessionId = this.#getSessionId()
+    const connections = new Map()
+    for (const [peerId, record] of this.#records) {
+      if (this.#canShare(record, sessionId)) connections.set(peerId, this.#connectionStats(record))
+    }
+    return connections
+  }
+
+  get effectProgress() { return this.#backgroundWork?.effect?.progress }
+
   getState() {
     const remote = new Map()
     const connections = new Map()
@@ -428,9 +446,7 @@ export class MeetingMedia extends EventTarget {
         (!record.incoming.audio?.has(record.active.audio) || receivingMic(record, streams.audio?.stream.getAudioTracks()[0])))
       if (this.#isSpeaking(record, now)) speaking.add(peerId)
       remote.set(peerId, streams)
-      const { connectionState: state, iceConnectionState: iceState } = record.connection
-      connections.set(peerId, record.stats.state === state && record.stats.iceState === iceState
-        ? record.stats : { state, iceState })
+      connections.set(peerId, this.#connectionStats(record))
       if (!this.#videoMetrics) continue
       for (const kind of videoKinds) {
         const quality = this.#videoMetrics.get(record.sent[kind])?.quality

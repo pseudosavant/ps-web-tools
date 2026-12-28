@@ -1,6 +1,6 @@
 import { renderChatMarkdown } from './chat-markdown.js'
 import { setupChatHistory } from './chat-history.js'
-import { needsPlaybackRestart, stopPlaybackProbe } from './camera-playback.js'
+import { needsPlaybackRestart, recentlyPresented, stopPlaybackProbe } from './camera-playback.js'
 import { locale, t } from './i18n.js'
 import { galleryDemand, gridProfile } from './video-quality.js'
 import { createShareZoom } from './share-zoom.js'
@@ -925,18 +925,22 @@ export class CallView {
   }
 
   checkPlayback(connections) {
+    const playback = { presenting: 0, restarts: 0, blocked: this.#blockedPlayback.size > 0 }
     for (const tile of this.#tiles.values()) {
       if (tile.self || tile.kind !== 'camera' || !tile.pendingStream) continue
       const stats = connections.get(tile.peerId)
       const visible = !document.hidden && (!this.fullscreenTile || this.#tiles.get(this.fullscreenTile) === tile) &&
         tile.connected && !interrupted(stats)
+      if (visible && recentlyPresented(tile.video)) playback.presenting++
       if (!needsPlaybackRestart(tile.video, visible ? stats?.cameraDecoded : undefined)) continue
+      playback.restarts++
       // Reattach just this element. Keep the admitted stream, microphone,
       // screen share and every other person's player running.
       this.#playAttempts.delete(tile.video)
       tile.video.srcObject = null
       this.#stream(tile.video, tile.pendingStream, tile.pendingMute)
     }
+    return playback
   }
 
   renderMetrics(media) {

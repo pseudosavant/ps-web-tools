@@ -230,6 +230,8 @@ export async function createBackgroundEffect(sourceTrack, {
   let reader
   let background
   let outputTrack
+  // Local progress only. Never read pixels or retain a frame for diagnostics.
+  const progress = { submitted: 0, presented: 0 }
   let frames
   let scheduledFrame
   let scheduledTimer
@@ -423,6 +425,7 @@ export async function createBackgroundEffect(sourceTrack, {
   function present(result, frameInterval) {
     frames.present(result)
     if (frames.manual) outputTrack.requestFrame()
+    progress.presented++
     if (presentedSize !== activeSize) {
       presentedSize = activeSize
       onMaskChange?.(activeSize.w)
@@ -500,6 +503,7 @@ export async function createBackgroundEffect(sourceTrack, {
         const size = outputSize(frame.displayWidth, frame.displayHeight, outputLimit())
         switchWhenReady(size.width, size.height)
         rendering = true
+        progress.submitted++
         result = await worker.render(frame, strength, frameDeadline, true, size)
         if (pace && !document.hidden && frameInterval < 34 && Math.min(size.width, size.height) >= 1080) {
           const wait = pace(now, performance.now())
@@ -558,6 +562,7 @@ export async function createBackgroundEffect(sourceTrack, {
     let result
     try {
       switchWhenReady(video.videoWidth, video.videoHeight)
+      progress.submitted++
       result = await worker.render(frames.capture(video, outputLimit()), strength)
       const resizeReady = prepareSize(result)
       if (resizeReady) await resizeReady
@@ -630,7 +635,7 @@ export async function createBackgroundEffect(sourceTrack, {
     onBackend?.(backend)
     lifetime.throwIfAborted()
     startReading()
-    return { track: outputTrack, stop, backend, setBlurLevel, setViewHeight, setPreviewOnly,
+    return { track: outputTrack, stop, backend, setBlurLevel, setViewHeight, setPreviewOnly, progress,
       setOutputHeight: output.setHeight, samplePressure: output.samplePressure,
       get maskWidth() { return activeSize.w } }
   } catch (error) {
