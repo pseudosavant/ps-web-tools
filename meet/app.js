@@ -720,15 +720,23 @@ async function sendChat(event) {
   }
 }
 
-function choosePanel(name, toggle = false) {
+let panelLauncher = null
+function choosePanel(name, launcher) {
   if (active?.session?.state.phase !== 'active') return
-  const panel = toggle && view.panel === name ? null : name
-  view.setPanel(panel, { enter: toggle })
+  if (launcher) panelLauncher = launcher
+  if (launcher && view.panel === name) return closePanel()
+  view.setPanel(name, { enter: !!launcher })
   if (view.panel === 'people') renderConnections()
-  if (toggle && !panel) id(`dock-${name}`).focus()
-  if (!toggle && window.matchMedia('(max-width: 850px)').matches && panel) {
+  if (window.matchMedia('(max-width: 850px)').matches) {
     id('side-panel').scrollIntoView({ block: 'nearest' })
   }
+}
+
+function closePanel() {
+  const panel = view.panel
+  view.setPanel(null)
+  if (panel) (panelLauncher?.getClientRects().length ? panelLauncher : id('dock-' + panel)).focus()
+  panelLauncher = null
 }
 
 // Bind confirmation to this exact participant and session. A stale dialog
@@ -1283,7 +1291,7 @@ id('organizer-links').addEventListener('click', () => {
 })
 id('more-settings').addEventListener('click', () => { id('more-dialog').close(); openSettings() })
 id('more-help').addEventListener('click', () => { id('more-dialog').close(); showHelp() })
-id('header-people').addEventListener('click', () => choosePanel('people', true))
+id('header-people').addEventListener('click', event => choosePanel('people', event.currentTarget))
 id('rejoin').addEventListener('click', () => {
   if (postPhase === 'ended' && !invite?.isOrganizer && invite?.mode === 'controlled') {
     // A guest cannot restart an ended call. Let them check the reusable
@@ -1413,18 +1421,20 @@ id('confirm-clear').addEventListener('click', async () => {
   id('clear-error').hidden = false
 })
 for (const tab of settingsTabs) tab.addEventListener('click', () => selectSettingsTab(tab))
-id('settings-tabs').addEventListener('keydown', event => {
-  const index = settingsTabs.indexOf(event.target)
+function navigateTabs(event, tabs, select) {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return
+  const index = tabs.indexOf(event.target)
   if (index === -1) return
-  const last = settingsTabs.length - 1
+  const last = tabs.length - 1
   const backwards = document.documentElement.dir === 'rtl' ? 1 : -1
   const offsets = { ArrowLeft: backwards, ArrowRight: -backwards }
   const offset = offsets[event.key]
   if (event.key !== 'Home' && event.key !== 'End' && !offset) return
   event.preventDefault()
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? last : (index + offset + last + 1) % (last + 1)
-  selectSettingsTab(settingsTabs[next])
-})
+  select(tabs[next])
+}
+id('settings-tabs').addEventListener('keydown', event => navigateTabs(event, settingsTabs, selectSettingsTab))
 function selectBackground(mode) {
   const picker = id('background-mode')
   if (![...picker.options].some(option => option.value === mode && !option.disabled)) {
@@ -1584,15 +1594,17 @@ for (const input of document.querySelectorAll('[data-processing]')) {
   input.addEventListener('change', () => void media.setProcessing(input.dataset.processing, input.checked))
 }
 
-for (const panel of ['chat', 'people', 'files']) {
-  id(`dock-${panel}`).addEventListener('click', () => choosePanel(panel, true))
-  document.querySelector(`[data-panel="${panel}"]`).addEventListener('click', () => choosePanel(panel))
+const panelTabs = [...id('panel-tabs').querySelectorAll('[role="tab"]')]
+for (const tab of panelTabs) {
+  const panel = tab.dataset.panel
+  id(`dock-${panel}`).addEventListener('click', event => choosePanel(panel, event.currentTarget))
+  tab.addEventListener('click', () => choosePanel(panel))
 }
-id('close-panel').addEventListener('click', () => {
-  const panel = view.panel
-  view.setPanel(null)
-  if (panel) id(`dock-${panel}`).focus()
-})
+id('panel-tabs').addEventListener('keydown', event => navigateTabs(event, panelTabs, tab => {
+  choosePanel(tab.dataset.panel)
+  tab.focus()
+}))
+id('close-panel').addEventListener('click', closePanel)
 id('chat-form').addEventListener('submit', sendChat)
 id('chat-input').addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 ||

@@ -290,6 +290,17 @@ html:is(:fullscreen, :-webkit-full-screen, .meeting-fullscreen-fallback) .dock {
   inset-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
 }
 
+#stage .tile #notices {
+  position: absolute;
+  top: auto;
+  left: auto;
+  right: 50%;
+  bottom: max(66px, calc(env(safe-area-inset-bottom) + 60px));
+  transform: translateX(50%);
+  max-width: min(370px, calc(100vw - 20px));
+}
+.tile #notices .notice:not(:last-child) { display: none; }
+
 /* Keep controls reachable by keyboard. Touch or pointer movement reveals
    them before a click can activate an invisible button. */
 html:not(:has(dialog[open])) .tile-controls-idle:not(.tile-connecting):not(:has(:focus-visible, [aria-expanded="true"])) {

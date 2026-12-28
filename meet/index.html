@@ -173,14 +173,14 @@
         </div>
         <aside id="side-panel" class="side-panel" aria-label="Meeting panel" hidden>
           <div class="panel-header">
-            <nav aria-label="Meeting panels">
-              <button type="button" data-panel="chat" aria-controls="panel-chat" aria-describedby="unread-description" aria-pressed="true">Chat <span id="unread" class="count" aria-hidden="true" hidden></span></button>
-              <button type="button" data-panel="people" aria-controls="panel-people" aria-describedby="waiting-announcement" aria-pressed="false">People <span id="waiting-count" class="count" aria-hidden="true" hidden></span></button>
-              <button id="tab-files" type="button" data-panel="files" aria-controls="panel-files" aria-pressed="false">Files <span id="file-count" class="count" aria-hidden="true" hidden></span></button>
-            </nav>
+            <div id="panel-tabs" role="tablist" aria-label="Meeting panels">
+              <button id="tab-chat" type="button" role="tab" data-panel="chat" aria-controls="panel-chat" aria-describedby="unread-description" aria-selected="true">Chat <span id="unread" class="count" aria-hidden="true" hidden></span></button>
+              <button id="tab-people" type="button" role="tab" data-panel="people" aria-controls="panel-people" aria-describedby="waiting-announcement" aria-selected="false" tabindex="-1">People <span id="waiting-count" class="count" aria-hidden="true" hidden></span></button>
+              <button id="tab-files" type="button" role="tab" data-panel="files" aria-controls="panel-files" aria-selected="false" tabindex="-1">Files <span id="file-count" class="count" aria-hidden="true" hidden></span></button>
+            </div>
             <button id="close-panel" type="button" class="icon-button" aria-label="Close panel"><span class="icon icon-close" aria-hidden="true"></span></button>
           </div>
-          <section id="panel-chat" class="panel-body panel-chat" aria-label="Chat">
+          <section id="panel-chat" class="panel-body panel-chat" role="tabpanel" aria-labelledby="tab-chat">
             <div id="chat-tools" hidden>
               <input type="search" id="chat-search" aria-label="Search chat" placeholder="Search chat" aria-controls="chat-log" maxlength="200" spellcheck="false" autocomplete="off">
               <span id="chat-matches" role="status" dir="ltr" hidden></span>
@@ -188,7 +188,8 @@
               <button id="chat-next" type="button" class="icon-button" title="Next match" aria-label="Next match" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button>
               <button id="chat-save" type="button" class="icon-button" aria-label="Save recent chat as text" title="Save recent chat as text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></button>
             </div>
-            <div id="chat-log" class="chat-log" role="log" aria-label="Messages" tabindex="0"><p id="chat-empty" class="hint">Chat lasts for this call.</p></div>
+            <p id="chat-history-help" hidden>On a copy button, use the up and down arrows to move between messages.</p>
+            <div id="chat-log" class="chat-log" role="log" aria-label="Messages" aria-describedby="chat-history-help" tabindex="0"><p id="chat-empty" class="hint">Chat lasts for this call.</p></div>
             <button id="chat-jump" type="button" class="button button-secondary" aria-controls="chat-log" aria-describedby="unread-description" hidden></button>
             <form id="chat-form" class="chat-form">
               <textarea id="chat-input" aria-label="Chat message" aria-describedby="chat-compose-help" placeholder="Write a message" maxlength="2000" autocomplete="off" rows="2" required></textarea>
@@ -208,7 +209,7 @@ line two
               </details>
             </form>
           </section>
-          <section id="panel-people" class="panel-body panel-scroll" aria-label="People" tabindex="-1" hidden>
+          <section id="panel-people" class="panel-body panel-scroll" role="tabpanel" aria-labelledby="tab-people" tabindex="-1" hidden>
             <section id="waiting-list" class="people-section" aria-labelledby="waiting-list-heading" hidden><h3 id="waiting-list-heading" tabindex="-1">Waiting room</h3><ul id="waiting-people"></ul></section>
             <div class="people-view" role="group" aria-label="View">
               <button id="view-gallery" type="button" aria-pressed="true"><span class="view-icon" aria-hidden="true"></span>Gallery</button>
@@ -250,7 +251,7 @@ line two
               </div>
             </details>
           </section>
-          <section id="panel-files" class="panel-body panel-scroll" aria-label="Files" hidden>
+          <section id="panel-files" class="panel-body panel-scroll" role="tabpanel" aria-labelledby="tab-files" hidden>
             <section id="incoming-files" class="incoming-files" aria-labelledby="incoming-files-heading" hidden>
               <h3 id="incoming-files-heading" tabindex="-1">Incoming offers</h3>
               <ul id="file-offers" class="file-list"></ul>

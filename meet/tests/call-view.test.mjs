@@ -286,7 +286,9 @@ test('declined WebKit fullscreen leaves an escapable viewport with controls on d
 })
 
 test('native element fullscreen handles system exits without opening a separate player', async t => {
-  const { click, view, tile, video } = fullscreenFixture(t)
+  const { click, view, tile, video, byId } = fullscreenFixture(t)
+  const notices = byId('notices')
+  document.body.append(notices)
   let options
   let playerCalls = 0
   document.fullscreenEnabled = true
@@ -297,11 +299,13 @@ test('native element fullscreen handles system exits without opening a separate 
   assert.deepEqual(options, { navigationUI: 'hide' })
   assert.equal(playerCalls, 0)
   assert.equal(view.fullscreenTile, 'remote/screen')
+  assert.equal(notices.parentElement, tile)
   assert.equal(tile.classes.has('meeting-fullscreen-fallback'), false)
   document.fullscreenElement = null
   document.dispatchEvent(new Event('fullscreenchange'))
   await Promise.resolve()
   assert.equal(view.fullscreenTile, null)
+  assert.equal(notices.parentElement, document.body)
 })
 
 test('older iPad reports fullscreen via prefixed events after the request returns', async t => {

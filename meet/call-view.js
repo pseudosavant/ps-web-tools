@@ -303,6 +303,15 @@ export class CallView {
         document.querySelector('.topbar'), byId('call').querySelector('.dock')]) {
         observer.observe(element)
       }
+      // A keyboard or rotation can shrink the log without firing a scroll
+      // event. Keep following new messages unless someone is reviewing history.
+      const log = byId('chat-log')
+      new ResizeObserver(() => {
+        if (!this.#readingHistory && !this.#unread && !this.#chat.searching &&
+            !document.activeElement?.matches('.chat-copy') && this.#chatVisible()) {
+          log.scrollTop = log.scrollHeight
+        }
+      }).observe(log)
     }
     byId('chat-log').addEventListener('scroll', () => {
       if (!this.#chatVisible()) return
@@ -407,13 +416,13 @@ export class CallView {
   }
 
   refreshLanguage() {
-    this.#chat.refreshLanguage()
     this.#peopleKey = ''
     this.#reflectFullscreen()
     this.#updateChatCount()
     this.renderFiles(this.#latestFileRows)
     for (const time of byId('chat-log').querySelectorAll('time[datetime]')) setText(time, chatTime(new Date(time.dateTime)))
     for (const author of byId('chat-log').querySelectorAll('[data-own-chat]')) setText(author, t('You'))
+    this.#chat.refreshLanguage()
     this.#scheduleLayout()
   }
 
@@ -556,6 +565,11 @@ export class CallView {
     this.#fullscreen.push(item)
     if (tile) {
       item.listeners = new AbortController()
+      // Keep the existing polite live region in the fullscreen subtree.
+      // Otherwise the rest of the page, including new notices, is inert.
+      const notices = byId('notices')
+      target.append(notices)
+      item.listeners.signal.addEventListener('abort', () => document.body.append(notices), { once: true })
       // A native video-only player cannot preserve a viewer's zoom and pan.
       if (item.fallback && !fullscreenElement() && !tile.zoom?.active) {
         // Keep the viewport layout underneath in case WebKit silently declines.
@@ -652,11 +666,14 @@ export class CallView {
     byId('header-people').setAttribute('aria-expanded', String(name === 'people'))
     for (const panel of ['chat', 'people', 'files']) {
       const selected = name === panel
-      document.querySelector(`[data-panel="${panel}"]`).setAttribute('aria-pressed', String(selected))
+      const tab = byId('tab-' + panel)
+      tab.setAttribute('aria-selected', String(selected))
+      tab.tabIndex = selected ? 0 : -1
       byId(`panel-${panel}`).hidden = !selected
       byId(`dock-${panel}`).setAttribute('aria-expanded', String(selected))
     }
     if (name === 'chat' && !this.#readingHistory) this.#jumpChat()
+    this.#chat.updateViewport()
     this.#scheduleLayout()
     if (openingFiles) byId('panel-files').scrollTop = 0
     if (showWaiting) byId('panel-people').scrollTop = 0
@@ -679,10 +696,11 @@ export class CallView {
   #jumpChat() {
     this.#chat.clearSearch()
     const log = byId('chat-log')
-    const first = this.#unread && log.children[log.childElementCount - this.#unread]
+    const first = this.#unread ? log.children[log.childElementCount - this.#unread] : null
     this.#unread = 0
     // Expand the log before measuring. Don't scroll the surrounding meeting page.
     byId('chat-jump').hidden = true
+    this.#chat.markEntry(first)
     if (first) log.scrollTop += first.getBoundingClientRect().top - log.getBoundingClientRect().top - 10
     else log.scrollTop = log.scrollHeight
     this.#readingHistory = !this.#atLatest()
@@ -702,7 +720,8 @@ export class CallView {
 
   addChat(name, message, own = false) {
     const log = byId('chat-log')
-    const follow = own || (!this.#chat.searching && !this.#unread && this.#chatVisible() && this.#atLatest())
+    const follow = own || (!this.#chat.searching && !this.#unread && this.#chatVisible() &&
+      !document.activeElement?.matches('.chat-copy') && this.#atLatest())
     if (own) this.#chat.clearSearch()
     const now = new Date()
     const label = el('div', 'chat-byline')
@@ -1359,7 +1378,8 @@ export class CallView {
       const otherActions = Array.from(byId('panel-people').querySelectorAll('button[data-action]'))
         .filter(button => button.dataset.id === id)
       const fallback = byId(wasWaiting && waitingCount ? 'waiting-list-heading' : 'people-list-heading')
-      const replacement = otherActions.find(button => button.dataset.action === action) ?? otherActions[0] ?? fallback
+      // If Mute disappeared, a repeated Enter must never trigger Remove.
+      const replacement = otherActions.find(button => button.dataset.action === action) ?? fallback
       replacement.focus({ preventScroll: replacement !== fallback })
     }
   }
@@ -1407,7 +1427,7 @@ export class CallView {
     const list = byId('file-list')
     const pendingList = byId('file-offers')
     const visible = new Set()
-    let restoreFocus = false
+    let focusTarget, removedFocus = false
     let announcement = ''
     for (const row of rows) {
       visible.add(row.id)
@@ -1433,7 +1453,7 @@ export class CallView {
         this.#fileRows.set(row.id, item)
       }
       const focused = item.element.contains(document.activeElement)
-      const focusedAction = focused ? document.activeElement.dataset.action : null
+      const focusedAction = focused && item.controls.contains(document.activeElement) ? document.activeElement.dataset.action : null
       if (item.element.parentNode !== destination) {
         destination.append(item.element)
         destination.parentElement.hidden = false
@@ -1501,14 +1521,15 @@ export class CallView {
       if (focused && this.#panel === 'files') {
         const actions = [...item.controls.querySelectorAll('button:not(:disabled), a')]
         const control = actions.find(button => button.dataset.action === focusedAction)
-        const target = control ?? actions[0] ?? item.element
-        target.focus({ preventScroll: true })
+        // The offer moves to Transfers when accepted. Follow it without
+        // turning Accept into Cancel or Clear under the user's keyboard.
+        focusTarget = control ?? item.element
       }
       automaticDownload?.click()
     }
     for (const [id, item] of this.#fileRows) {
       if (!visible.has(id)) {
-        restoreFocus ||= item.element.contains(document.activeElement)
+        if (item.element.contains(document.activeElement)) removedFocus = true
         item.element.remove()
         this.#fileRows.delete(id)
       }
@@ -1518,8 +1539,9 @@ export class CallView {
     byId('file-transfers').toggleAttribute('hidden', !list.childElementCount)
     if (!rows.length || (announcement && count === this.#fileCount)) setText(byId('file-announcement'), announcement)
     this.#updateFileOffers(count)
-    if (restoreFocus && this.#panel === 'files') {
-      byId(count ? 'incoming-files-heading' : 'file-share-heading').focus({ preventScroll: true })
+    if (this.#panel === 'files') {
+      if (removedFocus) focusTarget = byId(count ? 'incoming-files-heading' : 'file-share-heading')
+      focusTarget?.focus()
     }
   }
 

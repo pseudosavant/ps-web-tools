@@ -49,6 +49,8 @@ Run `npm run test:recording` with the same setup for a longer call with a third 
 
 Run `npm run test:framing` to check local face detection, manual full frame and cleanup in wide and narrow layouts using simulated video. The test can also use the off-center sample described in the [framing study](benchmarks/hd/framing21.md) if `FRAMING_CLIP` is set.
 
+Run `node benchmarks/check-accessibility.mjs` with Playwright and Chromium to check keyboard navigation, focus after live updates, reduced motion and touch layouts in all nine languages. It uses a simulated call and software keyboard. It needs no media devices or network connection.
+
 Run `npm run test:background` with the same browser setup and a working GPU. It opens a guest preview with a generated video feed. It checks automatic renderer selection, live blur changes, rotation, image replacement, unavailable GPU support and camera release. A simulated model outage checks that the camera stays private. The mobile run emulates a Pixel 7 on the host GPU.
 
 ### Before releasing an update
@@ -354,6 +356,8 @@ Where screen capture is available, share a separate tab for tab audio. Room to M
 Music mode starts with camera and screen sharing off and exposes the microphone's speech-processing controls. Measure one-way sound delay by recording a test click at the sending microphone and the receiving wired headphone output on the same recorder. Keep the devices close enough to record both signals and try both a local network and two distinct internet connections such as home Wi-Fi and a hotspot. Record the browser and headset used with the result. The round-trip network time in **Connections** is a separate diagnostic.
 
 ## Chat and files
+
+From Chat, People or Files, use the left and right arrows on the tabs to switch panels. Escape closes the panel and returns focus to the button that opened it. In the chat history, Tab reaches one copy button. Use the up and down arrows there to move through messages. Home and End jump to the first and last messages.
 
 Use **Search chat** to find a person or phrase without hiding the surrounding messages. Enter moves to an older match. Shift+Enter moves to a newer one. Escape clears the search. The copy button by a message copies the original text, including Markdown. The download button beside the empty search field saves the last 200 messages still in this tab with UTC times. The file is plain text. Keep it private.
 

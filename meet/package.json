@@ -12,6 +12,7 @@
     "test:repeat": "node benchmarks/join.mjs --repeat",
     "test:zoom": "node benchmarks/check-share-zoom.mjs",
     "test:chat": "node benchmarks/check-chat.mjs",
+    "test:accessibility": "node benchmarks/check-accessibility.mjs",
     "test:files": "node benchmarks/join.mjs --files",
     "test:devices": "node benchmarks/check-devices.mjs",
     "test:entry": "node benchmarks/check-entry.mjs",

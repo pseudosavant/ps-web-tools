@@ -209,3 +209,96 @@
 @media (min-width: 750px) {
   body:not(.compact-toolbar) .dock .input-split > .dock-button { min-width: max-content; }
 }
+
+/* Keep the panel beside the gallery on a short landscape screen. The
+   one-line controls leave room to read messages and send a reply. */
+@media (min-width: 560px) and (max-height: 510px) {
+  .call:has(.side-panel:not([hidden])) { gap: 7px; padding-block: 7px; }
+  .call-layout:has(.side-panel:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 46vw, 357px);
+    gap: 9px;
+  }
+  .side-panel {
+    height: calc(100dvh - var(--meeting-header-height, 45px) - var(--meeting-dock-height, 58px) - 30px);
+    min-height: 250px;
+  }
+  body.is-in-call:has(.side-panel:not([hidden])) .dock {
+    display: flex;
+    flex-wrap: nowrap;
+    width: min(100%, 650px);
+    max-width: none;
+    gap: 2px;
+    padding: 5px;
+    align-items: stretch;
+  }
+  body.is-in-call:has(.side-panel:not([hidden])) .dock::after { content: none; }
+  body.is-in-call:has(.side-panel:not([hidden])) .dock > * { flex: 1 1 44px; }
+  body.is-in-call:has(.side-panel:not([hidden])) .dock > .input-split { flex-basis: 76px; }
+  body.is-in-call:has(.side-panel:not([hidden])) .dock .dock-button { min-width: 0; min-height: 44px; padding: 3px; }
+  .call:has(.side-panel:not([hidden])) .dock-button > span:not(.icon, .stage-icon, .reaction-icon, .count, #dock-hand),
+  .call:has(.side-panel:not([hidden])) #screen-note {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .is-in-call:has(#side-panel:not([hidden])) .notices {
+    top: calc(var(--meeting-header-height, 45px) + 6px);
+    bottom: auto;
+    inset-inline: 3vw auto;
+    transform: none;
+    max-width: min(370px, 43vw);
+  }
+}
+
+/* Place typing controls in the part of the layout still above a software
+   keyboard. Respect browser pinch zoom by leaving it in control at other scales. */
+#side-panel[data-keyboard] {
+  position: fixed;
+  inset-block: calc(var(--keyboard-top) + 4px) auto;
+  inset-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right));
+  margin-inline: auto;
+  height: calc(var(--keyboard-height) - 8px);
+  max-width: 590px;
+  min-height: 0;
+  z-index: 8;
+}
+#side-panel #notices {
+  position: static;
+  width: 100%;
+  max-width: 100%;
+  transform: none;
+}
+#side-panel #notices .notice { box-shadow: none; padding: 6px 10px; }
+#side-panel #notices .notice:not(:last-child) { display: none; }
+#side-panel:is([data-keyboard=compose], [data-keyboard=search]) .panel-header { padding-block: 1px; }
+#side-panel:is([data-keyboard=compose], [data-keyboard=search]) #chat-log { min-height: 44px; padding-block: 6px; }
+#side-panel[data-keyboard=compose] .chat-form { padding-block: 4px; }
+#side-panel[data-keyboard=compose] .chat-format-help:not([open]),
+#side-panel[data-keyboard=compose] #chat-tools,
+#side-panel[data-keyboard=search] #chat-form { display: none; }
+@media (max-height: 610px), (max-width: 360px) {
+  .panel-header { padding: 2px 5px; }
+  #chat-tools { padding: 4px 8px; }
+  .chat-form { gap: 1px; column-gap: 6px; padding: 6px 8px 2px; }
+  .chat-log { padding-block: 7px; }
+}
+@media (max-height: 510px) {
+  .chat-entry { position: relative; min-height: 40px; padding-inline-end: 46px; }
+  .chat-byline .chat-copy { position: absolute; inset-inline-end: 0; top: 0; margin: 0; }
+}
+#side-panel[data-keyboard] #chat-input { height: 44px; }
+@media (max-height: 610px) {
+  #chat-input { height: 44px; }
+}
+@media (min-width: 560px) and (max-height: 365px) {
+  .side-panel {
+    height: calc(100dvh - var(--meeting-header-height, 45px) - var(--meeting-dock-height, 56px) - 22px);
+    min-height: 194px;
+  }
+  .panel-header, #chat-tools { padding-block: 1px; }
+  .chat-log { min-height: 48px; padding-block: 3px; }
+  .chat-form { padding-block: 3px; }
+}

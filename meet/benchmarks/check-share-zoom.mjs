@@ -142,6 +142,18 @@ async function check(width, height, touch) {
   assert.equal((await matrix())[0], zoomed)
   await screenshot('fullscreen')
   if (touch) await page.setViewportSize({ width: height, height: width })
+  const notice = tile.locator('#notices[role="status"]')
+  await notice.evaluate(region => {
+    const message = document.createElement('div')
+    message.className = 'notice'
+    message.textContent = 'A participant has joined.'
+    region.append(message)
+  })
+  assert.ok(await notice.evaluate(region => {
+    const rect = region.getBoundingClientRect()
+    return !region.closest('[inert]') && rect.width > 0 && rect.left >= 0 && rect.top >= 0 &&
+      rect.right <= innerWidth && rect.bottom <= innerHeight
+  }))
   for (let i = 0; i < 7; i++) await more.press('=')
   assert.equal(await more.getAttribute('aria-disabled'), 'true')
   assert.ok(await controlsFit())
@@ -149,6 +161,7 @@ async function check(width, height, touch) {
   await fit()
   await tile.locator('.tile-fullscreen').click()
   await page.waitForSelector('body.meeting-fullscreen-active', { state: 'detached' })
+  assert.equal(await page.locator('body > #notices').count(), 1)
   await more.click()
   await page.evaluate(() => fixture.render())
   assert.equal((await matrix())[0], 1.25)
