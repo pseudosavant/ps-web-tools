@@ -6,12 +6,13 @@ The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is
 
 ## Portable download
 
-Download [meet.html for 0.24.1](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.24.1/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.24.1/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
+Download [meet.html for 0.25.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.25.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.25.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
 
 To build it yourself, run `uv run --locked meet/build.py` from the repository root. See the [packaging and hosting guide](benchmarks/portable.md).
 
 ## Recent measurements
 
+- [0.25.0 results](benchmarks/release-025.md) cover long calls, [camera recovery on weak connections](benchmarks/impairment.md), private diagnostics, device changes and phone controls.
 - [0.24.1 results](benchmarks/release-0241.md) cover [late arrivals and group screen shares](benchmarks/group-0241.md), post-call actions, update checks and a two-hour recording test.
 - [0.24.0 results](benchmarks/release-024.md) cover [meeting ZIPs](benchmarks/meeting-archive.md), resumable transcription, corrections and storage warnings.
 - [0.23.0 results](benchmarks/release-023.md) cover screen-share zoom, [file transfers](benchmarks/file-transfers.md), chat, motion tests and [two to eight participants](benchmarks/group-022.md).
@@ -42,6 +43,8 @@ Run `npm test` for the invite, admission, media, chat, and transfer tests. The a
 Open **People → Connections → Startup timing** to see how long it took to find a discovery relay, connect to and verify the first peer in each room, enter the call, and play remote media. Each value is elapsed time since choosing to join. The time from **connection attempted** to **WebRTC connection created** measures browser setup. The interval from creation to **ICE connected** also includes negotiating with the other browser. The tab keeps these values in memory and clears them when you leave.
 
 For a slow camera, check both browsers. On the sender, compare **Outgoing camera enabled** with **First encode observed**. A long wait here can include codec setup. On the viewer, **Displayed frame received** and **Camera frame sent to display** describe a single frame when the browser reports both times. Compare intervals on the same device. Two people can join at different times. Missing rows indicate an unavailable measurement or a step that has yet to complete.
+
+Run `npm run test:health` to check the contents and lifetime of a local diagnostics download. Use `npm run test:partial-join` to interrupt discovery between a new guest and a recording organizer while another guest remains reachable. The [0.25.0 test notes](benchmarks/release-025.md) include the longer endurance and recovery checks.
 
 Run `npm run test:call` with the same Playwright setup as the join benchmark. It verifies local saves, calendar export, editing and removal before any relay connects. Two isolated browser contexts then use synthetic devices, a simulated share menu, screen lock and local discovery relays. The test checks guest-only sharing, both media directions, reactions, hand signals, renaming, connection notices, screen sharing, hidden self view, unread chat, file transfers and leaving.
 
