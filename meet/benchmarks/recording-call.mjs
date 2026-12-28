@@ -1,8 +1,12 @@
 // Use the join harness's local relays, isolated profiles and fake devices.
 // The duration is real time. Never start cloud processing from this test.
 import assert from 'node:assert/strict'
+import { checkOutput, saveOutput } from './archive-output.mjs'
 
 export async function checkRecordingCall(host, guest, joinLate) {
+  const archive = process.env.RECORDING_ARCHIVE
+  await checkOutput(archive)
+  if (archive && process.env.RECORDING_RECOVERY === '1') await checkOutput(archive + '.recovered.zip')
   const seconds = Number(process.env.RECORDING_SECONDS || 90)
   assert.ok(Number.isInteger(seconds) && seconds >= 45)
   const rejoins = Number(process.env.RECORDING_REJOINS || 1)
@@ -106,7 +110,7 @@ export async function checkRecordingCall(host, guest, joinLate) {
   const before = Date.now()
   assert.equal(await host.locator('#recordings-list select option').count(), 4, 'Mix plus three unique microphone tracks')
   const [download] = await Promise.all([host.waitForEvent('download', { timeout: 120000 }), host.click('[data-record=zip]')])
-  if (process.env.RECORDING_ARCHIVE) await download.saveAs(process.env.RECORDING_ARCHIVE)
+  if (archive) await saveOutput(download, archive)
   assert.equal(await download.failure(), null)
   console.log(JSON.stringify({ elapsedMs: before - start, exportMs: Date.now() - before,
     tracks: await host.innerText('#recordings-list select') }))
@@ -130,7 +134,7 @@ export async function checkRecordingCall(host, guest, joinLate) {
     const restoreMs = Date.now() - startRestore
     const [recovered] = await Promise.all([host.waitForEvent('download', { timeout: 60000 }), host.click('[data-record=zip]')])
     assert.equal(await recovered.failure(), null)
-    if (process.env.RECORDING_ARCHIVE) await recovered.saveAs(process.env.RECORDING_ARCHIVE + '.recovered.zip')
+    if (archive) await saveOutput(recovered, archive + '.recovered.zip')
     await host.click('[data-record=delete]')
     await host.click('[data-record=confirm]')
     await host.waitForSelector('#recordings-dialog', { state: 'hidden' })

@@ -138,6 +138,7 @@ The failure pass had 113 errors, 213 canceled requests and 183 simulated manual 
 Use the browser setup in [the local testing guide](../README.md). Use public or generated test data for these commands.
 
 - Set `RECORDING_BROWSER=firefox` for the microphone, recap, interruption and transcription checks on Playwright Firefox. The recap check can also use `RECORDING_BROWSER=webkit`.
+- Use a fresh path for `RECORDING_ARCHIVE` when exporting from `bench:group`, `bench:recording` or `bench:recording-call`. These benchmarks refuse to replace existing files. Tests that read a recording can use that same path afterward.
 - `npm run test:inputs` takes a small Room to Meet ZIP in `RECORDING_ARCHIVE`. Use at least two speaking microphones. Set `CHECK_LOCALES` to a comma-separated list of language tags.
 - `npm run bench:recovery` takes a public WebM in `RECORDING_SAMPLE`. Set `RECOVERY_ROWS=6600`, `RECOVERY_CANCEL=1` and `RECOVERY_PACE=0` for one immediate burst.
 - `npm run test:recovery-upgrade` requires a test ZIP in `RECORDING_ARCHIVE` and a 0.15.0 meet folder in `MEETING_ROOT`. This tests storage across a full restart. With a large ZIP, set `RECORDING_INTERRUPT_DELETE=1` to close the browser during deletion. The test verifies that both stores are empty after restarting. The separate update test exercises service workers.

@@ -6,9 +6,12 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { checkOutput, saveOutput } from './archive-output.mjs'
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const seconds = Number(process.env.RECORDING_SECONDS || 90)
+const archive = process.env.RECORDING_ARCHIVE
+await checkOutput(archive)
 assert.ok(Number.isInteger(seconds) && seconds >= 30)
 assert.ok(process.env.RECORDING_SAMPLE, 'Set RECORDING_SAMPLE to a local speech recording.')
 const sample = await readFile(process.env.RECORDING_SAMPLE)
@@ -56,7 +59,6 @@ try {
   page.on('console', entry => console.log(entry.text()))
   await page.goto(origin)
   await page.click('button')
-  const archive = process.env.RECORDING_ARCHIVE
   const lecture = process.env.RECORDING_LECTURE === '1'
   const silentStall = process.env.RECORDING_STALL === '1'
   const interruptEvery = Number(process.env.RECORDING_INTERRUPT_INTERVAL || 0)
@@ -261,7 +263,7 @@ try {
   if (archive) {
     for (let i = 0; !downloaded && i < 300; i++) await new Promise(resolve => setTimeout(resolve, 100))
     assert.ok(downloaded, 'No download after ZIP export')
-    await downloaded.saveAs(archive)
+    await saveOutput(downloaded, archive)
   }
   if (interruptEvery) {
     assert.ok(result.interruptions > 0 && result.resumed === result.interruptions)

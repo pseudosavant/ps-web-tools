@@ -9,6 +9,7 @@ import { resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { checkOutput, saveOutput } from './archive-output.mjs'
 
 // Keep executable path and process IDs under runner control. Counters are
 // Windows engine-specific busy percentages, not an estimate of power use.
@@ -274,6 +275,8 @@ async function sample() {
 }
 
 export async function run({ browser, makePage, home, joined, load, local }) {
+  const archive = process.env.RECORDING_ARCHIVE
+  if (stress) await checkOutput(archive)
   if (local) {
     for (const key in local.counters) local.counters[key] = 0
     for (const set of [local.ids, local.sameRoute, local.payloads]) set.clear()
@@ -643,7 +646,7 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       const exportStart = Date.now()
       const [download] = await Promise.all([host.waitForEvent('download'), host.click('[data-record=zip]')])
       assert.equal(await download.failure(), null)
-      if (process.env.RECORDING_ARCHIVE) await download.saveAs(process.env.RECORDING_ARCHIVE)
+      if (archive) await saveOutput(download, archive)
       await host.click('#recordings-dialog .button[data-close="recordings-dialog"]')
       log({ stage: 'archive', tracks, exportMs: Date.now() - exportStart })
     }
