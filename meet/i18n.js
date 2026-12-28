@@ -28,6 +28,7 @@ let initialization
 let generation = 0
 
 export function locale() { return activeLocale }
+export function languageName() { return languages[activeLocale].name }
 
 function localeCandidates(preferred) {
   const choices = new Set()

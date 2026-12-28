@@ -1,8 +1,8 @@
 import { setupInputs, transcriptionFiles, estimateInputs } from './transcript-inputs.js'
 import { createPreview } from './recording-player.js'
 import { indexCues, setupRecap, summaryText } from './recap.js'
-import { t } from './i18n.js'
-import { configured, temporaryKey, selectedService, serviceName, saveService, removeKey, ServiceError, summarize } from './ai-services.js'
+import { languageName, t } from './i18n.js'
+import { configured, temporaryKey, selectedService, serviceName, saveService, removeKey, ServiceError, spellingHints, transcribeClip, summarize } from './ai-services.js'
 import { parallelClips, transcriptSpeakers, editCue, clean, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
 import { meetingArchive } from './meeting-archive.js'
 import { clearPrivateField } from './privacy-tools.js'
@@ -18,9 +18,43 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   const feedback = id('transcript-feedback')
   const audio = id('transcript-audio')
   const preview = createPreview(audio, flash)
-  const review = setupReview(audio, preview, showDialogue, () => { protect(); render() })
+  const review = setupReview(audio, preview, showDialogue, () => {
+    onProgress(selected, '')
+    protect()
+    render()
+  })
   const inputs = setupInputs(id('transcript-inputs'), render)
   const parallel = id('parallel-clips')
+  const again = id('summary-again')
+  let spellings = id('transcript-spellings')
+  let replacing = false
+  function clearHints() {
+    if (spellings.value || id('transcript-terms').open) spellings = clearPrivateField(spellings)
+    id('transcript-terms').open = false
+  }
+  function termsValid() {
+    const hints = spellingHints(spellings.value)
+    return hints.length <= 12 && hints.every(term => term.length < 50 && !/[<>]/.test(term))
+  }
+  function updateSpellingError() {
+    const invalid = !termsValid()
+    id('spelling-error').hidden = !invalid
+    spellings.setAttribute('aria-invalid', String(invalid))
+    spellings.setAttribute('aria-describedby', invalid ? 'spelling-hint spelling-error' : 'spelling-hint')
+    id('transcribe').disabled = invalid || !canTranscribe
+  }
+  id('transcript-terms').oninput = updateSpellingError
+  again.onclick = () => {
+    replacing = !replacing
+    render()
+    if (replacing) {
+      const send = id('summarize')
+      const target = send.disabled ? id('transcript-settings') : send
+      target.focus({ preventScroll: true })
+      if (send.disabled) target.scrollIntoView({ block: 'start' })
+      else id('summary-start').scrollIntoView({ block: 'nearest' })
+    }
+  }
   parallel.onchange = () => { if (selected) selected.notes.parallel = parallel.checked }
   let clearFeedback
   function flash(text) {
@@ -28,7 +62,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     feedback.textContent = text
     if (text) clearFeedback = setTimeout(() => { feedback.textContent = '' }, 5000)
   }
-  let selected, job
+  let selected, job, canTranscribe = false
 
   function keyLabel() {
     input.removeAttribute('aria-invalid')
@@ -135,11 +169,15 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     const ready = configured(provider)
     const unavailable = !complete && typeof globalThis.OfflineAudioContext !== 'function'
     id('transcript-take').textContent = date.toLocaleString(document.documentElement.lang)
+    if (id('transcript-provider').textContent !== name || complete) clearHints()
     id('transcript-provider').textContent = name
     id('transcript-settings').textContent = t(ready ? 'Change provider or key' : 'Add API key')
+    id('transcript-settings').className = ready || (summary && !replacing) ? 'button button-quiet button-small' : 'button button-primary'
     id('transcript-settings').disabled = busy
     id('transcript-start').hidden = busy || complete || unavailable
-    id('transcript-settings').hidden = unavailable
+    id('transcript-settings').hidden = unavailable || complete && !cues.length
+    const language = languageName()
+    id('transcript-plan').textContent = t('Review the transcript, then choose whether to summarize it in {language}.', { language })
     id('transcript-disclosure').textContent = t('Send speech clips from the selected microphones to {provider} for transcription. Charges may apply.', { provider: name })
     id('parallel-option').hidden = provider !== 'openai' || (notes.estimate?.count ?? Infinity) <= 1
     parallel.checked = notes.parallel !== false
@@ -155,22 +193,33 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     showEstimate(notes.estimate, provider, countSelected)
     // A stop can race the last successful response. Let the user finish
     // walking the local cursor even if no billable work remains.
-    id('transcribe').disabled = !countSelected || !ready || Boolean(job) || Boolean(notes.verify) || (notes.estimate?.count === 0 && !resumable)
+    id('transcribe').hidden = !ready
+    canTranscribe = countSelected > 0 && ready && !job && !notes.verify && (notes.estimate?.count !== 0 || resumable)
+    updateSpellingError()
     id('transcript-working').hidden = id('transcript-background').hidden = !busy
     showProgress(busy && progress)
-    id('transcript-status').textContent = busy && progress ?
-      progressText(notes) :
-      t(message || (complete && !error ? (cues.length ? 'Processing complete' : 'No speech detected.') : ''))
+    const finished = !busy && complete && !message && !error && cues.length > 0
+    id('transcript-status').classList.toggle('visually-hidden', finished)
+    id('transcript-status').textContent = finished ? t(summary ? 'Summary ready' : 'Transcript ready') :
+      busy && progress ? progressText(notes) : t(message || (complete && !error && !cues.length ? 'No speech detected.' : ''))
     id('transcript-error').textContent = t(unavailable ?
       'This browser could not read a microphone track. You can still download the audio.' :
       error || (!busy && job ? 'A recording is already being processed.' : ''))
     id('transcript-output').hidden = !cues.length || busy && !complete
     id('transcript-partial').hidden = complete
     if (!id('transcript-output').hidden) review.render(selected)
-    id('summary-start').hidden = busy || !complete || !cues.length || Boolean(summary)
+    if (!summary) replacing = false
+    again.disabled = Boolean(job)
+    again.textContent = t(replacing && !busy ? 'Cancel' : 'Regenerate')
+    again.setAttribute('aria-expanded', String(replacing && !busy))
+    id('summary-start').hidden = busy || !complete || !cues.length || Boolean(summary && !replacing)
+    id('summary-language').textContent = t('Summary language · {language}', { language })
+    id('summary-replace').hidden = !summary
+    id('summarize').setAttribute('aria-describedby', 'summary-language summary-disclosure' + (summary ? ' summary-replace' : ''))
     id('summary-disclosure').textContent = t('Send the transcript and speaker names to {provider} for a summary. Charges may apply.', { provider: name })
     id('summarize').textContent = t('Summarize with {provider}', { provider: name })
-    id('summarize').disabled = !ready || Boolean(job)
+    id('summarize').hidden = !ready
+    id('summarize').disabled = !ready || Boolean(job) || id('summary-start').hidden
   }
 
   async function process(take, action) {
@@ -184,11 +233,12 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     const estimating = action === 'estimate'
     if (!packing && !estimating && !configured(provider)) return configure()
     const { notes, files } = take
-    if (!packing && (isSummary !== notes.complete || notes.summary)) return
-    if (notes.verify && action === 'transcribe') return
+    if (!packing && (isSummary !== notes.complete || isSummary && (!notes.cues.length || notes.summary && !replacing))) return
+    if (action === 'transcribe' && (notes.verify || !termsValid())) return
     if (!isSummary && (notes.excluded?.size || 0) >= files.microphones.length) return
     const controller = new AbortController()
     const { signal } = controller
+    const hints = action === 'transcribe' ? spellingHints(spellings.value) : []
     job = { take, provider, controller }
     preview.pause()
     flash('')
@@ -219,7 +269,10 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
         notes.unsaved = false
       } else if (isSummary) {
         const result = await summarize(provider, captions(notes.cues, 'txt'), signal)
+        signal.throwIfAborted()
         notes.summary = result
+        notes.summarySaved = false
+        if (selected === take) replacing = false
         notes.unsaved = true
       } else {
         const report = (current, total, within = 0) => {
@@ -235,7 +288,8 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
         if (estimating) {
           notes.estimate = await estimateInputs(take, signal, report)
           notes.verify = false
-        } else await transcribe(transcriptionFiles(take), notes, provider, signal, report)
+        } else await transcribe(transcriptionFiles(take), notes, provider, signal, report, undefined,
+          (service, clip, abort) => transcribeClip(service, clip, abort, hints))
       }
       notes.message = packing ? 'Download started. Check your downloads before closing this tab.' : estimating ? 'Estimate ready' : ''
     } catch (error) {
@@ -257,10 +311,16 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       render()
       protect()
       if (dialog.open && selected === take && !services.open && (refocus || document.activeElement === document.body)) {
-        if (isSummary && notes.summary) {
+        if (isSummary && notes.summary && !notes.error && !signal.aborted) {
           id('summary-heading').focus({ preventScroll: true })
           id('summary-output').scrollIntoView({ block: 'start' })
-        } else id(notes.error ? 'transcript-settings' : 'transcript-status').focus({ preventScroll: true })
+        } else if (action === 'transcribe' && notes.complete && notes.cues.length && !notes.error) {
+          id('summarize').focus({ preventScroll: true })
+          dialog.scrollTop = 0
+        } else if (notes.error) {
+          id('transcript-settings').focus({ preventScroll: true })
+          id('transcript-error').scrollIntoView({ block: 'nearest' })
+        } else id('transcript-status').focus({ preventScroll: true })
       }
     }
   }
@@ -303,6 +363,8 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   dialog.addEventListener('close', () => {
     if (dialog.open) return
     selected = null
+    clearHints()
+    replacing = false
     inputs.clear()
     review.clear()
     flash('')
@@ -316,6 +378,8 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   window.addEventListener('pagehide', () => { job?.controller.abort(); preview.clear() })
   return {
     open(take) {
+      clearHints()
+      replacing = false
       selected = take
       take.notes ??= newTranscript()
       showDialogue('transcript-dialog')

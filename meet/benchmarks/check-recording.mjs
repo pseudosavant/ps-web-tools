@@ -335,9 +335,13 @@ async function checkServices(page) {
           { text: 'A second sample.', segments: [{ start: 0.1, end: 0.9, text: 'A second sample.' }] }
       }
     } else {
+      const text = JSON.stringify({
+        language: 'en', decisions: [], questions: [], actions: [],
+        overview: [{ time: '00:00:00', text: provider === 'openai' ? 'OpenAI notes' : 'OpenRouter notes' }],
+      })
       json = provider === 'openai' ?
-        { output: [{ type: 'message', content: [{ type: 'output_text', text: 'OpenAI notes' }] }] } :
-        { choices: [{ message: { content: 'OpenRouter notes' } }] }
+        { output: [{ type: 'message', content: [{ type: 'output_text', text }] }] } :
+        { choices: [{ message: { content: text } }] }
     }
     return route.fulfill({ headers, status, json })
   })
@@ -418,9 +422,10 @@ async function checkServices(page) {
   assert.equal(calls.length, text.trim().split('\n').length + 1)
   await page.click('#summarize')
   await page.waitForSelector('#summary-download')
-  assert.equal(await exported('#summary-download'), 'OpenAI notes')
+  const expected = 'Overview\n- OpenAI notes' + (text.startsWith('[00:00:00]') ? ' [00:00:00]' : '')
+  assert.equal(await exported('#summary-download'), expected)
   await page.click('#summary-copy')
-  await page.waitForFunction(() => window.copied === 'OpenAI notes')
+  await page.waitForFunction(value => window.copied === value, expected)
   assert.equal(JSON.parse(calls.at(-1).data).input, text)
   assert.equal(calls.at(-1).path, '/v1/responses')
   await page.keyboard.press('Escape')
@@ -451,7 +456,7 @@ async function checkServices(page) {
   assert.equal(Buffer.from(payload.input_audio.data, 'base64').toString('ascii', 0, 4), 'RIFF')
   await page.click('#summarize')
   await page.waitForSelector('#summary-download')
-  assert.equal(await exported('#summary-download'), 'OpenRouter notes')
+  assert.match(await exported('#summary-download'), /^Overview\n- OpenRouter notes/)
   assert.equal(calls.at(-1).path, '/api/v1/chat/completions')
   for (const call of calls) assert.equal(call.key, 'Bearer ' + fake[call.provider])
   await page.click('#transcript-settings')

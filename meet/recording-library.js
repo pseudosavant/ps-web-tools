@@ -102,6 +102,9 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     if (take.notes?.progress) progress.value = take.notes.progress.fraction
     else progress.removeAttribute('value')
     if (progress.getAttribute('aria-label') !== message) progress.setAttribute('aria-label', message)
+    if (!message && take.notes?.complete && take.notes.cues.length) {
+      message = t(take.notes.summary ? 'Summary ready' : 'Transcript ready')
+    }
     status.hidden = !message
     if (status.textContent !== message) status.textContent = message
   }
@@ -345,7 +348,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     const zip = button(actions, 'zip', 'Download ZIP', () => exportAll(take))
     zip.hidden = Boolean(imported || !files.count)
     zip.title = t('The ZIP includes the mix, individual microphones and timing information.')
-    const notes = button(actions, 'notes', 'Transcript and summary', () => {
+    const notes = button(actions, 'notes', 'AI transcript and summary', () => {
       for (const ui of previews.values()) ui.player.pause()
       transcripts.open(take)
     })
@@ -374,6 +377,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     const language = document.documentElement.lang
     id('entry-recording-count').textContent = rows.length > 1 ? '(' + rows.length.toLocaleString(language) + ')' : ''
     id('entry-recording-meta').textContent = latest ? (rows.length > 1 ? t('Latest') + ' · ' : '') + recordingInfo(latest.files) : ''
+    id('entry-recording-ai').hidden = !rows.some(take => take.files.count)
     const status = id('entry-recording-storage')
     if (latest) describeStorage(status, latest)
     else status.textContent = ''

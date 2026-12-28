@@ -211,6 +211,7 @@ export async function run({ makePage, joined, home, load }) {
   assert.ok(await reader.locator('#recordings-list select option').count() >= 2)
   // Use dummy credentials, an intercepted endpoint and only the synthetic microphone.
   const calls = []
+  const language = await reader.getAttribute('html', 'lang')
   await reader.route('https://api.openai.com/v1/**', route => {
     const req = route.request()
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type' }
@@ -218,7 +219,10 @@ export async function run({ makePage, joined, home, load }) {
     const path = new URL(req.url()).pathname
     calls.push(path)
     const json = path.endsWith('/transcriptions') ? { text: 'Portable utterance' } :
-      { output: [{ type: 'message', content: [{ type: 'output_text', text: 'Portable notes' }] }] }
+      { output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({
+        language, overview: [{ time: '00:00:00', text: 'Portable notes' }],
+        decisions: [], questions: [], actions: [],
+      }) }] }] }
     return route.fulfill({ headers, json })
   })
   await reader.click('[data-record=notes]')

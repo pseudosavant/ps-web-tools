@@ -46,17 +46,27 @@ async function open(zip, width, locale = 'en', stopFirst = false) {
   await page.waitForSelector('[data-version]:not(:empty)')
   await page.evaluate(stopFirst => {
     window.uploads = []
+    window.keywords = []
     window.summaries = []
+    window.prompts = []
     const local = window.fetch
     window.fetch = async (url, options) => {
       if (!String(url).startsWith('https://api.openai.com/')) return local(url, options)
       if (url.endsWith('/responses')) {
-        window.summaries.push(JSON.parse(options.body).input)
+        const { input, instructions } = JSON.parse(options.body)
+        window.summaries.push(input)
+        window.prompts.push(instructions)
+        if (window.stopSummary) document.getElementById('transcript-stop').click()
+        const language = window.badLanguage ? 'sv' : document.documentElement.lang
         return Response.json({ output: [{ type: 'message', content: [
-          { type: 'output_text', text: '## Decisions\n- Confirmed the correction. [00:00:00]' },
+          { type: 'output_text', text: JSON.stringify({
+            language, overview: [], decisions: [{ text: 'Confirmed the correction. ' + language, time: '00:00:00' }],
+            actions: [], questions: [],
+          }) },
         ] }] })
       }
       if (!url.endsWith('/transcriptions')) throw Error('Unknown request')
+      window.keywords.push(options.body.getAll('keywords[]'))
       const data = await options.body.get('file').arrayBuffer()
       const digest = await crypto.subtle.digest('SHA-256', data)
       window.uploads.push(Array.from(new Uint8Array(digest)).join('.'))
@@ -142,6 +152,12 @@ async function largeArchive(page) {
 
 try {
   const first = await open(input, 1280, 'en', true)
+  assert.ok(await first.isHidden('#transcribe'))
+  assert.ok(await first.isVisible('#transcript-settings.button-primary'))
+  await first.click('#transcript-terms summary')
+  await first.fill('#transcript-spellings', 'Heliotrope, <Garden>')
+  assert.ok(await first.isVisible('#spelling-error'))
+  await first.fill('#transcript-spellings', 'Heliotrope, Garden')
   await first.click('#transcript-inputs summary')
   await first.locator('#transcript-inputs div input').first().uncheck()
   await first.uncheck('#parallel-clips')
@@ -149,8 +165,10 @@ try {
   await first.click('#transcribe')
   await first.waitForSelector('#meeting-archive')
   const prior = await first.evaluate(() => window.uploads)
+  assert.deepEqual(await first.evaluate(() => window.keywords), [['Heliotrope', 'Garden']])
   assert.equal(prior.length, 1)
   const partial = await download(first)
+  assert.equal(partial.buffer.includes('Heliotrope'), false)
   assert.equal(partial.notes.complete, false)
   assert.equal(partial.notes.cues[0].speaker, 'Lee (2)')
   assert.equal(partial.notes.cues.length, 1)
@@ -172,7 +190,12 @@ try {
   assert.deepEqual(await next.evaluate(() => window.uploads), [])
   await next.click('#transcribe')
   await next.waitForSelector('#summarize:enabled')
+  assert.match(await next.textContent('#recordings-list'), /Transcript ready/)
   const resumed = await next.evaluate(() => window.uploads)
+  assert.deepEqual(await next.evaluate(() => window.keywords), [[], []])
+  assert.match(await next.textContent('#summary-language'), /English/)
+  assert.ok(await next.evaluate(() => document.querySelector('#summarize').getBoundingClientRect().top <
+    document.querySelector('#transcript-output').getBoundingClientRect().top))
   assert.equal(resumed.length, 2)
   assert.equal(new Set([...prior, ...resumed]).size, 3)
   measurements.uniqueUploads = prior.length + resumed.length
@@ -198,6 +221,7 @@ try {
   await next.evaluate(() => document.querySelector('#transcript-audio').pause())
   await next.click('#summarize')
   await next.waitForSelector('#summary-output')
+  assert.match(await next.textContent('#recordings-list'), /Summary ready/)
   const [sent] = await next.evaluate(() => window.summaries)
   assert.match(sent, /Renée: Checked <b>locally<\/b>/)
   assert.doesNotMatch(sent, /Lee|First line/)
@@ -225,6 +249,7 @@ try {
   await review.fill('#edit-line-text', 'Second edit')
   await review.click('#edit-line-save')
   assert.ok(await review.isHidden('#summary-output'))
+  assert.match(await review.textContent('#recordings-list'), /Transcript ready/)
   assert.ok(await review.isVisible('#summary-start'))
   assert.ok(await review.isDisabled('#summarize'))
   assert.deepEqual(await review.evaluate(() => [window.uploads, window.summaries]), [[], []])
@@ -232,6 +257,45 @@ try {
   assert.equal(revised.notes.summary, '')
   assert.equal(revised.notes.cues[0].text, 'Second edit')
   assert.equal(revised.buffer.includes('Confirmed the correction'), false)
+  // Opening a ZIP and changing the interface language never calls a provider.
+  // Only a deliberate summary action can replace the imported result.
+  const regenerate = await open(complete, 320, 'de')
+  await regenerate.click('#summary-again')
+  assert.equal(await regenerate.getAttribute('#summary-again', 'aria-expanded'), 'true')
+  await regenerate.click('#summary-again')
+  assert.ok(await regenerate.isHidden('#summary-start'))
+  await regenerate.click('#summary-again')
+  await configure(regenerate)
+  assert.deepEqual(await regenerate.evaluate(() => window.summaries), [])
+  assert.match(await regenerate.textContent('#summary-language'), /Deutsch/)
+  const original = await regenerate.textContent('#summary-text')
+  await regenerate.evaluate(() => { window.badLanguage = true })
+  await regenerate.click('#summarize')
+  await regenerate.waitForSelector('#transcript-error:not(:empty)')
+  assert.equal(await regenerate.textContent('#summary-text'), original)
+  await regenerate.evaluate(() => { window.badLanguage = false; window.stopSummary = true })
+  await regenerate.click('#summarize')
+  await regenerate.waitForSelector('#summarize:enabled')
+  assert.equal(await regenerate.textContent('#summary-text'), original)
+  await regenerate.evaluate(() => { window.stopSummary = false })
+  for (const tag of locales) {
+    await regenerate.evaluate(async tag => (await import('./i18n.js')).setLanguage(tag), tag)
+    if (await regenerate.isHidden('#summary-start')) await regenerate.click('#summary-again')
+    await fits(regenerate, '#transcript-dialog')
+    const name = await regenerate.evaluate(async () => (await import('./i18n.js')).languageName())
+    assert.ok((await regenerate.textContent('#summary-language')).includes(name))
+    await regenerate.click('#summarize')
+    await regenerate.waitForSelector('#summary-again[aria-expanded=false]:enabled')
+    assert.ok((await regenerate.evaluate(() => window.prompts.at(-1))).includes(name + ' (' + tag + ')'))
+    assert.equal(await regenerate.textContent('#summary-text h4'),
+      await regenerate.evaluate(async () => (await import('./i18n.js')).t('Decisions')))
+    assert.ok((await regenerate.textContent('#summary-text')).includes('correction. ' + tag))
+  }
+  assert.deepEqual(await regenerate.evaluate(() => window.uploads), [])
+  assert.equal(await regenerate.evaluate(() => window.summaries.length), 2 + locales.length)
+  const replacement = await download(regenerate)
+  assert.match(replacement.notes.summary, /correction\. en/)
+  await regenerate.close()
   measurements.large = await largeArchive(review)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ browser: browser.version(), ...measurements }))

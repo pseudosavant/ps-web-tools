@@ -92,7 +92,7 @@ export function setupRecap(audio, preview) {
   const pause = document.getElementById('summary-pause')
   const controls = document.getElementById('summary-tools')
   const citations = new Map()
-  let rendered, language
+  let rendered, renderedSummary, language
   jump.onchange = () => {
     const heading = box.querySelectorAll('h4')[jump.selectedIndex - 1]
     jump.selectedIndex = 0
@@ -112,8 +112,10 @@ export function setupRecap(audio, preview) {
 
   function render(take) {
     const notes = take?.notes
-    if (notes?.summary && rendered === notes && language === locale()) return
+    if (notes?.summary && rendered === notes && renderedSummary === notes.summary && language === locale()) return
     rendered = notes?.summary ? notes : null
+    renderedSummary = notes?.summary
+    box.scrollTop = 0
     language = locale()
     output.hidden = !rendered
     box.replaceChildren()

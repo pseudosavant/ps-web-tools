@@ -265,7 +265,9 @@
 .take-actions, .take-confirm, .record-import { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
 .take-confirm p { flex-basis: 100%; }
 #recordings-list .button:not(.button-small) { font-size: .87rem; padding-inline: 10px; flex: 1 1 142px; }
-#recordings-list [data-record=notes] { flex-basis: 100%; }
+#recordings-list .take-actions [data-record=notes]:not(.button-small) {
+  flex-basis: 100%; color: var(--accent-strong); border-color: var(--accent);
+}
 #recordings-list [data-record=delete], #recordings-list [role=alert], #recordings-list .take-warning,
 #record-error:not(:empty) { color: var(--leave-icon); }
 #record-unsaved, #record-silent { color: var(--ink); border-inline-start: 3px solid var(--accent); padding-inline-start: 10px; }
@@ -309,9 +311,18 @@
 #transcript-dialog h3, #transcript-dialog > p { margin-bottom: 8px; }
 #transcript-dialog .hint { font-size: .84rem; }
 #transcript-inputs { min-width: 0; }
-#transcript-inputs summary {
+#transcript-inputs summary, #transcript-terms summary {
   font-weight: 650; cursor: pointer; padding-block: 8px; overflow-wrap: anywhere;
 }
+#transcript-terms { min-width: 0; }
+#transcript-spellings { width: 100%; min-width: 0; font-size: 1rem; margin-bottom: 5px; }
+#spelling-error { color: var(--leave-icon); }
+#transcript-plan { color: var(--accent-strong); }
+#transcript-dialog .ai-request > p { margin: 0; }
+#transcript-dialog #summary-output { border-bottom: 1px solid var(--line); padding-bottom: 18px; }
+#summary-again { margin-inline-start: auto; }
+#summary-again[aria-expanded=true] { border-color: var(--accent); color: var(--accent-strong); }
+#transcript-dialog #summary-start { scroll-margin-block-start: 12px; }
 #transcript-inputs .check { cursor: pointer; min-height: 40px; }
 #transcript-inputs span { overflow-wrap: anywhere; flex: 1; }
 #transcript-inputs small { color: var(--muted); text-align: end; max-width: 50%; }
@@ -359,7 +370,8 @@
   position: absolute; width: 1px; height: 1px; min-height: 0; border: 0; padding: 0; margin: 0;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-#transcript-cues > div {
+/* Defer layout only for longer transcripts split into several groups. */
+#transcript-cues > div:not(:only-child) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto calc(var(--cue-count) * 2.6rem);
 }
@@ -399,5 +411,5 @@
 #summary-text [data-cue] { margin-block: 2px; }
 @media (max-width: 500px) {
   #services-dialog, #transcript-dialog { padding: 16px; }
-  #transcript-cues > div { contain-intrinsic-block-size: auto calc(var(--cue-count) * 4rem); }
+  #transcript-cues > div:not(:only-child) { contain-intrinsic-block-size: auto calc(var(--cue-count) * 4rem); }
 }
