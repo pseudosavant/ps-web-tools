@@ -322,6 +322,12 @@ export async function run({ makePage, joined, load, home }) {
     const { setupTranscripts } = await import('./transcript-view.js')
     const { initializeLocalization } = await import('./i18n.js')
     await initializeLocalization()
+    // This fixture bypasses app.js. Use the ready home page behind the
+    // dialog, just as when the user opens a saved recording from Home.
+    for (const id of ['entry-loading', 'entry-actions', 'entry-help']) {
+      const el = document.getElementById(id)
+      if (el) el.hidden = id === 'entry-loading'
+    }
     const ui = setupTranscripts({
       showDialogue: name => document.getElementById(name).showModal(),
       download() {}, protect() {}, notify() {}, onProgress() {}, saveArchive() {},
