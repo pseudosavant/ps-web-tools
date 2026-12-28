@@ -393,3 +393,174 @@ test('protect audio and heed receiver loss without reacting to unrelated incomin
   quality.updateAudience(peers, camera)
   assert.deepEqual(quality.limits(second, 'camera'), baseline)
 })
+
+// Use the camera's selected ICE pair. A second healthy path and a matching
+// timestamp on another video source must not change this decision.
+function bottleneck({ rate = 420_000, fps = 4, reason = 'bandwidth', id = 'camera', state = 'succeeded', timestamp } = {}) {
+  return new Map([
+    ['source', { type: 'media-source', trackIdentifier: id }],
+    ['tx', { ...outbound(reason), timestamp, framesPerSecond: fps, mediaSourceId: 'source', transportId: 'transport' }],
+    ['transport', { type: 'transport', selectedCandidatePairId: 'selected' }],
+    ['other', { type: 'candidate-pair', state: 'succeeded', availableOutgoingBitrate: 5_000_000 }],
+    ['selected', { type: 'candidate-pair', state, availableOutgoingBitrate: rate }]
+  ])
+}
+
+test('a weak delivery path needs both sustained low capacity and a stuttering motion camera', () => {
+  for (const evidence of [{ rate: 0 }, { rate: NaN }, { rate: 2_000_000 }, { state: 'failed' },
+    { fps: 22 }, { id: 'screen' }, { reason: 'cpu' }, { reason: 'none' }]) {
+    const quality = new AdaptiveVideoQuality()
+    const [peer] = audience(1)
+    quality.updateAudience([peer], both)
+    for (let i = 0; i < 5; i++) quality.sample(peer, bottleneck(evidence), false, 'camera')
+    assert.ok(quality.limits(peer, 'camera').height > 360, JSON.stringify(evidence))
+  }
+})
+
+test('short dips, repeated samples and deliberately slow cameras keep the normal camera budget', () => {
+  const quality = new AdaptiveVideoQuality()
+  const [peer] = audience(1)
+  quality.updateAudience([peer], camera)
+  quality.sample(peer, bottleneck({timestamp: 1000}), false, 'camera')
+  for (let i = 0; i < 5; i++) assert.equal(quality.sample(peer, bottleneck({timestamp: 1000}), false, 'camera'), false)
+  for (let i = 0; i < 4; i++) {
+    assert.equal(quality.sample(peer, bottleneck(), false, 'camera'), false)
+    assert.equal(quality.sample(peer, healthy, false, 'camera'), false)
+  }
+  for (let i = 0; i < 5; i++) quality.sample(peer, bottleneck(), false, null)
+  assert.deepEqual(quality.limits(peer, 'camera'), profiles.camera.normal)
+})
+
+test('one weak viewer gets smaller frames without replacing audio protection or raising any limit', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = audience(2)
+  const [peer, other] = peers
+  quality.updateAudience(peers, both)
+  const poll = stressed => quality.sample(peer, bottleneck(), stressed, 'camera')
+  assert.equal(poll(false), false)
+  assert.equal(poll(false), true)
+  const cap = quality.limits(peer, 'camera')
+  assert.ok(cap.height <= 360)
+  assert.deepEqual(quality.limits(other, 'camera'), profiles.camera.normal)
+  assert.equal(quality.limits(peer, 'screen').height, profiles.screen.pinned.height)
+  const low = { height: 144, frameRate: 7, bitrate: 150 }
+  assert.deepEqual(quality.limits(peer, 'camera', low), low)
+  quality.dataSaver = true
+  assert.ok(quality.limits(peer, 'camera').bitrate <= 500)
+  assert.ok(quality.limits(peer, 'camera').height <= cap.height)
+  quality.dataSaver = false
+  assert.equal(poll(true), false)
+  assert.equal(poll(true), true)
+  assert.equal(quality.limits(peer, 'camera').bitrate, 200)
+  for (let i = 0; i < 8; i++) quality.sample(peer, [], false, 'camera')
+  assert.equal(quality.limits(peer, 'camera').bitrate, 200)
+  peer.requests.camera = peer.requests.screen = 'off'
+  quality.updateAudience(peers, both)
+  peer.requests.camera = 'normal'
+  quality.updateAudience(peers, both)
+  assert.deepEqual(quality.limits(peer, 'camera'), profiles.camera.normal)
+})
+
+test('brief headroom and fresh drops do not cycle the camera back to HD', () => {
+  const quality = new AdaptiveVideoQuality()
+  const [peer] = audience(1)
+  quality.updateAudience([peer], camera)
+  const tick = (fps, rate) => quality.sample(peer, bottleneck({ fps, rate }), false, 'camera')
+  tick(3, 420_000)
+  assert.equal(tick(5, 420_000), true)
+  const low = quality.limits(peer, 'camera')
+  for (let round = 0; round < 3; round++) {
+    for (const rate of [370_000, 430_000, 480_000, 510_000, 750_000, 390_000]) {
+      assert.equal(tick(18, rate), false)
+      assert.deepEqual(quality.limits(peer, 'camera'), low)
+    }
+  }
+  for (let i = 0; i < 3; i++) assert.equal(tick(19, 1_500_000), false)
+  assert.equal(tick(19, 1_500_000), true)
+  assert.deepEqual(quality.limits(peer, 'camera'), profiles.camera.normal)
+})
+
+test('a low estimate that stops changing cannot trap a smooth camera in the smaller frame', () => {
+  const quality = new AdaptiveVideoQuality()
+  const [peer] = audience(1)
+  quality.updateAudience([peer], camera)
+  const tick = fps => quality.sample(peer, bottleneck({ fps }), false, 'camera')
+  tick(4)
+  assert.equal(tick(3), true)
+  for (let i = 0; i < 9; i++) assert.equal(tick(19), false)
+  assert.equal(tick(19), true)
+  assert.deepEqual(quality.limits(peer, 'camera'), profiles.camera.normal)
+})
+
+test('one group member adapts independently and compact galleries keep their existing policy', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = audience(4)
+  const [weak, strong, gallery] = peers
+  gallery.requests.galleryCamera = 'medium'
+  quality.updateAudience(peers, camera)
+  const original = quality.limits(strong, 'camera')
+  const small = quality.limits(gallery, 'camera')
+  gallery.stats = { sending: { ceiling: small.height } }
+  const tick = peer => quality.sample(peer, bottleneck(), false, 'camera', true)
+  assert.equal(tick(weak), false)
+  assert.equal(tick(weak), true)
+  assert.equal(quality.limits(weak, 'camera').height, 270)
+  assert.deepEqual(quality.limits(strong, 'camera'), original)
+  assert.equal(tick(gallery), false)
+  assert.equal(tick(gallery), true)
+  assert.ok(quality.limits(gallery, 'camera').height < small.height)
+  const smooth = bottleneck({ fps: 17 })
+  for (let i = 0; i < 10; i++) quality.sample(weak, smooth, false, 'camera')
+  assert.deepEqual(quality.limits(weak, 'camera'), original)
+  assert.deepEqual(quality.limits(strong, 'camera'), original)
+  for (let i = 0; i < 5; i++) quality.sample(gallery, healthy)
+  assert.deepEqual(quality.limits(gallery, 'camera'), small)
+})
+
+test('a reduced camera can recover from a lingering bandwidth flag without ignoring CPU or loss', () => {
+  const quality = new AdaptiveVideoQuality()
+  const [peer] = audience(1)
+  quality.updateAudience([peer], camera)
+  const slow = bottleneck()
+  slow.get('tx').framesPerSecond = undefined
+  for (let i = 0; i < 4; i++) assert.equal(quality.sample(peer, slow, false, 'camera'), false)
+  peer.stats = { sending: { fps: 2 } }
+  assert.equal(quality.sample(peer, slow, false, 'camera'), false)
+  assert.equal(quality.sample(peer, slow, false, 'camera'), true, 'use the existing measured camera rate')
+  const stopped = bottleneck({ fps: 0, rate: 1_550_000 })
+  for (let i = 0; i < 5; i++) assert.equal(quality.sample(peer, stopped, false, 'camera'), false)
+  const tick = extra => {
+    const reports = bottleneck({ fps: 6, rate: 1_550_000 })
+    if (extra) reports.set('other-stream', extra)
+    return quality.sample(peer, reports, false, 'camera')
+  }
+  for (const warning of [outbound('cpu'), { type: 'remote-inbound-rtp', kind: 'video', fractionLost: .12 }]) {
+    for (let i = 0; i < 5; i++) assert.equal(tick(warning), false)
+  }
+  for (let i = 0; i < 3; i++) assert.equal(tick(), false)
+  assert.equal(tick(), true)
+  assert.deepEqual(quality.limits(peer, 'camera'), profiles.camera.normal)
+})
+
+test('a lingering 10 fps bandwidth warning after audio protection needs strong capacity to lift', () => {
+  const quality = new AdaptiveVideoQuality()
+  const [peer] = audience(1)
+  quality.updateAudience([peer], camera)
+  for (let i = 0; i < 4; i++) quality.sample(peer, healthy, true)
+  assert.equal(quality.limits(peer, 'camera').bitrate, 200)
+  // The motion marker comes back only after the protective cap is gone.
+  for (let i = 0; i < 5; i++) quality.sample(peer, healthy)
+  const reduced = quality.limits(peer, 'camera')
+  assert.equal(reduced.frameRate, 24)
+  const tick = (rate, fps = 10) => quality.sample(peer, bottleneck({ rate, fps }), false, 'camera')
+  for (let i = 0; i < 6; i++) {
+    assert.equal(tick(2_500_000), false)
+    assert.equal(tick(4_000_000, 0), false)
+    assert.deepEqual(quality.limits(peer, 'camera'), reduced)
+  }
+  for (let i = 0; i < 4; i++) assert.equal(tick(4_000_000), false)
+  assert.equal(tick(4_000_000), true)
+  assert.deepEqual(quality.limits(peer, 'camera'), profiles.camera.normal)
+  // The exception must end. The usual three polls apply on the next dip.
+  for (let i = 0; i < 3; i++) assert.equal(tick(4_000_000), i === 2)
+})

@@ -33,6 +33,12 @@ const protectAudio = {
   camera: { height: 240, frameRate: 10, bitrate: 200 },
   screen: { frameRate: 5, bitrate: 700 }
 }
+// The browser still picks the actual rate. A low hard bitrate cap can
+// suppress the probes that reveal a recovered path.
+const narrowCamera = { height: 270, frameRate: 20, bitrate: 1200 }
+const narrowSaver = { ...saver.camera, height: narrowCamera.height }
+const lowCapacity = 600_000
+const recoveryCapacity = 650_000
 
 // Reuse the layout calculation. Never send dimensions or display density.
 // A multi-row gallery is often much taller than a pin's filmstrip.
@@ -103,9 +109,11 @@ const tiers = [
 
 const live = stream => stream?.getVideoTracks().some(track => track.readyState === 'live')
 
-function videoPressure(reports, feedback, smallCall, motionCameraId, preserveDetail) {
+function videoPressure(reports, feedback, smallCall, motionCameraId, preserveDetail, measuredFps) {
   let observed = false
   let limited = false
+  let narrow = false
+  let capacity
   let latest = feedback.lastVideo
   for (const report of reports.values()) {
     if ((report.kind ?? report.mediaType) !== 'video' || report.active === false) continue
@@ -118,10 +126,26 @@ function videoPressure(reports, feedback, smallCall, motionCameraId, preserveDet
       // Bandwidth estimates start low even on a fast local connection.
       // Let HD cameras ramp up while motion is still smooth.
       if (report.qualityLimitationReason === 'cpu') limited = true
+      const camera = motionCameraId && reports.get?.(report.mediaSourceId)?.trackIdentifier === motionCameraId
+      if (camera) {
+        const transport = reports.get(report.transportId)
+        const pair = reports.get(transport?.selectedCandidatePairId)
+        const rate = pair?.availableOutgoingBitrate
+        if (pair?.state === 'succeeded' && Number.isFinite(rate) && rate > 0) capacity = rate
+      }
       if (report.qualityLimitationReason === 'bandwidth') {
-        const camera = motionCameraId && reports.get?.(report.mediaSourceId)?.trackIdentifier === motionCameraId
+        const fps = report.framesPerSecond ?? measuredFps
+        // A reduced camera can stay at 7 to 10 fps with a bandwidth flag even
+        // after the estimate has climbed back above its current demand.
+        // The other streams, CPU and receiver loss can still block recovery.
+        if (camera && feedback.narrow && (fps >= 12 || (capacity >= recoveryCapacity && fps > 0))) continue
+        // Audio protection also applies a 10 fps ceiling. After it lifts,
+        // allow the existing five-poll recovery on a strong moving feed.
+        if (camera && feedback.postProtect && capacity >= 3_000_000 && fps >= 8) continue
+        const slow = camera && Number.isFinite(fps) && fps < 12
+        if (slow && capacity < lowCapacity) narrow = true
         if (smallCall) {
-          if (camera && report.framesPerSecond < 12) limited = true
+          if (slow) limited = true
         } else if (!(preserveDetail && camera && report.framesPerSecond >= 12)) limited = true
       }
     } else if (report.type === 'remote-inbound-rtp' && report.fractionLost > 0.05) {
@@ -134,8 +158,7 @@ function videoPressure(reports, feedback, smallCall, motionCameraId, preserveDet
     }
   }
   feedback.lastVideo = latest
-  if (limited) return true
-  return observed ? false : null
+  return { pressure: limited ? true : observed ? false : null, narrow, capacity }
 }
 
 export class AdaptiveVideoQuality {
@@ -169,7 +192,8 @@ export class AdaptiveVideoQuality {
     if (this.#tier && !next) this.#feedback = new WeakMap()
     for (const record of viewers) {
       if (!this.#feedback.has(record)) this.#feedback.set(record, {
-        reduced: false, protect: false, streak: 0, audioStreak: 0, lastLoss: -Infinity, lastVideo: -Infinity
+        reduced: false, protect: false, postProtect: false, narrow: false, streak: 0, audioStreak: 0,
+        narrowStreak: 0, headroom: 0, lastLoss: -Infinity, lastVideo: -Infinity
       })
     }
     if (this.#tier === next) return false
@@ -185,7 +209,14 @@ export class AdaptiveVideoQuality {
   sample(record, reports, audioStressed, motionCameraId, preserveDetail = false) {
     const feedback = this.#feedback.get(record)
     if (!feedback) return false
-    const pressure = audioStressed || videoPressure(reports, feedback, !this.#tier, motionCameraId, preserveDetail)
+    const sending = record.stats?.sending
+    const video = videoPressure(reports, feedback, !this.#tier, motionCameraId, preserveDetail, sending?.fps)
+    const pressure = audioStressed || video.pressure
+    const canShrink = (sending?.ceiling ?? Infinity) > narrowCamera.height
+    feedback.narrowStreak = video.narrow && canShrink ? feedback.narrowStreak + 1 : 0
+    feedback.headroom = !pressure && video.capacity >= recoveryCapacity ? feedback.headroom + 1 : 0
+    const falling = feedback.narrow && video.capacity < recoveryCapacity && video.capacity < feedback.capacity * .85
+    feedback.capacity = video.capacity
     // A second step is reserved for continuing audio trouble after the
     // initial video reduction. Recover one step at a time. Keep the normal
     // video backoff if the link is still bandwidth or CPU limited.
@@ -194,6 +225,7 @@ export class AdaptiveVideoQuality {
       if (feedback.streak < 5) return false
       feedback.streak = 0
       feedback.protect = false
+      feedback.postProtect = true
       return true
     }
     if (feedback.reduced && audioStressed) {
@@ -204,16 +236,27 @@ export class AdaptiveVideoQuality {
       return true
     }
     feedback.audioStreak = 0
-    // Give HD video one extra startup poll. Require five healthy polls to
-    // recover. Missing stats never count as a healthy sample.
-    if (pressure === null || pressure === feedback.reduced) {
+    if (!feedback.narrow && feedback.narrowStreak >= 2) {
+      feedback.narrow = true
+      feedback.reduced = true
+      feedback.streak = 0
+      return true
+    }
+    // Give HD video one extra startup poll. A sharp drop in an already
+    // small estimate restarts the recovery wait. Missing polls never count.
+    if (pressure === null || pressure === feedback.reduced || falling) {
       feedback.streak = 0
       return false
     }
-    const threshold = pressure ? (this.#tier || audioStressed ? 2 : 3) : 5
+    // Give a smooth camera a way out if a small image stops stimulating
+    // bandwidth probes. Restore sooner on repeated evidence of headroom.
+    const recover = feedback.narrow ? (feedback.headroom >= 2 ? 4 : 10) : 5
+    const threshold = pressure ? (this.#tier || audioStressed ? 2 : 3) : recover
     if (++feedback.streak < threshold) return false
     feedback.streak = 0
     feedback.reduced = pressure
+    feedback.narrow = false
+    feedback.postProtect = false
     return true
   }
 
@@ -222,7 +265,9 @@ export class AdaptiveVideoQuality {
     if (!Object.hasOwn(profiles, kind) || !Object.hasOwn(profiles[kind], request)) return null
     const feedback = this.#feedback.get(record)
     const reduction = feedback?.reduced ? 1 : 0
-    const ceiling = feedback?.protect ? protectAudio[kind] : this.dataSaver && saver[kind]
+    let ceiling = this.dataSaver && saver[kind]
+    if (feedback?.protect) ceiling = protectAudio[kind]
+    else if (feedback?.narrow && kind === 'camera') ceiling = this.dataSaver ? narrowSaver : narrowCamera
     if (ceiling) chosen = {
       height: ceiling.height ? Math.min(chosen.height ?? Infinity, ceiling.height) : chosen.height,
       frameRate: Math.min(chosen.frameRate ?? Infinity, ceiling.frameRate),

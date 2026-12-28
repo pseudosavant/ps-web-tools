@@ -16,6 +16,7 @@ const groupCall = process.argv.includes('--health') ? await import('./check-heal
   process.argv.includes('--repeat') ? await import('./check-repeat.mjs') :
   process.argv.includes('--endurance') ? await import('./endurance.mjs') :
   process.argv.includes('--outages') ? await import('./check-outages.mjs') :
+  process.argv.includes('--impairment') ? await import('./impairment.mjs') :
   portable ? await import('./check-portable.mjs') :
   process.argv.includes('--files') ? await import('./check-transfers.mjs') :
   screens ? await import('./screens.mjs') : process.argv.includes('--group') ? await import('./group-call.mjs') : null
@@ -91,6 +92,13 @@ function relay(route) {
       }
     }
   })
+}
+
+async function disconnectRelays() {
+  const clients = [...relays.values()].flatMap(group => [...group])
+  for (const group of relays.values()) group.clear()
+  await Promise.all(clients.map(({ route }) => route.close({ code: 1012, reason: 'Local relay restart' })))
+  return clients.length
 }
 
 async function makePage(root, client = browser, role = 'guest') {
@@ -334,7 +342,7 @@ async function run(mode, guestClient) {
   if (groupCall) {
     try {
       await groupCall.run({ browser, makePage: () => makePage(root), home, joined, load, local,
-        setRelayOutage: value => { offline = value } })
+        disconnectRelays, setRelayOutage: value => { offline = value } })
       assert.deepEqual(errors, [])
       return { mode, passed: 1 }
     } finally {
