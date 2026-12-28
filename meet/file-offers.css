@@ -21,6 +21,24 @@
 .file-speed { font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
 .file-row .file-error { color: var(--leave-icon); }
 
+/* Leave room for the offer button below a single incoming file. Keep the
+   full selector width in very narrow windows and for longer translations. */
+@media (min-width: 370px) and (max-width: 760px) {
+  .files-form .field {
+    display: grid;
+    grid-template-columns: fit-content(28%) minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    overflow-wrap: anywhere;
+  }
+  .files-form .field select { margin-top: 0; }
+}
+@media (max-width: 760px) {
+  .files-form { gap: 6px; }
+  .file-drop { padding: 7px; }
+  .incoming-files .row-actions .button { min-height: 40px; }
+}
+
 @media (any-pointer: coarse) and (not (any-pointer: fine)) {
   .file-drop:not([data-dragging]) { padding: 0; border: 0; }
   .file-drop:not([data-dragging]) .hint { display: none; }

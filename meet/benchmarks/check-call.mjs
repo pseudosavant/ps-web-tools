@@ -354,6 +354,13 @@ export async function inCall(host, guest, joinLate) {
   await guest.waitForSelector('#entry-footer')
   if (process.argv.includes('--record-audio')) await (await import('./check-recording.mjs')).afterRecording(host)
   await guest.waitForSelector('#post-call')
+  await host.waitForSelector('#post-call')
+  assert.equal(await host.innerText('#rejoin'), 'Restart this meeting')
+  assert.equal(await guest.innerText('#rejoin'), 'Use invite again')
+  for (const page of [host, guest]) {
+    assert.equal(await page.locator('#post-call .button-primary').count(), 1)
+    assert.equal(await page.locator('#post-call .button-primary').getAttribute('id'), 'post-home')
+  }
   await guest.click('#post-home')
   await guest.waitForSelector('#open-create')
   assert.equal(await guest.isVisible('#saved-button'), false)

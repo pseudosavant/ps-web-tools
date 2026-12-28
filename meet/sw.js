@@ -1,5 +1,5 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const version = '0.24.0'
+const version = '0.24.1'
 const cacheName = cachePrefix + version
 let superseded = false
 const shell = './index.html'

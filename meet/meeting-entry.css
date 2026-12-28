@@ -27,7 +27,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#open-later, #revise-invite, #post-home { color: var(--accent-strong); }
+#open-later, #revise-invite, #post-home.button-quiet { color: var(--accent-strong); }
 .entry-actions { grid-template-columns: minmax(0, 1fr); }
 .entry-actions .saving-choice { border-top: 1px solid var(--line); padding-top: 10px; }
 .saving-choice .check { font-weight: 550; cursor: pointer; }

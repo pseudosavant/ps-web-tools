@@ -272,6 +272,15 @@ export async function run({ makePage, joined, load, home }) {
   await click('#end-meeting')
   await host.waitForSelector('#post-call')
   await shoot('After-meeting')
+  await guest.waitForSelector('#post-call')
+  await shoot('Guest-after-meeting', guest)
+  assert.equal(await guest.innerText('#rejoin'), 'Use invite again')
+  const connections = await guest.evaluate(() => window.pcs.length)
+  await guest.click('#rejoin')
+  await guest.waitForSelector('#join-form')
+  assert.equal(await guest.evaluate(() => document.activeElement.id), 'join-heading')
+  assert.equal(await guest.evaluate(() => window.pcs.length), connections)
+  assert.equal(await guest.isVisible('#preview-video'), false)
   if (audit.qrScripts === 0) {
     // Keep the library request pending while the owner opens a different
     // invite. A delayed completion must never draw the previous invite.

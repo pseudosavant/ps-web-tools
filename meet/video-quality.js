@@ -52,25 +52,40 @@ export function galleryDemand(count, stageWidth, tileHeight, density = 1) {
 }
 
 // This affects the shared effects pipeline only. Each sender still uses its
-// own limits. An unknown viewer or a large local preview needs the full frame.
-export function processingHeight(preview, records) {
+// own limits. A new connection cannot receive video before its first
+// request. Avoid enlarging a settled gallery just to wait for that request.
+export function processingHeight(preview, records, current = Infinity) {
   if (preview === 'normal' || records.size < 2) return Infinity
   let thumbnails = preview === 'thumbnail'
   let viewers = 0
+  let pending = false
+  let normal = false
   for (const { requests } of records.values()) {
+    if (requests === null) {
+      pending = true
+      continue
+    }
     if (requests?.camera === 'off') continue
     // In a small call require explicit compact gallery requests from both
     // viewers. A filmstrip or an older client alone cannot opt the room in.
     if (records.size === 2 && !requests?.galleryCamera) return Infinity
-    if (requests?.camera !== 'thumbnail' && !(requests?.camera === 'normal' && requests.galleryCamera)) return Infinity
+    if (requests?.camera !== 'thumbnail' && requests?.camera !== 'normal') return Infinity
+    if (requests.camera === 'normal' && !requests.galleryCamera) normal = true
     if (requests.galleryCamera) thumbnails = false
     viewers++
   }
   if (!viewers || (records.size === 2 && viewers < 2)) return Infinity
-  return thumbnails && records.size >= 5 && viewers >= 3 ? 240 : 480
+  // With six outgoing camera copies even a normal request is capped at
+  // 240p. A newcomer can request normal before its gallery is laid out.
+  // Pins and a full-size local preview still expand immediately.
+  if (viewers >= compactCopies && preview === 'thumbnail') return pending ? Math.max(240, current) : 240
+  if (normal) return Infinity
+  const height = thumbnails && records.size >= 5 && viewers >= 3 ? 240 : 480
+  return pending ? Math.max(height, current) : height
 }
 
 // Keep the more conservative budgets for mobile and larger meetings.
+const compactCopies = 6
 const compactCamera = {
   normal: { height: 480, frameRate: 24, bitrate: 800 },
   pinned: { height: 1080, frameRate: 30, bitrate: 2400 }
@@ -150,7 +165,7 @@ export class AdaptiveVideoQuality {
     }
     // Each copy needs its own sender. Keep small calls at the requested
     // quality, even when both camera and screen are on.
-    const next = viewers.length < 3 ? 0 : copies < 6 ? 1 : copies < 10 ? 2 : 3
+    const next = viewers.length < 3 ? 0 : copies < compactCopies ? 1 : copies < 10 ? 2 : 3
     if (this.#tier && !next) this.#feedback = new WeakMap()
     for (const record of viewers) {
       if (!this.#feedback.has(record)) this.#feedback.set(record, {

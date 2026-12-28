@@ -6,6 +6,10 @@ The runner uses the real lobby, admission checks and peer connections. It substi
 
 ## Running a comparison
 
+The [late arrivals and sharing checks](group-0241.md) document two more scenarios. With `LIVE_JOIN=1` and `LATE_VIEWER=1`, the final guest waits until an existing group of at least six people has settled at 240p. The `late` row lists each camera preview as triples of elapsed milliseconds, frame height and frames at that size. Use a thumbnail layout and one or two cameras. Set `CHECK_EXPAND=1` with a single camera to verify that a pin restores detail.
+
+With `GROUP_STRESS=1`, `SHARE_RATES=12,0,0,12` compares four shares in one call. Zero uses the requested rate. Other values constrain only the synthetic source. The fixture requests 1280 × 720. The screen rows include source rate, median received height, playback frames per second per viewer and timer delay on the sharing device. Compare the actual rates, since the synthetic device can run below the requested maximum. Without `SHARE_RATES`, the original fixture keeps its default source size and rate.
+
 Set `CHROME_PATH` to a browser executable. Point `PLAYWRIGHT_PATH` and `WS_PATH` to existing local installations of Playwright and the Node ws package. The application does not depend on these tools. For the older version use `MEETING_ROOT` with the path to the extracted meet directory at [0.17.0](https://github.com/pseudosavant/ps-web-tools/commit/13972bf). Keep the test driver, browser and settings identical. Run one test at a time. Start a fresh browser process for a cold comparison.
 
 ```powershell
@@ -33,7 +37,7 @@ Everyone enables their mic unless `MICROPHONES` specifies a smaller number. Zero
 
 The mesh time starts before the first guest clicks Join. It includes any intentional join spacing. It ends when every client reports both the lobby connection and the call connection for every other participant. The audio check waits for playing audio elements. The camera times run from the first camera click until the receiver's first video frame callback. The last time includes the camera spacing.
 
-During a stable sample window the driver compares two sets of WebRTC statistics and counts presented video callbacks. It also checks incoming mic energy and the number of connections. A screen share contributes to aggregate encoding counters. The displayed frame rate and largest frame gap refer to remote cameras. Reported heights are medians across outgoing video copies. Frame callbacks can slow when a display is obscured or the renderer is busy.
+During a stable sample window the driver compares two sets of WebRTC statistics and counts presented video callbacks. It checks the number of connections and counts the audio paths with rising energy on each receiver separately. Historical streams can remain in a report after renegotiation. The `inactiveAudio` field counts reports without new energy. The test uses continuous synthetic sound, so a silent path is unexpected. A screen share contributes to aggregate encoding counters. The displayed frame rate and largest frame gap refer to remote cameras. Reported heights are medians across outgoing video copies. Frame callbacks can slow when a display is obscured or the renderer is busy.
 
 The updated driver preserves the previous presentation time when a stream is replaced on the same camera tile. A gap that spans a replacement can therefore include time before the new video starts. A change in connected endpoints, connection attempts, audio path count or camera path count can invalidate the sample. Look for `continuous: false` and missing rates in that case. Keep the failures when comparing completion rates.
 

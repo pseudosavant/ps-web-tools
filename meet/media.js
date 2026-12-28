@@ -794,7 +794,7 @@ export class MeetingMedia extends EventTarget {
   }
 
   #processingHeight() {
-    const height = processingHeight(this.#previewDemand, this.#records)
+    const height = processingHeight(this.#previewDemand, this.#records, this.#backgroundWork?.viewHeight)
     return this.#adaptive.dataSaver ? Math.min(height, 360) : height
   }
 

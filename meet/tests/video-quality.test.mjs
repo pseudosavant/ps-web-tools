@@ -183,6 +183,47 @@ test('only a large group of small previews can use the lowest processing budget'
   assert.equal(processingHeight('thumbnail', peers), Infinity)
 })
 
+test('a connection waiting for its first profile cannot resize a settled thumbnail gallery', () => {
+  const peers = new Set(audience(5))
+  for (const { requests } of peers) requests.camera = 'thumbnail'
+  const guest = { requests: null }
+  peers.add(guest)
+  // No new reductions until every viewer has supplied preferences.
+  assert.equal(processingHeight('thumbnail', peers), Infinity)
+  assert.equal(processingHeight('thumbnail', peers, 480), 480)
+  assert.equal(processingHeight('thumbnail', peers, 240), 240)
+  assert.equal(processingHeight('normal', peers, 240), Infinity)
+  const [viewer] = peers
+  viewer.requests.camera = 'pinned'
+  assert.equal(processingHeight('thumbnail', peers, 240), Infinity)
+  viewer.requests.camera = 'thumbnail'
+  guest.requests = { camera: 'pinned' }
+  assert.equal(processingHeight('thumbnail', peers, 240), Infinity)
+  guest.requests.camera = 'thumbnail'
+  assert.equal(processingHeight('thumbnail', peers, 480), 240)
+})
+
+test('six normal requests fit 240p until a pin, larger preview or smaller group needs more', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = new Set(audience(6))
+  const [first, last] = peers
+  first.requests.galleryCamera = 'large'
+  quality.updateAudience(peers, camera)
+  const height = processingHeight('thumbnail', peers)
+  assert.equal(height, 240)
+  for (const record of peers) assert.ok(quality.limits(record, 'camera', { height: 1440 }).height <= height)
+  assert.equal(processingHeight('normal', peers, height), Infinity)
+  assert.equal(processingHeight('medium', peers, height), Infinity)
+  first.requests.camera = 'pinned'
+  assert.equal(processingHeight('thumbnail', peers, height), Infinity)
+  first.requests.camera = 'normal'
+  last.requests.camera = 'off'
+  assert.equal(processingHeight('thumbnail', peers, height), Infinity)
+  last.requests.camera = 'normal'
+  peers.delete(last)
+  assert.equal(processingHeight('thumbnail', peers, height), Infinity)
+})
+
 test('gallery hints improve medium tiles while preserving thumbnail, mobile and sender limits', () => {
   const quality = new AdaptiveVideoQuality()
   const peers = audience(4)

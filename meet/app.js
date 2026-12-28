@@ -24,7 +24,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.24.0'
+const version = '0.24.1'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoMetricsKey = 'ps-web-tools-meeting-video-metrics'
@@ -249,7 +249,19 @@ function updateEntry() {
   id('entry-actions').hidden = !home
   invitations.identity()
   id('post-call').hidden = !postPhase
-  if (postPhase) text(id('post-title'), t(postPhase === 'ended' ? 'Meeting ended' : 'You left the meeting'))
+  if (postPhase) {
+    const ended = postPhase === 'ended'
+    const restart = ended && (invite.isOrganizer || invite.mode === 'open')
+    text(id('post-title'), t(ended ? 'Meeting ended' : 'You left the meeting'))
+    const rejoin = id('rejoin')
+    const back = id('post-home')
+    text(rejoin, t(!ended ? 'Rejoin' : restart ? 'Restart this meeting' : 'Use invite again'))
+    rejoin.className = ended ? 'button button-secondary' : 'button button-primary'
+    back.className = ended ? 'button button-primary' : 'button button-quiet'
+    // Keep keyboard and visual order together, below any unsaved recording.
+    if (ended) rejoin.before(back)
+    else id('another-meeting').after(back)
+  }
   id('invite-form').hidden = !!invite || entryStep !== 'invite'
   id('join-form').hidden = !invite || Boolean(postPhase)
   id('waiting').hidden = true
@@ -1258,7 +1270,18 @@ id('organizer-links').addEventListener('click', () => {
 id('more-settings').addEventListener('click', () => { id('more-dialog').close(); openSettings() })
 id('more-help').addEventListener('click', () => { id('more-dialog').close(); showHelp() })
 id('header-people').addEventListener('click', () => choosePanel('people', true))
-id('rejoin').addEventListener('click', () => enterMeeting())
+id('rejoin').addEventListener('click', () => {
+  if (postPhase === 'ended' && !invite?.isOrganizer && invite?.mode === 'controlled') {
+    // A guest cannot restart an ended call. Let them check the reusable
+    // invite and devices without reconnecting or opening the microphone.
+    postPhase = null
+    setFeedback()
+    updateEntry()
+    id('join-heading').focus()
+    return
+  }
+  enterMeeting()
+})
 id('post-copy').addEventListener('click', () => void invitations.copyGuest(links))
 function returnHome() {
   if (active || clearing) return

@@ -6,12 +6,13 @@ The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is
 
 ## Portable download
 
-Download [meet.html for 0.24.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.24.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.24.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
+Download [meet.html for 0.24.1](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.24.1/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.24.1/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
 
 To build it yourself, run `uv run --locked meet/build.py` from the repository root. See the [packaging and hosting guide](benchmarks/portable.md).
 
 ## Recent measurements
 
+- [0.24.1 results](benchmarks/release-0241.md) cover [late arrivals and group screen shares](benchmarks/group-0241.md), post-call actions, update checks and a two-hour recording test.
 - [0.24.0 results](benchmarks/release-024.md) cover [meeting ZIPs](benchmarks/meeting-archive.md), resumable transcription, corrections and storage warnings.
 - [0.23.0 results](benchmarks/release-023.md) cover screen-share zoom, [file transfers](benchmarks/file-transfers.md), chat, motion tests and [two to eight participants](benchmarks/group-022.md).
 - [0.22.0 results](benchmarks/release-022.md) cover [data saver](benchmarks/data-saver.md), reconnecting, speaker selection and portable size checks.

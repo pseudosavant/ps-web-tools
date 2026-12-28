@@ -82,7 +82,13 @@ const seconds = Number(process.env.WINDOW_SECONDS || 12)
 const repeats = Number(process.env.STAGE_REPEATS || 1)
 const timeout = Number(process.env.GROUP_TIMEOUT || 150000)
 const stress = process.env.GROUP_STRESS === '1'
+// Optional A/B test. Each value controls the synthetic sharing source,
+// never the RTP settings chosen by the app. Zero follows getDisplayMedia.
+const shareRates = process.env.SHARE_RATES?.split(',').map(Number)
+if (shareRates) assert.ok(stress && shareRates.every(n => Number.isInteger(n) && n >= 0 && n <= 30))
 const liveJoin = process.env.LIVE_JOIN === '1'
+const lateViewer = process.env.LATE_VIEWER === '1'
+if (lateViewer) assert.ok(liveJoin && size >= 7 && cameras > 0 && cameras < size)
 const earlyLoss = process.env.EARLY_LOSS === '1'
 const traceVideo = process.env.GROUP_TRACE === '1'
 const initialRate = Number(process.env.START_KBPS || 0)
@@ -163,7 +169,11 @@ function instrument({ trace, startRate, retainRate }) {
   const byCamera = new Map()
   window.preview = { count: 0, width: 0, height: 0 }
   const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
-  navigator.mediaDevices.getDisplayMedia = () => capture({ video: true })
+  navigator.mediaDevices.getDisplayMedia = constraints => {
+    if (window.shareRate == null) return capture({ video: true })
+    const frameRate = window.shareRate ? { ideal: window.shareRate, max: window.shareRate } : constraints.video.frameRate
+    return capture({ video: { width: 1280, height: 720, frameRate } })
+  }
   document.addEventListener('playing', e => {
     const el = e.target
     if (el.matches('.tile-self:not(.tile-screen) video')) {
@@ -178,6 +188,11 @@ function instrument({ trace, startRate, retainRate }) {
           preview.last = now
         }
         preview.count++
+        if (window.lateSizes) {
+          const row = window.lateSizes.at(-1)
+          if (row?.height === el.videoHeight) row.frames++
+          else window.lateSizes.push({ height: el.videoHeight, frames: 1, at: Date.now() })
+        }
         preview.width = el.videoWidth
         preview.height = el.videoHeight
         el.requestVideoFrameCallback(next)
@@ -217,7 +232,7 @@ async function sample() {
   const stats = await Promise.all(pcs.map(pc => pc.getStats()))
   const videos = [...document.querySelectorAll('.tile:not(.tile-self):not(.tile-screen) video')]
     .map(el => window.frameCounts.get(el)).filter(o => o?.count)
-  const result = { links: pcs.length, attempts: window.pcs.length, stalls: window.stalls, audio: 0, activeAudio: 0, concealed: 0, samples: 0,
+  const result = { links: pcs.length, attempts: window.pcs.length, stalls: window.stalls, audio: 0, energy: {}, concealed: 0, samples: 0,
     lost: 0, received: 0, sending: 0, hw: 0, frames: 0, encoded: 0, decoded: 0, bytes: 0,
     height: [], codecs: [], video: videos.length, gap: 0, times: window.cameraTimes,
     heap: performance.memory?.usedJSHeapSize, previewHeight: window.preview.height, preview: window.preview.count }
@@ -227,13 +242,21 @@ async function sample() {
     result.gap = Math.max(result.gap, obs.gap, performance.now() - obs.last)
     obs.gap = 0
   }
-  for (const report of stats) for (const r of report.values()) {
+  const screen = document.querySelector('.tile-screen video')
+  if (screen) {
+    result.shareFrames = screen.getVideoPlaybackQuality().totalVideoFrames
+    result.shareHeight = screen.videoHeight
+    result.shareRate = screen.srcObject?.getVideoTracks()[0]?.getSettings().frameRate
+  }
+  for (const [i, report] of stats.entries()) for (const r of report.values()) {
     if (r.type === 'inbound-rtp') {
       result.lost += r.packetsLost || 0
       result.received += r.packetsReceived || 0
       if (r.kind === 'audio') {
         result.audio++
-        if (r.totalAudioEnergy > 0) result.activeAudio++
+        // A renegotiation can leave a former inbound SSRC in getStats.
+        // Keep all counters, but require fresh energy on each live path.
+        result.energy[window.pcs.indexOf(pcs[i]) + '/' + r.id] = r.totalAudioEnergy || 0
         result.concealed += r.concealedSamples || 0
         result.samples += r.totalSamplesReceived || 0
       } else result.decoded += r.framesDecoded || 0
@@ -272,6 +295,8 @@ export async function run({ browser, makePage, home, joined, load, local }) {
   }
   const all = task => Promise.all(pages.map(task))
   const read = () => all(page => page.evaluate(sample))
+  const microphonesHeard = (before, after) => after.map((row, i) =>
+    Object.entries(row.energy).filter(([id, level]) => level > (before[i].energy[id] || 0)).length)
   const wait = ms => host.waitForTimeout(ms)
   await all(async page => {
     page.setDefaultTimeout(timeout)
@@ -306,6 +331,7 @@ export async function run({ browser, makePage, home, joined, load, local }) {
     }
   }))
   const start = Date.now()
+  let lastJoinAt
   await Promise.all(others.map(async (page, i) => {
     if (process.env.JOIN_GAP) await wait(i * Number(process.env.JOIN_GAP))
     if (liveJoin) {
@@ -318,6 +344,23 @@ export async function run({ browser, makePage, home, joined, load, local }) {
         await page.waitForFunction(() => document.querySelector('#preview-video').videoWidth > 0)
       }
       assert.equal(await page.evaluate(() => window.pcs.length), 0)
+    }
+    if (lateViewer && page === pages.at(-1)) {
+      const sources = pages.slice(0, cameras)
+      try {
+        await Promise.all(sources.map(p => p.waitForFunction(n =>
+          window.pcs.filter(pc => pc.connectionState === 'connected').length === n && window.preview.height === 240,
+        (size - 2) * 2)))
+      } catch (error) {
+        log({ stage: 'precondition', sources: await Promise.all(sources.map(p => p.evaluate(() => ({
+          links: window.pcs.filter(pc => pc.connectionState === 'connected').length,
+          height: window.preview.height, attempts: window.pcs.length
+        })))) })
+        throw error
+      }
+      await wait(2000)
+      await Promise.all(sources.map(p => p.evaluate(() => { window.lateSizes = [] })))
+      lastJoinAt = Date.now()
     }
     joined.add(page)
     await page.click('#join-button')
@@ -351,11 +394,19 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       ? total(after, key) - total(before, key) : NaN
     const count = total(after, 'video')
     const audio = mics * (size - 1)
+    const progressing = microphonesHeard(before, after)
+    const audible = progressing.reduce((sum, n) => sum + n, 0)
     log({ stage, repeat, continuous, elapsed: round(elapsed), cores: cores(current), gpuProcessCores: cores(current.filter(p => p.type === 'GPU')),
       attempts: total(after, 'attempts'), stalls: total(after.map(a => a.stalls), 'count'),
       worstUi: Math.round(Math.max(...after.map(a => a.stalls.worst))),
+      ...(stage === 'screen' && {
+        hostUi: Math.round(after[0].stalls.worst), captureRate: after[0].shareRate,
+        shareHeight: midpoint(after.slice(1).map(r => r.shareHeight)),
+        shareFps: round((total(after.slice(1), 'shareFrames') - total(before.slice(1), 'shareFrames')) / (size - 1) / elapsed)
+      }),
       previewHeight: midpoint(after.map(a => a.previewHeight).filter(Boolean)), previewFps: cameras ? round(delta('preview') / cameras / elapsed) : null,
-      heapMB: round(total(after, 'heap') / 1048576), links: total(after, 'links'), audio: total(after, 'activeAudio'),
+      heapMB: round(total(after, 'heap') / 1048576), links: total(after, 'links'), audio: audible,
+      inactiveAudio: total(after, 'audio') - audible,
       audioSecondsPerPath: round(delta('samples') / (48000 * audio)), missingPct: round(100 * delta('concealed') / delta('samples')),
       packetLossPct: round(100 * delta('lost') / (delta('received') + delta('lost'))),
       video: count, encoders: total(after, 'sending'), hw: total(after, 'hw'),
@@ -364,9 +415,9 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       displayedFps: count ? round(delta('frames') / count / elapsed) : null,
       worstGap: Math.round(Math.max(...after.map(p => p.gap))), decoded: delta('decoded'), encoded: delta('encoded'),
       ...local?.counters, ...await hardware })
-    if (['gallery', 'saver', 'saver-off', 'rejoined'].includes(stage)) {
+    if (['gallery', 'saver', 'saver-off', 'rejoined', 'focused', 'screen'].includes(stage)) {
       assert.equal(total(after, 'links'), 2 * size * (size - 1), 'A lobby or call connection dropped')
-      assert.equal(total(after, 'activeAudio'), audio, 'Missing microphone energy')
+      assert.deepEqual(progressing, pages.map((_, i) => mics - Number(i < mics)), 'Unexpected active microphone count by receiver')
       assert.equal(count, cameras * (size - 1), 'Camera stopped playing')
       assert.ok(after.every((row, index) => row.samples > before[index].samples), 'No new audio samples at a receiver')
       if (stage === 'saver') {
@@ -433,6 +484,12 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       }) })
     await wait(2000)
     await measure(earlyLoss ? 'restricted' : 'gallery')
+    if (lateViewer) {
+      const sources = await Promise.all(pages.slice(0, cameras).map(p => p.evaluate(() => window.lateSizes)))
+      const firstFrames = await pages.at(-1).evaluate(() => window.cameraTimes)
+      log({ stage: 'late', receivedMs: firstFrames.map(t => t - lastJoinAt),
+        sources: sources.map(rows => rows.map(r => [r.at - lastJoinAt, r.height, r.frames])) })
+    }
     if (process.env.SAVER_COMPARE === '1') {
       // Change both ends of the same live streams. Retain all the audio
       // checks and leave time for the effects pipeline to resize.
@@ -447,7 +504,7 @@ export async function run({ browser, makePage, home, joined, load, local }) {
         const after = await read()
         log({ stage: 'saver-switch', enabled, worstGap: Math.round(Math.max(...after.map(p => p.gap))),
           worstUi: Math.round(Math.max(...after.map(p => p.stalls.worst))),
-          audio: total(after, 'activeAudio'), video: total(after, 'video') })
+          audio: microphonesHeard(before, after).reduce((sum, n) => sum + n, 0), video: total(after, 'video') })
         assert.ok(after.every((row, i) => row.samples > before[i].samples && row.attempts === before[i].attempts),
           'Interrupted audio or reconnection during Data saver change')
         await measure(enabled ? 'saver' : 'saver-off')
@@ -474,10 +531,10 @@ export async function run({ browser, makePage, home, joined, load, local }) {
         [t - on, i, ...args])).sort((a, b) => a[0] - b[0]) })
     }
     if (process.env.CHECK_EXPAND) {
-      assert.ok(cameras === 1 && size >= 3 && size <= 6)
+      assert.ok(cameras === 1 && size >= 3 && size <= 8)
       const viewer = others[0]
-      const large = process.env.BLUR ? 720 : size === 3 ? 1080 : 900
-      const small = size === 6 ? 240 : 480
+      const large = size >= 7 ? 540 : process.env.BLUR ? 720 : size === 3 ? 1080 : 900
+      const small = size >= 6 ? 240 : 480
       const tile = viewer.locator('.tile:not(.tile-self)').filter({ has: viewer.locator('video:not([hidden])') }).first()
       await host.waitForFunction(height => window.preview.height === height, small)
       await viewer.evaluate(() => { window.galleryVideo = [...document.querySelectorAll('.tile:not(.tile-self) video')].find(el => el.srcObject) })
@@ -556,12 +613,18 @@ export async function run({ browser, makePage, home, joined, load, local }) {
         await target.locator('.tile-fullscreen').evaluate(b => b.click())
         await target.locator('.tile-pin').click()
       }
-      await host.click('#screen-button')
-      await host.click('#start-share')
-      await all(page => page.waitForFunction(() => document.querySelector('.tile-screen video')?.videoWidth > 0))
-      await measure('screen')
-      await host.click('#stop-sharing')
-      await all(page => page.waitForSelector('.tile-screen', { state: 'detached' }))
+      for (const rate of shareRates || [null]) {
+        if (rate != null) await host.evaluate(rate => { window.shareRate = rate }, rate)
+        await host.click('#screen-button')
+        const shareStart = Date.now()
+        await host.click('#start-share')
+        await all(page => page.waitForFunction(() => document.querySelector('.tile-screen video')?.videoWidth > 0))
+        log({ stage: 'share-start', rate, ms: Date.now() - shareStart })
+        await measure('screen')
+        await host.click('#stop-sharing')
+        await all(page => page.waitForSelector('.tile-screen', { state: 'detached' }))
+        if (shareRates) await wait(2500)
+      }
       const returning = pages.at(-1)
       await returning.reload()
       await returning.click('#join-button')
