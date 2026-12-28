@@ -1,4 +1,6 @@
 {
+  "Data saver": "データ通信量を節約",
+  "Lower camera quality and share fewer screen frames to save bandwidth for audio.": "カメラの画質と画面共有のフレームレートを下げ、音声用の帯域を確保します。",
   "Local camera opened": "自分のカメラを起動",
   "Outgoing camera enabled": "カメラ映像の送信を有効化",
   "First encode observed": "最初のエンコードを確認",
@@ -779,5 +781,17 @@
   "Edit meeting": "ミーティングを編集",
   "Turn off saving on shared devices.": "共有デバイスでは保存をオフにしてください。",
   "Meeting details": "ミーティングの詳細",
-  "Keep a copy of your start link. This meeting is only in this tab.": "開始用リンクのコピーを保管してください。このミーティングはこのタブにしか保存されていません。"
+  "Keep a copy of your start link. This meeting is only in this tab.": "開始用リンクのコピーを保管してください。このミーティングはこのタブにしか保存されていません。",
+  "Speakers": "スピーカー",
+  "Choose speakers": "スピーカーを選択",
+  "Remember mic, camera and speakers in this browser": "このブラウザーにマイク、カメラ、スピーカーの選択を保存",
+  "Audio troubleshooting": "音声の問題を解決する",
+  "Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.": "システム設定で音量と音声出力を確認してください。マイクが音を拾わない場合は、ミュートスイッチとブラウザーの権限を確認してください。",
+  "Use default speakers": "既定のスピーカーを使う",
+  "Speakers unavailable. Choose another output in Audio settings.": "スピーカーを使用できません。音声設定で別の出力先を選んでください。",
+  "Speaker {number}": "スピーカー {number}",
+  "Could not switch speakers. Check browser permissions or choose another output.": "スピーカーを切り替えられません。ブラウザーの権限を確認するか、別の出力先を選んでください。",
+  "Mute your mic and stop sharing audio before testing.": "テストする前にマイクをミュートにし、音声共有を停止してください。",
+  "Selected microphone unavailable. Retry to use the default microphone.": "選択したマイクを使用できません。もう一度試すと既定のマイクを使用します。",
+  "Camera unavailable. Retry to use the default camera.": "カメラを使用できません。もう一度試すと既定のカメラを使用します。"
 }

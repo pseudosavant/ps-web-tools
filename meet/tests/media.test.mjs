@@ -910,6 +910,119 @@ test('losing authorization stops both clones during a pending mobile camera refr
   assert.equal(peers.alice.sent.has('camera'), false)
 })
 
+test('Data saver keeps live publications, audio, screen detail and the latest user settings', async t => {
+  const { media, peers, profile, statusMessages } = environment(t, { screenAudioSafe: true })
+  const wants = peer => statusMessages.findLast(message => message.target === peer).data.wants
+  assert.equal(media.getState().dataSaver, false)
+  profile('alice', 1, { camera: 'pinned', screen: 'pinned' })
+  profile('bob', 1, { camera: 'thumbnail', screen: 'thumbnail' })
+  media.setTileQuality('alice', 'pinned', 'normal')
+  media.setTileQuality('bob', 'thumbnail', 'pinned')
+  await media.toggleMicrophone()
+  await media.toggleCamera()
+  await media.toggleScreen({ audio: true })
+  await untilIdle()
+  const alice = peers.alice.sent
+  const originals = new Map(alice)
+  const cap = (kind, peer = 'alice') => peers[peer].sent.get(kind).senders[0].parameters.encodings[0]
+  const screen = { ...cap('screen') }
+  const thumbnail = { ...cap('camera', 'bob') }
+  media.setDataSaver(true)
+  await untilIdle()
+  assert.equal(media.getState().dataSaver, true)
+  assert.deepEqual(cap('camera'), { maxBitrate: 500000, maxFramerate: 15, scaleResolutionDownBy: 3 })
+  assert.deepEqual(cap('screen'), { ...screen, maxBitrate: 1500000, maxFramerate: 10 })
+  assert.deepEqual(cap('camera', 'bob'), thumbnail)
+  assert.deepEqual(wants('alice'), { camera: 'thumbnail', galleryCamera: 'medium', screen: 'normal' })
+  assert.deepEqual(wants('bob'), { camera: 'thumbnail', screen: 'pinned' })
+  const count = statusMessages.length
+  media.setDataSaver(true)
+  media.setTileQuality('alice', 'normal', 'normal', 'large')
+  assert.equal(statusMessages.length, count)
+  media.setPeerCamera('bob', false)
+  assert.deepEqual(wants('bob'), { camera: 'off', screen: 'pinned' })
+  await media.setQuality('camera', { frameRate: 12, bitrate: 2300 })
+  await untilIdle()
+  assert.equal(media.getState().quality.camera.bitrate, 2300)
+  assert.equal(cap('camera').maxFramerate, 12)
+  assert.equal(cap('camera').maxBitrate, 500000)
+  media.setDataSaver(false)
+  await untilIdle()
+  assert.equal(cap('camera').maxBitrate, 2300000)
+  assert.equal(cap('camera').maxFramerate, 12)
+  assert.deepEqual(cap('screen'), screen)
+  assert.deepEqual(wants('alice'), { camera: 'normal', galleryCamera: 'large', screen: 'normal' })
+  assert.deepEqual(wants('bob'), { camera: 'off', screen: 'pinned' })
+  for (const [kind, publication] of originals) {
+    assert.equal(alice.get(kind), publication)
+    assert.ok(publication.stream.getTracks().every(track => track.readyState === 'live' && track.enabled))
+  }
+})
+
+test('Data saver also applies to late arrivals and limits processing without disabling effects', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const heights = []
+  const { media, admitted, statusMessages, profile } = environment(t, {
+    backgroundEffect: async (input, options) => {
+      heights.push(options.viewHeight)
+      const track = new Track('video', { height: 360 })
+      return { track, backend: 'longpipe-webgl', setViewHeight: value => heights.push(value), stop: () => track.stop() }
+    }
+  })
+  media.setDataSaver(true)
+  admitted.add('waiting')
+  media.syncPeers()
+  assert.equal(statusMessages.findLast(message => message.target === 'waiting').data.wants.camera, 'thumbnail')
+  profile('waiting', 1, { camera: 'pinned', screen: 'off' })
+  await media.setBackground({ mode: 'blur', outputHeight: 1080 })
+  await media.toggleCamera()
+  await untilIdle()
+  assert.deepEqual(heights, [360])
+  media.setDataSaver(false)
+  assert.deepEqual(heights, [360, Infinity])
+  media.setDataSaver(true)
+  t.mock.timers.tick(1500)
+  assert.deepEqual(heights, [360, Infinity, 360])
+  assert.equal(media.getState().background.outputHeight, 1080)
+  assert.equal(media.getState().background.status, 'active')
+})
+
+test('fresh remote audio reports protect one path even without packet totals', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { media, peers, profile } = environment(t)
+  for (const id of ['alice', 'bob']) profile(id, 1, { camera: 'normal', screen: 'off' })
+  await media.toggleCamera()
+  await untilIdle()
+  const feedback = { id: 'feedback', type: 'remote-inbound-rtp', kind: 'audio', fractionLost: 0.09, timestamp: 1000 }
+  let packetsReceived = 0
+  peers.alice.connection.getStats = async () => new Map([
+    ['feedback', feedback],
+    ['local', { id: 'local', type: 'inbound-rtp', kind: 'audio', packetsReceived: packetsReceived += 60, packetsLost: 0 }],
+    ['tx', { type: 'outbound-rtp', kind: 'video', qualityLimitationReason: 'none' }]
+  ])
+  const poll = async () => {
+    t.mock.timers.tick(1500)
+    await untilIdle()
+    return media.shouldPauseTransfer('alice')
+  }
+  const bitrate = peer => peers[peer].sent.get('camera').senders[0].parameters.encodings[0].maxBitrate
+  assert.equal(await poll(), true)
+  assert.equal(await poll(), false, 'a stale report is not a second warning')
+  assert.equal(bitrate('alice'), 3500000)
+  for (let i = 0; i < 4; i++) {
+    feedback.timestamp += 1500
+    assert.equal(await poll(), true)
+  }
+  assert.equal(bitrate('alice'), 200000)
+  assert.equal(bitrate('bob'), 3500000)
+  feedback.fractionLost = 0
+  feedback.jitter = 0.1
+  feedback.timestamp += 1500
+  assert.equal(await poll(), true)
+  for (let i = 0; i < 10; i++) assert.equal(await poll(), false)
+  assert.equal(bitrate('alice'), 3500000)
+})
+
 test('a compact camera request changes only that viewer and can be withdrawn', async t => {
   const { media, peers, profile } = environment(t)
   const wants = { camera: 'normal', screen: 'off' }
@@ -1208,6 +1321,24 @@ test('microphone status follows publication and device mute independently of scr
   media.applyRoomMute()
   assert.equal(media.getState().localMicrophoneOn, false)
   assert.equal(announced().sources.audio, null)
+})
+
+test('unplugging a chosen headset releases the microphone and waits for an explicit retry', async t => {
+  const captures = []
+  const { media } = environment(t, { getUserMedia: async options => {
+    const deviceId = options.audio.deviceId?.exact ?? 'system'
+    captures.push(deviceId)
+    return new Stream([new Track('audio', { deviceId })])
+  } })
+  await media.setInputDevice('audio', 'headset')
+  await media.toggleMicrophone()
+  media.getState().local.audio.getAudioTracks()[0].endFromDevice()
+  assert.deepEqual(captures, ['headset'])
+  assert.equal(media.getState().local.audio, null)
+  assert.match(media.getState().microphoneError, /default microphone/)
+  await media.toggleMicrophone()
+  assert.deepEqual(captures, ['headset', 'system'])
+  assert.equal(media.getState().microphoneError, null)
 })
 
 test('choosing idle inputs makes no capture request and constrains only the requested kind on start', async t => {
@@ -2254,7 +2385,9 @@ test('microphone errors persist independently from the camera until retry or an 
   assert.equal(media.getState().microphoneError, null)
   assert.equal(prompts, 1, 'changing a muted input cannot enable it')
   assert.equal(await media.toggleMicrophone(), false)
-  assert.match(media.getState().microphoneError, /No microphone/)
+  assert.match(media.getState().microphoneError, /Retry to use the default microphone/)
+  assert.equal(media.getState().inputDevices.audio, '')
+  assert.equal(prompts, 2, 'an unavailable mic must not automatically open another one')
   assert.equal(await media.toggleMicrophone(), false)
   assert.match(media.getState().microphoneError, /Close other apps/)
   assert.equal(await media.toggleMicrophone(), true)

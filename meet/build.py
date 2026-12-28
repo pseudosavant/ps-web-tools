@@ -5,6 +5,7 @@
 """Build the redistributable file with uv run meet/build.py."""
 import argparse
 import base64
+import gzip
 import hashlib
 import html
 from html.parser import HTMLParser
@@ -139,22 +140,59 @@ def build(folder):
     payload = page.replace("</head>", "\n".join(tags) + "\n</head>").encode()
     if len(payload) >= MAX_BYTES:
         raise ValueError(f"{len(payload):,} bytes exceeds the portable size budget")
-    return payload, version
+    # Count exact encoded bytes. Keep the wrappers, notices and icons in
+    # the shell. Individual compressed sizes use independent dictionaries.
+    parts = {"app.js + manifest": main.encode(), "styles": css.encode()}
+    parts.update({name: tag.encode() for name, tag in zip(blocks, tags)})
+    parts["HTML + notices"] = page.replace(main, "").replace(css, "").replace("</head>", "\n" * len(blocks) + tags[-1] + "\n</head>").encode()
+    if sum(map(len, parts.values())) != len(payload):
+        raise ValueError("Unaccounted embedded content")
+    return payload, version, parts
+
+
+def sizes(data):
+    return {"raw": len(data), "gzip6": len(gzip.compress(data, compresslevel=6, mtime=0))}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "meet.html")
     parser.add_argument("--check", action="store_true", help="Rebuild in memory and verify both existing output files")
+    parser.add_argument("--report", type=Path, help="Save a JSON size breakdown including gzip level 6")
+    parser.add_argument("--compare", type=Path, help="Compare against a previous JSON report")
+    parser.add_argument("--max-gzip", type=int, help="Fail if the complete level 6 gzip exceeds this many bytes")
     args = parser.parse_args()
     path = args.output.resolve()
     if path.suffix.lower() != ".html" or path == ROOT / "index.html":
         parser.error("Choose a separate .html file")
     with tempfile.TemporaryDirectory() as tmp:
-        payload, version = build(Path(tmp))
+        payload, version, parts = build(Path(tmp))
     digest = hashlib.sha256(payload).hexdigest()
     checksum = f"{digest}  {path.name}\n".encode()
     side = path.with_name(path.name + ".sha256")
+    total = sizes(payload)
+    print(f"Gzip level 6 | {total['gzip6']:,} bytes")
+    if args.report or args.compare:
+        assets = {key: sizes(data) for key, data in parts.items()}
+        if args.compare:
+            previous = json.loads(args.compare.read_text(encoding="utf-8"))
+            old = previous["assets"]
+            for key in sorted(old.keys() | assets.keys()):
+                delta = assets.get(key, {}).get("raw", 0) - old.get(key, {}).get("raw", 0)
+                if delta:
+                    print(f"{delta:+,} bytes | {key}")
+            print(f"{total['gzip6'] - previous['total']['gzip6']:+,} bytes | Gzip total")
+        if args.report:
+            if args.report.suffix.lower() != ".json":
+                parser.error("Choose a separate .json report file")
+            if args.report.exists():
+                prior = json.loads(args.report.read_text(encoding="utf-8"))
+                if not isinstance(prior, dict) or not {"version", "sha256", "assets", "total"} <= prior.keys():
+                    parser.error("The selected file contains something other than a size report.")
+            report = {"version": version, "sha256": digest, "total": total, "assets": assets}
+            args.report.write_bytes((json.dumps(report, indent=2) + "\n").encode())
+    if args.max_gzip is not None and total["gzip6"] > args.max_gzip:
+        parser.error("Portable gzip size budget exceeded")
     if args.check:
         if not path.is_file() or not side.is_file() or path.read_bytes() != payload or side.read_bytes() != checksum:
             parser.error("Missing or stale portable build. Run without --check to rebuild.")

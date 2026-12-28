@@ -1,15 +1,13 @@
 // Only same-origin assets are fetched. Frames and landmarks stay local.
 // The player receives a horizontal crop and its timing.
-import { readAsset } from './resources.js'
+import { readBinary } from './resources.js'
 import { detector } from './framing-network.js'
 import { schedule } from './framing-motion.js'
 
 async function asset(extension, integrity) {
-  const response = await readAsset('vendor/framing/yunet.' + extension, {
+  return readBinary('vendor/framing/yunet.' + extension, {
     mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', integrity,
   })
-  if (!response.ok) throw Error('Unavailable framing model')
-  return response.arrayBuffer()
 }
 
 function detect(cpu, ctx) {

@@ -4,14 +4,19 @@ const id = name => document.getElementById(name)
 
 // Each check owns its audio graph, never the microphone track. Cancel a
 // delayed browser resume if the user leaves, switches devices or joins.
-function runAudio(start, onFinish) {
-  let context, timeout, dispose
+function runAudio(start, onFinish, sink = '') {
+  let context, timeout, dispose, player
   let closed = false
   function close() {
     if (closed) return
     closed = true
     clearTimeout(timeout)
     dispose?.()
+    if (player) {
+      player.pause()
+      for (const track of player.srcObject?.getTracks() ?? []) track.stop()
+      player.srcObject = null
+    }
     if (context) void context.close().catch(() => {})
     context = dispose = null
   }
@@ -24,12 +29,25 @@ function runAudio(start, onFinish) {
     try {
       const Audio = globalThis.AudioContext ?? globalThis.webkitAudioContext
       context = new Audio()
-      if (context.state !== 'running') {
-        timeout = setTimeout(() => finish(true), 2500)
-        await context.resume()
-        clearTimeout(timeout)
+      timeout = setTimeout(() => finish(true), 2500)
+      if (context.state !== 'running') await context.resume()
+      if (closed) return
+      let destination = context.destination
+      if (sink) {
+        if (context.setSinkId) await context.setSinkId(sink)
+        else {
+          // Some browsers only support routing a media element.
+          // This isolated stream is never attached to the meeting or recorder.
+          player = document.createElement('audio')
+          await player.setSinkId(sink)
+          if (closed) return
+          destination = context.createMediaStreamDestination()
+          player.srcObject = destination.stream
+          await player.play()
+        }
       }
-      if (!closed) dispose = start(context, finish)
+      clearTimeout(timeout)
+      if (!closed) dispose = start(context, finish, destination)
     } catch { finish(true) }
   }
   void begin()
@@ -63,11 +81,11 @@ function monitorMic(context, stream, onLevel, finish) {
   }
 }
 
-function playChime(context, finish) {
+function playChime(context, finish, destination) {
   const tone = context.createOscillator()
   const volume = context.createGain()
   tone.connect(volume)
-  volume.connect(context.destination)
+  volume.connect(destination)
   const start = context.currentTime
   for (const [offset, hz] of [[0, 523.25], [.32, 659.25]]) {
     const at = start + offset
@@ -120,7 +138,7 @@ function text(element, message) {
   if (element.textContent !== value) element.textContent = value
 }
 
-export function createAudioCheck({ isJoiningOrInCall }) {
+export function createAudioCheck({ isJoiningOrInCall, getAudioOutput = () => null }) {
   const preview = makeControls(id('preview-audio-check'))
   const settings = makeControls(id('settings-audio-check'))
   const dialog = id('settings-dialog')
@@ -128,6 +146,8 @@ export function createAudioCheck({ isJoiningOrInCall }) {
   let current, stopMeter, stopSound
   let detected, unavailable, playing, failed, ignoreUntil
   let hot = 0, quiet = 0, advice = ''
+  let sink = '', sending = false, blocked = ''
+  settings.container.hidden = false
 
   function update() {
     if (!current) return
@@ -137,11 +157,10 @@ export function createAudioCheck({ isJoiningOrInCall }) {
     current.meter.hidden = unavailable
     text(current.label, !stream ? 'Microphone muted' : unavailable ? 'Mic level unavailable' :
       advice || (inCall ? 'Mic level' : detected ? 'Sound detected' : 'Speak to test'))
-    current.speaker.hidden = inCall
-    current.speaker.setAttribute('aria-disabled', String(playing))
+    current.speaker.setAttribute('aria-disabled', String(playing || !!blocked))
     text(current.speaker, 'Test speakers')
-    current.status.className = failed ? 'hint' : 'visually-hidden'
-    text(current.status, failed ? 'Could not play the test sound.' : playing ? 'Playing test sound…' : '')
+    current.status.className = failed || blocked ? 'hint' : 'visually-hidden'
+    text(current.status, blocked || (failed ? 'Could not play the test sound.' : playing ? 'Playing test sound…' : ''))
   }
 
   function measure(level, clipped, silent) {
@@ -174,17 +193,23 @@ export function createAudioCheck({ isJoiningOrInCall }) {
   function render(data) {
     const audio = data ? (data.localMicrophoneOn ? data.local.audio : null) : stream
     const inCall = isJoiningOrInCall()
+    if (data) sending = data.local.audio || data.screenAudio || data.pending?.has('audio') || data.pending?.has('screen')
+    const output = getAudioOutput()
+    const selected = output?.selected ?? ''
+    // Even a strictly local sound can leak acoustically into the mic,
+    // or digitally through a system-audio share.
+    blocked = output?.paused ? 'Speakers unavailable. Choose another output in Audio settings.' :
+      inCall && sending ? 'Mute your mic and stop sharing audio before testing.' : ''
     const hidePreview = inCall || id('join-form').hidden
-    const hideSettings = inCall && !audio
     if (preview.container.hidden !== hidePreview) preview.container.hidden = hidePreview
-    if (settings.container.hidden !== hideSettings) settings.container.hidden = hideSettings
     let next = null
     if (!document.hidden) {
-      if (dialog.open && !hideSettings && !id('audio-settings').hidden) next = settings
+      if (dialog.open && !id('audio-settings').hidden) next = settings
       if (!dialog.open && !hidePreview) next = preview
     }
-    if (current !== next || audio !== stream || (inCall && playing)) {
+    if (current !== next || audio !== stream || sink !== selected || (blocked && playing)) {
       stop()
+      sink = selected
       stream = audio
       current = next
       current?.setLevel(0)
@@ -200,7 +225,7 @@ export function createAudioCheck({ isJoiningOrInCall }) {
 
   for (const controls of [preview, settings]) {
     controls.speaker.addEventListener('click', () => {
-      if (playing || document.hidden || current !== controls || isJoiningOrInCall()) return
+      if (playing || blocked || document.hidden || current !== controls) return
       playing = true
       failed = false
       current.setLevel(0)
@@ -210,7 +235,7 @@ export function createAudioCheck({ isJoiningOrInCall }) {
         playing = false
         ignoreUntil = performance.now() + 550
         update()
-      })
+      }, sink)
     })
   }
   dialog.addEventListener('close', () => render())

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CallView } from '../call-view.js'
+import { createAudioOutput } from '../input-picker.js'
 
 function stage(t) {
   const elements = new Map()
@@ -88,7 +89,7 @@ function fullscreenFixture(t, kind = 'screen', extra) {
   const call = byId('fullscreen-call')
   call.append(document.createElement('span'))
   const remote = { [kind]: { stream: {} } }
-  const session = { participants: [{ peerId: 'remote', name: 'Casey' }] }
+  const session = { participants: [{ peerId: 'remote', userId: 'verified-guest', name: 'Casey' }] }
   const data = { local: {}, remote: new Map([['remote', remote]]), background: {} }
   if (extra) {
     session.participants.push({ peerId: 'other', name: 'Sam' })
@@ -104,8 +105,61 @@ function fullscreenFixture(t, kind = 'screen', extra) {
     byId('stage').closest = () => button
     byId('stage').dispatchEvent(new Event('click'))
   }
-  return { view, writes, tile, video, button, click, call, remote, render, data }
+  return { view, writes, tile, video, button, click, call, remote, render, data, session, byId }
 }
+
+for (const kind of ['screen', 'camera']) {
+  test('reconnecting ' + kind + ' keeps the view but immediately drops old media', t => {
+    const { view, tile, video, click, render, data, session, byId } = fullscreenFixture(t, kind)
+    if (kind === 'camera') {
+      byId('stage').closest = () => tile.find('tile-pin')
+      byId('stage').dispatchEvent(new Event('click'))
+    }
+    click()
+    const person = session.participants[0]
+    person.connected = false
+    data.remote.clear()
+    render()
+    assert.equal(video.srcObject, null)
+    t.mock.timers.tick(60000)
+    assert.equal(view.fullscreenTile, 'remote/' + kind)
+    person.peerId = 'new-transport'
+    person.connected = true
+    render()
+    t.mock.timers.tick(2500)
+    const stream = {}
+    data.remote.set(person.peerId, { [kind]: { stream } })
+    render()
+    t.mock.timers.tick(95000)
+    assert.equal(video.srcObject, stream)
+    assert.equal(view.fullscreenTile, person.peerId + '/' + kind)
+    assert.equal(view.pinned, view.fullscreenTile)
+    assert.equal(tile.find('tile-options').dataset.peer, person.peerId)
+    assert.equal(tile.find('tile-pin').dataset.pin, view.pinned)
+    click()
+    assert.equal(view.fullscreenTile, null)
+  })
+}
+
+test('a new participant with the same name cannot take over another camera view', t => {
+  const { view, click, render, data, session } = fullscreenFixture(t, 'camera')
+  click()
+  session.participants[0] = { name: 'Casey', peerId: 'other', userId: 'new-person' }
+  data.remote.set('other', { camera: { stream: {} } })
+  render()
+  assert.equal(view.fullscreenTile, null)
+})
+
+test('an interrupted screen returns to the gallery if video never returns', t => {
+  const { view, click, render, data, session } = fullscreenFixture(t)
+  click()
+  session.participants[0].connected = false
+  data.remote.clear()
+  render()
+  t.mock.timers.tick(91000)
+  assert.equal(view.fullscreenTile, null)
+  assert.equal(view.pinned, null)
+})
 
 test('WebKit presents a live screen from the tap even in viewport mode, then returns to that call', async t => {
   const { view, writes, tile, video, button, click, call } = fullscreenFixture(t)
@@ -233,6 +287,43 @@ test('older iPad reports fullscreen via prefixed events after the request return
   document.dispatchEvent(new Event('webkitfullscreenchange'))
   await Promise.resolve()
   assert.equal(call.getAttribute('aria-pressed'), 'false')
+})
+
+test('speaker routing covers voice and shared screen audio, preserving participant mutes and screen video', async t => {
+  const { byId } = stage(t)
+  document.body = byId('body')
+  const person = { name: 'Guest', peerId: 'guest' }
+  const session = { participants: [person] }
+  const remote = { microphoneOn: true, audio: { stream: {} }, screen: { stream: {}, hasAudio: true } }
+  const media = { remote: new Map([['guest', remote]]), local: {}, background: {} }
+  const render = () => view.renderTiles(session, media)
+  const output = createAudioOutput('', render, () => {})
+  const view = new CallView({ onPin: render, getAudioOutput: () => output })
+  render()
+  const voice = document.body.find('media-audio')
+  const screen = byId('focus-tile').firstElementChild.firstElementChild
+  for (const el of [voice, screen]) el.setSinkId = async value => { el.sinkId = value }
+  output.select('headset')
+  assert.equal(voice.muted, true)
+  assert.equal(screen.muted, true)
+  await Promise.resolve()
+  assert.equal(voice.muted, false)
+  assert.equal(screen.muted, false)
+  assert.equal(screen.sinkId, 'headset')
+  assert.equal(voice.sinkId, 'headset')
+  output.unavailable()
+  assert.equal(voice.muted, true)
+  assert.equal(screen.muted, true)
+  assert.equal(screen.srcObject, remote.screen.stream)
+  person.muted = true
+  const resume = byId('enable-playback')
+  assert.equal(resume.textContent, 'Use default speakers')
+  resume.dispatchEvent(new Event('click'))
+  await Promise.resolve()
+  assert.equal(screen.muted, false)
+  assert.equal(voice.muted, true)
+  assert.equal(screen.sinkId, '')
+  assert.equal(resume.hidden, true)
 })
 
 test('speaker and quality updates preserve streams, controls, pinning and mute indicators', async t => {

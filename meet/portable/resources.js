@@ -60,13 +60,21 @@ function fromPage(name) {
   })
 }
 
-export async function readAsset(name, { integrity, signal } = {}) {
+// The decoded bytes already own a complete buffer. Skip copying large
+// weights into and back out of a synthetic Response in the workers.
+export async function readBinary(name, { integrity, signal } = {}) {
   signal?.throwIfAborted()
   const bytes = decode(typeof document === 'undefined' ? await fromPage(name) : block(name))
   if (integrity) {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
     if (integrity !== 'sha256-' + btoa(String.fromCharCode(...digest))) throw Error('Framing model mismatch')
   }
+  signal?.throwIfAborted()
+  return bytes.buffer
+}
+
+export async function readAsset(name, options) {
+  const bytes = await readBinary(name, options)
   const type = name.endsWith('.webp') ? 'image/webp' : 'application/octet-stream'
   return new Response(bytes, { headers: { 'Content-Type': type } })
 }

@@ -12,7 +12,8 @@ const recordingSoak = process.argv.includes('--record-call')
 const cycle = process.argv.includes('--media-cycle') ? await import('./media-cycle.mjs') : null
 const screens = process.argv.includes('--screens')
 const portable = process.argv.includes('--portable')
-const groupCall = portable ? await import('./check-portable.mjs') :
+const groupCall = process.argv.includes('--outages') ? await import('./check-outages.mjs') :
+  portable ? await import('./check-portable.mjs') :
   screens ? await import('./screens.mjs') : process.argv.includes('--group') ? await import('./group-call.mjs') : null
 // At eight participants, mirroring seven relays through Playwright's
 // control channel can delay the test driver itself. Reuse the same relay
@@ -328,7 +329,8 @@ async function checkRemoval(host, guest, joinLate) {
 async function run(mode, guestClient) {
   if (groupCall) {
     try {
-      await groupCall.run({ browser, makePage: () => makePage(root), home, joined, load, local })
+      await groupCall.run({ browser, makePage: () => makePage(root), home, joined, load, local,
+        setRelayOutage: value => { offline = value } })
       assert.deepEqual(errors, [])
       return { mode, passed: 1 }
     } finally {

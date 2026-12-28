@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createInputPicker, inputChoices, revealInputs } from '../input-picker.js'
+import { createAudioOutput, createInputPicker, inputChoices, revealInputs } from '../input-picker.js'
 
 const devices = [
   { kind: 'audiooutput', deviceId: 'speakers', label: 'Speakers' },
@@ -10,6 +10,46 @@ const devices = [
   { kind: 'videoinput', deviceId: 'front', label: 'Webcam' },
   { kind: 'videoinput', deviceId: 'back', label: 'Webcam' },
 ]
+
+test('routing waits for the current choice and serializes changes on each remote stream', async () => {
+  const output = createAudioOutput('a', () => {}, assert.fail)
+  const waits = []
+  const remote = { isConnected: true, sinkId: '', async setSinkId(value) {
+    const wait = Promise.withResolvers()
+    waits.push(wait)
+    await wait.promise
+    this.sinkId = value
+  } }
+  assert.equal(output.ready(remote), false)
+  output.select('b')
+  assert.equal(output.ready(remote), false)
+  assert.equal(waits.length, 1)
+  waits[0].resolve()
+  await waits[0].promise
+  await Promise.resolve()
+  assert.equal(output.ready(remote), false)
+  assert.equal(waits.length, 2)
+  waits[1].resolve()
+  await waits[1].promise
+  await Promise.resolve()
+  assert.equal(output.ready(remote), true)
+  assert.equal(remote.sinkId, 'b')
+})
+
+test('unavailable headphones keep all streams muted until an explicit fallback', async t => {
+  const notify = t.mock.fn()
+  const output = createAudioOutput('headphones', () => {}, notify)
+  const audio = { isConnected: true, async setSinkId() { throw new Error('unplugged') } }
+  assert.equal(output.ready(audio), false)
+  await Promise.resolve()
+  assert.equal(output.paused, true)
+  assert.equal(output.ready({ sinkId: '' }), false)
+  assert.equal(output.ready({ sinkId: 'headphones' }), false)
+  assert.equal(notify.mock.callCount(), 1)
+  output.resume()
+  assert.equal(output.ready(audio), true)
+  assert.equal(output.selected, '')
+})
 
 test('lists only the requested input kind, distinguishes identical models and identifies the active default', () => {
   const mic = inputChoices(devices, 'audio', '', 'default')

@@ -1,6 +1,6 @@
 # Portable Room to Meet
 
-Download [meet.html](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.21.0/meet.html) from the [0.21.0 release](https://github.com/pseudosavant/ps-web-tools/releases/tag/room-to-meet-v0.21.0). The single file is 16,895,450 bytes. Its optional [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.21.0/meet.html.sha256) is for verification. Only the HTML file goes on your server.
+Download [meet.html](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.22.0/meet.html) from the [0.22.0 release](https://github.com/pseudosavant/ps-web-tools/releases/tag/room-to-meet-v0.22.0). The single file is 16,924,182 bytes. Its optional [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.22.0/meet.html.sha256) is for verification. Only the HTML file goes on your server.
 
 ## Host a copy
 
@@ -25,6 +25,8 @@ This produces `meet/meet.html` and `meet/meet.html.sha256`. Both are ignored by 
 ```powershell
 uv run --offline --locked meet/build.py --check
 ```
+
+The build displays the exact file size and its gzip level 6 size. For a per-asset report, add `--report sizes.json`. Save reports outside the web root. Compare the next build with `--compare sizes.json`. Add `--max-gzip 13000000` for a compressed size check. The standard 20 MB limit applies to the uncompressed HTML. The report counts the actual encoded bytes of each resource. Its compressed total uses one continuous gzip stream. Separate compressed resource sizes are useful estimates and do not add up exactly.
 
 The verifier rebuilds in a temporary folder and compares both files byte for byte. The initial run can download Python and the platform-specific [esbuild-bin](https://pypi.org/project/esbuild-bin/) wheel. The script pins the package. The adjacent lockfile records the wheel hashes. This package distributes the esbuild binary for Python. No Node installation, project environment or npm install is needed to package the app. The browser test harness still uses Node and Playwright.
 

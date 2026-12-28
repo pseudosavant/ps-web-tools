@@ -49,13 +49,17 @@ function retireIdleReceivers(pc, received) {
   }
 }
 
+function missingInput(error) {
+  return error.constraint === 'deviceId' || ['NotFoundError', 'DevicesNotFoundError'].includes(error.name)
+}
+
 function inputFailure(kind, error) {
   if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)) {
     return kind === 'audio'
       ? 'Microphone access is blocked. Check your browser and device permissions.'
       : 'Camera access is blocked. Check your browser and device permissions.'
   }
-  if (error.constraint === 'deviceId' || ['NotFoundError', 'DevicesNotFoundError'].includes(error.name)) {
+  if (missingInput(error)) {
     return kind === 'audio'
       ? 'No microphone found. Connect one or choose another input.'
       : 'No camera found. Check the connection and try again.'
@@ -280,6 +284,7 @@ function connectionStats(record, reports) {
   let nominated
   let received = 0
   let lost = 0
+  let remoteLoss = null
   let jitter = 0
   let hasAudio = false
   let incoming = 0
@@ -295,12 +300,23 @@ function connectionStats(record, reports) {
     const sample = record.packetSamples?.get(report.id)
     const receivedDelta = difference(sample, report, 'packetsReceived')
     const lostDelta = difference(sample, report, 'packetsLost')
-    packetSamples.set(report.id, { packetsReceived: report.packetsReceived, packetsLost: report.packetsLost })
+    const { packetsReceived, packetsLost, timestamp } = report
+    packetSamples.set(report.id, { packetsReceived, packetsLost, timestamp })
     if (audio) {
-      // Transfer pacing continues to consider audio feedback in both directions.
+      // An unchanged receiver report is not a second warning. A muted
+      // incoming mic can also retain its last jitter value indefinitely.
+      if (sample && (timestamp <= sample.timestamp ||
+          (receivedDelta === 0 && !(lostDelta > 0)))) continue
       hasAudio = true
-      received += receivedDelta ?? 0
-      lost += lostDelta ?? 0
+      if (receivedDelta !== null && lostDelta !== null) {
+        received += receivedDelta
+        lost += lostDelta
+      }
+      // Remote reports often have a fraction but no packet total. Do
+      // not dilute that uplink signal with a healthy incoming microphone.
+      if (!inbound && Number.isFinite(report.fractionLost) && report.fractionLost >= 0 && report.fractionLost <= 1) {
+        remoteLoss = Math.max(remoteLoss ?? 0, report.fractionLost * 100)
+      }
       jitter = Math.max(jitter, number(report.jitter) ?? 0)
     }
     if (inbound && receivedDelta !== null && lostDelta !== null) {
@@ -320,7 +336,7 @@ function connectionStats(record, reports) {
     // One lost packet on a nearly idle stream is too little data for a useful estimate.
     incomingLossPct: incoming + missing >= 20 ? missing * 100 / (incoming + missing) : null,
     audioJitterMs: hasAudio ? jitter * 1000 : null,
-    audioLossPct: received + lost > 0 ? lost * 100 / (received + lost) : null
+    audioLossPct: received + lost >= 20 ? Math.max(remoteLoss ?? 0, lost * 100 / (received + lost)) : remoteLoss
   }
 }
 
@@ -443,6 +459,7 @@ export class MeetingMedia extends EventTarget {
         outputHeight: this.#background.outputHeight, detail: this.#background.detail, ...this.#backgroundStatus
       },
       receiving: { ...this.#receiving },
+      dataSaver: this.#adaptive.dataSaver,
       quality: { camera: { ...this.#quality.camera }, screen: { ...this.#quality.screen } },
       processing: { ...this.#processing },
       actualProcessing,
@@ -650,6 +667,12 @@ export class MeetingMedia extends EventTarget {
     // Older peers ignore the optional hint and still understand the profile.
     if (this.#mobile && state.wants.camera !== 'off') state.wants.compactCamera = true
     if (preferences.galleryCamera && state.wants.camera !== 'off') state.wants.galleryCamera = preferences.galleryCamera
+    if (this.#adaptive.dataSaver && state.wants.camera !== 'off') {
+      // Leave plain filmstrip thumbnails small. Older peers can ignore
+      // the optional gallery hint and still send a low-cost thumbnail.
+      if (state.wants.camera !== 'thumbnail' || state.wants.galleryCamera) state.wants.galleryCamera = 'medium'
+      state.wants.camera = 'thumbnail'
+    }
     const next = JSON.stringify(state)
     if (!request && next === record.lastProfile) return
     record.lastProfile = next
@@ -770,6 +793,11 @@ export class MeetingMedia extends EventTarget {
     this.#updateProcessingSize()
   }
 
+  #processingHeight() {
+    const height = processingHeight(this.#previewDemand, this.#records)
+    return this.#adaptive.dataSaver ? Math.min(height, 360) : height
+  }
+
   #updateProcessingSize() {
     const work = this.#backgroundWork
     // A pending viewer needs normal cadence before their sender starts.
@@ -785,14 +813,14 @@ export class MeetingMedia extends EventTarget {
       work.effect.setPreviewOnly(preview)
     }
     if (!work?.effect?.setViewHeight) return
-    const next = processingHeight(this.#previewDemand, this.#records)
+    const next = this.#processingHeight()
     if (next < work.viewHeight) {
       // Opening a panel or changing pins is often temporary. Reduce after
       // the layout settles, restore on the first larger request.
       work.sizeTimer ??= setTimeout(() => {
         work.sizeTimer = null
         if (work !== this.#backgroundWork) return
-        work.viewHeight = processingHeight(this.#previewDemand, this.#records)
+        work.viewHeight = this.#processingHeight()
         work.effect.setViewHeight(work.viewHeight)
       }, 1500)
       return
@@ -1216,6 +1244,15 @@ export class MeetingMedia extends EventTarget {
 
   #captured(kind) { return kind === 'camera' ? this.#cameraInput : this.#local[kind] }
 
+  #resetInput(kind) {
+    // A disconnected headset must never turn on the built-in mic by itself.
+    // Reset only this tab's selection and wait for another explicit start.
+    this.#inputDevices[kind] = ''
+    return kind === 'audio'
+      ? 'Selected microphone unavailable. Retry to use the default microphone.'
+      : 'Camera unavailable. Retry to use the default camera.'
+  }
+
   async setInputDevice(kind, deviceId) {
     if (this.#disposed || !Object.hasOwn(this.#inputDevices, kind) || typeof deviceId !== 'string' ||
         this.#pending.has(kind)) return false
@@ -1332,6 +1369,14 @@ export class MeetingMedia extends EventTarget {
           const switching = this.#pending.has(kind) && this.#pending.get(kind) !== token
           this.#release([kind], switching)
           if (switching) return
+          if (this.#inputDevices[kind]) {
+            const message = this.#resetInput(kind)
+            if (kind === 'audio') this.#microphoneError = message
+            else this.#cameraError = message
+            this.#notice(t(message))
+            this.#change()
+            return
+          }
           const label = captureLabels[kind]
           this.#notice(kind === 'screen' ? 'Screen sharing stopped.' : t('The {source} stopped. You can turn it on again when the device is available.', { source: t(label) }))
         }
@@ -1354,7 +1399,8 @@ export class MeetingMedia extends EventTarget {
         const label = captureLabels[kind]
         const denied = ['NotAllowedError', 'PermissionDeniedError'].includes(error.name)
         if (kind === 'camera' || kind === 'audio') {
-          const message = inputFailure(kind, error)
+          const message = replacement === undefined && this.#inputDevices[kind] && missingInput(error)
+            ? this.#resetInput(kind) : inputFailure(kind, error)
           // A failed switch can leave the previous input working.
           if (kind === 'camera' && !this.#cameraInput) this.#cameraError = message
           if (kind === 'audio' && !this.#local.audio) this.#microphoneError = message
@@ -1497,7 +1543,7 @@ export class MeetingMedia extends EventTarget {
     // low sender cap even if the camera still supplies high-resolution video.
     const denoise = this.#background.denoise && (this.#quality.camera.height || 720) >= 720
     const work = { controller: new AbortController(), effect: null, excludeRenderer, denoise,
-      viewHeight: processingHeight(this.#previewDemand, this.#records) }
+      viewHeight: this.#processingHeight() }
     this.#backgroundWork = work
     this.#backgroundStatus = { status: 'loading', backend: null }
     const settings = {
@@ -1677,6 +1723,18 @@ export class MeetingMedia extends EventTarget {
     if (!videoKinds.includes(kind) || this.#receiving[kind] === Boolean(enabled)) return
     this.#receiving[kind] = Boolean(enabled)
     for (const record of this.#records.values()) this.#publishProfile(record)
+    this.#change()
+  }
+
+  setDataSaver(enabled) {
+    if (this.#disposed || Boolean(enabled) === this.#adaptive.dataSaver) return
+    this.#adaptive.dataSaver = Boolean(enabled)
+    this.#updateProcessingSize()
+    // Preserve the original preferences, active tracks and publications.
+    for (const record of this.#records.values()) {
+      this.#publishProfile(record)
+      this.#schedule(record)
+    }
     this.#change()
   }
 

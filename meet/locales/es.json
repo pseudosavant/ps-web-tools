@@ -1,4 +1,6 @@
 {
+  "Data saver": "Ahorro de datos",
+  "Lower camera quality and share fewer screen frames to save bandwidth for audio.": "Reduce la calidad de la cámara y los fotogramas al compartir pantalla para dar prioridad al audio.",
   "Local camera opened": "Cámara local abierta",
   "Outgoing camera enabled": "Envío de vídeo activado",
   "First encode observed": "Primera codificación detectada",
@@ -803,5 +805,17 @@
   "Edit meeting": "Editar reunión",
   "Turn off saving on shared devices.": "Desactiva el guardado en dispositivos compartidos.",
   "Meeting details": "Detalles de la reunión",
-  "Keep a copy of your start link. This meeting is only in this tab.": "Guarda una copia de tu enlace para iniciar la llamada. Esta reunión solo está en esta pestaña."
+  "Keep a copy of your start link. This meeting is only in this tab.": "Guarda una copia de tu enlace para iniciar la llamada. Esta reunión solo está en esta pestaña.",
+  "Speakers": "Altavoces",
+  "Choose speakers": "Elegir altavoces",
+  "Remember mic, camera and speakers in this browser": "Recordar el micrófono, la cámara y los altavoces en este navegador",
+  "Audio troubleshooting": "Solucionar problemas de audio",
+  "Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.": "Revisa el volumen y la salida de audio en los ajustes del sistema. Si no se oye el micrófono, comprueba el botón de silencio y los permisos del navegador.",
+  "Use default speakers": "Usar altavoces predeterminados",
+  "Speakers unavailable. Choose another output in Audio settings.": "Altavoces no disponibles. Elige otra salida en los ajustes de audio.",
+  "Speaker {number}": "Altavoz {number}",
+  "Could not switch speakers. Check browser permissions or choose another output.": "No se pudo cambiar de altavoces. Revisa los permisos del navegador o elige otra salida.",
+  "Mute your mic and stop sharing audio before testing.": "Silencia el micrófono y deja de compartir audio antes de la prueba.",
+  "Selected microphone unavailable. Retry to use the default microphone.": "El micrófono elegido no está disponible. Vuelve a intentarlo para usar el predeterminado.",
+  "Camera unavailable. Retry to use the default camera.": "Cámara no disponible. Vuelve a intentarlo para usar la predeterminada."
 }

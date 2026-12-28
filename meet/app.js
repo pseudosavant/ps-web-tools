@@ -24,7 +24,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.21.0'
+const version = '0.22.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoMetricsKey = 'ps-web-tools-meeting-video-metrics'
@@ -86,6 +86,7 @@ let backgroundImageSaves = Promise.resolve()
 let backgroundSupport
 let entryFeedback = { message: '', reason: '', values: {} }
 const view = new CallView({
+  getAudioOutput: () => inputPicker.output,
   onPin: renderMedia,
   onGrid: updateTileDemand,
   onPersonAction: performPersonAction,
@@ -117,10 +118,12 @@ function rememberName(name) {
   invitations.identity()
 }
 
-const audioCheck = createAudioCheck({ isJoiningOrInCall: () => Boolean(active) })
+const audioCheck = createAudioCheck({ isJoiningOrInCall: () => Boolean(active), getAudioOutput: () => inputPicker.output })
 const setCallSession = createCallLifetime({ timer: id('call-time'), keepAwake: id('keep-awake') })
 const inputPicker = createInputPicker({
   getMedia: () => media,
+  onOutputChange: renderMedia,
+  notify,
   showDialogue,
   checkBackgroundSupport,
   selectBackground,
@@ -176,7 +179,7 @@ function setFeedback(message = '', reason = '', values = {}) {
 
 function freshMedia() {
   releasePushToTalk()
-  const choices = media?.getState().inputDevices
+  const choices = media?.getState().inputDevices ?? inputPicker.initialInputs
   media?.dispose()
   media = new MeetingMedia({
     startup: () => active?.startupTiming,
@@ -184,7 +187,7 @@ function freshMedia() {
     getSessionId: () => active?.session?.sessionId,
     getParticipantId: peerId => active?.session?.activeCall.userIdFor(peerId),
   })
-  // Carry choices through a rejoin in this tab. Device IDs never need storage.
+  // Keep this tab's choices through a rejoin. Restoring IDs never starts capture.
   for (const [kind, choice] of Object.entries(choices ?? {})) {
     if (choice) void media.setInputDevice(kind, choice)
   }
@@ -208,6 +211,7 @@ function freshMedia() {
   })
   media.setVideoMetrics(metrics.checked)
   media.setHardwareEncoding(id('hardware-encoding').checked)
+  media.setDataSaver(id('data-saver').checked)
   media.addEventListener('speakingchange', event => {
     if (event.target === media && active && !active.exiting) view.renderSpeaking(event.detail)
   })
@@ -549,6 +553,7 @@ function onSessionChange(run, state) {
   if (endedPhases.has(state.phase)) { finishRun(run, state.phase); return }
   if (run.exiting) return
 
+  run.syncRecovery?.(state.participants)
   const call = run.session.activeCall
   const allowed = new Set(call.targets())
   for (const peerId of run.allowed) {
@@ -627,10 +632,11 @@ function enterMeeting({ justCreated = false } = {}) {
 
 async function connectRun(run, name, justCreated) {
   try {
-    const { room, releaseIdentity, organizerKeys, joinCall } = await connectMeeting(run.invite, {
+    const { room, releaseIdentity, organizerKeys, joinCall, syncRecovery } = await connectMeeting(run.invite, {
       signal: run.connectionSetup.signal, timing: run.startupTiming,
     })
     run.room = room
+    run.syncRecovery = syncRecovery
     run.releaseIdentity = releaseIdentity
     if (run.exiting) return
     run.unsubscribers.push(room.onError(error => reportRoomError(run, error)))
@@ -1352,6 +1358,7 @@ id('confirm-clear').addEventListener('click', async () => {
   discardPreviewKeys?.()
   discardPreviewKeys = null
   clearTemporaryKeys()
+  inputPicker.forget()
   // One unavailable storage API must not prevent clearing the others.
   const cleared = await Promise.all([clearMeetingData(backgroundImageSaves), recordings.clear()])
   if (cleared.every(Boolean)) {
@@ -1487,7 +1494,7 @@ shortcutsEnabled.addEventListener('change', () => {
 id('people-connections').addEventListener('toggle', event => { if (event.currentTarget.open) renderConnections() })
 id('receive-camera').addEventListener('change', event => media.setReceiving('camera', event.target.checked))
 id('receive-screen').addEventListener('change', event => media.setReceiving('screen', event.target.checked))
-for (const setting of ['keep-awake', 'hide-self', 'hardware-encoding', 'keep-people-in-frame']) {
+for (const setting of ['keep-awake', 'hide-self', 'hardware-encoding', 'keep-people-in-frame', 'data-saver']) {
   const field = id(setting)
   const key = 'ps-web-tools-meeting-' + setting
   try {
@@ -1497,6 +1504,7 @@ for (const setting of ['keep-awake', 'hide-self', 'hardware-encoding', 'keep-peo
   field.addEventListener('change', () => {
     if (setting === 'hide-self') renderMedia()
     if (setting === 'hardware-encoding') media.setHardwareEncoding(field.checked)
+    if (setting === 'data-saver') media.setDataSaver(field.checked)
     if (setting === 'keep-people-in-frame') view.setAutoFraming(field.checked)
     try { localStorage.setItem(key, field.checked ? 'on' : 'off') } catch { /* Keep the choice for this tab. */ }
   })

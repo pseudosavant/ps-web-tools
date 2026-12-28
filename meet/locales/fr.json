@@ -1,4 +1,6 @@
 {
+  "Data saver": "Économiseur de données",
+  "Lower camera quality and share fewer screen frames to save bandwidth for audio.": "Réduisez la qualité vidéo et la fréquence des images partagées pour préserver la bande passante réservée au son.",
   "Local camera opened": "Caméra locale ouverte",
   "Outgoing camera enabled": "Envoi vidéo activé",
   "First encode observed": "Premier encodage détecté",
@@ -803,5 +805,17 @@
   "Edit meeting": "Modifier la réunion",
   "Turn off saving on shared devices.": "Désactivez la sauvegarde des réunions sur les appareils partagés.",
   "Meeting details": "Détails de la réunion",
-  "Keep a copy of your start link. This meeting is only in this tab.": "Gardez une copie de votre lien de démarrage. Cette réunion n’est disponible que dans cet onglet."
+  "Keep a copy of your start link. This meeting is only in this tab.": "Gardez une copie de votre lien de démarrage. Cette réunion n’est disponible que dans cet onglet.",
+  "Speakers": "Haut-parleurs",
+  "Choose speakers": "Choisir les haut-parleurs",
+  "Remember mic, camera and speakers in this browser": "Mémoriser le micro, la caméra et les haut-parleurs dans ce navigateur",
+  "Audio troubleshooting": "Résoudre les problèmes audio",
+  "Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.": "Vérifiez le volume et la sortie audio dans les réglages du système. Si le micro reste muet, vérifiez le bouton de coupure du son et les autorisations du navigateur.",
+  "Use default speakers": "Utiliser les haut-parleurs par défaut",
+  "Speakers unavailable. Choose another output in Audio settings.": "Haut-parleurs indisponibles. Choisissez une autre sortie dans les réglages audio.",
+  "Speaker {number}": "Haut-parleur {number}",
+  "Could not switch speakers. Check browser permissions or choose another output.": "Impossible de changer de haut-parleurs. Vérifiez les autorisations du navigateur ou choisissez une autre sortie.",
+  "Mute your mic and stop sharing audio before testing.": "Coupez votre micro et arrêtez le partage audio avant le test.",
+  "Selected microphone unavailable. Retry to use the default microphone.": "Micro sélectionné indisponible. Réessayez pour utiliser le micro par défaut.",
+  "Camera unavailable. Retry to use the default camera.": "Caméra indisponible. Réessayez pour utiliser la caméra par défaut."
 }

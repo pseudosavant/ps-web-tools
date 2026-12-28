@@ -364,11 +364,15 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       displayedFps: count ? round(delta('frames') / count / elapsed) : null,
       worstGap: Math.round(Math.max(...after.map(p => p.gap))), decoded: delta('decoded'), encoded: delta('encoded'),
       ...local?.counters, ...await hardware })
-    if (stage === 'gallery' || stage === 'rejoined') {
+    if (['gallery', 'saver', 'saver-off', 'rejoined'].includes(stage)) {
       assert.equal(total(after, 'links'), 2 * size * (size - 1), 'A lobby or call connection dropped')
       assert.equal(total(after, 'activeAudio'), audio, 'Missing microphone energy')
       assert.equal(count, cameras * (size - 1), 'Camera stopped playing')
       assert.ok(after.every((row, index) => row.samples > before[index].samples), 'No new audio samples at a receiver')
+      if (stage === 'saver') {
+        assert.equal(total(after, 'sending'), count, 'Missing outgoing camera statistics')
+        assert.ok(after.every(row => row.height.every(h => h <= 360)), 'Uncapped camera')
+      }
     }
     if (stress && ['focused', 'screen', 'rejoined'].includes(stage)) {
       assert.ok(await all(page => page.isVisible('#record-bar[data-phase=live]')).then(rows => rows.every(Boolean)), 'Lost recording notice')
@@ -429,6 +433,26 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       }) })
     await wait(2000)
     await measure(earlyLoss ? 'restricted' : 'gallery')
+    if (process.env.SAVER_COMPARE === '1') {
+      // Change both ends of the same live streams. Retain all the audio
+      // checks and leave time for the effects pipeline to resize.
+      for (const enabled of [true, false]) {
+        const before = await read()
+        await all(page => page.evaluate(value => {
+          const input = document.querySelector('#data-saver')
+          if (input.checked !== value) input.click()
+          if (input.checked !== value) throw new Error('Data saver did not toggle')
+        }, enabled))
+        await wait(5000)
+        const after = await read()
+        log({ stage: 'saver-switch', enabled, worstGap: Math.round(Math.max(...after.map(p => p.gap))),
+          worstUi: Math.round(Math.max(...after.map(p => p.stalls.worst))),
+          audio: total(after, 'activeAudio'), video: total(after, 'video') })
+        assert.ok(after.every((row, i) => row.samples > before[i].samples && row.attempts === before[i].attempts),
+          'Interrupted audio or reconnection during Data saver change')
+        await measure(enabled ? 'saver' : 'saver-off')
+      }
+    }
     if (process.env.MIC_RENEGOTIATE === '1') {
       for (const page of [host, others[0]]) {
         await read()

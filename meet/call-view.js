@@ -198,6 +198,7 @@ export class CallView {
   #tiles = new Map()
   #audio = new Map()
   #blockedPlayback = new Set()
+  #getAudioOutput
   #playAttempts = new WeakMap()
   #pinned = null
   #speakerView = false
@@ -240,7 +241,8 @@ export class CallView {
   #fileLanguage
   #percent
 
-  constructor({ onPin, onGrid, onPersonAction, onFileAction }) {
+  constructor({ onPin, onGrid, onPersonAction, onFileAction, getAudioOutput }) {
+    this.#getAudioOutput = getAudioOutput
     this.#redrawStage = onPin
     this.#onGrid = onGrid
     byId('stage').addEventListener('click', event => {
@@ -310,6 +312,7 @@ export class CallView {
       this.#updateFileSubmit()
     })
     byId('enable-playback').addEventListener('click', () => {
+      this.#getAudioOutput?.().resume()
       for (const media of this.#blockedPlayback) this.#play(media)
     })
   }
@@ -727,18 +730,22 @@ export class CallView {
   #reflectPlayback() {
     const button = byId('enable-playback')
     const focused = document.activeElement === button
-    button.toggleAttribute('hidden', !this.#blockedPlayback.size)
-    setText(byId('audio-announcement'), button.hidden ? '' : t('Select Play audio to hear the meeting.'))
+    const paused = this.#getAudioOutput?.().paused
+    button.toggleAttribute('hidden', !paused && !this.#blockedPlayback.size)
+    setText(button, t(paused ? 'Use default speakers' : 'Play audio'))
+    setText(byId('audio-announcement'), button.hidden ? '' : t(paused ? 'Speakers unavailable. Choose another output in Audio settings.' : 'Select Play audio to hear the meeting.'))
     if (focused && button.hidden && !byId('call').hidden && !this.fullscreenTile) byId('dock-chat').focus()
   }
 
   #stream(media, stream, muted) {
+    // Route remote voice and screen audio before autoplay can expose sound.
+    if (stream && !muted && this.#getAudioOutput) muted = !this.#getAudioOutput().ready(media)
     const changed = media.srcObject !== stream || media.muted !== muted
+    if (media.muted !== muted) media.muted = muted
     if (media.srcObject !== stream) {
       stopPlaybackProbe(media)
       media.srcObject = stream
     }
-    if (media.muted !== muted) media.muted = muted
     if (changed) this.#blockedPlayback.delete(media)
     if (stream && (changed || (media.paused && !this.#blockedPlayback.has(media)))) this.#play(media)
   }
@@ -898,7 +905,8 @@ export class CallView {
     for (const tile of this.#tiles.values()) {
       if (tile.self || tile.kind !== 'camera' || !tile.pendingStream) continue
       const stats = connections.get(tile.peerId)
-      const visible = !document.hidden && !this.fullscreenTile && tile.connected && !interrupted(stats)
+      const visible = !document.hidden && (!this.fullscreenTile || this.#tiles.get(this.fullscreenTile) === tile) &&
+        tile.connected && !interrupted(stats)
       if (!needsPlaybackRestart(tile.video, visible ? stats?.cameraDecoded : undefined)) continue
       // Reattach just this element. Keep the admitted stream, microphone,
       // screen share and every other person's player running.
@@ -973,6 +981,54 @@ export class CallView {
     }, 2600)
   }
 
+  // Match the admitted identity across lobby and call transport changes.
+  // Reuse just the UI. Old streams are detached even while reconnecting.
+  #restoreView(person, kind, stream, media) {
+    if (!person.userId || person.isSelf || (kind === 'screen' && !this.#visibleShares.size)) return false
+    const key = person.peerId + '/' + kind
+    let tile = this.#tiles.get(key)
+    let moved = false
+    if (!tile) {
+      for (const [oldKey, previous] of this.#tiles) {
+        if (previous.userId !== person.userId || previous.kind !== kind || previous.self) continue
+        tile = previous
+        moved = true
+        this.#tiles.delete(oldKey)
+        this.#tiles.set(key, tile)
+        tile.peerId = person.peerId
+        tile.pin.dataset.pin = tile.fit.dataset.tileFit = tile.fullscreen.dataset.tileFullscreen = key
+        if (tile.options) tile.options.dataset.peer = person.peerId
+        if (this.#pinned === oldKey) this.#pinned = key
+        if (this.#pinBeforeShares === oldKey) this.#pinBeforeShares = key
+        if (this.#visibleShares.delete(oldKey)) this.#visibleShares.add(key)
+        this.#automaticPins = this.#automaticPins.map(id => id === oldKey ? key : id)
+        for (const item of this.#fullscreen) if (item.target === tile.element) item.key = key
+        break
+      }
+    }
+    if (!tile || tile.userId !== person.userId) return false
+    const unavailable = person.connected === false || interrupted(media.connections?.get(person.peerId))
+    if (stream || media.receiving?.[kind] === false ||
+        (kind === 'camera' && media.hiddenCameras?.has(person.peerId))) {
+      if (tile.restoring) clearTimeout(tile.restoreTimer)
+      tile.restoring = false
+      return false
+    }
+    if (tile.pendingStream && (moved || unavailable || tile.connected === false)) {
+      tile.restoring = true
+      tile.restorePhase = null
+    }
+    if (tile.restoring && tile.restorePhase !== unavailable) {
+      tile.restorePhase = unavailable
+      clearTimeout(tile.restoreTimer)
+      tile.restoreTimer = setTimeout(() => {
+        tile.restoring = false
+        this.#redrawStage()
+      }, unavailable ? 90000 : 10000)
+    }
+    return Boolean(tile.restoring)
+  }
+
   renderTiles(session, media) {
     const normal = byId('tiles')
     const focus = byId('focus-tile')
@@ -987,12 +1043,14 @@ export class CallView {
       const microphoneMuted = person.muted || person.connected === false || interrupted(media.connections?.get(person.peerId)) ||
         !(self ? media.localMicrophoneOn : remote?.microphoneOn)
       if (!self || !byId('hide-self').checked || session.participants.length === 1) {
-        descriptors.push({ key: `${person.peerId}/camera`, person, self, kind: 'camera', microphoneMuted,
-          stream: self ? media.local.camera : remote?.camera?.stream })
+        const stream = self ? media.local.camera : remote?.camera?.stream
+        const restoring = !self && this.#restoreView(person, 'camera', stream, media)
+        descriptors.push({ key: `${person.peerId}/camera`, person, self, kind: 'camera', microphoneMuted, stream, restoring })
       }
       const screen = self ? media.local.screen : remote?.screen?.stream
-      if (screen) descriptors.push({ key: `${person.peerId}/screen`, person, self, kind: 'screen',
-        stream: screen, hasAudio: remote?.screen?.hasAudio })
+      const restoring = !self && this.#restoreView(person, 'screen', screen, media)
+      if (screen || restoring) descriptors.push({ key: `${person.peerId}/screen`, person, self, kind: 'screen',
+        stream: screen, restoring, hasAudio: remote?.screen?.hasAudio })
       if (self || !remote?.audio?.stream) continue
       let audio = this.#audio.get(person.peerId)
       if (!audio) {
@@ -1016,7 +1074,7 @@ export class CallView {
     this.#updatePin(descriptors, visible)
     this.#updateSpeaker(descriptors, media)
     if (this.fullscreenTile && !descriptors.some(tile => tile.key === this.fullscreenTile &&
-        (tile.stream || (tile.self && tile.kind === 'camera' &&
+        (tile.stream || tile.restoring || (tile.self && tile.kind === 'camera' &&
           (media.background?.status === 'loading' || media.pending?.has('camera')))))) {
       this.#leaveFullscreen({ redraw: false })
     }
@@ -1044,7 +1102,7 @@ export class CallView {
       tile.status = !self && !screen && media.hiddenCameras?.has(person.peerId) ? t('Video off for you') :
         backgroundStatus === 'error' ? t('Camera processing failed. Camera off.') :
         backgroundStatus === 'loading' ? t('Starting camera effects…') :
-        paused ? t(screen ? 'Share paused' : 'Camera paused') : ''
+        paused ? t(screen ? 'Share paused' : 'Camera paused') : tile.restoring ? t('Waiting for video…') : ''
       this.#labelTile(tile, person.name, pinned, expanded, fullFrame)
       this.#renderDetail(tile, media)
       tile.microphone.toggleAttribute('hidden', !microphoneMuted)
@@ -1064,6 +1122,7 @@ export class CallView {
 
     for (const [key, tile] of this.#tiles) {
       if (!visible.has(key)) {
+        clearTimeout(tile.restoreTimer)
         clearTimeout(tile.reactionTimer)
         clearTimeout(tile.videoHintTimer)
         this.#stream(tile.video, null, true)
@@ -1428,6 +1487,7 @@ export class CallView {
     this.#network.clear()
     delete byId('stage').dataset.stageSized
     for (const tile of this.#tiles.values()) {
+      clearTimeout(tile.restoreTimer)
       clearTimeout(tile.reactionTimer)
       clearTimeout(tile.videoHintTimer)
       this.#stream(tile.video, null, true)

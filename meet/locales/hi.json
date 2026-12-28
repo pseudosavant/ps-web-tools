@@ -1,4 +1,6 @@
 {
+  "Data saver": "डेटा की बचत",
+  "Lower camera quality and share fewer screen frames to save bandwidth for audio.": "ऑडियो के लिए बैंडविड्थ बचाने के लिए कैमरे की क्वालिटी और स्क्रीन शेयर की फ़्रेम दर घटाएँ।",
   "Local camera opened": "स्थानीय कैमरा खुला",
   "Outgoing camera enabled": "कैमरे का वीडियो भेजना चालू हुआ",
   "First encode observed": "पहली बार एन्कोडिंग दर्ज हुई",
@@ -797,5 +799,17 @@
   "Edit meeting": "मीटिंग में बदलाव करें",
   "Turn off saving on shared devices.": "साझा डिवाइस पर मीटिंग सेव करने का विकल्प बंद रखें।",
   "Meeting details": "मीटिंग की जानकारी",
-  "Keep a copy of your start link. This meeting is only in this tab.": "कॉल शुरू करने वाले अपने लिंक की एक कॉपी रख लें। यह मीटिंग सिर्फ़ इसी टैब में है।"
+  "Keep a copy of your start link. This meeting is only in this tab.": "कॉल शुरू करने वाले अपने लिंक की एक कॉपी रख लें। यह मीटिंग सिर्फ़ इसी टैब में है।",
+  "Speakers": "स्पीकर",
+  "Choose speakers": "स्पीकर चुनें",
+  "Remember mic, camera and speakers in this browser": "इस ब्राउज़र में माइक, कैमरा और स्पीकर का चयन याद रखें",
+  "Audio troubleshooting": "ऑडियो की समस्या हल करें",
+  "Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.": "सिस्टम की सेटिंग में वॉल्यूम और ऑडियो आउटपुट जाँचें। अगर माइक से आवाज़ नहीं आ रही है, तो म्यूट स्विच और ब्राउज़र की अनुमतियाँ जाँचें।",
+  "Use default speakers": "डिफ़ॉल्ट स्पीकर इस्तेमाल करें",
+  "Speakers unavailable. Choose another output in Audio settings.": "स्पीकर उपलब्ध नहीं हैं। ऑडियो सेटिंग में कोई दूसरा आउटपुट चुनें।",
+  "Speaker {number}": "स्पीकर {number}",
+  "Could not switch speakers. Check browser permissions or choose another output.": "स्पीकर बदले नहीं जा सके। ब्राउज़र की अनुमतियाँ जाँचें या कोई दूसरा आउटपुट चुनें।",
+  "Mute your mic and stop sharing audio before testing.": "जाँच से पहले अपना माइक म्यूट करें और ऑडियो शेयर करना बंद करें।",
+  "Selected microphone unavailable. Retry to use the default microphone.": "चुना गया माइक उपलब्ध नहीं है। डिफ़ॉल्ट माइक इस्तेमाल करने के लिए फिर से कोशिश करें।",
+  "Camera unavailable. Retry to use the default camera.": "कैमरा उपलब्ध नहीं है। डिफ़ॉल्ट कैमरा इस्तेमाल करने के लिए फिर से कोशिश करें।"
 }

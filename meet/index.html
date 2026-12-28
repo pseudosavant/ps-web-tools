@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.21.0">
+  <meta name="room-to-meet-version" content="0.22.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -713,7 +713,20 @@ line two
           <p class="hint" id="audio-input-hint" role="status"></p>
           <button id="audio-reveal" class="button button-secondary" type="button" aria-describedby="audio-input-hint" hidden>Show devices</button>
         </div>
+        <div class="input-field device-picker" id="output-picker" hidden>
+          <label class="field">Speakers<select id="audio-output" aria-describedby="audio-output-hint"></select></label>
+          <button id="output-reveal" class="button button-secondary" type="button" hidden>Choose speakers</button>
+          <p class="hint" id="audio-output-hint" role="status"></p>
+        </div>
         <div id="settings-audio-check" class="audio-check" hidden></div>
+        <div class="input-field">
+          <label class="check"><input id="remember-devices" type="checkbox" autocomplete="off" aria-describedby="device-save-hint"> Remember mic, camera and speakers in this browser</label>
+          <p class="hint" id="device-save-hint" role="status"></p>
+        </div>
+        <details class="settings-details">
+          <summary>Audio troubleshooting</summary>
+          <p class="hint">Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.</p>
+        </details>
         <fieldset><legend>Audio processing</legend>
           <label class="check"><input id="music-mode" type="checkbox"> Music mode <span class="experimental">Experimental</span></label>
           <p class="hint">Starts with camera and screen sharing off. Use wired headphones for a low-latency setup.</p>
@@ -724,6 +737,10 @@ line two
         </fieldset>
       </section>
       <section id="display-settings" class="settings-panel" role="tabpanel" aria-labelledby="display-settings-tab" hidden>
+        <div>
+          <label class="check"><input id="data-saver" type="checkbox" aria-describedby="data-saver-hint"> Data saver</label>
+          <p class="hint" id="data-saver-hint">Lower camera quality and share fewer screen frames to save bandwidth for audio.</p>
+        </div>
         <label class="check"><input id="compact-toolbar" type="checkbox"> Compact toolbar</label>
         <label class="check" hidden><input id="keep-awake" type="checkbox" checked> Keep screen awake during calls</label>
         <fieldset><legend>Receive video</legend>

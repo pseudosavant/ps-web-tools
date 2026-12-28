@@ -1,11 +1,13 @@
 {
   "name": "ps-web-tools-meet",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test",
     "test:call": "node benchmarks/join.mjs --check-call",
+    "test:outages": "node benchmarks/join.mjs --outages",
+    "test:devices": "node benchmarks/check-devices.mjs",
     "test:entry": "node benchmarks/check-entry.mjs",
     "test:screens": "node benchmarks/join.mjs --screens",
     "test:portable": "node benchmarks/join.mjs --portable",

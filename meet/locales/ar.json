@@ -1,4 +1,6 @@
 {
+  "Data saver": "توفير البيانات",
+  "Lower camera quality and share fewer screen frames to save bandwidth for audio.": "خفّض جودة الكاميرا ومعدل إطارات مشاركة الشاشة لتوفير سعة أكبر للصوت.",
   "Local camera opened": "تم فتح الكاميرا المحلية",
   "Outgoing camera enabled": "تم تفعيل إرسال فيديو الكاميرا",
   "First encode observed": "رُصد أول ترميز",
@@ -834,5 +836,17 @@
   "Edit meeting": "تعديل الاجتماع",
   "Turn off saving on shared devices.": "أوقف الحفظ على الأجهزة المشتركة.",
   "Meeting details": "تفاصيل الاجتماع",
-  "Keep a copy of your start link. This meeting is only in this tab.": "احتفظ بنسخة من رابط بدء المكالمة. هذا الاجتماع متاح في علامة التبويب هذه فقط."
+  "Keep a copy of your start link. This meeting is only in this tab.": "احتفظ بنسخة من رابط بدء المكالمة. هذا الاجتماع متاح في علامة التبويب هذه فقط.",
+  "Speakers": "مكبرات الصوت",
+  "Choose speakers": "اختيار مكبرات الصوت",
+  "Remember mic, camera and speakers in this browser": "تذكّر الميكروفون والكاميرا ومكبرات الصوت في هذا المتصفح",
+  "Audio troubleshooting": "حل مشاكل الصوت",
+  "Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.": "تحقق من مستوى الصوت ومخرج الصوت في إعدادات النظام. إذا لم يلتقط الميكروفون أي صوت، فتحقق من زر كتم الصوت وأذونات المتصفح.",
+  "Use default speakers": "استخدام مكبرات الصوت الافتراضية",
+  "Speakers unavailable. Choose another output in Audio settings.": "مكبرات الصوت غير متاحة. اختر مخرجًا آخر في إعدادات الصوت.",
+  "Speaker {number}": "مكبر الصوت {number}",
+  "Could not switch speakers. Check browser permissions or choose another output.": "تعذّر تغيير مكبرات الصوت. تحقق من أذونات المتصفح أو اختر مخرجًا آخر.",
+  "Mute your mic and stop sharing audio before testing.": "اكتم الميكروفون وأوقف مشاركة الصوت قبل الاختبار.",
+  "Selected microphone unavailable. Retry to use the default microphone.": "الميكروفون المحدد غير متاح. أعِد المحاولة لاستخدام الميكروفون الافتراضي.",
+  "Camera unavailable. Retry to use the default camera.": "الكاميرا غير متاحة. أعِد المحاولة لاستخدام الكاميرا الافتراضية."
 }

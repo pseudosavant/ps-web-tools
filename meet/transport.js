@@ -1,6 +1,6 @@
 import {
   createTopicStrategy, createUserIdentity, deferredNostrRelays, exportUserIdentity, forgetRoomKeys, getRelaySockets,
-  importUserIdentity, joinRoom, nostrTopics, prepareRoomKeys,
+  importUserIdentity, nostrTopics, prepareRoomKeys,
 } from './vendor/trystero-0.27.0.js'
 import { CallDiscovery } from './call-discovery.js'
 import { importOrganizerKeys, isToken, toToken } from './invite.js'
@@ -149,7 +149,65 @@ export function callConnection(Connection, agent = globalThis.navigator?.userAge
   }
 }
 
-function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, discovery, signal) {
+// Trystero announces again when a peer disconnects, then backs off to a
+// minute. Those first announcements may all run while Wi-Fi is still down.
+// Repeat only the existing lobby announcements, never offers or credentials.
+function lobbyRecovery(signal) {
+  const topics = nostrTopics
+  const pending = new Map()
+  let timer, last = -Infinity, needed = false
+  const join = createTopicStrategy({
+    ...topics,
+    publishTopic(client, topic, payload, context) {
+      if (!signal?.aborted && context.kind === 'announce') {
+        pending.set(client, () => topics.publishTopic(client, topic, payload, context))
+      }
+      return topics.publishTopic(client, topic, payload, context)
+    },
+  })
+  function refresh() {
+    if (signal?.aborted || !needed || Date.now() - last < 3500 || !pending.size || globalThis.navigator?.onLine === false) return
+    last = Date.now()
+    for (const announce of pending.values()) {
+      try { Promise.resolve(announce()).catch(() => {}) } catch { /* Standard discovery continues. */ }
+    }
+  }
+  const resume = () => { if (!globalThis.document?.hidden) refresh() }
+  function stop() {
+    clearTimeout(timer)
+    needed = false
+    pending.clear()
+    globalThis.removeEventListener?.('online', refresh)
+    globalThis.removeEventListener?.('pageshow', resume)
+    globalThis.document?.removeEventListener('visibilitychange', resume)
+    globalThis.document?.removeEventListener('resume', resume)
+  }
+  if (!signal?.aborted) {
+    globalThis.addEventListener?.('online', refresh)
+    globalThis.addEventListener?.('pageshow', resume)
+    globalThis.document?.addEventListener('visibilitychange', resume)
+    globalThis.document?.addEventListener('resume', resume)
+    signal?.addEventListener('abort', stop, { once: true })
+  }
+  function sync(participants) {
+    const missing = participants.some(peer => !peer.isSelf && peer.connected === false)
+    if (missing === needed || signal?.aborted) return
+    needed = missing
+    clearTimeout(timer)
+    // A short Wi-Fi interruption may never change navigator.onLine.
+    if (needed) {
+      const delays = [8000, 12000, 14000, 17000]
+      function retry() {
+        refresh()
+        if (needed && delays.length) timer = setTimeout(retry, delays.shift())
+      }
+      timer = setTimeout(retry, delays.shift())
+    }
+  }
+  return { join, sync, stop }
+}
+
+function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, discovery, signal, lobby) {
   // A provisional open call may lose the room election on a slow lobby.
   // Keep the original start time but observe the replacement transport too.
   timing?.mark(`${phase}Start`)
@@ -157,7 +215,7 @@ function joinMeetingRoom(appId, rendezvous, password, identity, timing, phase, d
   if (startup) signal?.addEventListener('abort', startup.stop, { once: true })
   let room
   try {
-    const join = discovery ? joinWithLobby : joinRoom
+    const join = discovery ? joinWithLobby : lobby.join
     const Connection = startup?.Connection ?? globalThis.RTCPeerConnection
     room = join({
       appId,
@@ -189,15 +247,17 @@ export async function connectMeeting(invite, { signal, timing } = {}) {
   const organizerKeys = await importOrganizerKeys(invite)
   signal?.throwIfAborted()
   const { identity, release, fresh } = await loadIdentity(invite.roomId, signal)
+  const lobby = lobbyRecovery(signal)
   try {
     signal?.throwIfAborted()
     const rendezvous = lobbyRendezvous(invite)
-    const room = joinMeetingRoom(lobbyAppId, rendezvous, invite.secret, identity, timing, 'lobby')
+    const room = joinMeetingRoom(lobbyAppId, rendezvous, invite.secret, identity, timing, 'lobby', null, signal, lobby)
     if (fresh) {
       try { sessionStorage.setItem(identityPrefix + invite.roomId, exportUserIdentity(identity)) } catch {}
     }
     return {
-      room, organizerKeys, releaseIdentity() {
+      room, organizerKeys, syncRecovery: lobby.sync, releaseIdentity() {
+        lobby.stop()
         forgetRoomKeys(invite.secret, lobbyAppId, rendezvous)
         release?.()
       },
@@ -213,6 +273,7 @@ export async function connectMeeting(invite, { signal, timing } = {}) {
       },
     }
   } catch (error) {
+    lobby.stop()
     release?.()
     throw error
   }

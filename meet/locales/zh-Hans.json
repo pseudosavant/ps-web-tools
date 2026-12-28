@@ -1,4 +1,6 @@
 {
+  "Data saver": "节省流量",
+  "Lower camera quality and share fewer screen frames to save bandwidth for audio.": "降低摄像头画质和屏幕共享帧率，为音频留出更多带宽。",
   "Local camera opened": "本机摄像头已打开",
   "Outgoing camera enabled": "已启用摄像头视频发送",
   "First encode observed": "检测到首次编码",
@@ -779,5 +781,17 @@
   "Edit meeting": "编辑会议",
   "Turn off saving on shared devices.": "多人共用设备时，请关闭保存功能。",
   "Meeting details": "会议详情",
-  "Keep a copy of your start link. This meeting is only in this tab.": "请另存一份会议启动链接。此会议仅保存在当前标签页。"
+  "Keep a copy of your start link. This meeting is only in this tab.": "请另存一份会议启动链接。此会议仅保存在当前标签页。",
+  "Speakers": "扬声器",
+  "Choose speakers": "选择扬声器",
+  "Remember mic, camera and speakers in this browser": "在此浏览器中记住麦克风、摄像头和扬声器的选择",
+  "Audio troubleshooting": "排查音频问题",
+  "Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.": "请在系统设置中检查音量和音频输出。如果麦克风没有声音，请检查静音开关和浏览器权限。",
+  "Use default speakers": "使用默认扬声器",
+  "Speakers unavailable. Choose another output in Audio settings.": "扬声器不可用。请在音频设置中选择其他输出设备。",
+  "Speaker {number}": "扬声器 {number}",
+  "Could not switch speakers. Check browser permissions or choose another output.": "无法切换扬声器。请检查浏览器权限或选择其他输出设备。",
+  "Mute your mic and stop sharing audio before testing.": "测试前请将麦克风静音并停止共享音频。",
+  "Selected microphone unavailable. Retry to use the default microphone.": "所选麦克风不可用。重试将使用默认麦克风。",
+  "Camera unavailable. Retry to use the default camera.": "摄像头不可用。重试将使用默认摄像头。"
 }

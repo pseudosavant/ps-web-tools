@@ -23,6 +23,17 @@ const galleryCamera = {
   large: { height: 324, frameRate: 15, bitrate: 432 }
 }
 
+// Apply these ceilings on top of manual and group limits. For a screen
+// share, slow down the updates so that static slides can stay legible.
+const saver = {
+  camera: { height: 360, frameRate: 15, bitrate: 500 },
+  screen: { frameRate: 10, bitrate: 1500 }
+}
+const protectAudio = {
+  camera: { height: 240, frameRate: 10, bitrate: 200 },
+  screen: { frameRate: 5, bitrate: 700 }
+}
+
 // Reuse the layout calculation. Never send dimensions or display density.
 // A multi-row gallery is often much taller than a pin's filmstrip.
 export function gridProfile(count, stageWidth) {
@@ -80,9 +91,14 @@ const live = stream => stream?.getVideoTracks().some(track => track.readyState =
 function videoPressure(reports, feedback, smallCall, motionCameraId, preserveDetail) {
   let observed = false
   let limited = false
+  let latest = feedback.lastVideo
   for (const report of reports.values()) {
     if ((report.kind ?? report.mediaType) !== 'video' || report.active === false) continue
     if (report.type === 'outbound-rtp') {
+      if (Number.isFinite(report.timestamp)) {
+        if (report.timestamp <= feedback.lastVideo) continue
+        latest = Math.max(latest, report.timestamp)
+      }
       observed = true
       // Bandwidth estimates start low even on a fast local connection.
       // Let HD cameras ramp up while motion is still smooth.
@@ -102,11 +118,13 @@ function videoPressure(reports, feedback, smallCall, motionCameraId, preserveDet
       limited = true
     }
   }
+  feedback.lastVideo = latest
   if (limited) return true
   return observed ? false : null
 }
 
 export class AdaptiveVideoQuality {
+  dataSaver = false
   #tier = 0
   #feedback = new WeakMap()
   #mobile
@@ -135,7 +153,9 @@ export class AdaptiveVideoQuality {
     const next = viewers.length < 3 ? 0 : copies < 6 ? 1 : copies < 10 ? 2 : 3
     if (this.#tier && !next) this.#feedback = new WeakMap()
     for (const record of viewers) {
-      if (!this.#feedback.has(record)) this.#feedback.set(record, { reduced: false, streak: 0, lastLoss: -Infinity })
+      if (!this.#feedback.has(record)) this.#feedback.set(record, {
+        reduced: false, protect: false, streak: 0, audioStreak: 0, lastLoss: -Infinity, lastVideo: -Infinity
+      })
     }
     if (this.#tier === next) return false
     this.#tier = next
@@ -151,6 +171,24 @@ export class AdaptiveVideoQuality {
     const feedback = this.#feedback.get(record)
     if (!feedback) return false
     const pressure = audioStressed || videoPressure(reports, feedback, !this.#tier, motionCameraId, preserveDetail)
+    // A second step is reserved for continuing audio trouble after the
+    // initial video reduction. Recover one step at a time. Keep the normal
+    // video backoff if the link is still bandwidth or CPU limited.
+    if (feedback.protect) {
+      feedback.streak = audioStressed || pressure === null ? 0 : feedback.streak + 1
+      if (feedback.streak < 5) return false
+      feedback.streak = 0
+      feedback.protect = false
+      return true
+    }
+    if (feedback.reduced && audioStressed) {
+      feedback.streak = 0
+      if (++feedback.audioStreak < 2) return false
+      feedback.audioStreak = 0
+      feedback.protect = true
+      return true
+    }
+    feedback.audioStreak = 0
     // Give HD video one extra startup poll. Require five healthy polls to
     // recover. Missing stats never count as a healthy sample.
     if (pressure === null || pressure === feedback.reduced) {
@@ -167,7 +205,14 @@ export class AdaptiveVideoQuality {
   limits(record, kind, chosen = {}) {
     const request = record.requests?.[kind]
     if (!Object.hasOwn(profiles, kind) || !Object.hasOwn(profiles[kind], request)) return null
-    const reduction = this.#feedback.get(record)?.reduced ? 1 : 0
+    const feedback = this.#feedback.get(record)
+    const reduction = feedback?.reduced ? 1 : 0
+    const ceiling = feedback?.protect ? protectAudio[kind] : this.dataSaver && saver[kind]
+    if (ceiling) chosen = {
+      height: ceiling.height ? Math.min(chosen.height ?? Infinity, ceiling.height) : chosen.height,
+      frameRate: Math.min(chosen.frameRate ?? Infinity, ceiling.frameRate),
+      bitrate: Math.min(chosen.bitrate ?? Infinity, ceiling.bitrate)
+    }
     let tierIndex = this.#tier + reduction
     let profile = profiles[kind][request]
     if (kind === 'camera' && request !== 'pinned' && Object.hasOwn(galleryCamera, record.requests.galleryCamera) &&

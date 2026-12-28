@@ -9,6 +9,71 @@ const audience = count => Array.from({ length: count }, () => ({ requests: { cam
 const outbound = reason => ({ type: 'outbound-rtp', kind: 'video', qualityLimitationReason: reason })
 const healthy = [outbound('none')]
 
+test('Data saver only lowers ceilings, including tiny galleries and manual mobile limits', () => {
+  for (const mobile of [false, true]) for (const count of [1, 3, 5, 7]) {
+    const quality = new AdaptiveVideoQuality({ mobile })
+    const peers = audience(count)
+    const [viewer] = peers
+    quality.updateAudience(peers, both)
+    for (const kind of ['camera', 'screen']) for (const request of Object.keys(profiles[kind])) {
+      viewer.requests[kind] = request
+      quality.dataSaver = false
+      const before = quality.limits(viewer, kind)
+      quality.dataSaver = true
+      const cap = quality.limits(viewer, kind)
+      assert.equal(cap.height, kind === 'screen' ? before.height : Math.min(360, before.height))
+      assert.equal(cap.frameRate, Math.min(before.frameRate, kind === 'screen' ? 10 : 15))
+      assert.equal(cap.bitrate, Math.min(before.bitrate, kind === 'screen' ? 1500 : 500))
+      const low = { height: 120, frameRate: 1, bitrate: 64 }
+      assert.deepEqual(quality.limits(viewer, kind, low), low)
+      quality.dataSaver = false
+      assert.deepEqual(quality.limits(viewer, kind), before)
+    }
+  }
+})
+
+test('a repeated stats snapshot cannot throttle or restore video on its own', () => {
+  const quality = new AdaptiveVideoQuality()
+  const peers = audience(3)
+  const [peer] = peers
+  quality.updateAudience(peers, both)
+  const poll = (timestamp, reason) => quality.sample(peer, [
+    { ...outbound('none'), timestamp }, { ...outbound(reason), timestamp }
+  ])
+  for (let i = 0; i < 5; i++) assert.equal(poll(1000, 'cpu'), false)
+  assert.equal(poll(2500, 'cpu'), false)
+  assert.equal(poll(4000, 'cpu'), true, 'both streams sampled at the same time still count')
+  for (let i = 0; i < 7; i++) assert.equal(poll(5500, 'none'), false)
+  for (let i = 1; i <= 5; i++) assert.equal(poll(5500 + 1500 * i, 'none'), i === 5)
+})
+
+test('persistent audio problems step down further for that viewer and recover in two stages', () => {
+  const quality = new AdaptiveVideoQuality()
+  const viewers = audience(3)
+  const [peer, other] = viewers
+  quality.updateAudience(viewers, both)
+  const before = quality.limits(peer, 'camera')
+  const tick = stressed => quality.sample(peer, healthy, stressed)
+  assert.equal(tick(true), false)
+  assert.equal(tick(true), true)
+  const reduced = quality.limits(peer, 'camera')
+  const screen = quality.limits(peer, 'screen')
+  assert.equal(tick(true), false)
+  assert.equal(tick(false), false)
+  assert.equal(tick(true), false)
+  assert.equal(tick(true), true)
+  assert.ok(quality.limits(peer, 'camera').bitrate < reduced.bitrate)
+  assert.equal(quality.limits(peer, 'screen').height, screen.height)
+  assert.ok(quality.limits(peer, 'screen').frameRate < screen.frameRate)
+  assert.deepEqual(quality.limits(other, 'camera'), before)
+  for (let i = 0; i < 7; i++) assert.equal(quality.sample(peer, []), false)
+  for (const expected of [reduced, before]) {
+    for (let i = 0; i < 4; i++) assert.equal(tick(false), false)
+    assert.equal(tick(false), true)
+    assert.deepEqual(quality.limits(peer, 'camera'), expected)
+  }
+})
+
 test('no profile permits more than 30 fps, including explicit settings in a small call', () => {
   const quality = new AdaptiveVideoQuality()
   const [viewer] = audience(1)

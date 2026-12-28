@@ -1,4 +1,6 @@
 {
+  "Data saver": "Daten sparen",
+  "Lower camera quality and share fewer screen frames to save bandwidth for audio.": "Geringere Kameraqualität und weniger Bilder bei der Bildschirmfreigabe lassen mehr Bandbreite für den Ton.",
   "Local camera opened": "Eigene Kamera geöffnet",
   "Outgoing camera enabled": "Kameraübertragung aktiviert",
   "First encode observed": "Erste Kodierung erkannt",
@@ -800,5 +802,17 @@
   "Edit meeting": "Besprechung bearbeiten",
   "Turn off saving on shared devices.": "Schalte das Speichern auf gemeinsam genutzten Geräten aus.",
   "Meeting details": "Besprechungsdetails",
-  "Keep a copy of your start link. This meeting is only in this tab.": "Bewahre eine Kopie deines Startlinks auf. Diese Besprechung ist nur in diesem Tab verfügbar."
+  "Keep a copy of your start link. This meeting is only in this tab.": "Bewahre eine Kopie deines Startlinks auf. Diese Besprechung ist nur in diesem Tab verfügbar.",
+  "Speakers": "Lautsprecher",
+  "Choose speakers": "Lautsprecher auswählen",
+  "Remember mic, camera and speakers in this browser": "Mikrofon, Kamera und Lautsprecher in diesem Browser merken",
+  "Audio troubleshooting": "Hilfe bei Tonproblemen",
+  "Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.": "Prüfe Lautstärke und Audioausgabe in den Systemeinstellungen. Wenn dein Mikrofon stumm bleibt, prüfe den Stummschalter und die Browserberechtigungen.",
+  "Use default speakers": "Standardlautsprecher verwenden",
+  "Speakers unavailable. Choose another output in Audio settings.": "Lautsprecher nicht verfügbar. Wähle unter „Audio“ eine andere Ausgabe.",
+  "Speaker {number}": "Lautsprecher {number}",
+  "Could not switch speakers. Check browser permissions or choose another output.": "Lautsprecherwechsel fehlgeschlagen. Prüfe die Browserberechtigungen oder wähle eine andere Ausgabe.",
+  "Mute your mic and stop sharing audio before testing.": "Schalte dein Mikrofon stumm und beende die Audiofreigabe vor dem Test.",
+  "Selected microphone unavailable. Retry to use the default microphone.": "Mikrofon nicht verfügbar. Beim nächsten Versuch wird das Standardmikrofon verwendet.",
+  "Camera unavailable. Retry to use the default camera.": "Kamera nicht verfügbar. Beim nächsten Versuch wird die Standardkamera verwendet."
 }

@@ -1,4 +1,4 @@
-import { readAsset } from './resources.js'
+import { readBinary } from './resources.js'
 import { createTemporalMatte } from './background-models.js'
 import { createColorMeter } from './camera-color.js'
 
@@ -29,9 +29,7 @@ function cameraSource(frame, size) {
 }
 
 async function modelBytes(file, expected) {
-  const response = await readAsset('vendor/background-effects/longpipe/' + file)
-  if (!response.ok) throw new Error('The background model could not load')
-  const bytes = await response.arrayBuffer()
+  const bytes = await readBinary('vendor/background-effects/longpipe/' + file)
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   const hex = Array.from(digest, n => n.toString(16).padStart(2, '0')).join('')
   if (hex !== expected) throw new Error('Unexpected background model')

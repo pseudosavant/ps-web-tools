@@ -12,7 +12,7 @@ class Element extends EventTarget {
   click() { this.dispatchEvent(new Event('click')) }
 }
 
-function setup(t, resume) {
+function setup(t, resume, output) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   const elements = new Map()
   const document = Object.assign(new EventTarget(), {
@@ -59,7 +59,7 @@ function setup(t, resume) {
     })
   }
   let inCall = false
-  const check = createAudioCheck({ isJoiningOrInCall: () => inCall })
+  const check = createAudioCheck({ isJoiningOrInCall: () => inCall, getAudioOutput: () => output })
   const controls = name => {
     const [input, button, status] = document.getElementById(name + '-audio-check').children
     const [label, meter] = input.children
@@ -68,7 +68,7 @@ function setup(t, resume) {
   return {
     contexts, connections, window,
     preview: controls('preview'), settings: controls('settings'),
-    update(audio = null, localMicrophoneOn = !!audio) { check.render({ local: { audio }, localMicrophoneOn }) },
+    update(audio = null, localMicrophoneOn = !!audio, screenAudio = false) { check.render({ local: { audio }, localMicrophoneOn, screenAudio }) },
     hide(hidden) {
       document.hidden = hidden
       document.dispatchEvent(new Event('visibilitychange'))
@@ -159,12 +159,52 @@ test('the chime is opt-in, independent of the mic, and stops before joining', t 
   join()
   assert.ok(contexts.every(context => context.state === 'closed'))
   openSettings()
-  assert.equal(settings.button.hidden, true)
+  assert.equal(settings.button.getAttribute('aria-disabled'), 'true')
   settings.button.click()
   assert.equal(contexts.length, 4)
   assert.ok(contexts[3].stream)
   update()
   assert.equal(contexts[3].state, 'closed')
+  settings.button.click()
+  update()
+  assert.equal(contexts.length, 5)
+  assert.equal(contexts[4].stream, undefined)
+  assert.equal(contexts[4].state, 'running')
+  assert.deepEqual(connections.at(-1), contexts[4].destination)
+  update(null, false, true)
+  assert.equal(contexts[4].state, 'closed')
+  settings.button.click()
+  assert.equal(contexts.length, 5, 'system audio share cannot capture a test')
+})
+
+test('in-call speaker check waits for the selected output and cancels on a route change', async t => {
+  const output = { selected: 'headset' }
+  const { join, openSettings, settings, contexts, update } = setup(t, null, output)
+  const pending = Promise.withResolvers()
+  const switches = []
+  AudioContext.prototype.setSinkId = async value => {
+    switches.push(value)
+    await pending.promise
+  }
+  join()
+  openSettings()
+  settings.button.click()
+  assert.deepEqual(switches, ['headset'])
+  assert.equal(contexts[0].tone, undefined)
+  output.selected = 'wired'
+  update()
+  pending.resolve()
+  await pending.promise
+  await Promise.resolve()
+  assert.equal(contexts[0].state, 'closed')
+  assert.equal(contexts[0].tone, undefined)
+  settings.button.click()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.ok(contexts[1].tone)
+  assert.deepEqual(switches, ['headset', 'wired'])
+  update({})
+  assert.equal(contexts[1].state, 'closed', 'unmuting stops the tone')
 })
 
 test('a delayed autoplay decision cannot start a sound after cancellation', async t => {

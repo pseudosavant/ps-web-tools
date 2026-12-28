@@ -13,6 +13,15 @@ const viewers = Number(process.env.VIEWERS ?? 6)
 const duration = Number(process.env.DURATION_MS ?? 5000)
 const profile = process.env.PROFILE || 'normal'
 const kind = process.env.SOURCE || 'camera'
+// Compare the real opt-in path with equal-budget motion and detail
+// alternatives, using the same synthetic source for every fresh sender.
+if (process.env.SAVER_COMPARE === '1') {
+  assert.ok(!process.env.BASELINE_ROOT, 'Run saver comparisons on a single build')
+  builds.push(['saver', root, { saver: true }])
+  if (kind === 'camera') builds.push(
+    ['motion', root, { height: 270, frameRate: 24, bitrate: 500 }],
+    ['detail', root, { height: 480, frameRate: 10, bitrate: 500 }])
+}
 assert.ok([runs, viewers, duration].every(n => Number.isSafeInteger(n) && n > 0))
 assert.ok(['normal', 'thumbnail', 'pinned'].includes(profile) && ['camera', 'screen'].includes(kind))
 const home = 'http://127.0.0.1:4173/meet/'
@@ -21,7 +30,7 @@ const browser = await chromium.launch({
   args: ['--disable-features=WebRtcHideLocalIpsWithMdns', '--use-fake-device-for-media-stream']
 })
 
-async function measure({ viewers, duration, kind, profile }) {
+async function measure({ viewers, duration, kind, profile, limits }) {
   const { MeetingMedia } = await import('./media.js')
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   const until = async condition => {
@@ -99,6 +108,8 @@ async function measure({ viewers, duration, kind, profile }) {
   media.addEventListener('notice', event => errors.push(event.detail))
   media.setRoom(room)
   try {
+    if (limits?.saver) media.setDataSaver(true)
+    else if (limits) await media.setQuality(kind, limits)
     for (const { peerId } of pairs) {
       receive({ sessionId, sequence: 1, wants: { camera: 'off', screen: 'off', [kind]: profile },
         sources: { audio: null, camera: null, screen: null } }, { peerId })
@@ -143,7 +154,7 @@ try {
   console.log({ browser: browser.version(), viewers, profile, kind, duration, runs })
   const rows = []
   for (let run = 1; run <= runs; run++) {
-    for (const [build, folder] of run % 2 ? builds : [...builds].reverse()) {
+    for (const [build, folder, limits] of run % 2 ? builds : [...builds].reverse()) {
       const page = await browser.newPage({ serviceWorkers: 'block' })
       await page.route('**/*', route => {
         const url = route.request().url()
@@ -153,7 +164,7 @@ try {
         return route.fulfill({ path })
       })
       await page.goto(home)
-      const result = await page.evaluate(measure, { viewers, duration, profile, kind })
+      const result = await page.evaluate(measure, { viewers, duration, profile, kind, limits })
       await page.close()
       assert.ok(Object.values(result).every(value => typeof value === 'string' || Number.isFinite(value)))
       rows.push({ build, run, ...result })

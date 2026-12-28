@@ -3,6 +3,8 @@ import { maxVideoFrameRate } from './video-quality.js'
 
 const id = name => document.getElementById(name)
 const kinds = ['audio', 'camera']
+const preferenceKey = 'ps-web-tools-meeting-devices'
+const outputFailure = 'Speakers unavailable. Choose another output in Audio settings.'
 const permissionHint = {
   camera: 'This briefly turns on your camera to list devices. Nothing is shared.',
   audio: 'This briefly turns on your microphone to list devices. Nothing is shared.',
@@ -11,7 +13,7 @@ const permissionHint = {
 // Keep the browser default separate from choosing a specific device. Some
 // browsers expose the same mic twice, once under the special ID "default".
 export function inputChoices(devices, kind, selected = '', active = '') {
-  const type = kind === 'camera' ? 'videoinput' : 'audioinput'
+  const type = kind === 'camera' ? 'videoinput' : kind === 'output' ? 'audiooutput' : 'audioinput'
   const inputs = devices.filter(device => device.kind === type && device.deviceId)
   const choices = new Map([['', t('Default device')]])
   const labels = new Map()
@@ -22,7 +24,7 @@ export function inputChoices(devices, kind, selected = '', active = '') {
     // Identical webcams and headsets often have identical browser labels.
     const index = (labels.get(label) ?? 0) + 1
     labels.set(label, index)
-    const name = label || t(kind === 'camera' ? 'Camera {number}' : 'Microphone {number}', { number })
+    const name = label || t(kind === 'camera' ? 'Camera {number}' : kind === 'output' ? 'Speaker {number}' : 'Microphone {number}', { number })
     choices.set(deviceId, label && index > 1 ? name + ' (' + index + ')' : name)
   }
   const current = inputs.find(device => device.deviceId === active)
@@ -52,12 +54,85 @@ export async function revealInputs(devices, kind, signal) {
   }
 }
 
-export function createInputPicker({ getMedia, showDialogue, openSettings, checkBackgroundSupport, selectBackground }) {
+function savedDevices() {
+  try {
+    const value = JSON.parse(localStorage.getItem(preferenceKey))
+    if (value && [...kinds, 'output'].every(key => typeof value[key] === 'string' && value[key].length <= 512)) return value
+  } catch { /* Storage is optional. */ }
+  return null
+}
+
+// Audio from a new participant or shared screen starts muted when a specific
+// output was requested. A failed route never falls through to a public speaker.
+export function createAudioOutput(selected, onChange, onUnavailable) {
+  const pending = new WeakSet()
+  let paused = false
+  function unavailable() {
+    if (paused) return
+    paused = true
+    onUnavailable()
+    onChange()
+  }
+  function ready(media) {
+    if (paused || pending.has(media)) return false
+    const device = selected
+    if ((media.sinkId || '') === device) return true
+    pending.add(media)
+    // Serialize switches on each element. A late result must be checked
+    // against the current choice before that element can become audible.
+    void (async () => {
+      try {
+        await media.setSinkId(device)
+        if (media.sinkId !== device) throw new Error('Output unchanged')
+      } catch {
+        if (media.isConnected && device === selected) unavailable()
+      } finally {
+        pending.delete(media)
+        if (media.isConnected && !paused) onChange()
+      }
+    })()
+    return false
+  }
+  function select(value) {
+    selected = value
+    paused = false
+    onChange(true)
+  }
+  return {
+    ready, unavailable, select,
+    resume() { if (paused) select('') },
+    get selected() { return selected },
+    get paused() { return paused },
+  }
+}
+
+export function createInputPicker({ getMedia, showDialogue, openSettings, checkBackgroundSupport, selectBackground, onOutputChange, notify }) {
   const dialog = id('input-dialog')
   const list = id('input-list')
   const background = id('input-background')
   const effects = background.querySelectorAll('button')
   const devices = navigator.mediaDevices
+  const remember = id('remember-devices')
+  const initial = savedDevices()
+  const initialInputs = { audio: initial?.audio ?? '', camera: initial?.camera ?? '' }
+  remember.checked = !!initial
+  const canRoute = typeof globalThis.HTMLMediaElement?.prototype.setSinkId === 'function'
+  const canRequest = typeof devices?.selectAudioOutput === 'function'
+  const output = createAudioOutput(canRoute ? initial?.output ?? '' : '', changed => {
+    if (changed) {
+      outputError = ''
+      saveDevices()
+    }
+    onOutputChange()
+  }, () => notify(outputFailure))
+  const outputSelect = id('audio-output')
+  const outputButton = id('output-reveal')
+  id('output-picker').hidden = !canRoute
+  outputButton.hidden = !canRequest
+  let outputError = ''
+  let outputBusy = false
+  let lastOutput
+  let panelRevision = 0
   let trigger
   let visibleKind
   let inventory = null
@@ -66,6 +141,87 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
   let request
   let lastRender
   let lastBackground
+
+  function saveDevices() {
+    if (!remember.checked) return
+    const { audio, camera } = getMedia().getState().inputDevices
+    try {
+      localStorage.setItem(preferenceKey, JSON.stringify({ audio, camera, output: output.selected }))
+      id('device-save-hint').textContent = ''
+    } catch {
+      remember.checked = !!savedDevices()
+      id('device-save-hint').textContent = t('Could not save changes in this browser.')
+    }
+  }
+
+  function forget() {
+    remember.checked = false
+    initialInputs.audio = initialInputs.camera = ''
+    try {
+      localStorage.removeItem(preferenceKey)
+      id('device-save-hint').textContent = ''
+    } catch {
+      remember.checked = !!savedDevices()
+      id('device-save-hint').textContent = t('Could not save changes in this browser.')
+    }
+  }
+  remember.addEventListener('change', () => remember.checked ? saveDevices() : forget())
+  window.addEventListener('storage', event => {
+    if ((event.key === preferenceKey || event.key === null) && !event.newValue) remember.checked = false
+  })
+
+  function renderOutput() {
+    if (!canRoute) return
+    const { choices, missing } = inputChoices(inventory ?? [], 'output', output.selected)
+    const message = t(outputBusy ? 'Switching devices…' : output.paused ? outputFailure : outputError)
+    const snapshot = JSON.stringify([[...choices], output.selected, message, missing, outputBusy, output.paused])
+    if (lastOutput === snapshot) return
+    lastOutput = snapshot
+    outputSelect.replaceChildren(...Array.from(choices, ([value, label]) => {
+      const option = new Option(label, value)
+      option.dir = 'auto'
+      option.disabled = missing && value === output.selected
+      return option
+    }))
+    outputSelect.value = output.selected
+    if (output.paused && !missing) {
+      // Preserve a way to explicitly choose the same headset after it returns.
+      const unavailable = new Option(t('Unavailable device'))
+      unavailable.disabled = true
+      outputSelect.prepend(unavailable)
+      outputSelect.selectedIndex = 0
+    }
+    outputSelect.disabled = outputBusy || (!output.paused && choices.size === 1)
+    outputSelect.title = outputSelect.selectedOptions[0].text
+    outputButton.setAttribute('aria-disabled', String(outputBusy))
+    id('audio-output-hint').textContent = message
+  }
+
+  async function chooseOutput(value) {
+    if (outputBusy) return
+    outputBusy = true
+    outputError = ''
+    renderOutput()
+    const token = panelRevision
+    try {
+      // Only the explicit button can open a browser permission prompt.
+      if (value === undefined) {
+        const device = await devices.selectAudioOutput({ deviceId: output.selected })
+        if (token !== panelRevision || !id('settings-dialog').open) return
+        value = device.deviceId === 'default' ? '' : device.deviceId
+        inventory = [...(inventory ?? []), device]
+      }
+      if (value) await document.createElement('audio').setSinkId(value)
+      if (token === panelRevision && id('settings-dialog').open) output.select(value)
+    } catch (cause) {
+      if (token === panelRevision && cause.name !== 'AbortError') outputError = 'Could not switch speakers. Check browser permissions or choose another output.'
+    } finally {
+      outputBusy = false
+      renderOutput()
+    }
+  }
+  outputSelect.addEventListener('change', () => void chooseOutput(outputSelect.value))
+  outputButton.addEventListener('click', () => void chooseOutput())
 
   function position() {
     if (!dialog.open) return
@@ -81,6 +237,7 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
     const kind = visibleKind
     if (!kind) return
     const quick = dialog.open
+    if (!quick && kind === 'audio') renderOutput()
     const selected = state.inputDevices[kind]
     const { choices, missing, using, needsAccess } = inputChoices(inventory ?? [], kind, selected, state.activeInputDevices[kind])
     const busy = state.pending.has(kind)
@@ -182,6 +339,7 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
   }
 
   function show(kind) {
+    panelRevision++
     revision++
     request?.abort()
     request = null
@@ -207,6 +365,7 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
     const source = dialog.open ? dialog : id('settings-dialog')
     error = ''
     const changed = await current.setInputDevice(kind, value)
+    if (changed && current === getMedia()) saveDevices()
     if (current !== getMedia() || visibleKind !== kind || !source.open) return
     if (changed && source === dialog) dialog.close()
     else {
@@ -269,15 +428,24 @@ export function createInputPicker({ getMedia, showDialogue, openSettings, checkB
   id('settings-dialog').addEventListener('close', () => {
     if (!dialog.open && !id('settings-dialog').open) show(null)
   })
-  devices?.addEventListener?.('devicechange', () => void refresh())
+  async function devicesChanged() {
+    if (visibleKind) void refresh()
+    const selected = output.selected
+    if (!selected || output.paused || outputBusy || !devices?.enumerateDevices) return
+    try {
+      const available = await devices.enumerateDevices()
+      if (selected === output.selected && !available.some(d => d.kind === 'audiooutput' && d.deviceId === selected)) output.unavailable()
+    } catch { /* A blocked list is not proof of disconnection. */ }
+  }
+  devices?.addEventListener?.('devicechange', devicesChanged)
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       revision++
       request?.abort()
       request = null
-    } else void refresh()
+    } else void devicesChanged()
   })
   window.addEventListener('pagehide', () => show(null))
   window.addEventListener('resize', position)
-  return { render, show, renderBackground }
+  return { render, show, renderBackground, initialInputs, output, forget }
 }

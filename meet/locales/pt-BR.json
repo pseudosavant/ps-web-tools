@@ -1,4 +1,6 @@
 {
+  "Data saver": "Economia de dados",
+  "Lower camera quality and share fewer screen frames to save bandwidth for audio.": "Reduza a qualidade da câmera e a taxa de quadros da tela compartilhada para reservar mais banda para o áudio.",
   "Local camera opened": "Câmera local aberta",
   "Outgoing camera enabled": "Envio de vídeo ativado",
   "First encode observed": "Primeira codificação detectada",
@@ -803,5 +805,17 @@
   "Edit meeting": "Editar reunião",
   "Turn off saving on shared devices.": "Desative a opção de salvar em dispositivos compartilhados.",
   "Meeting details": "Detalhes da reunião",
-  "Keep a copy of your start link. This meeting is only in this tab.": "Guarde uma cópia do seu link para iniciar a chamada. Esta reunião está disponível apenas nesta aba."
+  "Keep a copy of your start link. This meeting is only in this tab.": "Guarde uma cópia do seu link para iniciar a chamada. Esta reunião está disponível apenas nesta aba.",
+  "Speakers": "Alto-falantes",
+  "Choose speakers": "Escolher alto-falantes",
+  "Remember mic, camera and speakers in this browser": "Lembrar microfone, câmera e alto-falantes neste navegador",
+  "Audio troubleshooting": "Resolver problemas de áudio",
+  "Check your volume and audio output in system settings. If your mic is silent, check its mute switch and browser permissions.": "Verifique o volume e a saída de áudio nas configurações do sistema. Se o microfone estiver sem som, confira o botão de mudo e as permissões do navegador.",
+  "Use default speakers": "Usar alto-falantes padrão",
+  "Speakers unavailable. Choose another output in Audio settings.": "Alto-falantes indisponíveis. Escolha outra saída nas configurações de áudio.",
+  "Speaker {number}": "Alto-falante {number}",
+  "Could not switch speakers. Check browser permissions or choose another output.": "Não foi possível trocar os alto-falantes. Verifique as permissões do navegador ou escolha outra saída.",
+  "Mute your mic and stop sharing audio before testing.": "Silencie o microfone e pare de compartilhar o áudio antes do teste.",
+  "Selected microphone unavailable. Retry to use the default microphone.": "Microfone selecionado indisponível. Tente de novo para usar o microfone padrão.",
+  "Camera unavailable. Retry to use the default camera.": "Câmera indisponível. Tente de novo para usar a câmera padrão."
 }

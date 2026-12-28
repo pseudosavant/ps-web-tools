@@ -6,12 +6,13 @@ The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is
 
 ## Portable download
 
-Download [meet.html for 0.21.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.21.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.21.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
+Download [meet.html for 0.22.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.22.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.22.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
 
 To build it yourself, run `uv run --locked meet/build.py` from the repository root. See the [packaging and hosting guide](benchmarks/portable.md).
 
 ## Recent measurements
 
+- [0.22.0 results](benchmarks/release-022.md) cover [data saver](benchmarks/data-saver.md), reconnecting, speaker selection and portable size checks.
 - [0.21.0 results](benchmarks/release-021.md) cover portable calls, Edge startup, [hidden camera previews](benchmarks/hidden-work.md), invite layouts, recording recovery and [visual regression checks](benchmarks/compare-screens.md).
 - The [0.20.0 screen review](benchmarks/release-020.md) covers phone and desktop layouts, participant controls and startup reliability.
 - The [group call and recording report through 0.19.1](benchmarks/release-019.md) compares startup, frame gaps, CPU, GPU and call reliability on one Windows laptop. The [per-call data](benchmarks/groups-019.csv) includes unsuccessful trials.
@@ -222,9 +223,9 @@ Each participant uploads a stream to every viewer who requests it. Expect the be
 
 ## Video and audio
 
-Before joining, turn on the microphone to see its level. **Test speakers** plays a short local chime without requesting microphone access. The meter never plays the mic back. During a call, **Settings → Audio** shows the meter for an enabled microphone. The test sound is available only before joining.
+Before joining or in **Settings → Audio**, turn on the microphone to see its level. The meter never plays the mic back. **Test speakers** plays a short local chime without requesting microphone access. During a call, mute your mic and stop sharing system audio first. If your browser supports speaker selection, choose an output in **Audio**. Otherwise use your system sound settings. If a chosen speaker disconnects, select another output or use **Use default speakers** to resume playback.
 
-Use the arrows beside **Mic** and **Camera** in the preview or call to choose an input. The same choices are in **Settings → Audio** and **Settings → Camera**. Choosing a device leaves a muted mic or disabled camera off. If the browser hides the list, **Show devices** briefly opens just that input to reveal the names. The temporary stream stays on your device. Device choices last for this page, including a rejoin. Reloading restores the browser defaults.
+Use the arrows beside **Mic** and **Camera** in the preview or call to choose an input. The same choices are in **Settings → Audio** and **Settings → Camera**. Choosing a device leaves a muted mic or disabled camera off. If the browser hides the list, **Show devices** briefly opens just that input to reveal the names. The temporary stream stays on your device. A disconnected input stays off until you retry. Device choices last for this page, including a rejoin. To keep them across visits, enable **Remember mic, camera and speakers in this browser** under **Audio**. This saves device IDs in browser storage. Turn it off to forget them. Other apps on the same site can read this storage.
 
 The camera arrow lets you switch directly between **Off**, **Blur** and **Replace**. Choosing an effect leaves a disabled camera off. Open **Background settings** to choose an image or change the blur strength. Effects start off. When you enable **Blur**, the default strength is **Low**. Choose **Very low**, **Low**, **Medium**, **High** or **Very high** without restarting the camera. Room to Meet remembers the strength in this browser. Previously active Medium and High settings keep the same amount of blur under the new names High and Very high.
 
