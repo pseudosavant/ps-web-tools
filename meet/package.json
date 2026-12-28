@@ -38,6 +38,7 @@
     "bench:transcription": "node benchmarks/recording-preflight.mjs",
     "bench:upload": "node benchmarks/transcript-upload.mjs",
     "bench:gallery": "node benchmarks/gallery-work.mjs --verify",
+    "bench:display": "node benchmarks/display-work.mjs",
     "bench:group": "node benchmarks/join.mjs --group",
     "bench:encoder": "node benchmarks/encoder-start.mjs",
     "bench:cold": "node benchmarks/cold-start.mjs",

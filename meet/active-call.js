@@ -1,7 +1,7 @@
 import { isToken } from './invite.js'
 
 // This controller exposes only the approved call transport. The lobby stays separate.
-export function createActiveCall({ joinCall, notify = () => {}, isAllowedUser = () => false, selfUserId }) {
+export function createActiveCall({ joinCall, notify = () => {}, isAllowedUser = () => false, displayUsers, selfUserId }) {
   let desired = null
   let current = null
   let error = null
@@ -87,9 +87,22 @@ export function createActiveCall({ joinCall, notify = () => {}, isAllowedUser = 
     return current?.selfPeerId ? current.room.getPeers() : {}
   }
 
-  function allowedPeer(peer) {
+  function allowedPeer(peer, users) {
     return Boolean(peer?.connection && peer.direct !== false && typeof peer.userId === 'string' &&
-      peer.userId && peer.userId !== selfUserId && isAllowedUser(peer.userId) === true)
+      peer.userId && peer.userId !== selfUserId && (users ? users.has(peer.userId) : isAllowedUser(peer.userId) === true))
+  }
+
+  // One synchronous display pass. Never keep a copy across ticks or use
+  // this for granting access, publishing media or sending data.
+  function displayPeers() {
+    const result = new Map()
+    if (!current?.selfPeerId) return result
+    const peers = livePeers()
+    const users = displayUsers?.()
+    for (const [id, peer] of Object.entries(peers)) {
+      if (allowedPeer(peer, users)) result.set(id, peer.userId)
+    }
+    return result
   }
 
   function userIdFor(peerId) {
@@ -115,6 +128,7 @@ export function createActiveCall({ joinCall, notify = () => {}, isAllowedUser = 
 
   return {
     setCredential,
+    displayPeers,
     get room() { return current?.selfPeerId ? current.room : null },
     get selfPeerId() { return current?.selfPeerId ?? null },
     get error() { return error },

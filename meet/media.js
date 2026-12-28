@@ -355,6 +355,7 @@ function connectionStats(record, reports) {
 
 export class MeetingMedia extends EventTarget {
   #isAdmitted
+  #displayPeers
   #getParticipantId
   #getSessionId
   #createBackgroundEffect
@@ -401,12 +402,13 @@ export class MeetingMedia extends EventTarget {
   #startup
 
   constructor({
-    isAdmitted = () => false, getSessionId = () => null, getParticipantId = peerId => peerId,
+    isAdmitted = () => false, displayPeers, getSessionId = () => null, getParticipantId = peerId => peerId,
     backgroundEffect = loadBackgroundEffect, backgroundSupport = detectBackgroundSupport, startup = () => null
   } = {}) {
     super()
     this.#startup = startup
     this.#isAdmitted = isAdmitted
+    this.#displayPeers = displayPeers
     this.#getParticipantId = getParticipantId
     this.#getSessionId = getSessionId
     this.#createBackgroundEffect = backgroundEffect
@@ -1919,9 +1921,11 @@ export class MeetingMedia extends EventTarget {
 
   applyRoomMute() { this.#release(['audio']) }
 
-  #speakerTrack(record) {
+  #speakerTrack(record, peers) {
     if (!record.active?.audio || record.active.microphoneOn === false ||
-        !this.#canShare(record) || ['disconnected', 'failed', 'closed'].includes(record.connection.connectionState)) return null
+        ['disconnected', 'failed', 'closed'].includes(record.connection.connectionState)) return null
+    if (peers ? peers.get(record.peerId) !== record.participantId || record.sessionId !== this.#getSessionId() :
+        !this.#canShare(record)) return null
     const track = record.incoming.audio?.get(record.active.audio)?.stream.getAudioTracks()[0]
     return track?.readyState === 'live' ? track : null
   }
@@ -1942,10 +1946,12 @@ export class MeetingMedia extends EventTarget {
   #refreshSpeakers(sample = false) {
     if (globalThis.document?.hidden) return false
     const now = Date.now()
+    let peers
     let observe = false
     let changed = false
     for (const record of this.#records.values()) {
-      const track = this.#speakerTrack(record)
+      if (record.active?.audio && this.#records.size > 1) peers ??= this.#displayPeers?.()
+      const track = this.#speakerTrack(record, peers)
       observe ||= Boolean(track || (record.active?.audio && record.connection.connectionState === 'disconnected'))
       const receiving = receivingMic(record, track)
       if (record.speaker && (track !== record.speaker.track || !receiving)) {

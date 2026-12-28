@@ -40,6 +40,7 @@ test('the active room is exposed only after local identity verification', async 
   const active = createActiveCall({
     joinCall: () => room,
     isAllowedUser: userId => allowed.has(userId),
+    displayUsers: () => new Set(allowed),
     selfUserId: 'local',
     notify: () => observed.push(active.room),
   })
@@ -50,6 +51,7 @@ test('the active room is exposed only after local identity verification', async 
   room.peers['active-unapproved'] = { userId: 'unapproved', direct: true, connection: {} }
   active.setCredential(credential())
   assert.equal(active.room, null)
+  assert.deepEqual([...active.displayPeers()], [])
   assert.deepEqual(active.targets(), [])
   room.verify('active-local')
   await flush()
@@ -58,12 +60,18 @@ test('the active room is exposed only after local identity verification', async 
   assert.deepEqual(active.targets(), ['active-one', 'active-two'])
   assert.equal(active.userIdFor('active-one'), 'one')
   assert.equal(active.peerIdFor('one'), 'active-one')
+  const snapshot = active.displayPeers()
+  assert.deepEqual([...snapshot], [['active-one', 'one'], ['active-two', 'two']])
   assert.equal(active.canShare('active-virtual'), false)
   allowed.delete('one')
+  snapshot.set('active-unapproved', 'unapproved')
+  assert.equal(active.canShare('active-unapproved'), false)
+  assert.deepEqual([...active.displayPeers()], [['active-two', 'two']])
   assert.equal(active.canShare('active-one'), false)
   assert.equal(active.peerIdFor('one'), null)
   assert.deepEqual(active.targets(), ['active-two'])
   await active.close()
+  assert.deepEqual([...active.displayPeers()], [])
   assert.equal(room.leaveCount, 1)
 })
 

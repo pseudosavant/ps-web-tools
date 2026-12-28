@@ -50,7 +50,7 @@ try {
       const field = document.querySelector('#chat-search')
       field.value = 'Status'
       const start = performance.now()
-      field.dispatchEvent(new Event('input'))
+      field.dispatchEvent(new Event('input', { bubbles: true }))
       const ms = performance.now() - start
       const tools = document.querySelector('#chat-tools')
       rows.push({ lang, ms, overflow: Math.max(tools.scrollWidth - tools.clientWidth, document.documentElement.scrollWidth - innerWidth),
@@ -70,9 +70,23 @@ try {
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#chat-save')])
   const text = await readFile(await download.path(), 'utf8')
   assert.ok(!text.includes('previously removed') && !text.includes('] Reviewer5\n') && text.includes('] Guest\n  Update'))
+  await page.fill('#chat-input', 'Private unsent message')
+  await page.fill('#chat-search', 'Private query')
   await page.evaluate(() => window.view.reset())
   assert.equal(await page.locator('.chat-entry').count(), 0)
   assert.equal(await page.isVisible('#chat-tools'), false)
+  await page.evaluate(() => {
+    window.view.addChat('Guest', 'In a different meeting')
+    window.view.setPanel('chat')
+  })
+  for (const selector of ['#chat-input', '#chat-search']) {
+    for (const key of ['Control+z', 'Control+y']) {
+      await page.press(selector, key)
+      assert.ok(!await page.inputValue(selector), 'Old chat text restored')
+    }
+  }
+  await page.fill('#chat-search', 'different meeting')
+  assert.equal(await page.innerText('#chat-matches'), '1 / 1')
   assert.deepEqual(errors, [])
   console.log({ locales: results.length, messages: 200, searchMs: results.map(item => Math.round(item.ms)) })
 } finally { await browser.close() }

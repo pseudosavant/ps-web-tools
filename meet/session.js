@@ -155,7 +155,14 @@ export async function createSession(room, invite, {
     notify: () => { if (!stopped) changed() }, selfUserId: self.userId,
     isAllowedUser(userId) {
       const transports = room.getPeers()
-      return [...peers.values()].some(peer => peer.userId === userId && shareable(peer, transports))
+      for (const peer of peers.values()) if (peer.userId === userId && shareable(peer, transports)) return true
+      return false
+    },
+    displayUsers() {
+      const transports = room.getPeers()
+      const users = new Set()
+      for (const peer of peers.values()) if (shareable(peer, transports)) users.add(peer.userId)
+      return users
     },
   })
 

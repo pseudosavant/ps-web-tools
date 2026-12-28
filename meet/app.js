@@ -186,6 +186,7 @@ function freshMedia() {
   media = new MeetingMedia({
     startup: () => active?.startupTiming,
     isAdmitted: peerId => active?.session?.activeCall.canShare(peerId) === true,
+    displayPeers: () => active?.session?.activeCall.displayPeers(),
     getSessionId: () => active?.session?.sessionId,
     getParticipantId: peerId => active?.session?.activeCall.userIdFor(peerId),
   })
@@ -546,11 +547,16 @@ function syncCallTransport(run, room) {
 function callState(session, state = session?.state) {
   if (state?.phase !== 'active') return state
   const call = session.activeCall
+  const byUser = state.participants.length > 2 ? new Map() : null
+  if (byUser) {
+    for (const [id, user] of call.displayPeers()) if (!byUser.has(user)) byUser.set(user, id)
+  }
   return {
     ...state,
     selfPeerId: call.selfPeerId ?? state.selfPeerId,
     participants: state.participants.map(person => {
-      const peerId = person.isSelf ? call.selfPeerId : call.peerIdFor(person.userId)
+      const peerId = person.isSelf ? call.selfPeerId :
+        byUser ? byUser.get(person.userId) : call.peerIdFor(person.userId)
       return { ...person, peerId: peerId ?? person.peerId, lobbyPeerId: person.peerId, connected: person.isSelf || Boolean(peerId) }
     }),
   }

@@ -28,9 +28,10 @@ window.fixture = {
     const state = { phase: 'active', participants, selfPeerId: 'host', isOrganizer: true, waiting: [], admission: 'automatic' }
     this.state = state
     active = {
+      health: typeof CallHealth === 'function' ? new CallHealth() : null,
       invite: { title: 'Project updates and next steps' }, allowed: new Set(['visitor']), sessionId: 'fixture',
       chat: { async send({ text }) { window.sent = text } },
-      session: { state, activeCall: { targets: () => ['visitor'], peerIdFor: id => id, selfPeerId: 'host' } },
+      session: { state, activeCall: { targets: () => ['visitor'], displayPeers: () => new Map([['visitor', 'visitor']]), peerIdFor: id => id, selfPeerId: 'host' } },
     }
     showCall(true)
     renderMedia()
