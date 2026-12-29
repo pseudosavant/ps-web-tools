@@ -1,0 +1,72 @@
+[
+  {
+    "id": "repair-cafe",
+    "language": "en",
+    "paragraphs": [
+      "I went over to the hall this morning to see how many tables we could get in. Six fit quite comfortably if we leave the space by the windows clear. I could actually turn the big trolley around in there, so there should be room for a wheelchair too.",
+      "We've got more people offering to mend clothes than I expected. Two of them can only stay until lunch, which leaves just Terry on the sewing machine in the afternoon. I'll ask around at the quilting group tonight and see if somebody can take the late shift.",
+      "Something I learned from the last repair café is that people will wait all day for a part we don't have. I'd like to put a little board by the door with a list of what we've got in stock. We can rub things off as we use them.",
+      "The council asked how much stuff we actually kept out of the bin. I gave them a count of the things we fixed, but apparently they'd like a weight as well. I've borrowed a set of luggage scales and we can weigh the bags on the way out."
+    ]
+  },
+  {
+    "id": "mercado",
+    "language": "es",
+    "paragraphs": [
+      "Ayer pasé por la plaza y vi que ya habían quitado las vallas de la obra. Por fin podemos volver a montar los puestos del mercado debajo de los árboles. A los que venden queso les va a venir de maravilla la sombra a mediodía.",
+      "Me han llamado varias personas para preguntar si este año se puede pagar con tarjeta. La verdad es que depende de cada puesto. Se me ocurre repartir unas pegatinas para que se vea desde la cola dónde se acepta y dónde hay que pagar en efectivo.",
+      "¿Os acordáis del taller de pan que hicimos en mayo? Se quedaron un montón de niños sin probar la masa. Esta vez la panadera se ha ofrecido a hacer dos turnos y a traer delantales pequeños para que los padres no se preocupen por la ropa.",
+      "Al cerrar nos toca dejar la plaza limpia antes de que llegue el camión de la basura. He quedado con la gente del huerto para que se lleve las hojas y la fruta que ya no se pueda vender. El cartón lo recogemos nosotros."
+    ]
+  },
+  {
+    "id": "summer-festival",
+    "language": "ja",
+    "paragraphs": [
+      "夏祭りの日は駅前の通りが工事中なんですよ。いつものバス停で降りると、会場までかなり遠回りになります。川沿いの道を通れば五分くらいなので、改札を出たところに地図を貼らせてもらおうと思います。",
+      "屋台のほうは、今年はかき氷がすごく人気になりそうです。去年は夕方にはもう氷がなくなって、近所のお店に分けてもらいましたよね。今回は昼と夕方の二回に分けて届けてもらえることになりました。",
+      "さっき太鼓の先生から電話があって、子どもたちの出番を少し早めてほしいそうです。暗くなると足元の印が見えにくいんですって。踊りの練習が始まる前に一度、舞台で通してみる時間も取りたいですね。",
+      "それから、去年の落とし物がまだ公民館の棚に残ってるんです。小さい靴とか水筒とか、名前が書いてあっても連絡先まではわからないんですよね。今年は帰りに立ち寄れるように、出口のそばに受け取り場所を作りませんか。"
+    ]
+  },
+  {
+    "id": "walking-tour",
+    "language": "zh",
+    "paragraphs": [
+      "周末那条老街的路线我昨天又走了一遍。原来打算从南门进去，结果发现那边的石阶一下雨就特别滑。咱们还是从河边的小桥过去吧，虽然多走几分钟，沿路还有几张长椅，老人走累了也能坐一会儿。",
+      "讲解的内容我想稍微改一改。上次我一口气说了好几个年代，大家好像都没什么印象。后来有位阿姨讲起她小时候怎么去码头买鱼，连后排的孩子都挤到前面来听了。我想请她这回也来讲一段。",
+      "午饭就定在巷口那家面馆了。老板说中午十二点以后店里坐不下这么多人，咱们得提前半个小时到。群里有两个人说不吃肉，我已经跟厨房确认过了，他们可以单独用蔬菜煮一锅汤。",
+      "还有个事儿，大家拍的照片放在哪儿比较好？以前都发在聊天群里，过两天就翻不到了。我准备建个共享相册，回去以后把链接发给大家。要是照片里有小朋友，先问问家长愿不愿意公开。"
+    ]
+  },
+  {
+    "id": "neighborhood-library",
+    "language": "ar",
+    "paragraphs": [
+      "مررت بالمكتبة صباح اليوم، وكان هناك طلاب ينتظرون على الرصيف قبل أن نفتح الباب بساعة كاملة. يبدو أن موعد الامتحانات اقترب وأنهم يبحثون عن مكان هادئ للمراجعة. ما رأيكم أن نفتح قاعة المطالعة في الثامنة طوال الأسبوعين المقبلين ونرى كم شخصا سيأتي؟",
+      "وصلتنا من إحدى العائلات أمس ستة صناديق من الكتب. توقعت أن نجد فيها روايات في الغالب، لكن نصفها تقريبا قصص مصورة للأطفال. بعض النسخ مكرر، وقد سألتني مديرة المدرسة القريبة إن كان بإمكاننا أن نهدي مكتبة المدرسة ما يزيد على حاجتنا.",
+      "بالنسبة إلى لقاء الكاتب يوم الخميس، اتفقنا معه على أن يقرأ مقطعا قصيرا من كتابه الجديد ثم يترك بقية الوقت لأسئلة الحضور. في اللقاء الماضي لم نسمع أصوات الناس في الصفوف الخلفية جيدا. هذه المرة سنمرر بينهم ميكروفونا صغيرا يعمل بالبطارية.",
+      "قبل أن أنسى، فاتورة الكهرباء هذا الشهر أعلى بكثير من المعتاد. اكتشفنا أن أضواء المخزن تظل مشتعلة حتى الصباح لأن المفتاح خلف الباب ولا يراه من يغلق المكتبة في المساء. طلبت من الكهربائي أن ينقله إلى جوار مفتاح المدخل عندما يزورنا غدا."
+    ]
+  },
+  {
+    "id": "photo-exhibit",
+    "language": "hi",
+    "paragraphs": [
+      "कल हम पुरानी तस्वीरें छाँटने बैठे तो एक ही गली की तीन अलग-अलग सालों की तस्वीरें मिल गईं। एक में तो वहाँ सिर्फ़ खेत दिखाई दे रहे हैं। मुझे लगता है कि प्रदर्शनी की शुरुआत इन्हीं तीनों से करें तो लोगों को समझ आएगा कि हमारा इलाका कितना बदल गया है।",
+      "तस्वीरों के नीचे जो छोटी सी पर्ची लगेगी, उस पर नाम लिखने में थोड़ी दिक्कत आ रही है। कई लोगों ने अपने दादा या नानी को पहचान लिया है, लेकिन सबको उनका पूरा नाम याद नहीं है। रविवार को मोहल्ले के कुछ बुज़ुर्ग आ रहे हैं, उनसे पूछ लेंगे।",
+      "छपाई का खर्चा भी हमने दोबारा जोड़कर देखा है। अगर हर तस्वीर बड़े आकार में छपवाएँगे तो पैसे कम पड़ जाएँगे। दुकान वाले ने एक नमूना दिखाया था जिसमें छोटे आकार में भी चेहरे साफ़ दिख रहे थे। बड़ी दीवार के लिए बस पाँच तस्वीरें बड़ी छपवा लेते हैं।",
+      "मेरा मन है कि जो लोग प्रदर्शनी देखने आएँ उनकी यादें भी हम सँभालकर रखें। बाहर की तरफ़ एक मेज़ पर खाली कार्ड और कुछ पेन रख देंगे। जिसे जो बात याद आए वो लिखकर डिब्बे में डाल सकता है। बाद में उन्हें पढ़कर शायद कुछ और कहानियाँ मिल जाएँ।"
+    ]
+  },
+  {
+    "id": "bike-day",
+    "language": "en-es",
+    "paragraphs": [
+      "We tried the family ride with a couple of kids on Sunday and the hill at the end was a bit much. Hasta yo me tuve que bajar de la bici. If we turn left at the bakery we can follow the canal all the way back to the park.",
+      "Ya conseguimos los cascos pequeños que nos faltaban. The bike shop is lending us a whole box of them for the weekend. Lo único que nos piden es que les pongamos una etiqueta con el nombre de cada niño para que no se mezclen con los de las familias.",
+      "I've been looking at the numbers for lunch and I think we ordered too many sandwiches. Hay familias que van a traer su propia comida y se van a quedar de pícnic. I'll give the café a call before they close today and see if we can change the order.",
+      "Una cosa que me hizo mucha ilusión fue el mensaje que nos mandó la radio del barrio. They want to interview a few of the riders when we get back. Pensé que estaría bien que los niños contaran la experiencia con sus propias palabras, si les apetece y sus padres están de acuerdo."
+    ]
+  }
+]

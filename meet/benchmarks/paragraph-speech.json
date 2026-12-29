@@ -1,0 +1,46 @@
+[
+  {
+    "id": "audio-en",
+    "language": "en",
+    "paragraphs": [
+      "The first item is the train schedule. The early train leaves at seven tomorrow. Please arrive at the station ten minutes early and wait on the second platform.",
+      "Next, let us talk about the garden. The tomatoes need water every morning. We planted the new roses along the brick wall near the front door.",
+      "Moving on to the budget, we have enough money for two more computers. We will have to wait until September before we can replace the printer.",
+      "There is also news from the kitchen. The oven is working again. We can bake the bread here on Saturday instead of ordering it from the store.",
+      "Finally, we need to choose a book for our next meeting. Some people would like a novel. Could everyone send one suggestion by Friday afternoon?"
+    ]
+  },
+  {
+    "id": "audio-es",
+    "language": "es",
+    "paragraphs": [
+      "Primero vamos a repasar el horario del tren. Mañana el primer tren sale a las siete. Lleguen diez minutos antes y esperen en el segundo andén.",
+      "Ahora hablemos del jardín. Hay que regar los tomates todas las mañanas. Plantamos los nuevos rosales junto al muro de ladrillo cerca de la entrada.",
+      "Pasemos al presupuesto. Tenemos dinero para comprar dos computadoras más. Tendremos que esperar hasta septiembre para cambiar la impresora de la oficina.",
+      "También hay noticias de la cocina. El horno ya funciona. El sábado podemos hacer el pan aquí en vez de comprarlo en la tienda.",
+      "Por último tenemos que elegir un libro para la próxima reunión. Algunos prefieren una novela. ¿Podrían enviar una propuesta antes del viernes por la tarde?"
+    ]
+  },
+  {
+    "id": "audio-zh",
+    "language": "zh",
+    "paragraphs": [
+      "先说一下火车的时间，明天早上第一班火车七点出发，请大家提前十分钟到达车站，在第二站台等候。",
+      "接下来谈谈花园，西红柿每天早上都需要浇水，我们把新买的玫瑰种在了靠近大门的砖墙旁边。",
+      "再来说说预算，现在的钱还够买两台新电脑，办公室的打印机可能要等到九月份才能更换。",
+      "厨房那边也有好消息，烤箱已经修好了，这个星期六我们可以自己烤面包，不用去商店买了。",
+      "最后要选一本下次开会时讨论的书，有些人想读小说，请大家在星期五下午之前各推荐一本书。"
+    ]
+  },
+  {
+    "id": "audio-hi",
+    "language": "hi",
+    "paragraphs": [
+      "पहले रेल गाड़ी के समय की बात करते हैं। कल सुबह पहली गाड़ी सात बजे चलेगी, कृपया दस मिनट पहले स्टेशन पहुंचे और दूसरे प्लेटफॉर्म पर इंतजार करें।",
+      "अब बगीचे की बात करते हैं। टमाटर के पौधों को हर सुबह पानी देना है। हमने नए गुलाब दरवाजे के पास ईंट की दीवार के बगल में लगाए हैं।",
+      "अब बजट पर आते हैं। हमारे पास दो और कंप्यूटर खरीदने के लिए पैसे हैं। दफ्तर का प्रिंटर बदलने के लिए हमें सितंबर तक रुकना पड़ेगा।",
+      "रसोई से भी अच्छी खबर है। ओवन फिर से काम कर रहा है। शनिवार को हम दुकान से खरीदने के बजाय यहां खुद रोटी बना सकते हैं।",
+      "अंत में हमें अगली बैठक के लिए एक किताब चुननी है। कुछ लोग उपन्यास पढ़ना चाहते हैं। क्या आप शुक्रवार दोपहर तक एक सुझाव भेज सकते हैं?"
+    ]
+  }
+]
