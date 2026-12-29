@@ -1,5 +1,6 @@
 import { speechClips, speechRanges } from './speech-audio.js'
 import { transcribeClip } from './ai-services.js'
+import { speechAnchors } from './speech-timing.js'
 
 export function clean(text) {
   return typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
@@ -45,7 +46,7 @@ function cuesForText(speaker, start, end, text) {
   return cues
 }
 
-export function timedCues(speaker, start, end, result) {
+export function timedCues(speaker, start, end, result, energy) {
   const text = clean(result.text)
   const segments = []
   for (const part of Array.isArray(result.segments) ? result.segments : []) {
@@ -64,7 +65,25 @@ export function timedCues(speaker, start, end, result) {
   if (matches && segments.every((seg, i) => seg.end > seg.start && (!i || seg.start >= segments[i - 1].start))) {
     return segments.flatMap(seg => cuesForText(speaker, seg.start, seg.end, seg.text))
   }
-  return cuesForText(speaker, start, end, text || joined)
+  const line = text || joined
+  if (energy && line && end - start >= 3000) {
+    const chars = Array.from(line)
+    const anchors = speechAnchors(chars, energy, end - start)
+    if (anchors) {
+      const rows = []
+      let last = anchors[0]
+      for (const point of anchors.slice(1)) {
+        const part = chars.slice(last.index, point.index).join('').trim()
+        // Never alter words or spacing to accommodate a timing suggestion.
+        if (point.index < chars.length && spaceBetween(part, chars[point.index]) !==
+            (/\s/u.test(chars[point.index - 1]) ? ' ' : '')) continue
+        rows.push(...cuesForText(speaker, start + last.ms, start + point.ms, part))
+        last = point
+      }
+      return rows
+    }
+  }
+  return cuesForText(speaker, start, end, line)
 }
 
 export function spaceBetween(left, right) {
@@ -315,7 +334,7 @@ export async function transcribe(files, notes, provider, signal, progress,
 
   async function send(clip, speaker, start, end, key, index, accepted) {
     // Decode one WAV locally while the previous requests are in flight.
-    // Waiting here bounds the extra material to one clip (at most 800 kB)
+    // Waiting here bounds the extra material to one clip (at most 1.92 MB)
     // and prevents the next upload if a response fails during preparation.
     if (!accepted && active.size >= width) await waitForRoom(width)
     check()
@@ -340,7 +359,7 @@ export async function transcribe(files, notes, provider, signal, progress,
     }
     const task = (async () => {
       const result = await recognize(provider, clip.blob, signal)
-      const cues = timedCues(speaker, start, end, result)
+      const cues = timedCues(speaker, start, end, result, clip.energy)
       notes.cues.push(...cues)
       if (cues.length) notes.unsaved = true
       if (notes.estimate) account(notes.estimate, clip, -1)

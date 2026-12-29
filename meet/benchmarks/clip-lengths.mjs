@@ -13,10 +13,10 @@ const { values, positionals: [folder] } = parseArgs({ allowPositionals: true, op
   live: { type: 'boolean' }, out: { type: 'string' }, passes: { type: 'string', default: '1' },
   order: { type: 'string', default: '25,30,60,120' }, turns: { type: 'boolean' },
 } })
-const order = values.order.split(',').map(Number)
+const order = values.order.split(',').map(n => n.includes('+') ? n : Number(n))
 const passes = Number(values.passes)
 assert(folder && [1,2,3,4].includes(passes))
-assert(order.every(n => [25,30,60,120].includes(n)) && new Set(order).size === order.length)
+assert(order.every(n => [25,30,60,120,'12+60','25+60'].includes(n)) && new Set(order).size === order.length)
 assert(!values.live || !values.turns, 'Turn comparison is offline only')
 const fixture = JSON.parse(await readFile(join(folder, 'meeting.json')))
 const wav = await readFile(join(folder, 'meeting.wav'))
@@ -55,11 +55,12 @@ globalThis.OfflineAudioContext = class {
 // Keep all other variables fixed, including silence detection, the quiet
 // interval search, the serial first request and the three-request queue.
 const source = await readFile(new URL('../speech-audio.js', import.meta.url), 'utf8')
-const declaration = 'const limit = 25 * 50'
-assert.equal(source.split(declaration).length, 2)
+const declaration = /const firstLimit = \d+ \* 50\nconst limit = \d+ \* 50/
+assert(declaration.test(source.replaceAll('\r', '')))
 const variants = new Map()
 for (const seconds of order) {
-  const code = source.replace(declaration, 'const limit = ' + seconds + ' * 50')
+  const [first, rest = first] = String(seconds).split('+').map(Number)
+  const code = source.replaceAll('\r', '').replace(declaration, 'const firstLimit = ' + first + ' * 50\nconst limit = ' + rest + ' * 50')
   const { speechClips } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
   variants.set(seconds, speechClips)
 }
@@ -70,10 +71,13 @@ async function trial(cap, pass) {
   const notes = newTranscript()
   const clips = [], pending = new WeakMap()
   const extract = variants.get(cap)
+  const [first, rest = first] = String(cap).split('+').map(Number)
   const signal = new AbortController().signal
   async function* ranges(...args) {
+    let max = first
     for await (const clip of extract(...args)) {
-      assert(clip.endMs - clip.startMs <= cap * 1000)
+      assert(clip.endMs - clip.startMs <= max * 1000)
+      max = rest
       pending.set(clip.blob, { startMs: clip.startMs, endMs: clip.endMs })
       yield clip
     }

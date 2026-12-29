@@ -98,9 +98,10 @@ function webm(count) {
 }
 
 test('bounded WebM decode keeps speech continuous across windows and splits on a natural pause', async t => {
-  const mic = webm(20)
-  const pcm = frames(60000).fill(.06)
-  pcm.fill(0, 21000 * 16, 21300 * 16)
+  const mic = webm(30)
+  const pcm = frames(90000).fill(.06)
+  pcm.fill(0, 9000 * 16, 9300 * 16)
+  pcm.fill(0, 66000 * 16, 66300 * 16)
   const calls = []
   decoder(t, data => {
     const first = data[17]
@@ -112,15 +113,16 @@ test('bounded WebM decode keeps speech continuous across windows and splits on a
   const clips = await collect(speechClips(mic))
   assert.ok(calls.length > 1)
   assert.equal(clips.length, 3)
-  assert.ok(clips[0].endMs >= 21000 && clips[0].endMs <= 21300)
+  assert.ok(clips[0].endMs >= 9000 && clips[0].endMs <= 9300)
+  assert.ok(clips[1].endMs >= 66000 && clips[1].endMs <= 66300)
   let elapsed = 0
   for (const { startMs, endMs, blob } of clips) {
     assert.equal(startMs, elapsed)
-    assert.ok(endMs - startMs <= 25000)
+    assert.ok(endMs - startMs <= (startMs === 0 ? 12000 : 60000))
     assert.equal(blob.size - 44, (endMs - startMs) * 32)
     elapsed = endMs
   }
-  assert.equal(elapsed, 60000)
+  assert.equal(elapsed, 90000)
 })
 
 test('a short pause ending on a WebM window edge stays within one turn', async t => {
@@ -161,7 +163,7 @@ test('WebM scanning crosses a split marker and starts before reading the whole f
   assert.equal(progress.at(-1), 3600)
 })
 
-test('unaligned WebM windows preserve exact WAV samples and clip times, even when decoded out of order', async t => {
+test('unaligned WebM windows preserve WAV samples, energy and times on direct and preflight paths', async t => {
   const count = 37, length = 21123
   const pcm = Float32Array.from({ length: count * length }, (_, i) => ((i % 113) - 56) / 256)
   pcm.fill(0, 28000 * 16, 30000 * 16)
@@ -179,12 +181,31 @@ test('unaligned WebM windows preserve exact WAV samples and clip times, even whe
   const expected = whole.map(({ startMs, endMs }) => ({ startMs, endMs }))
   const progress = []
   assert.deepEqual(await collect(speechRanges(mic, undefined, ms => progress.push(ms))), expected)
+  const replay = await collect(speechClips(mic))
   assert.equal(progress.at(-1), Math.round(pcm.length / 16))
   assert.deepEqual(clips.map(({ startMs, endMs }) => ({ startMs, endMs })), expected)
+  assert.deepEqual(replay.map(({ startMs, endMs }) => ({ startMs, endMs })), expected)
   assert.ok(peak > 0 && peak <= 4)
+  assert.notEqual(pcm.length % 320, 0)
   for (let i = 0; i < clips.length; i++) {
     const actual = Buffer.from(await clips[i].blob.arrayBuffer())
     assert.ok(actual.equals(Buffer.from(await whole[i].blob.arrayBuffer())))
+    assert.ok(actual.equals(Buffer.from(await replay[i].blob.arrayBuffer())))
+    // Compute 20 ms mean power from the source. Zero-pad the final
+    // partial frame without rounding its sample count to milliseconds.
+    const offset = clips[i].startMs * 16
+    const samples = (actual.length - 44) / 2
+    const levels = new Float32Array(Math.ceil(samples / 320))
+    for (let n = 0; n < levels.length; n++) {
+      let power = 0
+      for (let j = n * 320; j < Math.min(samples, (n + 1) * 320); j++) {
+        power += pcm[offset + j] ** 2
+      }
+      levels[n] = power / 320
+    }
+    assert.deepEqual(whole[i].energy, levels)
+    assert.deepEqual(clips[i].energy, levels)
+    assert.deepEqual(replay[i].energy, levels)
   }
 })
 
@@ -221,24 +242,30 @@ test('a broken decode is not mistaken for a silent track', async t => {
   await assert.rejects(collect(speechRanges(file)), { name: 'EncodingError' })
 })
 
-test('speech ending just beyond the cutoff leaves enough context in its final clip', async t => {
-  decoder(t, () => [frames(25020).fill(.1)])
-  const [first, last] = await collect(speechClips(file))
-  assert.equal(first.endMs, last.startMs)
-  assert.equal(last.endMs, 25020)
-  assert.ok(last.endMs - last.startMs >= 300)
+test('speech ending just beyond either cutoff leaves enough context in its final clip', async t => {
+  let pcm
+  decoder(t, () => [pcm])
+  for (const [ms, count] of [[12020, 2], [71960, 3]]) {
+    pcm = frames(ms).fill(.1)
+    const clips = await collect(speechClips(file))
+    assert.equal(clips.length, count)
+    const last = clips.at(-1)
+    assert.equal(clips.at(-2).endMs, last.startMs)
+    assert.equal(last.endMs, ms)
+    assert.ok(last.endMs - last.startMs >= 300)
+  }
 })
 
 test('a pause with room noise beats a slightly quieter dip inside speech without losing or doubling samples', async t => {
-  const samples = frames(55000).fill(.0625)
-  for (const at of [21000, 44000]) {
+  const samples = frames(82500).fill(.0625)
+  for (const at of [9000, 66000]) {
     samples.fill(.0021, (at - 300) * 16, (at + 300) * 16)
     samples.fill(.002, (at + 1500) * 16, (at + 1620) * 16)
   }
   const mic = webm(25)
-  const step = 2200 * 16
+  const step = 3300 * 16
   decoder(t, data => [data.length === file.size ? samples : samples.slice(data[17] * step, (data.at(-1) + 1) * step)])
-  const expected = [[0, 21000], [21000, 44000], [44000, 55000]]
+  const expected = [[0, 9000], [9000, 66000], [66000, 82500]]
   const times = ({ startMs, endMs }) => [startMs, endMs]
   assert.deepEqual((await collect(speechRanges(file))).map(times), expected)
   assert.deepEqual((await collect(speechRanges(mic))).map(times), expected)
@@ -250,37 +277,50 @@ test('a pause with room noise beats a slightly quieter dip inside speech without
 })
 
 test('without a clear pause the cut keeps contiguous audio and respects the WAV cap', async t => {
-  const samples = frames(55000).fill(.03)
+  const samples = frames(135000).fill(.03)
   decoder(t, () => [samples])
   const clips = await collect(speechClips(file))
-  assert.deepEqual(clips.map(c => [c.startMs, c.endMs]), [[0, 24940], [24940, 49880], [49880, 55000]])
+  assert.deepEqual(clips.map(c => [c.startMs, c.endMs]), [[0, 11940], [11940, 71880], [71880, 131820], [131820, 135000]])
   assert.equal(clips.reduce((sum, c) => sum + c.blob.size - 44, 0), samples.length * 2)
 })
 
-test('a pause crossing the 25-second cap cannot send an oversized WAV', async t => {
-  const pcm = frames(30000).fill(.05).fill(0, 24960 * 16, 25860 * 16)
+test('a short opening turn consumes the first cap even when a retry skips it', async t => {
+  const samples = frames(50000).fill(.08, 0, 2000 * 16).fill(.04, 5000 * 16)
+  decoder(t, () => [samples])
+  const expected = [{ startMs: 0, endMs: 2240 }, { startMs: 4760, endMs: 50000 }]
+  assert.deepEqual(await collect(speechRanges(file)), expected)
+  const retry = await collect(speechClips(file, undefined, undefined, n => n === 1))
+  assert.deepEqual(retry.map(({ startMs, endMs }) => ({ startMs, endMs })), expected)
+  assert.equal(retry[0].blob, undefined)
+  assert.equal(retry[0].energy, undefined)
+  assert.equal(retry[1].energy.length, (50000 - 4760) / 20)
+})
+
+test('pauses crossing the first and subsequent caps cannot send oversized WAVs', async t => {
+  const pcm = frames(78000).fill(.05).fill(0, 11960 * 16, 12860 * 16).fill(0, 71960 * 16, 72860 * 16)
   decoder(t, () => [pcm])
-  const expected = [{ startMs: 0, endMs: 25000 }, { startMs: 25000, endMs: 30000 }]
+  const expected = [{ startMs: 0, endMs: 12000 }, { startMs: 12000, endMs: 72000 }, { startMs: 72000, endMs: 78000 }]
   assert.deepEqual(await collect(speechRanges(file)), expected)
   const clips = await collect(speechClips(file))
   assert.deepEqual(clips.map(({ startMs, endMs }) => ({ startMs, endMs })), expected)
-  assert.equal(clips[0].blob.size, 800044)
+  assert.equal(clips[0].blob.size, 384044)
+  assert.equal(clips[1].blob.size, 1920044)
 })
 
 test('a short pause at the end of a decode window gives the same safe split as one long decode', async t => {
-  const pcm = frames(42000).fill(.0005).fill(0, 24960 * 16, 25160 * 16)
-  const length = 4200 * 16
+  const pcm = frames(20400).fill(.0005).fill(0, 11960 * 16, 12160 * 16)
+  const length = 2040 * 16
   decoder(t, data => [data.length === file.size ? pcm : pcm.slice(data[17] * length, (data.at(-1) + 1) * length)])
-  const ranges = [{ startMs: 0, endMs: 25000 }, { startMs: 25000, endMs: 42000 }]
+  const ranges = [{ startMs: 0, endMs: 12000 }, { startMs: 12000, endMs: 20400 }]
   assert.deepEqual(await collect(speechRanges(file)), ranges)
   assert.deepEqual(await collect(speechRanges(webm(10))), ranges)
 })
 
 test('pause centers give both words context and remain sample exact across a WebM window', async t => {
-  const pcm = frames(60000).fill(.05)
+  const pcm = frames(30000).fill(.05)
   const mic = webm(20)
-  decoder(t, data => [data.length === file.size ? pcm : pcm.slice(data[17] * 48000, (data.at(-1) + 1) * 48000)])
-  for (const [left, right, cut] of [[22000, 22900, 22460], [21500, 22300, 22000]]) {
+  decoder(t, data => [data.length === file.size ? pcm : pcm.slice(data[17] * 24000, (data.at(-1) + 1) * 24000)])
+  for (const [left, right, cut] of [[9000, 9900, 9460], [8500, 9300, 9000]]) {
     pcm.fill(.05).fill(0, left * 16, right * 16)
     const reference = await collect(speechClips(file))
     assert.equal(reference[0].endMs, cut)
@@ -412,8 +452,13 @@ test('complete WebM estimates skip quiet windows and resume keeps exact bytes at
     assert.equal(progress.at(-1), 144000)
     assert.deepEqual(progress, progress.toSorted((a, b) => a - b))
     for (const [i, clip] of clips.entries()) {
-      if (omit.includes(i + 1)) assert.equal(clip.blob, undefined)
-      else assert.deepEqual(await clip.blob.arrayBuffer(), await reference[i].blob.arrayBuffer())
+      if (omit.includes(i + 1)) {
+        assert.equal(clip.blob, undefined)
+        assert.equal(clip.energy, undefined)
+      } else {
+        assert.deepEqual(await clip.blob.arrayBuffer(), await reference[i].blob.arrayBuffer())
+        assert.deepEqual(clip.energy, reference[i].energy)
+      }
     }
   }
 })

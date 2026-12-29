@@ -6,12 +6,13 @@ The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is
 
 ## Portable download
 
-Download [meet.html for 0.29.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.29.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.29.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
+Download [meet.html for 0.30.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.30.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.30.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
 
 To build it yourself, run `uv run --locked meet/build.py` from the repository root. See the [packaging and hosting guide](benchmarks/portable.md).
 
 ## Recent measurements
 
+- [0.30.0 results](benchmarks/release-030.md) compare upload schedules and measure timestamp accuracy for speech, paragraphs and SRT subtitles.
 - [0.29.0 results](benchmarks/release-029.md) cover Luna Low summaries, multilingual paragraphs and finding pauses in noisy audio.
 - [0.28.0 results](benchmarks/release-028.md) cover continuous speaker turns, sentence timing, recording playback and the updated controls.
 - [0.27.0 results](benchmarks/release-027.md) cover the recording toolbar, one-step transcripts and summaries, SRT downloads and retry checks.
@@ -285,7 +286,9 @@ Under **More options**, clear **Include summary** to send only the selected audi
 
 **Review transcript** and **Copy transcript** show timestamped paragraphs. Both providers use GPT-6 Luna with low reasoning for summaries. In the same request, Luna suggests where to start a new paragraph by quoting the opening words. Room to Meet matches those words against the original speech. It keeps speaker changes and pauses separate. Without a summary, the browser can still group sentences locally. The SRT download uses shorter blocks for playback.
 
-The original recording stays intact. For transcription, the browser sends clips of up to 25 seconds. Near the limit it looks for a pause in the last six seconds. With continuous speech, a cut may still fall inside a word. The transcript joins consecutive clips from one speaker. Times inside a clip are estimates when the provider returns only text.
+The original recording stays intact. The first transcription upload from each microphone covers up to 12 seconds. Later uploads cover up to 60 seconds. Sustained silence ends a clip early. Near either limit, the browser looks for a pause in the last six seconds. A cut can still fall inside a word during continuous speech.
+
+The transcript joins consecutive clips from one speaker. When the provider returns only text, the browser estimates timestamps by matching pauses in the audio to punctuation. These calculations stay on your device. If the pauses are unclear, the browser estimates times from the length of the text.
 
 **Review transcript** opens search, editing and playback. Search covers all pages. Browser Find covers only the visible page. Filter by speaker or use the arrow keys to move between lines. Press Enter on a timestamp to play it. **Show current line** returns to the playing section. For overlapping voices, try **Play only the speaker’s mic at each timestamp**. Two people using one mic share a label. Check names and timing, especially if nearby mics picked up the same speech. Overlapping speakers retain overlapping cues. Search and speaker filters leave the download unchanged.
 

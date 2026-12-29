@@ -45,7 +45,7 @@ function align(reference, heard) {
 
   let i = reference.length, j = heard.length
   let insertions = 0, deletions = 0, substitutions = 0
-  const timingMs = []
+  const timingMs = [], rowTimingMs = []
   const matched = new Int32Array(j).fill(-1)
   while (i || j) {
     const step = path[i * width + j]
@@ -60,11 +60,14 @@ function align(reference, heard) {
       if (expected.key !== actual.key) substitutions++
       else {
         matched[j] = i
-        if (expected.onset !== undefined) timingMs.push(Math.abs(expected.onset - actual.time))
+        if (expected.onset !== undefined) {
+          timingMs.push(Math.abs(expected.onset - actual.time))
+          if (actual.first) rowTimingMs.push(Math.abs(expected.onset - actual.time))
+        }
       }
     }
   }
-  return { matched, insertions, deletions, substitutions, timingMs: timingMs.reverse() }
+  return { matched, insertions, deletions, substitutions, timingMs: timingMs.reverse(), rowTimingMs: rowTimingMs.reverse() }
 }
 
 export function score(sentences, clips) {
@@ -74,8 +77,9 @@ export function score(sentences, clips) {
     return words
   })
   const groups = clips.map(tokens)
+  for (const group of groups) if (group.length) group[0].first = true
   const heard = groups.flat()
-  const { matched, insertions, deletions, substitutions, timingMs } = align(reference, heard)
+  const { matched, insertions, deletions, substitutions, timingMs, rowTimingMs } = align(reference, heard)
   let cleanJoins = 0, at = 0
   for (let i = 1; i < groups.length; i++) {
     at += groups[i - 1].length
@@ -89,6 +93,6 @@ export function score(sentences, clips) {
   }
   return {
     words: reference.length, edits: insertions + deletions + substitutions,
-    insertions, deletions, substitutions, joins: Math.max(0, clips.length - 1), cleanJoins, timingMs,
+    insertions, deletions, substitutions, joins: Math.max(0, clips.length - 1), cleanJoins, timingMs, rowTimingMs,
   }
 }

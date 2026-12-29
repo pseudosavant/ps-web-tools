@@ -4,7 +4,10 @@ const rate = 16000
 const frame = rate / 50 // 20 ms
 const padding = 12
 const pause = 50
-const limit = 25 * 50
+// A short first request gets the upload queue moving. Keep this decision
+// per microphone so estimates and retries use exactly the same boundaries.
+const firstLimit = 12 * 50
+const limit = 60 * 50
 const quiet = 1e-7 // -70 dBFS
 
 // Browser decodes and Blob reads lack an abort option. Stop waiting when
@@ -19,7 +22,7 @@ function waitForRead(operation, signal) {
   })
 }
 
-function wav(parts, start, end) {
+function wav(parts, start, end, energy) {
   const size = (end - start) * 2
   const data = new DataView(new ArrayBuffer(44 + size))
   data.setUint32(0, 0x52494646) // RIFF
@@ -35,10 +38,20 @@ function wav(parts, start, end) {
   data.setUint16(34, 16, true)
   data.setUint32(36, 0x64617461) // data
   data.setUint32(40, size, true)
-  let pos = 44
+  // Reuse the decoder's 20 ms power readings. On cached preflight
+  // replays collect them during encoding, without retaining another WAV.
+  const levels = energy || new Float32Array(Math.ceil((end - start) / frame))
+  let pos = 44, count = 0, power = 0, index = 0
   for (const pcm of parts) {
     const stop = Math.min(end, pcm.length)
     for (let i = Math.max(0, start); i < stop; i++) {
+      if (!energy) {
+        power += pcm[i] * pcm[i]
+        if (++count === frame) {
+          levels[index++] = power / frame
+          count = power = 0
+        }
+      }
       const value = Math.round(pcm[i] * 32768)
       data.setInt16(pos, Math.max(-32768, Math.min(32767, value)), true)
       pos += 2
@@ -47,16 +60,17 @@ function wav(parts, start, end) {
     end -= pcm.length
     if (end <= 0) break
   }
-  return new Blob([data], { type: 'audio/wav' })
+  if (count) levels[index] = power / frame
+  return { blob: new Blob([data], { type: 'audio/wav' }), energy: levels }
 }
 
 // Within the last six seconds, favor a sustained break over a brief dip
 // inside a word. Never trim or overlap the audio to create that break.
-function split(energy, start, at) {
-  // The first active frame after a pause can be past the 25 second limit.
+function split(energy, start, at, cap = limit) {
+  // The first active frame after a pause can be past the clip limit.
   // Include up to 240 ms of trailing padding in the next clip's 300 ms
   // minimum. The last decoded frame can itself be shorter than 20 ms.
-  const latest = Math.min(start + limit, at - (15 - padding), energy.length - 16)
+  const latest = Math.min(start + cap, at - (15 - padding), energy.length - 16)
   let best = Infinity, cut = latest
   for (let i = latest; i >= at - 300; i--) {
     let sum = 0
@@ -115,21 +129,23 @@ function addFrames(pcm, held, previous, remainder) {
   return { energy, remainder: sum }
 }
 
-function turns(energy, length, final, continuing) {
+function turns(energy, length, final, continuing, first) {
   // This conservative gate skips muted tracks, including Opus comfort noise.
   // Require two adjacent active frames. Keep quiet words and short pauses.
   const active = i => energy[i] > quiet
   const ranges = []
+  let cap = first ? firstLimit : limit
   let start = continuing ? 0 : undefined, last, previous = 0
   for (let i = 0; i < energy.length; i++) {
     if (active(i) && (active(i - 1) || active(i + 1))) {
       start ??= Math.max(previous, i - padding)
       last = i
-      if (i - start >= limit) {
+      if (i - start >= cap) {
         // If the tail is still unknown, decide on the next decode window.
         if (!final && i + 16 > energy.length) break
-        const cut = split(energy, start, i)
+        const cut = split(energy, start, i, cap)
         ranges.push([start * frame, cut * frame])
+        cap = limit
         start = cut
       }
     }
@@ -137,8 +153,9 @@ function turns(energy, length, final, continuing) {
     // decode window. Wait for its neighbor before deciding if the turn ended.
     if (!final && i === energy.length - 1 && active(i)) break
     if (start !== undefined && (i - last >= pause || (final && i === energy.length - 1))) {
-      previous = Math.min(start + limit, last + 1 + padding)
+      previous = Math.min(start + cap, last + 1 + padding)
       ranges.push([start * frame, Math.min(previous * frame, length)])
+      cap = limit
       start = undefined
     }
   }
@@ -310,7 +327,7 @@ async function* replay(blob, signal, scanned, skip, plan) {
         if (needed[index]) parts.push(pcm.subarray(Math.max(0, start - offset), end - offset))
         if (end > boundary) break
         const clip = interval(start, end)
-        if (needed[index]) clip.blob = wav(parts, 0, end - start)
+        if (needed[index]) Object.assign(clip, wav(parts, 0, end - start))
         parts.length = 0
         index++
         yield clip
@@ -353,7 +370,7 @@ async function* extract(blob, signal, scanned, includeAudio, skip) {
       plan?.lengths.push(pcm.length)
       const length = held + pcm.length
       const { energy, remainder } = addFrames(pcm, held, levels, partial)
-      const { ranges, keep, open } = turns(energy, length, final, continuing)
+      const { ranges, keep, open } = turns(energy, length, final, continuing, index === 0)
       // A split may leave more silence before the next word than the usual
       // onset padding. Preserve that boundary when decoding another window.
       continuing = open
@@ -364,7 +381,9 @@ async function* extract(blob, signal, scanned, includeAudio, skip) {
         // A resumed upload still verifies every boundary. Skip the PCM
         // conversion and allocation for clips with an accepted response.
         index++
-        if (includeAudio && !skip?.(index)) clip.blob = wav(parts, from, to)
+        if (includeAudio && !skip?.(index)) {
+          Object.assign(clip, wav(parts, from, to, energy.slice(from / frame, Math.ceil(to / frame))))
+        }
         yield clip
         signal?.throwIfAborted()
       }

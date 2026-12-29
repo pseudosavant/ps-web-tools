@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { clearTemporaryKeys, saveService, summarize, transcribeClip } from '../ai-services.js'
-import { newTranscript, speakerTurns, transcribe } from '../transcript.js'
+import { newTranscript, speakerTurns, timedCues, transcribe } from '../transcript.js'
 import { prepareTranscript } from '../transcript-layout.js'
 
 const { values, positionals: [folder] } = parseArgs({ options: { live: { type: 'boolean' } }, allowPositionals: true })
@@ -46,7 +46,22 @@ async function check({ language, paragraphs }) {
   })
   const durations = clips.map(clip => clip.ms)
   assert.equal(durations.reduce((n, ms) => n + ms, 0), 60000)
-  if (!values.live) return console.log('Offline', language, durations)
+  if (!values.live) {
+    // Each topic in paragraph-audio.py starts on a 12-second boundary.
+    // Use one continuous clip, holding the words and the openings fixed.
+    const energy = new Float32Array(3000)
+    for (let i = 0; i < pcm.length; i++) energy[Math.floor(i / 320)] += pcm[i] ** 2 / 320
+    const text = paragraphs.join(language === 'zh' ? '' : ' ')
+    function errors(levels) {
+      const cues = timedCues('Sam', 0, 60000, { text }, levels)
+      assert.equal(speakerTurns(cues)[0].text, text)
+      const openings = paragraphs.slice(1).map(p => p.slice(0, 14))
+      const turns = speakerTurns(prepareTranscript(cues).layout(openings))
+      assert.deepEqual(turns.map(t => t.text), paragraphs)
+      return turns.slice(1).map((t, i) => t.start - (i + 1) * 12000)
+    }
+    return console.log(JSON.stringify({ language, durations, textMs: errors(), alignedMs: errors(energy) }))
+  }
   const reference = normalize(paragraphs.join(''))
   const matches = clips.slice(1).map((clip, i) => {
     const before = normalize(clips[i].text).slice(-10)

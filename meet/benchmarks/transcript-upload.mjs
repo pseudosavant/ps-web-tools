@@ -13,11 +13,22 @@ assert.ok(Number.isInteger(passes) && passes >= 0 && passes <= 20)
 const base = 'http://127.0.0.1:4173/'
 const versions = control ? [control, 'current'] : ['current']
 const sources = new Map()
+const limits = new Map()
 for (const version of versions) {
-  for (const file of ['transcript.js', 'speech-audio.js', 'ai-services.js']) {
+  // Follow local imports for each revision. Only serve files in its module graph.
+  const modules = new Set(['transcript.js'])
+  for (const file of modules) {
     const body = version === 'current' ? await readFile(new URL('../' + file, import.meta.url))
       : execFileSync('git', ['show', version + ':meet/' + file])
     sources.set(base + version + '/' + file, body)
+    const source = body.toString()
+    for (const [, dependency] of source.matchAll(/from ['"]\.\/([\w-]+\.js)['"]/g)) modules.add(dependency)
+    if (file === 'speech-audio.js') {
+      // Historical controls used the same limit for all clips.
+      const next = Number(source.match(/const limit = (\d+) \* 50/)[1])
+      const first = Number(source.match(/const firstLimit = (\d+) \* 50/)?.[1] ?? next)
+      limits.set(version, { first, next })
+    }
   }
 }
 const sample = execFileSync('ffmpeg', [
@@ -47,15 +58,16 @@ try {
       microphones: Array.from({ length: 5 }, (_, i) =>
         ({ label: 'Mic ' + i, blob: file.slice(0, file.size, file.type), offsetMs: 0 })),
     }
-    let reference
+    const references = new Map()
+    let audioReference
     const now = () => performance.now()
-    window.trial = async ({ version, provider, verify }) => {
+    window.trial = async ({ version, provider, verify, first, next }) => {
       const { newTranscript, transcribe } = await import('./' + version + '/transcript.js')
       const { transcribeClip, saveService } = await import('./' + version + '/ai-services.js')
       const notes = newTranscript()
       const openai = provider === 'openai'
       saveService(provider, openai ? 'sk-offline-test-only' : 'sk-or-offline-test-only', true)
-      const fingerprints = []
+      const fingerprints = [], pcm = []
       let calls = 0, active = 0, peak = 0, adapterMs = 0, prep
       window.fetch = async (_, { body }) => {
         adapterMs += now() - prep
@@ -63,6 +75,7 @@ try {
         if (verify) {
           const bytes = openai ? await body.get('file').arrayBuffer()
             : Uint8Array.from(atob(JSON.parse(body).input_audio.data), c => c.charCodeAt(0))
+          pcm[index] = new Uint8Array(bytes).subarray(44)
           fingerprints[index] = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).join('.')
         } else {
           peak = Math.max(peak, ++active)
@@ -77,12 +90,21 @@ try {
         return transcribeClip(...args)
       })
       const elapsedMs = Math.round(now() - started)
-      if (!notes.complete || calls !== 25 || notes.cues.length !== calls ||
+      // Five 19-second tones per mic. The short initial request splits only
+      // the first tone. Later tones fit in a single request.
+      const expected = files.microphones.length * (first < 19 ? 6 : 5)
+      if (!notes.complete || calls !== expected || notes.cues.length !== calls ||
           (!verify && peak !== (openai ? 3 : 1))) throw Error('Unexpected upload count or concurrency')
       if (verify) {
+        // Different plans can move the cuts but must send the same samples.
+        const all = await new Blob(pcm).arrayBuffer()
+        const audio = String(new Uint8Array(await crypto.subtle.digest('SHA-256', all)))
+        audioReference ??= audio
+        if (audio !== audioReference) throw Error('Audio samples changed')
         const serialized = JSON.stringify({ fingerprints, cues: notes.cues })
-        reference ??= serialized
-        if (reference !== serialized) throw Error('Clip bytes or transcript changed')
+        const plan = first + '+' + next
+        if (!references.has(plan)) references.set(plan, serialized)
+        if (references.get(plan) !== serialized) throw Error('Clip bytes or transcript changed')
       }
       return { calls, peak, elapsedMs, adapterMs: Math.round(adapterMs) }
     }
@@ -124,30 +146,40 @@ try {
 
     // Supply exact 20 ms energy boundaries alongside the real Opus tests.
     // The low-amplitude active samples model a quiet second microphone.
-    window.boundaries = async version => {
+    window.boundaries = async ({ version, limit, later }) => {
       const { speechRanges } = await import('./' + version + '/speech-audio.js')
       const native = window.OfflineAudioContext
-      const data = new Float32Array(30 * 16000)
+      // To test the later limit, prepend a short, separate turn. Account
+      // for the 240 ms of onset padding before the second turn.
+      const offset = later ? 2000 : 0
+      const cap = limit * 1000
+      const duration = cap + 5000
+      const data = new Float32Array((offset + duration) * 16)
       const margins = []
       let oversized = 0, outside = 0, longest = 0, seconds = 0
       window.OfflineAudioContext = class {
         async decodeAudioData() { return { numberOfChannels: 1, getChannelData: () => data } }
       }
       try {
-        for (let start = 19240; start <= 24960; start += 220) {
+        for (let start = cap - 5760; start <= cap - 40; start += 220) {
           for (const length of [200, 360, 480, 600, 740, 900, 980]) {
             const end = start + length
-            data.fill(.0005).fill(0, start * 16, end * 16)
+            data.fill(.0005).fill(0, (offset + start) * 16, (offset + end) * 16)
+            if (later) data.fill(0, 760 * 16, (offset + 240) * 16)
             const ranges = []
             for await (const range of speechRanges(new Blob(['fixture']))) ranges.push(range)
-            const cut = ranges[0].endMs
-            if (ranges.length !== 2 || ranges[0].startMs || cut !== ranges[1].startMs ||
-                ranges[1].endMs !== 30000) throw Error('Unexpected timing')
+            if (later) {
+              const first = ranges.shift()
+              if (first.startMs || first.endMs !== 1000) throw Error('Missing first turn')
+            }
+            if (ranges.length !== 2 || ranges[0].startMs !== offset || ranges[0].endMs !== ranges[1].startMs ||
+                ranges[1].endMs !== offset + duration) throw Error('Unexpected timing')
+            const cut = ranges[0].endMs - offset
             if (cut < start || cut > end) outside++
             margins.push(Math.max(0, Math.min(cut - start, end - cut)))
-            if (cut > 25000) oversized++
+            if (cut > cap) oversized++
             longest = Math.max(longest, cut)
-            seconds += Math.ceil(cut / 1000) + Math.ceil((30000 - cut) / 1000)
+            seconds += Math.ceil(cut / 1000) + Math.ceil((duration - cut) / 1000)
           }
         }
       } finally { window.OfflineAudioContext = native }
@@ -200,19 +232,22 @@ try {
     const result = await page.evaluate(v => window.bleed(v), version)
     if (version === 'current') assert.equal(result.detected, 441)
     assert.equal(result.falseAlarms, 0)
-    const boundaries = await page.evaluate(v => window.boundaries(v), version)
-    if (version === 'current') {
-      assert.equal(boundaries.oversized, 0)
-      assert.equal(boundaries.outside, 0)
+    const { first, next } = limits.get(version)
+    for (const limit of new Set([first, next])) {
+      const boundaries = await page.evaluate(args => window.boundaries(args), { version, limit, later: limit !== first })
+      if (version === 'current') {
+        assert.equal(boundaries.oversized, 0)
+        assert.equal(boundaries.outside, 0)
+      }
+      console.log(JSON.stringify({ version, ...result, limit, boundaries }))
     }
-    console.log(JSON.stringify({ version, ...result, boundaries }))
     console.log(JSON.stringify({ version, schedule: await page.evaluate(v => window.schedule(v), version) }))
   }
   for (const provider of ['openai', 'openrouter']) {
     const results = Object.fromEntries(versions.map(v => [v, []]))
     for (let i = 0; i <= passes; i++) {
       for (const version of i % 2 ? versions : [...versions].reverse()) {
-        const result = await page.evaluate(args => window.trial(args), { version, provider, verify: !i })
+        const result = await page.evaluate(args => window.trial(args), { version, provider, verify: !i, ...limits.get(version) })
         if (i) results[version].push(result)
       }
     }

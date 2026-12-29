@@ -6,6 +6,8 @@
 
 Run uv run meet/benchmarks/clip-human.py PATH_OUTSIDE_REPO with FFmpeg on PATH.
 The first run downloads the pinned 9.2 MB validation subset from Hugging Face.
+For a second sample, choose a new output folder and add --holdout-from FIRST_FOLDER.
+This reuses the first sample's local corpus and takes all remaining utterances.
 
 LibriSpeech ASR corpus, Vassil Panayotov, Guoguo Chen, Daniel Povey and
 Sanjeev Khudanpur, https://www.openslr.org/12/ (CC BY 4.0).
@@ -52,12 +54,12 @@ def speech(flac):
             bytes(2 * max(0, right-len(samples))))
 
 
-def prepare(folder):
+def prepare(folder, holdout_from=None):
     if folder.is_relative_to(Path(__file__).resolve().parents[2]):
         raise SystemExit('Use a scratch directory outside the repository.')
     folder.mkdir(parents=True, exist_ok=True)
-    source = folder / 'validation.parquet'
-    if not source.exists():
+    source = (holdout_from or folder) / 'validation.parquet'
+    if not holdout_from and not source.exists():
         with urllib.request.urlopen(SOURCE, timeout=60) as response:
             data = response.read(9192060)
         if hashlib.sha256(data).hexdigest() != DIGEST:
@@ -66,19 +68,29 @@ def prepare(folder):
             output.write(data)
     if hashlib.sha256(source.read_bytes()).hexdigest() != DIGEST:
         raise SystemExit('Fixture checksum mismatch')
+    excluded = []
+    if holdout_from:
+        first = json.loads((holdout_from / 'meeting.json').read_text(encoding='utf-8'))
+        excluded = [s['text'] for s in first['sentences']]
+        if len(excluded) != 43:
+            raise ValueError('Expected the original 43-utterance sample')
     rows = duckdb.read_parquet(str(source)).order('id').select('id, audio, text')
     pcm, sentences, seen = bytearray(), [], set()
     for name, audio, text in rows.fetchall():
         if text in seen:
             continue
         seen.add(text)
+        if len(seen) <= len(excluded):
+            if text != excluded[len(seen) - 1]:
+                raise ValueError('First sample differs from the pinned corpus')
+            continue
         start = len(pcm) // 32
         pcm.extend(speech(audio['bytes']))
         end = len(pcm) // 32
         sentences.append({'startMs': start, 'endMs': end, 'text': text})
-        if end >= 300000:
+        if not holdout_from and end >= 300000:
             break
-    if end < 300000:
+    if not sentences or end < (120000 if holdout_from else 300000):
         raise ValueError('Too little source speech')
     target = folder / 'meeting.wav'
     metadata = folder / 'meeting.json'
@@ -98,4 +110,6 @@ def prepare(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
-    prepare(parser.parse_args().folder.resolve())
+    parser.add_argument('--holdout-from', type=Path, metavar='FIRST_FOLDER')
+    args = parser.parse_args()
+    prepare(args.folder.resolve(), args.holdout_from)

@@ -112,6 +112,12 @@ export async function record(host, guest, joinLate) {
   await guest.click('#record-bar')
   await guest.waitForSelector('#record-details')
   assert.match(await guest.innerText('#record-details-title'), /Alex is recording audio/)
+  const stopIcon = guest.locator('#record-stop [data-icon="stop"] path')
+  for (const colorScheme of ['light', 'dark']) {
+    await guest.emulateMedia({ colorScheme })
+    assert.equal(await stopIcon.evaluate(path => getComputedStyle(path).fill), 'rgb(255, 255, 255)')
+  }
+  await guest.emulateMedia({ colorScheme: null })
   await guest.click('#record-stop')
   await host.waitForSelector('#recordings-dialog')
   assert.deepEqual(await host.evaluate(() => window.recorded), [[['audio'],48000],[['audio'],32000],[['audio'],32000]])

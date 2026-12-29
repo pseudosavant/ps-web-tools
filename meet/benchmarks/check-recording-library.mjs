@@ -134,8 +134,8 @@ try {
   assert.ok(await page.isVisible('#entry-recordings'))
   assert.equal(await page.textContent('#entry-recording-count'), '')
 
-  // Three clip replies, each continuing a single speaker's thought. The
-  // natural paragraph breaks and the audio cuts are deliberately different.
+  // A short first request and two more uploads cover a 90-second turn.
+  // Keep paragraph breaks independent of upload boundaries.
   await start()
   await page.emulateMedia({ colorScheme: 'dark' })
   const lines = [
@@ -147,18 +147,28 @@ try {
     'We have enough money for two mature trees and a small delivery van. I will send everyone the price list on Thursday afternoon.',
   ]
   const text = lines.join(' ')
-  const clips = text.split(/ (?=we need enough|local nursery)/)
-  assert.equal(clips.length, 3)
-  await page.evaluate(async ({ bytes, clips }) => {
+  const seconds = 90
+  await page.evaluate(async ({ bytes, text, seconds }) => {
     const { recordingFiles } = await import('./recording-files.js')
     const { saveService } = await import('./ai-services.js')
     saveService('openai', 'sk-local-synthetic-test-only', true)
     const local = window.fetch
     const requests = window.requests = []
-    window.uploads = 0
+    const uploads = window.uploads = []
+    let elapsed = 0, from = 0
     window.fetch = async (url, options) => {
       if (!String(url).startsWith('https://api.openai.com/')) return local(url, options)
-      if (url.endsWith('/transcriptions')) return Response.json({ text: clips[window.uploads++] })
+      if (url.endsWith('/transcriptions')) {
+        // Align the mock words to the actual 16 kHz mono PCM request.
+        const duration = (options.body.get('file').size - 44) / 32000
+        uploads.push(duration)
+        elapsed += duration
+        const space = text.indexOf(' ', Math.round(text.length * elapsed / seconds))
+        const to = space < 0 ? text.length : space
+        const reply = text.slice(from, to)
+        from = to + 1
+        return Response.json({ text: reply })
+      }
       const { input, model, reasoning, store } = JSON.parse(options.body)
       requests.push({ input, model, effort: reasoning.effort, store })
       const first = requests.length === 2 ? 'The east entrance will stay' : 'For the courtyard, we need'
@@ -173,13 +183,19 @@ try {
     }
     Object.defineProperty(navigator, 'clipboard', { value: { writeText(value) { window.copied = value } } })
     const blob = new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], { type: 'audio/webm' })
-    const files = recordingFiles(['', 'Robin'].map(label => ({ label, offsetMs: 0, blob })), 55000)
+    const files = recordingFiles(['', 'Robin'].map(label => ({ label, offsetMs: 0, blob })), seconds * 1000)
     document.getElementById('record-new').hidden = false
     window.library.finished(Promise.resolve({ files }))
-  }, { bytes: tone(55).toString('base64'), clips })
+  }, { bytes: tone(seconds).toString('base64'), text, seconds })
   await page.click('[data-record=notes]')
   await page.click('#transcribe')
   await page.waitForSelector('#summary-download')
+  const uploads = await page.evaluate(() => window.uploads)
+  assert.ok(uploads.every(duration => duration > 0 && duration <= 60))
+  assert.ok(Math.abs(uploads.reduce((sum, duration) => sum + duration, 0) - seconds) < .1)
+  assert.equal(uploads.length, 3)
+  assert.ok(uploads[0] <= 12)
+  assert.ok(uploads[1] >= 54)
   assert.equal(await page.locator('#summary-text [data-cue]').count(), 2)
   const request = { input: '[00:00:00] Robin: ' + text + '\n', model: 'gpt-6-luna', effort: 'low', store: false }
   assert.deepEqual(await page.evaluate(() => window.requests), [request])
@@ -228,7 +244,7 @@ try {
   await page.waitForSelector('#transcript-error:not(:empty)')
   assert.equal(await page.innerText('#summary-text'), before)
   assert.deepEqual(await checkParagraphs(revised), times)
-  assert.equal(await page.evaluate(() => window.uploads), clips.length)
+  assert.deepEqual(await page.evaluate(() => window.uploads), uploads)
   assert.deepEqual(await page.evaluate(() => window.requests), [request, request, request])
   await page.keyboard.press('Escape')
   await page.waitForSelector('#recordings-dialog')

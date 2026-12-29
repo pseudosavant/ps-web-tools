@@ -252,6 +252,7 @@
   flex: none; width: 1.18em; height: 1.18em; stroke: currentColor; fill: none;
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; pointer-events: none;
 }
+#record-stop .action-icon { fill: currentColor; }
 #recordings-dialog .dialog-header { gap: 8px; }
 #recordings-title { margin-inline-end: auto; }
 #record-new .record-icon { width: 18px; height: 18px; color: currentColor; }

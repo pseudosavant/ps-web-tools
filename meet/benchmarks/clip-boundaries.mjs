@@ -14,7 +14,8 @@ function load(source) {
 }
 const versions = {
   baseline: await load(execFileSync('git', ['show', 'c58077f:meet/speech-audio.js'], { encoding: 'utf8' })),
-  adaptive: await load(await readFile(new URL('../speech-audio.js', import.meta.url), 'utf8')),
+  // Keep both sides of this pause-selection comparison at 25 seconds.
+  adaptive: await load(execFileSync('git', ['show', '19958ec:meet/speech-audio.js'], { encoding: 'utf8' })),
 }
 const { addFrames } = versions.adaptive
 const levels = samples => addFrames(samples, 0, [], 0).energy
