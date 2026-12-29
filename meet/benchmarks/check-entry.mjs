@@ -115,6 +115,19 @@ async function check(locale) {
   try {
     await page.goto(home)
     await page.waitForSelector('[data-version]:not(:empty)')
+    await page.waitForSelector('.topbar #entry-recordings')
+    for (const width of [320, 375, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 667 })
+      await fits('home ' + width, '.topbar, .topbar button, html')
+    }
+    await page.setViewportSize({ width: 375, height: 667 })
+    await page.press('#entry-recordings', 'Enter')
+    await page.waitForSelector('#record-empty')
+    await page.press('#record-ai', 'Enter')
+    await page.waitForSelector('#ai-key')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'entry-recordings')
     await checkInvitation(page, fits)
     await page.click('#open-join')
     const checkCleared = async selector => {
@@ -208,13 +221,23 @@ async function check(locale) {
       document.getElementById('call').hidden = false
       document.body.classList.add('is-in-call')
     })
-    for (const width of [320, 360, 366, 375, 390, 412, 460, 461, 540, 768, 844, 1280]) {
+    const recordingLabels = await page.evaluate(() => ['record-dock-label', 'record-browse'].map(id =>
+      document.getElementById(id).textContent).concat(document.querySelector('.record-label').textContent))
+    for (const width of [320, 360, 366, 375, 390, 412, 426, 460, 461, 540, 749, 750, 768, 844, 1081, 1280]) {
       await page.setViewportSize({ width, height: 740 })
-      const wrapped = await page.evaluate(() => {
+      const wrapped = await page.evaluate(states => {
         const labels = [...document.querySelectorAll('.dock-button > span:not([class])')]
-        return labels.filter(el => el.offsetHeight > parseFloat(getComputedStyle(el).fontSize) * 1.8)
-          .map(el => el.parentElement.id)
-      })
+        const problems = []
+        const dock = document.querySelector('.dock')
+        for (const state of states) {
+          document.getElementById('record-dock-label').textContent = state
+          const rows = new Set([...dock.children].map(b => Math.round((b.offsetTop + b.offsetHeight / 2) / 16)))
+          if (rows.size > (innerWidth < 750 ? 2 : 1)) problems.push('extra toolbar row')
+          problems.push(...labels.filter(el => el.offsetHeight > parseFloat(getComputedStyle(el).fontSize) * 1.8)
+            .map(el => el.parentElement.id))
+        }
+        return problems
+      }, recordingLabels)
       await fits('toolbar ' + width, '.dock, .dock button')
       if (wrapped.length) report.wrapped[locale] = (report.wrapped[locale] ?? 0) + wrapped.length
       if (!baseline) assert.deepEqual(wrapped, [], locale + ' wrapped at ' + width)

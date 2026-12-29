@@ -75,7 +75,7 @@ try {
   await page.waitForSelector('#recordings-list [data-storage=partial]')
   await page.keyboard.press('Escape')
   const entry = page.locator('#post-call #entry-recordings')
-  assert.match(await entry.innerText(), /Audio recordings \(3\)/)
+  assert.match(await entry.innerText(), /Recordings \(3\)/)
   assert.match(await entry.innerText(), /Latest · 0:03 · Mic tracks \(3\)/)
   assert.match(await entry.innerText(), /may be incomplete/)
   const locales = ['en', 'de', 'es', 'fr', 'ar', 'pt-BR', 'hi', 'ja', 'zh-Hans']
@@ -102,10 +102,10 @@ try {
   }
   await page.evaluate(() => window.setLanguage('en'))
   await page.evaluate(() => window.post(false))
-  await page.waitForSelector('.entry-card > #entry-recordings')
+  await page.waitForSelector('.topbar-options > #entry-recordings')
   await start()
-  await page.waitForSelector('#entry-recordings')
-  assert.match(await page.innerText('#entry-recordings'), /Audio recordings \(2\)/)
+  await page.waitForSelector('#entry-recording-count:not(:empty)')
+  assert.match(await page.innerText('#entry-recordings'), /Recordings \(2\)/)
   await page.click('#entry-recordings')
   assert.equal(await page.locator('[data-record=restore]').count(), 2)
   await page.locator('[data-record=restore]').first().click()
@@ -127,7 +127,8 @@ try {
   assert.equal(await page.locator('[data-record=restore]').count(), 0)
   assert.equal(await page.locator('#recordings-list audio').count(), 1)
   await page.evaluate(() => window.library.clear())
-  assert.ok(await page.isHidden('#entry-recordings'))
+  assert.ok(await page.isVisible('#entry-recordings'))
+  assert.equal(await page.textContent('#entry-recording-count'), '')
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ browser: browser.version(), checks, decoded, reload: true, expired: true }))
 } finally { await browser.close() }

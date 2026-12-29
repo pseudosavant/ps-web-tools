@@ -1,7 +1,7 @@
 import { setupInputs, transcriptionFiles, estimateInputs } from './transcript-inputs.js'
 import { createPreview } from './recording-player.js'
 import { indexCues, setupRecap, summaryText } from './recap.js'
-import { languageName, t } from './i18n.js'
+import { languageName, locale, t } from './i18n.js'
 import { configured, temporaryKey, selectedService, serviceName, saveService, removeKey, ServiceError, spellingHints, transcribeClip, summarize } from './ai-services.js'
 import { parallelClips, transcriptSpeakers, editCue, clean, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
 import { meetingArchive } from './meeting-archive.js'
@@ -25,12 +25,30 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   })
   const inputs = setupInputs(id('transcript-inputs'), render)
   const parallel = id('parallel-clips')
+  const include = id('include-summary')
+  const options = id('transcript-options')
+  const toggle = id('transcript-review')
+  const reader = id('transcript-reader')
+  const showReader = open => {
+    reader.hidden = !open
+    toggle.setAttribute('aria-expanded', String(open))
+  }
+  toggle.onclick = () => {
+    if (!reader.hidden) preview.pause()
+    showReader(reader.hidden)
+    if (!reader.hidden && reader.getBoundingClientRect().bottom > dialog.getBoundingClientRect().bottom) {
+      toggle.scrollIntoView({ block: 'start' })
+    }
+  }
+  include.onchange = () => {
+    if (selected && !selected.notes.busy) selected.notes.includeSummary = include.checked
+    render()
+  }
   const again = id('summary-again')
   let spellings = id('transcript-spellings')
   let replacing = false
   function clearHints() {
-    if (spellings.value || id('transcript-terms').open) spellings = clearPrivateField(spellings)
-    id('transcript-terms').open = false
+    if (spellings.value || options.open) spellings = clearPrivateField(spellings)
   }
   function termsValid() {
     const hints = spellingHints(spellings.value)
@@ -43,7 +61,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     spellings.setAttribute('aria-describedby', invalid ? 'spelling-hint spelling-error' : 'spelling-hint')
     id('transcribe').disabled = invalid || !canTranscribe
   }
-  id('transcript-terms').oninput = updateSpellingError
+  options.oninput = updateSpellingError
   again.onclick = () => {
     replacing = !replacing
     render()
@@ -100,7 +118,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       input.focus()
     }
   }
-  id('settings-ai').onclick = id('transcript-settings').onclick = configure
+  id('settings-ai').onclick = id('record-ai').onclick = id('transcript-settings').onclick = configure
   picker.onchange = resetKey
   temporary.onchange = keyLabel
   services.addEventListener('input', event => { if (event.target === input) keyLabel() })
@@ -168,17 +186,22 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     const name = serviceName(provider)
     const ready = configured(provider)
     const unavailable = !complete && typeof globalThis.OfflineAudioContext !== 'function'
-    id('transcript-take').textContent = date.toLocaleString(document.documentElement.lang)
+    if (!summary) replacing = false
+    id('transcript-take').textContent = date.toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }) +
+      ' · ' + stamp(selected.files.durationMs)
     if (id('transcript-provider').textContent !== name || complete) clearHints()
     id('transcript-provider').textContent = name
-    id('transcript-settings').textContent = t(ready ? 'Change provider or key' : 'Add API key')
-    id('transcript-settings').className = ready || (summary && !replacing) ? 'button button-quiet button-small' : 'button button-primary'
+    id('transcript-settings').textContent = t(ready ? 'AI settings' : 'Add API key')
+    id('transcript-settings').className = ready ? 'button button-quiet button-small' : 'button button-primary'
     id('transcript-settings').disabled = busy
     id('transcript-start').hidden = busy || complete || unavailable
-    id('transcript-settings').hidden = unavailable || complete && !cues.length
+    id('transcript-service').hidden = busy || unavailable || complete && (!cues.length || summary && !replacing)
     const language = languageName()
-    id('transcript-plan').textContent = t('Review the transcript, then choose whether to summarize it in {language}.', { language })
-    id('transcript-disclosure').textContent = t('Send speech clips from the selected microphones to {provider} for transcription. Charges may apply.', { provider: name })
+    include.checked = notes.includeSummary !== false
+    id('summary-language').hidden = !complete && !include.checked
+    id('transcript-disclosure').textContent = !ready ? t('Adding a key sends nothing. You choose when to start.') : t(include.checked ?
+      'Sends selected audio, the full transcript and speaker names to {provider}. Charges may apply.' :
+      'Send speech clips from the selected microphones to {provider} for transcription. Charges may apply.', { provider: name })
     id('parallel-option').hidden = provider !== 'openai' || (notes.estimate?.count ?? Infinity) <= 1
     parallel.checked = notes.parallel !== false
     id('parallel-label').textContent = t('Send up to {count} clips at a time', { count: parallelClips })
@@ -188,7 +211,10 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     id('meeting-archive').disabled = Boolean(job)
     id('transcript-verify').hidden = !notes.verify
     id('transcript-stop').textContent = t(notes.packing ? 'Cancel export' : 'Stop processing')
-    id('transcribe').textContent = resumable ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name })
+    id('transcribe').textContent = include.checked ?
+      t(resumable ? 'Resume and summarize' : 'Transcribe and summarize') :
+      resumable ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name })
+    id('transcribe').setAttribute('aria-describedby', (include.checked ? 'summary-language ' : '') + 'transcript-disclosure estimate-result')
     const countSelected = complete ? 0 : inputs.render(selected)
     showEstimate(notes.estimate, provider, countSelected)
     // A stop can race the last successful response. Let the user finish
@@ -205,10 +231,14 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     id('transcript-error').textContent = t(unavailable ?
       'This browser could not read a microphone track. You can still download the audio.' :
       error || (!busy && job ? 'A recording is already being processed.' : ''))
-    id('transcript-output').hidden = !cues.length || busy && !complete
-    id('transcript-partial').hidden = complete
+    id('transcript-output').hidden = !cues.length || busy && !notes.packing
+    id('transcript-downloads').hidden = !cues.length || busy && !complete
+    id('transcript-partial').hidden = complete || id('transcript-output').hidden
+    id('summary-download').hidden = !summary
+    id('transcript-done').hidden = busy || !complete && !cues.length
+    toggle.hidden = !complete
+    if (!complete) showReader(true)
     if (!id('transcript-output').hidden) review.render(selected)
-    if (!summary) replacing = false
     again.disabled = Boolean(job)
     again.textContent = t(replacing && !busy ? 'Cancel' : 'Regenerate')
     again.setAttribute('aria-expanded', String(replacing && !busy))
@@ -220,6 +250,8 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     id('summarize').textContent = t('Summarize with {provider}', { provider: name })
     id('summarize').hidden = !ready
     id('summarize').disabled = !ready || Boolean(job) || id('summary-start').hidden
+    const primary = id('summary-start').hidden && id('transcript-start').hidden
+    id('transcript-srt').className = primary ? 'button button-primary' : 'button button-secondary'
   }
 
   async function process(take, action) {
@@ -234,7 +266,10 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     if (!packing && !estimating && !configured(provider)) return configure()
     const { notes, files } = take
     if (!packing && (isSummary !== notes.complete || isSummary && (!notes.cues.length || notes.summary && !replacing))) return
-    if (action === 'transcribe' && (notes.verify || !termsValid())) return
+    if (action === 'transcribe' && (!canTranscribe || notes.verify || !termsValid())) return
+    const combined = action === 'transcribe' && notes.includeSummary !== false
+    const language = locale()
+    let summarizing = isSummary
     if (!isSummary && (notes.excluded?.size || 0) >= files.microphones.length) return
     const controller = new AbortController()
     const { signal } = controller
@@ -267,14 +302,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
         notes.saved = notes.cues.length
         notes.summarySaved = Boolean(notes.summary)
         notes.unsaved = false
-      } else if (isSummary) {
-        const result = await summarize(provider, captions(notes.cues, 'txt'), signal)
-        signal.throwIfAborted()
-        notes.summary = result
-        notes.summarySaved = false
-        if (selected === take) replacing = false
-        notes.unsaved = true
-      } else {
+      } else if (!isSummary) {
         const report = (current, total, within = 0) => {
           const fraction = Math.min(1, (current - 1 + within) / total)
           notes.progress = { fraction, current, total }
@@ -291,13 +319,38 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
         } else await transcribe(transcriptionFiles(take), notes, provider, signal, report, undefined,
           (service, clip, abort) => transcribeClip(service, clip, abort, hints))
       }
+      // Keep the completed transcript independently usable, even if the
+      // second request fails. Never follow a changed destination or locale.
+      if (isSummary || combined && notes.complete && notes.cues.length) {
+        summarizing = true
+        if (selected === take && combined) showReader(false)
+        signal.throwIfAborted()
+        if (selectedService() !== provider || locale() !== language) {
+          throw new ServiceError('Settings changed. Review the provider and language before summarizing.')
+        }
+        if (combined) {
+          notes.progress = null
+          notes.message = 'Creating summary…'
+          onProgress(take, t(notes.message))
+          if (selected === take) render()
+        }
+        const result = await summarize(provider, captions(notes.cues, 'txt'), signal)
+        signal.throwIfAborted()
+        notes.summary = result
+        notes.summarySaved = false
+        if (selected === take) {
+          replacing = false
+          showReader(false)
+        }
+        notes.unsaved = true
+      }
       notes.message = packing ? 'Download started. Check your downloads before closing this tab.' : estimating ? 'Estimate ready' : ''
     } catch (error) {
       notes.message = ''
       if (packing) {
         if (signal.aborted) notes.message = 'ZIP export canceled.'
         else notes.error = 'Could not prepare the ZIP. Download the mix instead.'
-      } else if (signal.aborted) notes.message = isSummary || estimating ? 'Processing stopped.' : 'Transcription stopped. You can resume from the last completed clip.'
+      } else if (signal.aborted) notes.message = summarizing || estimating ? 'Processing stopped.' : 'Transcription stopped. You can resume from the last completed clip.'
       else if (error.name === 'EncodingError') notes.error = 'This browser could not read a microphone track. You can still download the audio.'
       else notes.error = error instanceof ServiceError ? error.message : 'The provider returned an unreadable response.'
     } finally {
@@ -306,19 +359,20 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       job = null
       onProgress(take, '')
       if (!signal.aborted && (!dialog.open || selected !== take)) {
-        notify(notes.error || notes.message || (isSummary ? 'Summary ready' : notes.cues.length ? 'Transcript ready' : 'No speech detected.'))
+        notify(notes.error || notes.message || (summarizing ? 'Summary ready' : notes.cues.length ? 'Transcript ready' : 'No speech detected.'))
       }
       render()
       protect()
       if (dialog.open && selected === take && !services.open && (refocus || document.activeElement === document.body)) {
-        if (isSummary && notes.summary && !notes.error && !signal.aborted) {
+        if (summarizing && notes.summary && !notes.error && !signal.aborted) {
           id('summary-heading').focus({ preventScroll: true })
-          id('summary-output').scrollIntoView({ block: 'start' })
+          dialog.scrollTop = 0
         } else if (action === 'transcribe' && notes.complete && notes.cues.length && !notes.error) {
-          id('summarize').focus({ preventScroll: true })
+          id('transcript-srt').focus({ preventScroll: true })
           dialog.scrollTop = 0
         } else if (notes.error) {
-          id('transcript-settings').focus({ preventScroll: true })
+          const target = summarizing && !id('summarize').hidden ? 'summarize' : 'transcript-settings'
+          id(target).focus({ preventScroll: true })
           id('transcript-error').scrollIntoView({ block: 'nearest' })
         } else id('transcript-status').focus({ preventScroll: true })
       }
@@ -338,23 +392,19 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
   id('transcript-copy').onclick = () => copyText(false)
   id('summary-copy').onclick = () => copyText(true)
 
-  function exportText(extension, summary = false) {
+  function exportText(summary) {
     const { notes, date } = selected
-    const content = summary ? summaryText(notes.summary, extension === 'md') : captions(notes.cues, extension)
+    const content = summary ? summaryText(notes.summary) : captions(notes.cues, 'srt')
     const name = date.toISOString().slice(0, 19).replaceAll(':', '-')
-    const format = extension === 'vtt' ? 'vtt' : extension === 'md' ? 'markdown' : 'plain'
-    const blob = new Blob([content], { type: 'text/' + format + ';charset=utf-8' })
-    download('room-to-meet-' + name + (summary ? '-summary.' : '-transcript.') + extension, blob)
+    const blob = new Blob([content], { type: summary ? 'text/plain;charset=utf-8' : 'application/x-subrip;charset=utf-8' })
+    download('room-to-meet-' + name + (summary ? '-summary.txt' : '-transcript.srt'), blob)
     if (summary) notes.summarySaved = true
     else notes.saved = notes.cues.length
     notes.unsaved = notes.saved !== notes.cues.length || Boolean(notes.summary && !notes.summarySaved)
     protect()
   }
-  id('transcript-srt').onclick = () => exportText('srt')
-  id('transcript-vtt').onclick = () => exportText('vtt')
-  id('transcript-text').onclick = () => exportText('txt')
-  id('summary-download').onclick = () => exportText('txt', true)
-  id('summary-markdown').onclick = () => exportText('md', true)
+  id('transcript-srt').onclick = () => exportText(false)
+  id('summary-download').onclick = () => exportText(true)
   id('estimate').onclick = () => process(selected, 'estimate')
   id('meeting-archive').onclick = () => process(selected, 'archive')
   id('transcribe').onclick = () => process(selected, 'transcribe')
@@ -382,6 +432,9 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       replacing = false
       selected = take
       take.notes ??= newTranscript()
+      options.open = false
+      id('transcript-save').open = false
+      showReader(!take.notes.complete || !take.notes.summary && take.notes.includeSummary === false)
       showDialogue('transcript-dialog')
       render()
       dialog.scrollTop = 0
@@ -625,7 +678,12 @@ function setupReview(audio, preview, showDialogue, changed) {
   previous.onclick = () => showPage(page.selectedIndex - 1)
   next.onclick = () => showPage(page.selectedIndex + 1)
   current.onclick = () => focusLine(here)
-  id('transcript-skip').onclick = () => id('transcript-srt').focus()
+  id('transcript-skip').onclick = () => {
+    const region = id('transcript-save')
+    if (!region.hidden) region.querySelector('summary').focus()
+    else if (!id('transcript-done').hidden) id('transcript-done').querySelector('button').focus()
+    else id('transcript-stop').focus()
+  }
   list.onclick = event => {
     const index = buttons.indexOf(event.target)
     if (index < 0) return

@@ -33,7 +33,6 @@ export async function run({ makePage, joined, load, home }) {
   await host.click('#mic-button')
   await join(first, 'First guest')
   await first.click('#mic-button')
-  await host.click('#more-button')
   await host.click('#record-open')
   await host.click('#record-start')
   const live = '#record-bar[data-phase=live]'

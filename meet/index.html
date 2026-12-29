@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.26.0">
+  <meta name="room-to-meet-version" content="0.27.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -148,10 +148,10 @@
           <button id="exit-waiting" class="button button-secondary" type="button">Go back</button>
           <button id="waiting-help" type="button" class="button button-quiet button-small help-link" aria-haspopup="dialog">Having trouble connecting?</button>
         </div>
-        <button id="entry-recordings" class="button button-secondary" type="button" aria-haspopup="dialog" aria-controls="recordings-dialog" hidden>
+        <button id="entry-recordings" class="button button-secondary" type="button" aria-haspopup="dialog" aria-controls="recordings-dialog" title="Recordings" hidden>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4"/></svg>
           <span>
-            <strong>Audio recordings <span id="entry-recording-count"></span></strong>
+            <strong>Recordings <span id="entry-recording-count"></span></strong>
             <small id="entry-recording-meta"></small>
             <small id="entry-recording-ai" hidden>Listen, download or create a transcript and summary.</small>
             <small id="entry-recording-storage"></small>
@@ -294,6 +294,10 @@ line two
         </div>
         <button id="reactions-button" class="dock-button" type="button" aria-haspopup="dialog"><span id="dock-hand" role="img" aria-label="Hand raised" hidden>✋</span><span class="reaction-icon" aria-hidden="true"></span><span>Reactions</span></button>
         <button id="screen-button" class="dock-button" type="button" aria-pressed="false"><span class="icon icon-screen" aria-hidden="true"></span><span>Screen</span></button>
+        <button id="record-open" class="dock-button" type="button" aria-haspopup="dialog">
+          <svg class="record-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg>
+          <span id="record-dock-label">Record</span>
+        </button>
         <button id="dock-chat" class="dock-button" type="button" aria-controls="panel-chat" aria-describedby="unread-description" aria-expanded="false"><span class="icon icon-chat" aria-hidden="true"></span><span>Chat</span><span id="dock-unread" class="count" aria-hidden="true" hidden></span></button>
         <button id="dock-people" class="dock-button" type="button" aria-controls="panel-people" aria-describedby="waiting-announcement" aria-expanded="false"><span class="icon icon-people" aria-hidden="true"></span><span>People</span><span id="dock-waiting" class="count" aria-hidden="true" hidden></span></button>
         <button id="dock-files" class="dock-button" type="button" aria-controls="panel-files" aria-expanded="false"><span class="icon icon-file" aria-hidden="true"></span><span>Files</span><span id="dock-file-count" class="count" aria-hidden="true" hidden></span></button>
@@ -368,8 +372,6 @@ line two
     <div class="dialog-header"><h2 id="more-title">More options</h2><button class="icon-button" type="button" data-close="more-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
     <div class="entry-actions">
       <button id="organizer-links" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Organizer links</button>
-      <button id="record-open" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Record audio</button>
-      <button id="more-recordings" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Audio recordings</button>
       <button id="more-settings" class="button button-secondary" type="button" aria-haspopup="dialog">Settings</button>
       <button id="more-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
       <button id="install-button" class="button button-secondary" type="button" hidden>Install app</button>
@@ -378,16 +380,14 @@ line two
 
   <dialog id="record-dialog" aria-labelledby="record-title" aria-describedby="record-info record-privacy">
     <div class="dialog-header"><h2 id="record-title">Record meeting audio?</h2></div>
-    <p id="record-info">Everyone will see a recording notice. Recording starts without asking each person to approve.</p>
+    <p id="record-info">Everyone will be notified. Check that you have permission to record.</p>
     <p id="record-silent" role="status" hidden>All microphones are off. Recording will be silent until someone unmutes.</p>
-    <p id="record-privacy">Save a mix and separate microphone tracks in this tab. Video and shared screen audio are excluded.</p>
-    <p class="hint">After recording, you can create a transcript and summary with your own AI provider.</p>
+    <p id="record-privacy" class="hint">Microphones only. Audio stays in this tab until you save it or choose AI processing.</p>
     <div id="recovery-option" hidden>
       <label class="check"><input type="checkbox" id="record-recovery" autocomplete="off" aria-describedby="recovery-hint"> Keep a recovery copy on this device</label>
       <p id="recovery-hint" class="hint">Audio and speaker names are saved in this browser. Other apps on this site can read them. Copies expire after 24 hours and are removed when you next open the app.</p>
       <p id="recovery-pressure" role="status" hidden>Browser storage is low. The recovery copy may be incomplete.</p>
     </div>
-    <p class="ai-disclosure">Check that you have permission to record and share this audio.</p>
     <div class="dialog-actions">
       <button class="button button-secondary" type="button" data-close="record-dialog">Cancel</button>
       <button class="button button-primary" type="button" id="record-start">Start recording</button>
@@ -405,6 +405,7 @@ line two
     <p id="record-excluded" hidden>Some microphones are excluded. Everyone needs an up-to-date version.</p>
     <p id="record-pressure" role="status" hidden></p>
     <div class="dialog-actions">
+      <button id="record-browse" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>Recordings</button>
       <button type="button" class="button button-secondary" data-close="record-details">Done</button>
       <button id="record-resume" class="button button-primary" type="button" hidden>Resume recording</button>
       <button id="record-stop" class="button button-danger" type="button">Stop recording</button>
@@ -424,7 +425,6 @@ line two
 
   <dialog id="services-dialog" aria-labelledby="services-title">
     <div class="dialog-header"><h2 id="services-title">AI services</h2><button class="icon-button" type="button" data-close="services-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
-    <p class="hint">Choose a recording in Audio recordings to create a transcript or summary. Adding a key sends nothing.</p>
     <label class="field"><span>Provider</span><select id="ai-provider" dir="ltr">
       <option value="openai" translate="no">OpenAI</option>
       <option value="openrouter" translate="no">OpenRouter</option>
@@ -437,7 +437,7 @@ line two
       <button type="button" class="button button-quiet button-small" id="ai-forget" hidden>Remove key</button>
     </div>
     <label class="check" id="ai-temporary-option"><input type="checkbox" id="ai-temporary" autocomplete="off"> Use only in this tab</label>
-    <p>Use an API key with billing enabled. A chat subscription alone may not cover API use.</p>
+    <p class="hint">API billing is separate from chat subscriptions.</p>
     <p class="ai-disclosure" id="ai-storage">Keys are stored unencrypted in this browser. Other apps on this site and anyone using this profile can read them.</p>
     <p class="ai-disclosure" id="ai-temporary-hint" hidden>This key will be forgotten when you close or reload the tab.</p>
     <p id="ai-key-error" role="alert"></p>
@@ -448,15 +448,15 @@ line two
   </dialog>
 
   <dialog id="transcript-dialog" aria-labelledby="transcript-title">
-    <div class="dialog-header"><h2 id="transcript-title">Transcript and summary</h2><button class="icon-button" type="button" data-close="transcript-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
-    <p id="transcript-take" class="hint"></p>
-    <div class="ai-service-row"><strong id="transcript-provider" dir="ltr"></strong>
-      <button type="button" class="button button-quiet button-small" id="transcript-settings" aria-haspopup="dialog">Change provider or key</button>
+    <div class="dialog-header"><div><h2 id="transcript-title">Transcript and summary</h2>
+      <p id="transcript-take" class="hint"></p></div><button class="icon-button" type="button" data-close="transcript-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <div class="ai-service-row" id="transcript-service">
+      <div><strong id="transcript-provider" dir="ltr"></strong>
+        <p id="summary-language" class="hint"></p></div>
+      <button type="button" class="button button-quiet button-small" id="transcript-settings" title="Change provider or key" aria-haspopup="dialog">AI settings</button>
     </div>
-    <div id="transcript-start" class="ai-request">
-      <strong id="transcript-plan"></strong>
-      <p id="transcript-disclosure"></p>
-      <p class="hint">Only send audio you have permission to share.</p>
+    <div id="transcript-start">
+      <div class="ai-options">
       <details id="transcript-inputs" hidden>
         <summary></summary>
         <label class="check" hidden><input type="checkbox">All microphones</label>
@@ -464,25 +464,30 @@ line two
         <p class="hint" role="status"></p>
       </details>
       <p class="hint" id="microphone-warning" hidden>Selected microphones may pick up other voices.</p>
-      <details id="transcript-terms">
-        <summary>Names and terms (optional)</summary>
-        <input id="transcript-spellings" type="text" dir="auto" maxlength="240" autocomplete="off" spellcheck="false" aria-label="Names and terms (optional)" aria-describedby="spelling-hint">
+      <details id="transcript-options">
+        <summary>More options</summary>
+        <label class="check"><input id="include-summary" type="checkbox" checked autocomplete="off"> Include summary</label>
+        <label class="check" id="parallel-option"><input id="parallel-clips" type="checkbox" checked><span id="parallel-label"></span></label>
+        <label class="field"><span>Names and terms (optional)</span>
+          <input id="transcript-spellings" type="text" dir="auto" maxlength="240" autocomplete="off" spellcheck="false" aria-describedby="spelling-hint">
+        </label>
         <p class="hint" id="spelling-hint">Separate spellings with commas. These hints go with each clip and are left out of the ZIP.</p>
-        <p id="spelling-error" role="alert" hidden>Use up to 12 terms, each under 50 characters. Remove angle brackets.</p>
       </details>
+      <p id="spelling-error" role="alert" hidden>Use up to 12 terms, each under 50 characters. Remove angle brackets.</p>
+      </div>
       <div id="transcript-estimate">
         <p id="transcript-verify" hidden>Estimate the remaining audio to check the saved timing before you resume.</p>
-        <button type="button" class="button button-quiet button-small" id="estimate" aria-describedby="estimate-hint">Estimate before sending</button>
-        <p class="hint" id="estimate-hint">Check speech on this device. No audio is uploaded.</p>
+        <button type="button" class="button button-quiet button-small" id="estimate" title="Check speech on this device. No audio is uploaded.">Estimate on device</button>
       </div>
       <div id="estimate-result" role="status" aria-atomic="true" hidden>
         <strong id="estimate-duration"></strong>
         <p id="estimate-cost"></p>
         <p id="estimate-details" class="hint"></p>
       </div>
-      <label class="check" id="parallel-option"><input id="parallel-clips" type="checkbox" checked><span id="parallel-label"></span></label>
+      <p id="transcript-disclosure" class="hint"></p>
       <button type="button" class="button button-primary" id="transcribe" aria-describedby="transcript-disclosure estimate-result"></button>
     </div>
+    <p id="transcript-status" role="status" tabindex="-1"></p>
     <div id="transcript-working" hidden>
       <progress id="transcript-progress" aria-labelledby="transcript-status"></progress>
       <span id="transcript-percent" aria-hidden="true" hidden></span>
@@ -490,10 +495,8 @@ line two
     </div>
     <p class="hint" id="transcript-background" hidden>Processing continues if you close this dialog. Keep the tab open.</p>
     <p class="hint" id="transcript-sent" hidden>You may still be charged for clips sent before you stop.</p>
-    <p id="transcript-status" role="status" tabindex="-1"></p>
     <p id="transcript-error" role="alert"></p>
     <div id="summary-start" class="ai-request" hidden>
-      <strong id="summary-language"></strong>
       <p id="summary-disclosure"></p>
       <p id="summary-replace" class="hint" hidden>A new summary will replace the current one. Download it first if you want to keep it.</p>
       <button type="button" class="button button-primary" id="summarize" aria-describedby="summary-language summary-disclosure"></button>
@@ -508,12 +511,15 @@ line two
         <button type="button" class="button button-quiet button-small" id="summary-pause" aria-controls="transcript-audio" disabled>Pause playback</button>
       </div>
       <div class="ai-output" role="region" tabindex="0" aria-labelledby="summary-heading" id="summary-text" dir="auto"></div>
-      <div class="ai-exports">
-        <button type="button" class="button button-secondary" id="summary-download" aria-describedby="summary-heading">Download summary</button>
-        <button type="button" class="button button-secondary" id="summary-markdown">Download Markdown</button>
-      </div>
     </section>
+    <p id="transcript-partial" class="hint" hidden>Some speakers may be missing from this partial transcript.</p>
+    <div class="ai-exports" id="transcript-downloads" hidden>
+      <button type="button" class="button button-primary" id="transcript-srt">Download transcript</button>
+      <button type="button" class="button button-secondary" id="summary-download" aria-describedby="summary-heading">Download summary</button>
+    </div>
     <section id="transcript-output" hidden>
+      <button id="transcript-review" class="button button-quiet" type="button" aria-expanded="false" aria-controls="transcript-reader">Review transcript</button>
+      <div id="transcript-reader" hidden>
       <div class="ai-output-header"><h3 id="transcript-heading">Transcript</h3>
         <button type="button" class="button button-quiet button-small" id="transcript-edit" aria-controls="transcript-cues" aria-pressed="false" hidden>Edit transcript</button>
         <button type="button" class="button button-quiet button-small" id="transcript-copy">Copy transcript</button>
@@ -527,7 +533,6 @@ line two
         <input id="transcript-search" type="search" placeholder="Search transcript" aria-label="Search transcript" aria-controls="transcript-cues" aria-describedby="transcript-keys" autocomplete="off">
       </div>
       <p class="hint" id="transcript-no-match" role="status" hidden>No matching lines</p>
-      <p id="transcript-partial" class="hint" hidden>Some speakers may be missing from this partial transcript.</p>
       <button type="button" id="transcript-skip" class="button button-quiet button-small">Skip transcript</button>
       <div id="transcript-nav" hidden>
         <div id="transcript-pages">
@@ -540,19 +545,15 @@ line two
       </div>
       <span class="visually-hidden" id="transcript-keys">Use the up and down arrows to move between lines. Press Enter to play.</span>
       <div class="ai-output" role="region" aria-labelledby="transcript-heading" aria-describedby="transcript-keys" id="transcript-cues"></div>
-      <div class="ai-exports">
-        <button type="button" class="button button-secondary" id="transcript-srt">Download SRT</button>
-        <button type="button" class="button button-secondary" id="transcript-vtt">Download WebVTT</button>
-        <button type="button" class="button button-secondary" id="transcript-text">Download text</button>
       </div>
     </section>
-    <div id="transcript-save" hidden>
-      <button class="button button-secondary" type="button" id="meeting-archive" aria-describedby="archive-hint">Download meeting ZIP</button>
+    <details id="transcript-save" hidden>
+      <summary>Save meeting ZIP</summary>
       <p id="archive-hint" class="hint">This unencrypted ZIP includes every mic, even those you skipped, plus the mix, transcript progress and any summary. Open it here to continue.</p>
-    </div>
+      <button class="button button-secondary" type="button" id="meeting-archive" aria-describedby="archive-hint">Download meeting ZIP</button>
+    </details>
     <p id="transcript-feedback" role="status"></p>
-    <p class="hint">Check the transcript and summary for mistakes.</p>
-    <div class="dialog-actions"><button type="button" class="button button-primary" data-close="transcript-dialog">Done</button></div>
+    <div id="transcript-done" class="dialog-actions"><button type="button" class="button button-secondary" data-close="transcript-dialog">Done</button></div>
   </dialog>
 
   <dialog id="edit-line-dialog" aria-labelledby="edit-line-title edit-line-time">
@@ -576,9 +577,18 @@ line two
   </dialog>
 
   <dialog id="recordings-dialog" aria-labelledby="recordings-title">
-    <div class="dialog-header"><h2 id="recordings-title">Audio recordings</h2><button class="icon-button" type="button" data-close="recordings-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <div class="dialog-header"><h2 id="recordings-title">Recordings</h2><button class="icon-button" type="button" data-close="recordings-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+    <button id="record-new" type="button" class="button button-secondary" aria-haspopup="dialog" hidden>
+      <svg class="record-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg>
+      New recording
+    </button>
     <p id="record-unsaved" hidden>Your audio is still in this tab. Download it before closing or reloading.</p>
-    <p id="record-empty">Open a Room to Meet ZIP to listen or create a transcript. Opening it keeps the audio on this device.</p>
+    <div id="record-empty">
+      <svg aria-hidden="true" viewBox="0 0 40 40"><path d="M5 17v6m6-12v18m6-25v32m6-26v20m6-16v12m6-9v6"/></svg>
+      <h3>No recordings yet</h3>
+      <p id="record-empty-tip">Choose Record during a call or open a Room to Meet ZIP for a transcript and summary.</p>
+      <p id="record-guest-tip" hidden>Only the organizer can start a recording in this meeting.</p>
+    </div>
     <div id="recordings-list"></div>
     <p id="record-retention" class="hint" hidden>Audio and generated text are kept in this tab until you delete them or reload.</p>
     <p id="recovery-retention" class="hint" hidden>Text and unsaved changes stay in this tab. Recovery copies contain only audio and speaker names.</p>
@@ -591,6 +601,7 @@ line two
     </div>
     <div class="dialog-actions">
       <button class="button button-secondary" type="button" id="record-import">Open recording ZIP</button>
+      <button class="button button-quiet button-small" type="button" id="record-ai" aria-haspopup="dialog">AI settings</button>
       <button class="button button-primary" type="button" data-close="recordings-dialog">Done</button>
     </div>
   </dialog>
@@ -825,7 +836,7 @@ line two
           <p data-save-status class="hint" role="status" hidden></p>
         </div>
         <div class="settings-links">
-          <button id="settings-recordings" class="button button-secondary" type="button" aria-haspopup="dialog">Audio recordings</button>
+          <button id="settings-recordings" class="button button-secondary" type="button" aria-haspopup="dialog">Recordings</button>
           <button id="settings-ai" class="button button-secondary" type="button" aria-haspopup="dialog">AI transcripts and summaries</button>
           <button id="settings-help" class="button button-secondary" type="button" aria-haspopup="dialog">Privacy &amp; help</button>
           <button id="keyboard-shortcuts-button" class="button button-secondary" type="button" aria-haspopup="dialog">Keyboard shortcuts</button>

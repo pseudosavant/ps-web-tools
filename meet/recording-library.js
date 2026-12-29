@@ -97,13 +97,17 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
   function showProgress(take, message) {
     const ui = previews.get(take)
     if (!ui) return
-    const { status, progress } = ui
+    const { status, progress, action } = ui
+    const notes = take.notes
+    const label = t(notes?.busy ? 'View progress' : notes?.summary ? 'View summary and transcript' :
+      notes?.cues.length ? 'Review transcript' : 'AI transcript and summary')
+    if (action.textContent !== label) action.textContent = label
     progress.hidden = !message
     if (take.notes?.progress) progress.value = take.notes.progress.fraction
     else progress.removeAttribute('value')
     if (progress.getAttribute('aria-label') !== message) progress.setAttribute('aria-label', message)
-    if (!message && take.notes?.complete && take.notes.cues.length) {
-      message = t(take.notes.summary ? 'Summary ready' : 'Transcript ready')
+    if (!message && notes?.complete) {
+      message = t(notes.summary ? 'Summary ready' : notes.cues.length ? 'Transcript ready' : 'No speech detected.')
     }
     status.hidden = !message
     if (status.textContent !== message) status.textContent = message
@@ -344,14 +348,15 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     row.append(select, audio, playbackError)
     const actions = element('div')
     actions.className = 'take-actions'
-    button(actions, 'mix', 'Download mix', () => save(take, files.mix.name, files.mix.blob), 'button button-primary')
+    button(actions, 'mix', 'Download mix', () => save(take, files.mix.name, files.mix.blob))
     const zip = button(actions, 'zip', 'Download ZIP', () => exportAll(take))
     zip.hidden = Boolean(imported || !files.count)
     zip.title = t('The ZIP includes the mix, individual microphones and timing information.')
     const notes = button(actions, 'notes', 'AI transcript and summary', () => {
       for (const ui of previews.values()) ui.player.pause()
       transcripts.open(take)
-    })
+    }, 'button button-primary')
+    actions.prepend(notes)
     notes.hidden = !files.count
     notes.setAttribute('aria-haspopup', 'dialog')
     const meter = element('progress')
@@ -361,7 +366,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     feedback.setAttribute('role', 'status')
     status.setAttribute('role', 'status')
     row.append(actions, meter, feedback, status, progress)
-    previews.set(take, { player, feedback, status, meter, zip, progress })
+    previews.set(take, { player, feedback, status, meter, zip, progress, action: notes })
     updateExport(take)
     showProgress(take, take.notes?.busy ? (take.notes.progress && !take.notes.packing ?
       t(take.notes.estimating ? 'Checking microphone {current} of {total} on this device' :
@@ -372,10 +377,15 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
   function refreshControls() {
     const rows = [...takes, ...snapshots]
     const available = Boolean(rows.length)
-    entry.hidden = id('more-recordings').hidden = !available
+    // The same control opens an empty library for imports or AI setup.
+    // Give unsaved takes the prominent position after leaving a call.
+    if (!post.hidden && available) {
+      if (entry.parentElement !== post) id('record-finalizing').after(entry)
+    } else if (entry.nextElementSibling !== id('entry-settings')) id('entry-settings').before(entry)
+    entry.hidden = false
     const latest = rows.reduce((a, b) => !a || b.date > a.date ? b : a, null)
     const language = document.documentElement.lang
-    id('entry-recording-count').textContent = rows.length > 1 ? '(' + rows.length.toLocaleString(language) + ')' : ''
+    id('entry-recording-count').textContent = available ? '(' + rows.length.toLocaleString(language) + ')' : ''
     id('entry-recording-meta').textContent = latest ? (rows.length > 1 ? t('Latest') + ' · ' : '') + recordingInfo(latest.files) : ''
     id('entry-recording-ai').hidden = !rows.some(take => take.files.count)
     const status = id('entry-recording-storage')
@@ -492,7 +502,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       list.prepend(renderTake(take))
       dialog.scrollTop = 0
     } else if (!document.querySelector('dialog[open]')) open()
-    else notify('Audio recordings')
+    else notify('Recordings')
   }
 
   function finished(result, reason) {
@@ -526,7 +536,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     if (reason === 'stopped') notify('Audio recording stopped.')
   }
 
-  id('entry-recordings').onclick = id('more-recordings').onclick = id('settings-recordings').onclick = open
+  entry.onclick = id('settings-recordings').onclick = open
   id('record-import').onclick = () => id('record-file').click()
   id('record-import-cancel').onclick = () => checking?.abort()
   id('record-file').onchange = async event => {
@@ -569,22 +579,16 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     if (dialog.open) display()
     else refreshControls()
   })
-  // Keep one control in keyboard order, next to the meeting outcome after
-  // leaving and below the normal entry actions everywhere else.
   new MutationObserver(() => {
-    if (post.hidden) {
-      if (entry.parentElement === post) id('entry-feedback').before(entry)
-    } else if (entry.parentElement !== post) {
-      id('record-finalizing').after(entry)
-      void refreshSnapshots()
-    }
+    refreshControls()
+    if (!post.hidden) void refreshSnapshots()
   }).observe(post, { attributes: true, attributeFilter: ['hidden'] })
   window.addEventListener('focus', () => { if (hasAudio()) void refreshSnapshots() })
   window.addEventListener('pagehide', releasePlayers)
   refreshControls()
   void refreshSnapshots()
   return {
-    protect, finished, hasAudio,
+    protect, finished, hasAudio, open,
     async clear() {
       generation++
       refreshId++

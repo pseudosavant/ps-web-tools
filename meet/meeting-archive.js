@@ -108,21 +108,14 @@ export async function meetingArchive(take, options = {}) {
   }
   add('transcription.json', JSON.stringify(state))
   if (notes.cues.length) {
-    for (const format of ['txt', 'srt', 'vtt']) {
-      // Keep a long transcript cancelable while assembling its text. The
-      // existing ZIP worker handles the much larger audio checksum pass.
-      if (notes.cues.length > 1000) {
-        if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
-        else await new Promise(resolve => setTimeout(resolve, 0))
-        options.signal?.throwIfAborted()
-      }
-      add('transcript.' + format, captions(notes.cues, format))
+    if (notes.cues.length > 1000) {
+      if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
+      else await new Promise(resolve => setTimeout(resolve, 0))
+      options.signal?.throwIfAborted()
     }
+    add('transcript.srt', captions(notes.cues, 'srt'))
   }
-  if (notes.summary) {
-    add('summary.txt', summaryText(notes.summary))
-    add('summary.md', summaryText(notes.summary, true))
-  }
+  if (notes.summary) add('summary.txt', summaryText(notes.summary))
   // Rebuild from immutable audio blobs. Names corrected in the transcript
   // replace the old ones in this ZIP only, including track filenames.
   const tracks = [{ offsetMs: 0, ...files.mix }, ...files.microphones.map((mic, i) => ({

@@ -105,8 +105,20 @@ export function setupRecap(audio, preview) {
     const button = event.target.closest('[data-cue]')
     if (button) void preview.playAt(Number(button.dataset.cue))
   }
-  pause.onclick = preview.pause
-  const sync = () => { pause.disabled = audio.paused }
+  pause.onclick = () => {
+    const here = box.querySelector('[aria-current=time]')
+    preview.pause()
+    if (here) here.focus({ preventScroll: true })
+  }
+  function sync() {
+    pause.disabled = audio.paused
+    pause.hidden = !citations.size || audio.paused
+    // Short recaps already show every section. Recheck on resize, including
+    // orientation changes and opening the transcript below the summary.
+    jump.hidden = jump.length < 3 || box.scrollHeight <= box.clientHeight + 1
+    controls.hidden = jump.hidden && pause.hidden
+  }
+  if (typeof ResizeObserver === 'function') new ResizeObserver(sync).observe(box)
   audio.addEventListener('play', sync)
   audio.addEventListener('pause', sync)
 
@@ -173,10 +185,7 @@ export function setupRecap(audio, preview) {
       row.append(text.slice(from))
     }
     box.append(content)
-    jump.hidden = jump.length < 3
-    pause.hidden = !buttons
     sync()
-    controls.hidden = jump.hidden && pause.hidden
   }
   return { render, citations }
 }

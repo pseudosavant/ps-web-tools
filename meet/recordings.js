@@ -14,7 +14,7 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
   let session, timer
   let watching, pressure = '', estimateId = 0
   const startAllowed = (state = getState()) => state?.isOrganizer || getRun()?.invite.mode === 'open'
-  const { finished, protect, hasAudio, clear } = setupRecordingLibrary({
+  const { finished, protect, hasAudio, clear, open } = setupRecordingLibrary({
     showDialogue, notify, isOwner: () => session?.status()?.role === 'owner',
   })
 
@@ -126,6 +126,19 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     id('leave-button').click()
   }
 
+  function syncControls(state, allowed) {
+    const canStart = Boolean(allowed && !state)
+    id('record-new').hidden = !canStart
+    id('record-browse').hidden = !state || !hasAudio()
+    id('record-empty-tip').hidden = Boolean(session && !allowed)
+    id('record-guest-tip').hidden = !session || allowed
+    const dock = id('record-open')
+    dock.toggleAttribute('data-recording', Boolean(state))
+    const label = id('record-dock-label')
+    const title = t(state ? 'Recording' : canStart ? 'Record' : 'Recordings')
+    if (label.textContent !== title) label.textContent = title
+  }
+
   function render() {
     const state = session?.status()
     if (state && id('record-dialog').open) id('record-dialog').close()
@@ -136,7 +149,7 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     protect()
     if (timer && !state) { clearInterval(timer); timer = null }
     if (state && !timer) timer = setInterval(tick, 1000)
-    id('record-open').hidden = !session || !startAllowed() || Boolean(state)
+    syncControls(state, session && startAllowed())
     bar.hidden = !state
     if (!state) {
       hideNotice()
@@ -201,14 +214,15 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
       () => {
         if (session === bound) session = null
         bound.close()
+        if (!session) syncControls(null, false)
         if (id('record-dialog').open) id('record-dialog').close()
       },
     )
     render()
   }
 
-  id('record-open').onclick = () => {
-    id('more-dialog').close()
+  function setupRecording() {
+    if (!session || session.status() || !startAllowed()) return
     if (!canRecord()) return notify('Could not record audio on this device.')
     checkInputs()
     id('recovery-option').hidden = !supportsRecovery()
@@ -216,6 +230,19 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     id('recovery-pressure').hidden = true
     id('record-recovery').checked = false
     showDialogue('record-dialog')
+  }
+  id('record-open').onclick = () => {
+    if (session?.status()) return bar.click()
+    if (!session || !startAllowed() || hasAudio()) return open()
+    setupRecording()
+  }
+  id('record-new').onclick = () => {
+    id('recordings-dialog').close()
+    setupRecording()
+  }
+  id('record-browse').onclick = () => {
+    details.close()
+    open()
   }
   id('record-start').onclick = () => {
     id('record-dialog').close()
@@ -246,7 +273,7 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
       if (!session) return
       session.sync(state, media)
       if (id('record-dialog').open) checkInputs(state, media)
-      id('record-open').hidden = !startAllowed(state) || Boolean(session.status())
+      syncControls(session.status(), startAllowed(state))
     },
     hasAudio, clear,
   }

@@ -1,0 +1,21 @@
+# Room to Meet 0.27.0
+
+## Recordings and AI
+
+- On the home screen, open **Recordings** beside Settings to import a recording ZIP, restore audio or set up an AI provider. After a call, a recording you made appears on the meeting end screen.
+- In a call, **Record** or **Shift+A** opens recording options. Choose **Start recording** to notify everyone and start capturing shared microphones. If there are earlier recordings, choose **New recording** first. In a controlled meeting only the organizer can start one. Anyone in the meeting can stop it.
+- Open **AI transcript and summary** on a recording. Check the microphones, provider and summary language. **Estimate on device** works locally without a key. Saving a key starts no processing.
+- **Transcribe and summarize** authorizes two stages. The provider receives selected audio clips, then the full transcript with speaker names and timestamps. Both stages can incur charges. To skip the second request, clear **More options → Include summary** before sending. This choice applies to the current recording in this tab. Review the settings again after importing a ZIP.
+- Keep the tab open. You can close the dialog, return through **View progress** and stop processing. Once transcription finishes, the SRT is available even if the summary fails. A summary retry sends text alone.
+- **Download transcript** saves SRT. **Download summary** saves plain text. **Review transcript** opens playback, filters, search and editing. A [meeting ZIP](meeting-archive.md) includes all microphone tracks, the mix, timing and available results. This build also reads older exports. Use 0.27.0 or newer to reopen a new meeting ZIP.
+
+## Checks
+
+- All 814 unit tests passed. The [archive test](check-meeting-archive.mjs) used generated tones and intercepted API calls. Four audio clips were submitted once each. A wrong-language response, a canceled summary and a successful retry caused zero repeat audio uploads. A provider change and a language change during transcription each prevented the follow-up request. Imported summaries were readable without an API key.
+- [Call checks](check-recording.mjs) used isolated Edge profiles and synthetic devices. They covered organizer controls, a late arrival, visible recording notices, browsing old recordings while recording, guest stop, fullscreen, mute, microphone playback, export and both provider adapters. The [partial join test](partial-join.mjs) verified the notice and the three separate microphone tracks when one connection was delayed.
+- [Layout checks](check-entry.mjs) covered all nine languages at 16 toolbar widths from 320 to 1280 pixels. Both the hosted layout in Edge and the portable build in Chrome passed. The accessibility check passed 108 cases. Two runs of [80 screens](screens.mjs) at 1440 × 900 and 390 × 844 found no clipped controls or horizontal overflow. Comparing the two runs found no failures. The live Connections view changed as new statistics arrived.
+- The [transcript reader](check-recap.mjs) handled 10,000 generated cues with at most 100 visible lines per page. Download and copy retained every cue while a filter was active. The [recovery check](recovery-upgrade.mjs) restored a five-track 0.26.0 audio archive in a new browser session. The exported ZIP matched byte for byte. The [update test](check-update.mjs) also passed with an older tab open and a pending request.
+- A [135-second call](recording-call.mjs) in Chrome included one late arrival, three guest reloads and two forced interruptions of the recorder's audio context. The ZIP contained a mix and three separate tracks. After a browser reload, the recovered archive matched the original byte for byte. In Edge, a [local estimate](recording-preflight.mjs) on this recording took 408 ms. A simulated resume checked all 18 clip boundaries and prepared only the three outstanding clips.
+- The [portable build](portable.md) is 17,056,862 bytes or 11,790,317 bytes with gzip level 6. An offline rebuild matched its checksum. The portable call test exercised recording, reimport, a combined request and SRT download without any unexpected network requests.
+
+Tests used synthetic media, simulated provider responses and browser viewports on one Windows laptop. They do not measure paid API quality, physical phone behavior or performance across separate networks.

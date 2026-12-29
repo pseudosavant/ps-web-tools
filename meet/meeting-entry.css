@@ -199,14 +199,25 @@
 @media (min-width: 366px) and (max-width: 1080px) {
   body:not(.compact-toolbar) .dock { display: flex; gap: 2px; align-items: stretch; }
   body:not(.compact-toolbar) .dock > * { flex: 1 1 max-content; }
-  body:not(.compact-toolbar) .dock .input-split > .dock-button { flex: 1 1 auto; }
+  body:not(.compact-toolbar) .dock .input-split > .dock-button { flex: 1 1 auto; min-width: max-content; }
   body:not(.compact-toolbar) .dock-button { min-width: 40px; }
 }
 @media (min-width: 366px) and (max-width: 749px) {
   body:not(.compact-toolbar) .dock::after { content: ''; order: 1; flex: 0 0 100%; }
-  body:not(.compact-toolbar) .dock > :nth-child(n + 6) { order: 2; }
+  body:not(.compact-toolbar) .dock > :nth-child(n + 7) { order: 2; }
 }
-@media (min-width: 750px) {
+@media (max-width: 749px) {
+  /* Each row has six actions. Reserve space for the device arrows. */
+  .compact-toolbar .dock, .dock {
+    grid-template-columns: repeat(2, minmax(0, 1.43fr)) repeat(4, minmax(0, 1fr));
+  }
+  .dock > .input-split, .dock > button { grid-column: auto; }
+}
+@media (min-width: 366px) and (max-width: 425px) {
+  body:not(.compact-toolbar) .dock-button { font-size: .65rem; min-width: 38px; }
+  body:not(.compact-toolbar) .input-arrow { flex-basis: 25px; }
+}
+@media (min-width: 1081px) {
   body:not(.compact-toolbar) .dock .input-split > .dock-button { min-width: max-content; }
 }
 

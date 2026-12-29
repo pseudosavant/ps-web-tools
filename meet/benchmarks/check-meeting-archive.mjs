@@ -56,6 +56,7 @@ async function open(zip, width, locale = 'en', stopFirst = false) {
         const { input, instructions } = JSON.parse(options.body)
         window.summaries.push(input)
         window.prompts.push(instructions)
+        if (window.holdSummary) await new Promise(resolve => { window.finishSummary = resolve })
         if (window.stopSummary) document.getElementById('transcript-stop').click()
         const language = window.badLanguage ? 'sv' : document.documentElement.lang
         return Response.json({ output: [{ type: 'message', content: [
@@ -70,15 +71,14 @@ async function open(zip, width, locale = 'en', stopFirst = false) {
       const data = await options.body.get('file').arrayBuffer()
       const digest = await crypto.subtle.digest('SHA-256', data)
       window.uploads.push(Array.from(new Uint8Array(digest)).join('.'))
+      if (window.holdClip) await new Promise(resolve => { window.finishClip = resolve })
       return { ok: true, async json() {
         if (stopFirst) document.getElementById('transcript-stop').click()
         return { text: stopFirst ? 'First line' : 'Later line ' + window.uploads.length }
       } }
     }
   }, stopFirst)
-  await page.click('#entry-settings')
-  await page.click('#additional-settings-tab')
-  await page.click('#settings-recordings')
+  await page.click('#entry-recordings')
   await page.setInputFiles('#record-file', zip)
   await page.waitForSelector('[data-record=notes]')
   await page.click('[data-record=notes]')
@@ -96,6 +96,7 @@ async function configure(page) {
 }
 
 async function download(page) {
+  if (!await page.isVisible('#meeting-archive')) await page.click('#transcript-save summary')
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#meeting-archive')])
   assert.equal(file.suggestedFilename(), date + 'meeting.zip')
   const buffer = await readFile(await file.path())
@@ -150,11 +151,81 @@ async function largeArchive(page) {
   return result
 }
 
+async function combined() {
+  // Nothing leaves the tab until a deliberate send. Once the audio step
+  // succeeds, stopping or retrying the summary must never reupload clips.
+  const page = await open(input, 375)
+  await configure(page)
+  await page.waitForSelector('#transcribe:enabled')
+  assert.equal(await page.textContent('#transcribe'), 'Transcribe and summarize')
+  assert.match(await page.textContent('#transcript-disclosure'), /full transcript and speaker names to OpenAI/)
+  assert.deepEqual(await page.evaluate(() => [window.uploads, window.summaries]), [[], []])
+  await page.evaluate(() => { window.holdSummary = window.badLanguage = true })
+  await page.click('#transcribe')
+  await page.waitForFunction(() => !!window.finishSummary)
+  assert.equal(await page.textContent('#transcript-status'), 'Creating summary…')
+  assert.ok(await page.isHidden('#transcript-percent'))
+  assert.ok(await page.isVisible('#transcript-stop'))
+  const uploads = await page.evaluate(() => window.uploads)
+  assert.equal(uploads.length, rows.length)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#recordings-list progress:visible')
+  assert.equal(await page.textContent('[data-record=notes]'), 'View progress')
+  await page.click('[data-record=notes]')
+  await page.evaluate(() => { window.holdSummary = false; window.finishSummary() })
+  await page.waitForSelector('#transcript-error:not(:empty)')
+  assert.ok(await page.isHidden('#summary-output'))
+  assert.ok(await page.isHidden('#transcript-reader'))
+  assert.ok(await page.isVisible('#transcript-review'))
+  const [srt] = await Promise.all([page.waitForEvent('download'), page.click('#transcript-srt')])
+  assert.equal(srt.suggestedFilename(), date + 'transcript.srt')
+  assert.equal((await readFile(await srt.path(), 'utf8')).match(/ --> /g).length, rows.length)
+  await page.evaluate(() => { window.badLanguage = false; window.stopSummary = true })
+  await page.click('#summarize')
+  await page.waitForSelector('#summarize:enabled')
+  assert.match(await page.textContent('#transcript-status'), /stopped/i)
+  assert.ok(await page.isVisible('#transcript-srt'))
+  await page.evaluate(() => { window.stopSummary = false })
+  await page.click('#summarize')
+  await page.waitForSelector('#summary-download')
+  assert.equal(await page.textContent('[data-record=notes]'), 'View summary and transcript')
+  assert.ok(await page.isHidden('#transcript-reader'))
+  assert.ok(await page.isHidden('#summary-tools'))
+  assert.deepEqual(await page.evaluate(() => window.uploads), uploads)
+  assert.equal(await page.evaluate(() => window.summaries.length), 3)
+  await page.close()
+
+  // A settings change during transcription must not reroute the summary.
+  for (const change of ['language', 'provider']) {
+    const fresh = await open(input, 320)
+    await configure(fresh)
+    await fresh.evaluate(() => { window.holdClip = true })
+    await fresh.click('#transcribe')
+    await fresh.waitForFunction(() => !!window.finishClip)
+    await fresh.evaluate(async change => {
+      if (change === 'language') await (await import('./i18n.js')).setLanguage('de')
+      else (await import('./ai-services.js')).saveService('openrouter', 'sk-or-fake-archive-only', true)
+      window.holdClip = false
+      window.finishClip()
+    }, change)
+    await fresh.waitForSelector('#transcript-error:not(:empty)')
+    assert.equal(await fresh.textContent('#transcript-error'), await fresh.evaluate(async () =>
+      (await import('./i18n.js')).t('Settings changed. Review the provider and language before summarizing.')))
+    assert.equal(await fresh.evaluate(() => window.uploads.length), rows.length)
+    assert.deepEqual(await fresh.evaluate(() => window.summaries), [])
+    assert.ok(await fresh.isHidden('#transcript-reader'))
+    assert.ok(await fresh.isVisible('#transcript-srt'))
+    await fresh.close()
+  }
+  measurements.combinedRetry = { clips: uploads.length, reuploads: 0, settingChanges: 2 }
+}
+
 try {
+  await combined()
   const first = await open(input, 1280, 'en', true)
   assert.ok(await first.isHidden('#transcribe'))
   assert.ok(await first.isVisible('#transcript-settings.button-primary'))
-  await first.click('#transcript-terms summary')
+  await first.click('#transcript-options summary')
   await first.fill('#transcript-spellings', 'Heliotrope, <Garden>')
   assert.ok(await first.isVisible('#spelling-error'))
   await first.fill('#transcript-spellings', 'Heliotrope, Garden')
@@ -163,7 +234,8 @@ try {
   await first.uncheck('#parallel-clips')
   await configure(first)
   await first.click('#transcribe')
-  await first.waitForSelector('#meeting-archive')
+  await first.waitForSelector('#transcript-save summary')
+  assert.deepEqual(await first.evaluate(() => window.summaries), [])
   const prior = await first.evaluate(() => window.uploads)
   assert.deepEqual(await first.evaluate(() => window.keywords), [['Heliotrope', 'Garden']])
   assert.equal(prior.length, 1)
@@ -188,8 +260,12 @@ try {
   assert.match(await next.textContent('#estimate-duration'), /2 clips/)
   assert.equal(await next.isChecked('#parallel-clips'), false)
   assert.deepEqual(await next.evaluate(() => window.uploads), [])
+  await next.click('#transcript-options summary')
+  await next.uncheck('#include-summary')
+  assert.ok(await next.isHidden('#summary-language'))
   await next.click('#transcribe')
   await next.waitForSelector('#summarize:enabled')
+  assert.deepEqual(await next.evaluate(() => window.summaries), [])
   assert.match(await next.textContent('#recordings-list'), /Transcript ready/)
   const resumed = await next.evaluate(() => window.uploads)
   assert.deepEqual(await next.evaluate(() => window.keywords), [[], []])
@@ -235,6 +311,8 @@ try {
   const review = await open(complete, 320, 'de')
   assert.equal(await review.locator('#transcript-cues p').count(), 3)
   assert.ok(await review.isVisible('#summary-output'))
+  assert.ok(await review.isHidden('#transcript-service'))
+  await review.click('#transcript-review')
   const locales = ['de', 'ar', 'es', 'pt-BR', 'fr', 'hi', 'ja', 'zh-Hans', 'en']
   for (const tag of locales) {
     await review.evaluate(async tag => (await import('./i18n.js')).setLanguage(tag), tag)

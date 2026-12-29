@@ -603,7 +603,6 @@ export async function run({ browser, makePage, home, joined, load, local }) {
       await measure('restored')
     }
     if (stress) {
-      await host.click('#more-button')
       await host.click('#record-open')
       await host.click('#record-start')
       await all(page => page.waitForSelector('#record-bar[data-phase=live]'))

@@ -4,7 +4,8 @@ import { archiveWorker, checksum } from './recording-files.js'
 // filesystem extraction, path handling, decompression, URLs or external media.
 const metadataLimit = 2 * 1024 ** 2
 export const attachmentLimit = 8 * 1024 ** 2
-const attachments = ['transcription.json', 'transcript.txt', 'transcript.srt', 'transcript.vtt', 'summary.txt', 'summary.md']
+const attachments = ['transcription.json', 'transcript.srt', 'summary.txt']
+const legacyAttachments = ['transcription.json', 'transcript.txt', 'transcript.srt', 'transcript.vtt', 'summary.txt', 'summary.md']
 const audioTypes = { webm: 'audio/webm', m4a: 'audio/mp4', ogg: 'audio/ogg' }
 
 function check(condition) {
@@ -35,7 +36,7 @@ async function readDirectory(file, signal) {
   const directory = await viewOf(file, start, length)
   const decode = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   const entries = []
-  let pos = 0, offset = 0, extension, manifestIndex
+  let pos = 0, offset = 0, extension, manifestIndex, expected
   for (let i = 0; i < count; i++) {
     signal?.throwIfAborted()
     check(pos + 46 <= length && directory.getUint32(pos, true) === 0x02014b50)
@@ -58,9 +59,11 @@ async function readDirectory(file, signal) {
     if (manifestIndex !== undefined) {
       // Optional meeting exports have a fixed, bounded set of extra files.
       // Never open a path or interpret their Markdown or captions as HTML.
-      check(name === attachments[i - manifestIndex - 1] && size <= attachmentLimit)
+      check(name === expected[i - manifestIndex - 1] && size <= attachmentLimit)
     } else if (name === 'timing.json') {
-      check(i >= 2 && size <= metadataLimit && [0, 1, 4, 6].includes(count - i - 1))
+      const extras = count - i - 1
+      check(i >= 2 && size <= metadataLimit && [0, 1, 2, 3, 4, 6].includes(extras))
+      expected = extras > 3 ? legacyAttachments : attachments
       manifestIndex = i
     } else {
       check(size >= 8)

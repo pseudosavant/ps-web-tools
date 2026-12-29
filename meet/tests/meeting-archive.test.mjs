@@ -131,16 +131,17 @@ test('edits are local, invalidate summaries and update every output without chan
   const contents = await entries(archive)
   assert.equal(files.microphones[1].label, 'Amy')
   assert.ok(contents.has('02-Éva.webm'))
-  assert.match(contents.get('transcript.txt').toString(), /Éva 🐈: A line → <tag>/)
-  for (const format of ['srt', 'vtt']) {
-    const output = contents.get('transcript.' + format).toString()
-    assert.match(output, /Éva 🐈: A line → &lt;tag&gt;/)
-    assert.doesNotMatch(output, /<tag>/)
-  }
-  assert.match(contents.get('summary.md').toString(), /## Decisions/)
-  assert.doesNotMatch(contents.get('summary.md').toString(), /<b>/)
+  const output = contents.get('transcript.srt').toString()
+  assert.match(output, /Éva 🐈: A line → &lt;tag&gt;/)
+  assert.doesNotMatch(output, /<tag>/)
+  for (const file of ['transcript.txt', 'transcript.vtt', 'summary.md']) assert.equal(contents.has(file), false)
   assert.match(contents.get('summary.txt').toString(), /Approved/)
   const restored = await reopen(archive)
+  const legacy = ['transcription.json', 'transcript.txt', 'transcript.srt', 'transcript.vtt', 'summary.txt', 'summary.md']
+    .map(name => ({ name, blob: new Blob([contents.get(name) ?? 'Old export']) }))
+  const older = await reopen(await files.archive({}, legacy))
+  assert.deepEqual(older.notes.cues, notes.cues)
+  assert.equal(older.notes.summary, notes.summary)
   assert.deepEqual(restored.notes.cues, notes.cues)
   assert.deepEqual(restored.files.gaps, files.gaps)
   assert.deepEqual(restored.files.microphones.map(m => m.offsetMs), files.microphones.map(m => m.offsetMs))
@@ -174,7 +175,9 @@ test('malformed data, foreign members, corrupt captions and interrupted ZIP jobs
   assert.equal(clean.saved, take.notes.cues.length)
   assert.doesNotMatch(JSON.stringify(clean), /secret/)
   const altered = Buffer.from(await blob.arrayBuffer())
-  altered[altered.indexOf('WEBVTT')] ^= 1
+  const cue = altered.indexOf(' --> ')
+  assert.ok(cue > 0)
+  altered[cue] ^= 1
   await assert.rejects(openRecording(new Blob([altered])))
   const extra = [{ name: 'foreign.json', blob: new Blob(['{}']) }]
   await assert.rejects(openRecording(await files.archive({}, extra)))

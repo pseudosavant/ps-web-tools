@@ -196,7 +196,6 @@ export async function run({ browser, makePage, home, joined, load, setRelayOutag
     })
     for (const p of pair) await closePanel(p)
     await step('record', async () => {
-      await host.click('#more-button')
       await host.click('#record-open')
       await host.click('#record-start')
       await guest.waitForSelector('#record-bar[data-phase=live]')

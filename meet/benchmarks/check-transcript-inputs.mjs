@@ -137,6 +137,8 @@ async function check(locale, width) {
   await page.keyboard.press('Escape')
   await page.click('[data-record=notes]')
   assert.equal(await page.locator('#transcript-inputs div input:checked').count(), 1)
+  await page.click('#transcript-options summary')
+  await page.uncheck('#include-summary')
   // A confirmed delete must cancel an active upload before the first
   // storage write, including when the browser refuses that deletion.
   await page.evaluate(() => {
@@ -173,6 +175,7 @@ async function check(locale, width) {
   assert.deepEqual(await page.evaluate(() => window.duringDelete), ['sending', 'stopped', 'deleting'])
   await page.click('[data-record=notes]')
   assert.equal(await page.locator('#transcript-inputs div input:checked').count(), 1)
+  assert.equal(await page.isChecked('#include-summary'), false)
   await page.click('#transcribe')
   await page.waitForSelector('#summarize:enabled')
   assert.deepEqual((await page.evaluate(() => window.uploads)).sort(), expected.sort())
@@ -203,7 +206,7 @@ async function check(locale, width) {
     })
     await page.click('#transcribe')
     await page.waitForFunction(() => window.emptyReplies === 1 && !document.querySelector('#transcribe').disabled)
-    assert.equal(await page.textContent('#transcribe'), 'Resume transcription')
+    assert.equal(await page.textContent('#transcribe'), 'Resume and summarize')
     await page.click('#transcribe')
     await page.waitForFunction(() => document.querySelector('#transcript-status').textContent === 'No speech detected.')
     assert.equal(await page.evaluate(() => window.emptyReplies), 1)

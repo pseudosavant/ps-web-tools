@@ -25,7 +25,7 @@ import { detectBackgroundSupport } from './longpipe-selection.js'
 await initializeLocalization()
 
 const id = name => document.getElementById(name)
-const version = '0.26.0'
+const version = '0.27.0'
 for (const label of document.querySelectorAll('[data-version]')) label.textContent = 'v' + version
 const endedPhases = new Set(['declined', 'removed', 'ended', 'left', 'disconnected'])
 const videoMetricsKey = 'ps-web-tools-meeting-video-metrics'
@@ -51,6 +51,7 @@ const toolbarShortcuts = new Map([
   ['v', ['camera-button', 'Toggle camera']],
   ['r', ['reactions-button', 'Reactions']],
   ['s', ['screen-button', 'Share or stop sharing your screen']],
+  ['a', ['record-open', 'Recording options']],
   ['c', ['dock-chat', 'Chat']],
   ['p', ['dock-people', 'People']],
   ['h', ['reaction-hand', 'Raise or lower your hand']],

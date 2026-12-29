@@ -7,6 +7,7 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH 
 const home = 'https://pseudosavant.github.io/ps-web-tools/meet/'
 const version = process.env.EXPECT_VERSION || JSON.parse(await readFile(new URL('../package.json', import.meta.url))).version
 const count = Number(process.env.RUNS || 2)
+const record = process.env.PUBLISHED_RECORDING === '1'
 assert.ok(Number.isSafeInteger(count) && count >= 1 && count <= 12)
 const launch = executablePath => chromium.launch({ executablePath,
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'] })
@@ -59,6 +60,7 @@ try {
     try {
       await host.goto(home)
       await check(host)
+      if (record) await host.waitForSelector('.topbar #entry-recordings')
       stage = 'create'
       await host.click('#open-create')
       await host.waitForSelector('#first-invite')
@@ -80,10 +82,35 @@ try {
       await guest.waitForFunction(() => window.displayedFrames >= 10 && window.audioMs)
       const sample = await guest.evaluate(() => ({ audio: window.audioMs, video: window.frameMs, ...window.counts }))
       assert.ok(sample.relay > 0 && sample.early === 0)
+      if (record) {
+        stage = 'record'
+        await host.click('.dock #record-open')
+        assert.ok(await host.isHidden('#record-bar'))
+        await host.click('#record-start')
+        await guest.waitForSelector('#record-notice')
+        await host.waitForSelector('#record-open[data-recording]')
+        await guest.click('#record-dismiss')
+        await guest.waitForSelector('#record-bar[data-phase=live]')
+        await guest.click('#record-open')
+        await guest.waitForSelector('#record-stop')
+        await host.waitForTimeout(2400)
+        await guest.click('#record-stop')
+        stage = 'review'
+        await host.waitForSelector('#recordings-list audio')
+        const [download] = await Promise.all([host.waitForEvent('download'), host.click('[data-record=zip]')])
+        sample.zipBytes = (await readFile(await download.path())).length
+        assert.ok(sample.zipBytes > 1000)
+        await host.click('[data-record=notes]')
+        await host.waitForSelector('#transcript-settings')
+        assert.ok(await host.isHidden('#transcribe'))
+        await host.keyboard.press('Escape')
+        await host.keyboard.press('Escape')
+      }
       stage = 'end'
       await host.click('#leave-button')
       await host.click('#end-meeting')
       await guest.waitForSelector('#post-call')
+      if (record) await host.waitForSelector('#post-call #entry-recordings')
       console.log(JSON.stringify({ trial: i + 1, host: i % 2 ? 'second' : 'first', ...sample }))
       passed++
     } catch (error) {

@@ -19,7 +19,6 @@ export async function checkRecordingCall(host, guest, joinLate) {
   await guest.click('#dock-people')
   await host.click('#camera-button')
   await unmute(guest)
-  await host.click('#more-button')
   await host.click('#record-open')
   const recover = process.env.RECORDING_RECOVERY === '1'
   if (recover) await host.check('#record-recovery')
