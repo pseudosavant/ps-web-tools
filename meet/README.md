@@ -6,12 +6,13 @@ The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is
 
 ## Portable download
 
-Download [meet.html for 0.27.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.27.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.27.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
+Download [meet.html for 0.28.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.28.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.28.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
 
 To build it yourself, run `uv run --locked meet/build.py` from the repository root. See the [packaging and hosting guide](benchmarks/portable.md).
 
 ## Recent measurements
 
+- [0.28.0 results](benchmarks/release-028.md) cover continuous speaker turns, sentence timing, recording playback and the updated controls.
 - [0.27.0 results](benchmarks/release-027.md) cover the recording toolbar, one-step transcripts and summaries, SRT downloads and retry checks.
 - [0.26.0 results](benchmarks/release-026.md) cover summary languages, optional transcription hints and regenerating a summary from a meeting ZIP.
 - [0.25.0 results](benchmarks/release-025.md) cover long calls, [camera recovery on weak connections](benchmarks/impairment.md), private diagnostics, device changes and phone controls.
@@ -261,13 +262,13 @@ Check permission to record and share audio. The notice does not collect individu
 
 If the device suspends audio, the recorder sees **Recording paused**. Open it and choose **Resume recording** if audio does not restart automatically. If the device cannot resume within 20 seconds in the foreground, the app tries to save the partial take. Gaps are omitted from playback. In `timing.json` each new gap contains the recording position `atMs` and the missing wall time `durationMs`. The recording and transcript use the same playback clock. If a laptop sleeps without sending a pause event, the app also checks for missing time by comparing audio and browser clocks. This can miss short stalls or sleep that stops both clocks.
 
-**Download before closing or reloading the tab.** After leaving, open **Recordings** on the meeting end screen or beside Settings on the home screen. Listen to **Meeting mix** or pick a microphone to check it. Preview playback stops when you close the dialog. A browser can block a download, so check your downloads before closing the tab. Closing the tab, reloading, clearing saved data or a browser crash can lose the recordings, transcripts and summaries.
+**Download before closing or reloading the tab.** After leaving, open **Recordings** on the meeting end screen or beside Settings on the home screen. Listen to **Meeting mix** or pick a microphone to check it. Drag the playback slider or use the arrow keys to move by one second. Hold Shift with an arrow key to move by ten seconds. Playback stops when you close the dialog or start another recording. A browser can block a download, so check your downloads before closing the tab. Closing the tab, reloading, clearing saved data or a browser crash can lose the recordings, transcripts and summaries.
 
 If you need protection against an accidental close, check **Keep a recovery copy on this device** before you start. It starts off for each recording. Open **Recordings → Restore audio** in the same browser profile to retrieve the last saved audio. You can cancel a restore and try again. Canceling leaves the local copy intact. A partial copy can lose the last few seconds. Recovery excludes transcripts, summaries and upload progress. A new transcription starts from the beginning and may incur new charges.
 
 Recovery copies include names and voices. Other pages on this origin can read them. They expire 24 hours after the last write. The app removes expired copies when it next checks storage. Browser cleanup can remove them sooner. Deleting a long recording can take several seconds. If the browser closes after deletion starts removing audio, the next storage check finishes the cleanup. Use **Delete** on the recording to remove its copy, or **Privacy & help → Diagnostics and saved data → Clear saved data** to clear inactive copies on this device.
 
-To review a download later, open **Recordings → Open recording ZIP**. Choose an original Room to Meet archive. The browser verifies the files locally. Reopened microphones use the names in the archive. A mix alone has no separate speaker tracks. Removing the recording from the list leaves the downloaded file intact.
+To review a download later, open **Recordings → Open ZIP**. Choose an original Room to Meet archive. The browser verifies the files locally. Reopened microphones use the names in the archive. A mix alone has no separate speaker tracks. Removing the recording from the list leaves the downloaded file intact.
 
 In **Transcript and summary**, **Save meeting ZIP → Download meeting ZIP** saves audio, progress, the SRT transcript and any summary. This ZIP is unencrypted and includes every microphone, even if you skipped some during transcription. [See how to pause, resume and correct the transcript](benchmarks/meeting-archive.md).
 
@@ -280,6 +281,8 @@ In **Transcript and summary**, **Save meeting ZIP → Download meeting ZIP** sav
 5. Choose **Download transcript** for an SRT file with speaker labels and timestamps. **Download summary** saves plain text. Select a time in the summary to hear the source. Check the result before sharing it.
 
 Under **More options**, clear **Include summary** to send only the selected audio and optional spelling hints. You can review or correct the transcript before deciding whether to send the text for a summary. Enter unusual names and terms separated by commas. These spellings go with each clip. Quiet stretches are skipped locally. Background noise can still be included. OpenAI sends the first clip alone and then up to three at a time. You can turn off parallel uploads. OpenRouter sends one at a time.
+
+**Review transcript** and **Copy transcript** group continuous speech under one name and timestamp. A pause or another speaker starts a new turn. The SRT download uses shorter blocks for playback, with breaks between sentences where possible. Times inside a clip are estimates when the provider returns only text.
 
 **Review transcript** opens search, editing and playback. Search covers all pages. Browser Find covers only the visible page. Filter by speaker or use the arrow keys to move between lines. Press Enter on a timestamp to play it. **Show current line** returns to the playing section. For overlapping voices, try **Play only the speaker’s mic at each timestamp**. Two people using one mic share a label. Check names and timing, especially if nearby mics picked up the same speech. Overlapping speakers retain overlapping cues. Search and speaker filters leave the download unchanged.
 

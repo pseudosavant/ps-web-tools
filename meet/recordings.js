@@ -1,6 +1,7 @@
 import { supportsRecovery } from './recording-recovery.js'
 import { setupRecordingLibrary, recordingTime as time } from './recording-library.js'
 import { t } from './i18n.js'
+import { actionIcon } from './recording-icons.js'
 import { canRecord, recordingInput, recordingPressure } from './recording-audio.js'
 import { createRecordingSession } from './recording-session.js'
 
@@ -183,7 +184,8 @@ export function setupRecordings({ view, getRun, getState, getMedia, showDialogue
     const hint = [label, state.excluded && t('Some microphones are excluded. Everyone needs an up-to-date version.'), t(pressure), t('Recording options')].filter(Boolean).join(' · ')
     bar.title = hint
     bar.setAttribute('aria-label', hint)
-    id('record-stop').textContent = t(starting ? 'Cancel' : 'Stop recording')
+    if (starting) id('record-stop').textContent = t('Cancel')
+    else actionIcon(id('record-stop'), 'stop', t('Stop recording'))
     if (state.role === 'guest') {
       id('record-who').textContent = label
       if (announced !== state.id) {

@@ -204,7 +204,7 @@ export async function run({ makePage, joined, home, load }) {
   await load(reader, single)
   await reader.click('#entry-recordings')
   await reader.setInputFiles('#record-file', { name: 'meeting.zip', mimeType: 'application/zip', buffer })
-  await reader.waitForSelector('#recordings-list audio')
+  await reader.waitForSelector('#recordings-list .recording-player')
   assert.ok(await reader.locator('#recordings-list select option').count() >= 2)
   // Use dummy credentials, an intercepted endpoint and only the synthetic microphone.
   const calls = []

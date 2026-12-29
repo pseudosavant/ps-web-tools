@@ -129,7 +129,7 @@ export async function checkRecordingCall(host, guest, joinLate) {
     assert.equal(await host.locator('#recordings-list audio').count(), 0)
     const startRestore = Date.now()
     await host.click('[data-record=restore]')
-    await host.waitForSelector('#recordings-list audio', { timeout: 60000 })
+    await host.waitForSelector('#recordings-list .recording-player', { timeout: 60000 })
     const restoreMs = Date.now() - startRestore
     const [recovered] = await Promise.all([host.waitForEvent('download', { timeout: 60000 }), host.click('[data-record=zip]')])
     assert.equal(await recovered.failure(), null)

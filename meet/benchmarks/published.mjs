@@ -96,7 +96,7 @@ try {
         await host.waitForTimeout(2400)
         await guest.click('#record-stop')
         stage = 'review'
-        await host.waitForSelector('#recordings-list audio')
+        await host.waitForSelector('#recordings-list .recording-player')
         const [download] = await Promise.all([host.waitForEvent('download'), host.click('[data-record=zip]')])
         sample.zipBytes = (await readFile(await download.path())).length
         assert.ok(sample.zipBytes > 1000)

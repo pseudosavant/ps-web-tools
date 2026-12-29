@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { resolve, sep } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)))
@@ -63,11 +63,13 @@ try {
   await start()
   await page.evaluate(() => { window.post(true); return window.save('tab') })
   await page.waitForSelector('#record-unsaved')
+  assert.equal(await page.innerText('#record-unsaved'), 'Save your recording before closing or reloading this tab.')
+  assert.equal(await page.locator('#record-retention, #recovery-retention').count(), 0)
   assert.equal(await page.locator('#recordings-list [data-storage=tab]').count(), 1)
   assert.ok(await page.isHidden('#recordings-list [data-storage=tab]'))
-  assert.ok(await page.isHidden('#record-retention'))
   const [mix] = await Promise.all([page.waitForEvent('download'), page.click('[data-record=mix]')])
   assert.equal(await mix.failure(), null)
+  assert.ok(await page.isHidden('#record-unsaved'))
   assert.match(await page.innerText('#recordings-list [data-storage=tab]'), /ZIP/)
   await page.evaluate(() => window.save('local'))
   await page.waitForSelector('#recordings-list [data-storage=local]')
@@ -86,15 +88,16 @@ try {
       assert.equal(await page.evaluate(tag => window.setLanguage(tag), locale), locale)
       const fits = scope => page.evaluate(scope => {
         const root = document.querySelector(scope)
-        return [root, ...root.querySelectorAll('section, button, select, audio, small, h3, p')].every(el =>
+        return [root, ...root.querySelectorAll('section, button, select, .recording-player, input[type=range], small, h3, p')].every(el =>
           !el.clientWidth || (el.clientWidth + 1 >= el.scrollWidth && el.getBoundingClientRect().right <= innerWidth + 1))
       }, scope)
       assert.ok(await fits('#post-call'), 'Post-call ' + locale + ' at ' + width)
       await entry.focus()
       await page.keyboard.press('Enter')
-      await page.waitForSelector('#recordings-list audio')
+      await page.waitForSelector('#recordings-list .recording-player')
       assert.ok(await fits('#recordings-dialog'), 'Dialog ' + locale + ' at ' + width)
       assert.equal(await page.locator('#recordings-list section').count(), 3)
+      assert.equal(await page.locator('#recordings-list .recording-player:visible').count(), 3)
       assert.equal(await page.locator('#recordings-list option').count(), 12)
       await page.keyboard.press('Escape')
       checks++
@@ -129,6 +132,68 @@ try {
   await page.evaluate(() => window.library.clear())
   assert.ok(await page.isVisible('#entry-recordings'))
   assert.equal(await page.textContent('#entry-recording-count'), '')
+
+  // Show a genuine completed in-tab recording. Use one uninterrupted
+  // microphone and a local provider fixture with a mid-sentence boundary.
+  await start()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const text = 'We will meet at the new office on Monday to review the garden plan. Please bring the detailed plans for the courtyard.'
+  await page.evaluate(async ({ bytes, text }) => {
+    const { recordingFiles } = await import('./recording-files.js')
+    const { saveService } = await import('./ai-services.js')
+    saveService('openai', 'sk-local-synthetic-test-only', true)
+    const local = window.fetch
+    window.fetch = async (url, options) => {
+      if (!String(url).startsWith('https://api.openai.com/')) return local(url, options)
+      if (url.endsWith('/transcriptions')) return Response.json({ text })
+      const anchors = JSON.parse(options.body).input.match(/^\[(\d\d:\d\d:\d\d)\]/gm)
+      const time = anchors.at(-1).slice(1, -1)
+      return Response.json({ output: [{ type: 'message', content: [
+        { type: 'output_text', text: JSON.stringify({ language: 'en',
+          overview: [{ time: '00:00:00', text: 'The team will review the garden plan on Monday.' }],
+          decisions: [], actions: [{ time, text: 'Bring the courtyard plans.' }], questions: [],
+        }) },
+      ] }] })
+    }
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText(value) { window.copied = value } } })
+    const blob = new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], { type: 'audio/webm' })
+    const files = recordingFiles(['', 'Robin'].map(label => ({ label, offsetMs: 0, blob })), 3000)
+    document.getElementById('record-new').hidden = false
+    window.library.finished(Promise.resolve({ files }))
+  }, { bytes: sample.toString('base64'), text })
+  await page.click('[data-record=notes]')
+  await page.click('#transcribe')
+  await page.waitForSelector('#summary-download')
+  assert.equal(await page.locator('#summary-text [data-cue]').count(), 2)
+  await page.click('#transcript-review')
+  assert.equal(await page.locator('#transcript-cues [data-cue]').count(), 1)
+  await page.click('#transcript-copy')
+  assert.equal(await page.evaluate(() => window.copied.trim()), '[00:00:00] Robin: ' + text)
+  await page.locator('#summary-text [data-cue]').last().click()
+  await page.waitForSelector('#summary-text [data-cue]:last-child[aria-current=time]')
+  assert.ok(await page.isVisible('#transcript-cues [aria-current=time]'))
+  assert.ok(await page.evaluate(() => document.getElementById('transcript-audio').currentTime > 0))
+  const citation = page.locator('#summary-text [data-cue]').last()
+  await page.fill('#transcript-search', await citation.textContent())
+  assert.equal(await page.getAttribute('#transcript-cues [data-cue]', 'data-cue'), await citation.getAttribute('data-cue'))
+  await page.fill('#transcript-search', '')
+  assert.equal(await page.getAttribute('#transcript-cues [data-cue]', 'data-cue'), '0')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#recordings-dialog')
+  assert.equal(await page.textContent('[data-record=notes]'), 'Summary and transcript')
+  assert.equal(await page.innerText('#record-unsaved'), 'Save your recording and notes before closing or reloading this tab.')
+  assert.doesNotMatch(await page.innerText('#recordings-list'), /Summary ready|Transcript ready/)
+  assert.equal(await page.locator('#recordings-dialog audio[controls]').count(), 0)
+  assert.equal(await page.locator('[data-record] .action-icon:visible').count(), 4)
+  for (const width of [320, 390, 520, 1280]) {
+    await page.setViewportSize({ width, height: 844 })
+    assert.ok(await page.locator('#recordings-dialog').evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth))
+    if (process.env.SCREEN_DIR) {
+      await mkdir(process.env.SCREEN_DIR, { recursive: true })
+      await page.mouse.move(1, 1)
+      await page.locator('#recordings-dialog').screenshot({ path: resolve(process.env.SCREEN_DIR, 'Completed-' + width + '.png') })
+    }
+  }
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ browser: browser.version(), checks, decoded, reload: true, expired: true }))
 } finally { await browser.close() }

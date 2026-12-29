@@ -17,21 +17,24 @@ export function speakers(tracks) {
   })
 }
 
-// Short turns retain their actual microphone times. If a service only returns
-// text, distribute a long turn across readable cues by character count.
-// This estimates subtitle timing within the turn, never the speaker identity.
+// Short internal anchors keep overlaps, retries and summary links accurate.
+// Without provider timing, positions inside a clip are estimates. They are
+// not evidence that the speaker stopped, or that a sentence ended.
 function cuesForText(speaker, start, end, text) {
   if (!text || end <= start) return []
   const chars = Array.from(text)
   const count = Math.min(Math.ceil(chars.length / 78), Math.max(1, Math.floor((end - start) / 1100)))
   const cues = []
   let from = 0, at = start
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < count && from < chars.length; i++) {
     let to = Math.round(from + (chars.length - from) / (count - i))
     if (i + 1 < count) {
       const pivot = to
       while (to > from + 12 && to > pivot - 18 && !/[\s。！？]/u.test(chars[to - 1])) to--
-      if (!/[\s。！？]/u.test(chars[to - 1])) to = pivot
+      if (!/[\s。！？]/u.test(chars[to - 1])) {
+        to = pivot
+        while (to < chars.length && !/[\s。！？\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(chars[to - 1])) to++
+      }
     }
     const until = start + Math.round((end - start) * to / chars.length)
     const line = chars.slice(from, to).join('').trim()
@@ -64,6 +67,66 @@ export function timedCues(speaker, start, end, result) {
   return cuesForText(speaker, start, end, text || joined)
 }
 
+function spaceBetween(left, right) {
+  if (/^[,.;:!?)\]}…。、，：；！？）」』،؟।]/u.test(right) || /[(\[「『（]$/u.test(left)) return ''
+  return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}。、，：；！？]$/u.test(left) &&
+    /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}「『（]/u.test(right) ? '' : ' '
+}
+
+// Group before filtering. Otherwise hiding a second speaker would erase
+// interruptions. Leave the original timed cues in the recording for seeks,
+// citations and partial transcription checkpoints.
+export function speakerTurns(cues, gaps = []) {
+  const turns = []
+  const pauses = gaps.map(gap => gap.atMs ?? gap.startMs).sort((a, b) => a - b)
+  let gap = 0, last
+  for (const cue of cues) {
+    const turn = turns.at(-1)
+    while (pauses[gap] <= last?.start) gap++
+    if (!turn || turn.speaker !== cue.speaker || cue.start - turn.end > 450 ||
+        pauses[gap] <= cue.start || turn.text.length + 1 + cue.text.length > 65536) {
+      turns.push(cue)
+    } else {
+      const group = turn.parts ? turn : (turns[turns.length - 1] = { ...turn, parts: [turn] })
+      group.text += spaceBetween(last.text, cue.text) + cue.text
+      group.end = Math.max(group.end, cue.end)
+      group.parts.push(cue)
+    }
+    last = cue
+  }
+  return turns
+}
+
+// Subtitle breaks are only allowed between sentences. Map each break back
+// into the matching source fragment, preserving precise provider timestamps
+// where possible. A long unpunctuated sentence stays intact.
+let sentences
+function subtitles(turn) {
+  if ((turn.text.length <= 140 && turn.end - turn.start <= 10000) || !Intl.Segmenter) return [turn]
+  sentences ??= new Intl.Segmenter('en', { granularity: 'sentence' })
+  const parts = turn.parts || [turn], rows = []
+  let part = 0, offset = 0, from = 0, start = turn.start
+  for (const { index, segment } of sentences.segment(turn.text)) {
+    const to = index + segment.length
+    if (to === turn.text.length) break
+    const trimmed = segment.trimEnd()
+    if (/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|(?:[a-z]\.)+[a-z])\.$/iu.test(trimmed)) continue
+    while (part + 1 < parts.length && index + trimmed.length > offset + parts[part].text.length) {
+      offset += parts[part].text.length + spaceBetween(parts[part].text, parts[part + 1].text).length
+      part++
+    }
+    const cue = parts[part]
+    const fraction = Math.min(1, (to - offset) / cue.text.length)
+    const end = cue.start + Math.round(fraction * (cue.end - cue.start))
+    if (end - start < 1000 || end >= turn.end || (to - from < 80 && end - start < 6000)) continue
+    rows.push({ speaker: turn.speaker, start, end, text: turn.text.slice(from, to).trim() })
+    start = end
+    from = to
+  }
+  rows.push({ speaker: turn.speaker, start, end: turn.end, text: turn.text.slice(from).trim() })
+  return rows
+}
+
 export function newTranscript() {
   return { cues: [], track: 0, clips: 0, checkpoint: 0, complete: false, summary: '', busy: false, unsaved: false }
 }
@@ -80,7 +143,10 @@ export function editCue(take, cue, name, line) {
   const index = names.indexOf(cue.speaker)
   const speaker = clean(name)
   const text = clean(line)
-  if (notes.busy || !notes.complete || index < 0 || !notes.cues.includes(cue)) return false
+  const parts = cue.parts || [cue]
+  const first = notes.cues.indexOf(parts[0])
+  if (notes.busy || !notes.complete || index < 0 || first < 0 ||
+      parts.some((part, i) => part !== notes.cues[first + i] || part.speaker !== cue.speaker)) return false
   if (!speaker || speaker.length > 256 || !text || text.length > 65536) return false
   if (speaker === cue.speaker && text === cue.text) return true
   if (speaker !== cue.speaker) {
@@ -89,8 +155,14 @@ export function editCue(take, cue, name, line) {
     notes.names = [...names]
     notes.names[index] = speaker
     for (const row of notes.cues) if (row.speaker === original) row.speaker = speaker
+    cue.speaker = speaker
   }
-  cue.text = text
+  if (cue.text !== text) {
+    parts[0].text = text
+    parts[0].end = cue.end
+    if (parts.length > 1) notes.cues.splice(first + 1, parts.length - 1)
+    cue.text = text
+  }
   // A renamed microphone can affect every attribution in the summary.
   notes.summary = ''
   notes.summarySaved = false
@@ -346,15 +418,19 @@ export function stamp(ms, format = 'txt') {
   return time + (format === 'srt' ? ',' : '.') + String(ms % 1000).padStart(3, '0')
 }
 
-export function captions(cues, format) {
-  const lines = cues.map(({ speaker, text, start, end }, i) => {
+export function captions(cues, format, gaps = []) {
+  const plain = format === 'txt' || format === 'summary'
+  const turns = format === 'summary' ? cues : speakerTurns(cues, gaps)
+  // A second voice can start before a long turn's final subtitle.
+  const rows = plain ? turns : turns.flatMap(subtitles).sort((a, b) => a.start - b.start)
+  const lines = rows.map(({ speaker, text, start, end }, i) => {
     const line = clean(speaker) + ': ' + clean(text)
-    if (format === 'txt') return '[' + stamp(start) + '] ' + line
+    if (plain) return '[' + stamp(start) + '] ' + line
     const timing = stamp(start, format) + ' --> ' + stamp(end, format)
     const safe = line.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     return (format === 'srt' ? i + 1 + '\n' : '') + timing + '\n' + safe
   })
-  const result = lines.join(format === 'txt' ? '\n' : '\n\n') + '\n'
+  const result = lines.join(plain ? '\n' : '\n\n') + '\n'
   if (format === 'srt') return result.replaceAll('\n', '\r\n')
   return format === 'vtt' ? 'WEBVTT\n\n' + result : result
 }

@@ -65,7 +65,10 @@ export function indexCues(cues, language) {
   function filter(speaker, search) {
     const query = normalize(search.trim())
     if (!speaker && !query) return cues
-    if (query) terms ??= cues.map(cue => normalize(stamp(cue.start) + ' ' + cue.speaker + ' ' + cue.text))
+    if (query) terms ??= cues.map(cue => {
+      const times = cue.parts ? cue.parts.map(part => stamp(part.start)).join(' ') : stamp(cue.start)
+      return normalize(times + ' ' + cue.speaker + ' ' + cue.text)
+    })
     return cues.filter((cue, i) => (!speaker || cue.speaker === speaker) && (!query || terms[i].includes(query)))
   }
   function at(ms, speaker) {

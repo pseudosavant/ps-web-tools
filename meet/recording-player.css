@@ -1,0 +1,61 @@
+.recording-player {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  container-type: inline-size;
+}
+#transcript-reader .recording-player { margin-bottom: 8px; }
+.recording-player .icon-button {
+  width: 40px; height: 44px; padding: 0; color: var(--accent-strong);
+  border-radius: 12px; outline-offset: 1px;
+}
+.recording-player svg {
+  width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; fill: none;
+}
+.recording-player .player-play svg { fill: currentColor; }
+.player-time {
+  font-size: .83rem; line-height: 1.3; font-variant-numeric: tabular-nums;
+  white-space: nowrap; text-align: center;
+}
+.player-time span + span { color: var(--muted); }
+.player-time span + span::before { content: ' / '; }
+.player-seek { flex: 1 1 0; }
+.player-volume { flex: 0 0 62px; }
+.recording-player input[type=range] {
+  width: 0; height: 44px; min-width: 0; padding: 0; margin: 0;
+  border: 0; outline-offset: 1px; cursor: pointer; touch-action: pan-y;
+  color: var(--accent); accent-color: currentColor; background: transparent;
+}
+.recording-player input:disabled { cursor: default; opacity: .6; }
+@media (forced-colors: none) {
+  .recording-player input[type=range] {
+    appearance: none;
+    background: linear-gradient(to right, currentColor var(--level), var(--field-line) var(--level)) center / 100% 3px no-repeat;
+  }
+  .recording-player input::-webkit-slider-thumb {
+    appearance: none; width: 13px; height: 13px;
+    border-radius: 50%; background: currentColor;
+  }
+  .recording-player input::-moz-range-track { background: transparent; }
+  .recording-player input::-moz-range-thumb {
+    border: 0; width: 13px; height: 13px;
+    border-radius: 50%; background: currentColor;
+  }
+}
+@container (max-width: 370px) {
+  .recording-player .player-volume { display: none; }
+}
+@container (max-width: 300px) {
+  .player-hours span + span { display: block; }
+  .player-hours span + span::before { content: none; }
+}
+@container (max-width: 245px) {
+  .recording-player .icon-button { width: 36px; }
+  .player-time { font-size: .78rem; }
+  .player-time span + span { display: block; }
+  .player-time span + span::before { content: none; }
+}

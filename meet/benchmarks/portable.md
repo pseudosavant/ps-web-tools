@@ -1,6 +1,6 @@
 # Portable Room to Meet
 
-Download [meet.html](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.27.0/meet.html) from the [0.27.0 release](https://github.com/pseudosavant/ps-web-tools/releases/tag/room-to-meet-v0.27.0). The single file is 17,056,862 bytes. Its optional [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.27.0/meet.html.sha256) is for verification. Only the HTML file goes on your server.
+Download [meet.html](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.28.0/meet.html) from the [0.28.0 release](https://github.com/pseudosavant/ps-web-tools/releases/tag/room-to-meet-v0.28.0). The single file is 17,068,790 bytes. Its optional [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.28.0/meet.html.sha256) is for verification. Only the HTML file goes on your server.
 
 ## Host a copy
 

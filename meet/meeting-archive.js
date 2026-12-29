@@ -113,7 +113,7 @@ export async function meetingArchive(take, options = {}) {
       else await new Promise(resolve => setTimeout(resolve, 0))
       options.signal?.throwIfAborted()
     }
-    add('transcript.srt', captions(notes.cues, 'srt'))
+    add('transcript.srt', captions(notes.cues, 'srt', files.gaps))
   }
   if (notes.summary) add('summary.txt', summaryText(notes.summary))
   // Rebuild from immutable audio blobs. Names corrected in the transcript

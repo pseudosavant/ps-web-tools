@@ -98,7 +98,7 @@ try {
   assert.equal(await page.locator('#recordings-list audio').count(), 0)
   const started = Date.now()
   await page.click('[data-record=restore]')
-  await page.waitForSelector('#recordings-list audio', { timeout: 120000 })
+  await page.waitForSelector('#recordings-list .recording-player', { timeout: 120000 })
   const restoreMs = Date.now() - started
   assert.equal(await page.locator('#recordings-list select option').count(), source.tracks)
   const [download] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('[data-record=zip]')])

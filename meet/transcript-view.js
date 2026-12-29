@@ -1,15 +1,17 @@
 import { setupInputs, transcriptionFiles, estimateInputs } from './transcript-inputs.js'
 import { createPreview } from './recording-player.js'
+import { actionIcon, setupRecordingIcons } from './recording-icons.js'
 import { indexCues, setupRecap, summaryText } from './recap.js'
 import { languageName, locale, t } from './i18n.js'
 import { configured, temporaryKey, selectedService, serviceName, saveService, removeKey, ServiceError, spellingHints, transcribeClip, summarize } from './ai-services.js'
-import { parallelClips, transcriptSpeakers, editCue, clean, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
+import { parallelClips, transcriptSpeakers, speakerTurns, editCue, clean, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
 import { meetingArchive } from './meeting-archive.js'
 import { clearPrivateField } from './privacy-tools.js'
 
 const id = name => document.getElementById(name)
 
 export function setupTranscripts({ showDialogue, download, protect, notify, onProgress, saveArchive }) {
+  setupRecordingIcons()
   const services = id('services-dialog')
   const picker = id('ai-provider')
   let input = id('ai-key')
@@ -89,8 +91,8 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     id('ai-storage').hidden = tabOnly
     id('ai-temporary-hint').hidden = !tabOnly
     input.setAttribute('aria-describedby', 'ai-key-error ai-key-status ' + (tabOnly ? 'ai-temporary-hint' : 'ai-storage'))
-    id('ai-save').textContent = t(tabOnly ? 'Use key' :
-      input.value.trim() || !configured(picker.value) ? 'Save key' : 'Use this provider')
+    actionIcon(id('ai-save'), 'check', t(tabOnly ? 'Use key' :
+      input.value.trim() || !configured(picker.value) ? 'Save key' : 'Use this provider'))
   }
   function resetKey() {
     input = clearPrivateField(input)
@@ -191,7 +193,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       ' · ' + stamp(selected.files.durationMs)
     if (id('transcript-provider').textContent !== name || complete) clearHints()
     id('transcript-provider').textContent = name
-    id('transcript-settings').textContent = t(ready ? 'AI settings' : 'Add API key')
+    actionIcon(id('transcript-settings'), ready ? 'settings' : 'key', t(ready ? 'AI settings' : 'Add API key'))
     id('transcript-settings').className = ready ? 'button button-quiet button-small' : 'button button-primary'
     id('transcript-settings').disabled = busy
     id('transcript-start').hidden = busy || complete || unavailable
@@ -210,10 +212,10 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     id('transcript-save').hidden = !saveArchive || busy || (!resumable && !cues.length)
     id('meeting-archive').disabled = Boolean(job)
     id('transcript-verify').hidden = !notes.verify
-    id('transcript-stop').textContent = t(notes.packing ? 'Cancel export' : 'Stop processing')
-    id('transcribe').textContent = include.checked ?
+    actionIcon(id('transcript-stop'), 'stop', t(notes.packing ? 'Cancel export' : 'Stop processing'))
+    actionIcon(id('transcribe'), include.checked ? 'notes' : 'transcript', include.checked ?
       t(resumable ? 'Resume and summarize' : 'Transcribe and summarize') :
-      resumable ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name })
+      resumable ? t('Resume transcription') : t('Transcribe with {provider}', { provider: name }))
     id('transcribe').setAttribute('aria-describedby', (include.checked ? 'summary-language ' : '') + 'transcript-disclosure estimate-result')
     const countSelected = complete ? 0 : inputs.render(selected)
     showEstimate(notes.estimate, provider, countSelected)
@@ -240,14 +242,15 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     if (!complete) showReader(true)
     if (!id('transcript-output').hidden) review.render(selected)
     again.disabled = Boolean(job)
-    again.textContent = t(replacing && !busy ? 'Cancel' : 'Regenerate')
+    if (replacing && !busy) again.textContent = t('Cancel')
+    else actionIcon(again, 'refresh', t('Regenerate'))
     again.setAttribute('aria-expanded', String(replacing && !busy))
     id('summary-start').hidden = busy || !complete || !cues.length || Boolean(summary && !replacing)
     id('summary-language').textContent = t('Summary language · {language}', { language })
     id('summary-replace').hidden = !summary
     id('summarize').setAttribute('aria-describedby', 'summary-language summary-disclosure' + (summary ? ' summary-replace' : ''))
     id('summary-disclosure').textContent = t('Send the transcript and speaker names to {provider} for a summary. Charges may apply.', { provider: name })
-    id('summarize').textContent = t('Summarize with {provider}', { provider: name })
+    actionIcon(id('summarize'), 'notes', t('Summarize with {provider}', { provider: name }))
     id('summarize').hidden = !ready
     id('summarize').disabled = !ready || Boolean(job) || id('summary-start').hidden
     const primary = id('summary-start').hidden && id('transcript-start').hidden
@@ -334,7 +337,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
           onProgress(take, t(notes.message))
           if (selected === take) render()
         }
-        const result = await summarize(provider, captions(notes.cues, 'txt'), signal)
+        const result = await summarize(provider, captions(notes.cues, 'summary'), signal)
         signal.throwIfAborted()
         notes.summary = result
         notes.summarySaved = false
@@ -383,7 +386,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     const take = selected
     flash('')
     try {
-      await navigator.clipboard.writeText(summary ? summaryText(take.notes.summary) : captions(take.notes.cues, 'txt'))
+      await navigator.clipboard.writeText(summary ? summaryText(take.notes.summary) : captions(take.notes.cues, 'txt', take.files.gaps))
       if (take === selected) flash(t('Copied'))
     } catch {
       if (take === selected) flash(t('Could not copy. Download the text instead.'))
@@ -394,7 +397,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
 
   function exportText(summary) {
     const { notes, date } = selected
-    const content = summary ? summaryText(notes.summary) : captions(notes.cues, 'srt')
+    const content = summary ? summaryText(notes.summary) : captions(notes.cues, 'srt', selected.files.gaps)
     const name = date.toISOString().slice(0, 19).replaceAll(':', '-')
     const blob = new Blob([content], { type: summary ? 'text/plain;charset=utf-8' : 'application/x-subrip;charset=utf-8' })
     download('room-to-meet-' + name + (summary ? '-summary.txt' : '-transcript.srt'), blob)
@@ -467,10 +470,10 @@ function setupReview(audio, preview, showDialogue, changed) {
   clock.dir = 'ltr'
   const recap = setupRecap(audio, { playAt: ms => listen(ms), pause: preview.pause })
   const pageSize = 96
-  let take, timeline, tracks, language, renderedCount
+  let take, timeline, anchors, tracks, language, renderedCount
   let source, isolated, started = false
   let matches = [], buttons = [], marked = new Set()
-  let first = 0, here = -1, editing = false, correcting
+  let first = 0, here = -1, editing = false, correcting, timeQuery
 
   function validate() {
     if (!correcting) return
@@ -508,7 +511,7 @@ function setupReview(audio, preview, showDialogue, changed) {
       speaker.value = cue.speaker
       filter()
     }
-    const index = matches.indexOf(cue)
+    const index = matches.findIndex(row => (row.parts?.[0] || row) === (cue.parts?.[0] || cue))
     if (index >= 0) focusLine(index)
     else search.focus()
   }
@@ -549,7 +552,11 @@ function setupReview(audio, preview, showDialogue, changed) {
         const button = buttons[index - first]
         if (button) updated.add(button)
       }
-      if (!isolated) for (const citation of recap.citations.get(cue.start) || []) updated.add(citation)
+    }
+    if (active.length && !isolated && recap.citations.size) {
+      for (const part of anchors === timeline ? active : anchors.at(ms)) {
+        for (const citation of recap.citations.get(part.start) || []) updated.add(citation)
+      }
     }
     for (const button of marked) if (!updated.has(button)) button.removeAttribute('aria-current')
     for (const button of updated) if (!marked.has(button)) button.setAttribute('aria-current', 'time')
@@ -567,8 +574,8 @@ function setupReview(audio, preview, showDialogue, changed) {
     if (track !== source) started = false
     source = track
     isolated = mic ? name : null
-    preview.select(track)
     audio.setAttribute('aria-label', mic ? name : t('Meeting mix'))
+    preview.select(track, take.files.durationMs)
     const hint = id('transcript-listen')
     hint.textContent = mic ? t('Microphone · {name}', { name }) : t('Select a timestamp to listen to the mix.')
     if (mic && track.offsetMs) {
@@ -610,9 +617,10 @@ function setupReview(audio, preview, showDialogue, changed) {
       const time = document.createElement('button')
       time.type = 'button'
       time.tabIndex = i === first ? 0 : -1
-      time.dataset.cue = cue.start
+      const jump = timeQuery && cue.parts?.find(part => stamp(part.start) === timeQuery)
+      time.dataset.cue = jump ? jump.start : cue.start
       time.dir = 'ltr'
-      time.textContent = stamp(cue.start)
+      time.textContent = jump ? timeQuery : stamp(cue.start)
       time.setAttribute('aria-label', t('Play from {time}', { time: time.textContent }) + ' · ' + cue.speaker)
       buttons.push(time)
       const who = document.createElement('bdi')
@@ -649,7 +657,9 @@ function setupReview(audio, preview, showDialogue, changed) {
     count.textContent = count.hidden ? '' : t({ one: '{count} match', other: '{count} matches' }, { count: found.length })
     id('transcript-nav').hidden = !found.length || count.hidden && found.length <= 5
     // Typing more characters often leaves the same results on screen.
-    if (!first && found.length && found.length === matches.length && found.every((cue, i) => matches[i] === cue)) return
+    const time = /^\d{2,}:\d\d:\d\d$/.test(search.value.trim()) ? search.value.trim() : ''
+    if (time === timeQuery && !first && found.length && found.length === matches.length && found.every((cue, i) => matches[i] === cue)) return
+    timeQuery = time
     matches = found
     id('transcript-skip').hidden = list.hidden = !matches.length
     id('transcript-no-match').hidden = Boolean(matches.length)
@@ -688,7 +698,7 @@ function setupReview(audio, preview, showDialogue, changed) {
     const index = buttons.indexOf(event.target)
     if (index < 0) return
     const cue = matches[first + index]
-    void listen(cue.start, micOnly.checked && cue.speaker)
+    void listen(Number(event.target.dataset.cue), micOnly.checked && cue.speaker)
   }
   list.addEventListener('focusin', event => {
     const time = event.target.closest('p')?.firstElementChild
@@ -732,7 +742,9 @@ function setupReview(audio, preview, showDialogue, changed) {
     if (renderedCount === cues.length && language === document.documentElement.lang) return sync()
     renderedCount = cues.length
     language = document.documentElement.lang
-    timeline = indexCues(cues, language)
+    const turns = speakerTurns(cues, take.files.gaps)
+    timeline = indexCues(turns, language)
+    anchors = turns.length === cues.length ? timeline : indexCues(cues, language)
     const mics = take.files.microphones || []
     tracks = new Map(transcriptSpeakers(take).map((name, i) => [name, mics[i]]))
     id('mic-only-option').hidden = tracks.size < 2
@@ -756,7 +768,7 @@ function setupReview(audio, preview, showDialogue, changed) {
     editing = false
     edit.setAttribute('aria-pressed', 'false')
     started = micOnly.checked = false
-    take = timeline = tracks = source = isolated = renderedCount = null
+    take = timeline = anchors = tracks = source = isolated = renderedCount = null
     preview.clear()
     search.value = id('transcript-count').textContent = id('transcript-listen').textContent = ''
     audio.setAttribute('aria-label', t('Meeting mix'))

@@ -1,5 +1,5 @@
 const cachePrefix = 'ps-web-tools-meet-'
-const version = '0.27.0'
+const version = '0.28.0'
 const cacheName = cachePrefix + version
 let superseded = false
 const shell = './index.html'
@@ -22,6 +22,7 @@ const assets = [
   './saved-meetings.js', './saved-meetings.css', './in-call.js', './in-call.css', './camera-playback.js',
   './recordings.js', './recording-session.js', './recording-audio.js', './recording-recovery.js', './recording-files.js',
   './recording-library.js', './recording-import.js', './recording-player.js', './recording-worker.js',
+  './recording-player.css', './recording-icons.js',
   './ai-services.js', './transcript.js', './recap.js', './transcript-view.js', './transcript-inputs.js', './speech-audio.js',
   './call-lifetime.js', './audio-check.js', './audio-check.css', './connection-quality.js', './connection-quality.css',
   './file-offers.js', './file-offers.css',

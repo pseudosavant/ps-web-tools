@@ -4,6 +4,7 @@ import { setupTranscripts } from './transcript-view.js'
 import { openRecording, recordingDate } from './recording-import.js'
 import { openTranscript } from './meeting-archive.js'
 import { createPreview } from './recording-player.js'
+import { actionIcon } from './recording-icons.js'
 
 const id = name => document.getElementById(name)
 const downloadStarted = 'Download started. Check your downloads before closing this tab.'
@@ -90,7 +91,16 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       takes.some(take => take.packing || take.notes?.unsaved || take.notes?.busy)
     if (risk) window.addEventListener('beforeunload', guard)
     else window.removeEventListener('beforeunload', guard)
-    id('record-unsaved').hidden = !takes.some(take => !take.downloaded && recordingStorage(take) !== 'local')
+    const audio = takes.some(take => !take.downloaded && recordingStorage(take) !== 'local')
+    const notes = takes.some(take => take.notes?.unsaved)
+    const warning = id('record-unsaved')
+    warning.hidden = !audio && !notes
+    if (!warning.hidden) {
+      const message = t(!audio ? 'Save your notes before closing or reloading this tab.' :
+        notes ? 'Save your recording and notes before closing or reloading this tab.' :
+          'Save your recording before closing or reloading this tab.')
+      if (warning.textContent !== message) warning.textContent = message
+    }
     id('record-finalizing').hidden = !finalizing
   }
 
@@ -99,16 +109,14 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     if (!ui) return
     const { status, progress, action } = ui
     const notes = take.notes
-    const label = t(notes?.busy ? 'View progress' : notes?.summary ? 'View summary and transcript' :
+    const label = t(notes?.busy ? 'View progress' : notes?.summary ? 'Summary and transcript' :
       notes?.cues.length ? 'Review transcript' : 'AI transcript and summary')
-    if (action.textContent !== label) action.textContent = label
+    actionIcon(action, notes?.cues.length && !notes.summary ? 'transcript' : 'notes', label)
     progress.hidden = !message
     if (take.notes?.progress) progress.value = take.notes.progress.fraction
     else progress.removeAttribute('value')
     if (progress.getAttribute('aria-label') !== message) progress.setAttribute('aria-label', message)
-    if (!message && notes?.complete) {
-      message = t(notes.summary ? 'Summary ready' : notes.cues.length ? 'Transcript ready' : 'No speech detected.')
-    }
+    if (!message && notes?.complete && !notes.cues.length) message = t('No speech detected.')
     status.hidden = !message
     if (status.textContent !== message) status.textContent = message
   }
@@ -119,7 +127,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     ui.meter.hidden = !take.packing
     ui.meter.value = take.fraction || 0
     const label = t(take.packing ? 'Cancel export' : 'Download ZIP')
-    if (ui.zip.textContent !== label) ui.zip.textContent = label
+    actionIcon(ui.zip, take.packing ? 'stop' : 'zip', label)
     ui.feedback.textContent = t(take.feedback)
     ui.feedback.hidden = !take.feedback
   }
@@ -186,7 +194,7 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
     const heading = element('div')
     heading.className = 'take-heading'
     const title = element('h3')
-    title.textContent = take.date.toLocaleString(document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'medium' })
+    title.textContent = take.date.toLocaleString(document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'short' })
     const info = element('p')
     const size = (files.bytes / 1e6).toLocaleString(document.documentElement.lang, { maximumFractionDigits: 2 })
     info.textContent = recordingInfo(files) + ' · ' + size + ' MB'
@@ -277,7 +285,10 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       }, 'button button-danger')
       heading.after(confirmActions)
       cancel.focus()
-    }, 'button button-quiet button-small')
+    }, 'button button-secondary button-small')
+    remove.title = remove.textContent
+    remove.setAttribute('aria-label', remove.title)
+    actionIcon(remove, 'trash', '')
 
     let restore
     if (snapshot) {
@@ -318,11 +329,12 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
         } finally {
           if (take.restoring === job) take.restoring = null
           remove.disabled = false
-          restore.textContent = t('Restore audio')
+          actionIcon(restore, 'refresh', t('Restore audio'))
           status.textContent = ''
           meter.hidden = true
         }
       })
+      actionIcon(restore, 'refresh')
       row.append(status, meter)
       return row
     }
@@ -342,13 +354,14 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       playbackError.textContent = ''
       const index = select.selectedIndex
       audio.setAttribute('aria-label', select.options[index].text)
-      player.select(index ? files.microphones[index - 1] : files.mix)
+      player.select(index ? files.microphones[index - 1] : files.mix, files.durationMs)
     }
     select.onchange()
-    row.append(select, audio, playbackError)
+    heading.insertBefore(select, remove)
+    row.append(player.element, playbackError)
     const actions = element('div')
     actions.className = 'take-actions'
-    button(actions, 'mix', 'Download mix', () => save(take, files.mix.name, files.mix.blob))
+    actionIcon(button(actions, 'mix', 'Download mix', () => save(take, files.mix.name, files.mix.blob)), 'mix')
     const zip = button(actions, 'zip', 'Download ZIP', () => exportAll(take))
     zip.hidden = Boolean(imported || !files.count)
     zip.title = t('The ZIP includes the mix, individual microphones and timing information.')
@@ -397,8 +410,8 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       const label = labels.get(take)
       if (label?.isConnected) {
         describeStorage(label, take)
-        // One unsaved take already has the prominent warning above the list.
-        label.hidden = rows.length === 1 && label.dataset.storage === 'tab' && !take.downloaded
+        // The shared reminder already covers a single unsaved take.
+        label.hidden = label.dataset.storage === 'tab' && !take.mixOnly && (rows.length === 1 || take.downloaded)
       }
       const copy = take.snapshot ? take.files : take.copy
       if (copy?.expiresAt > now) expiry = Math.min(expiry, copy.expiresAt)
@@ -409,10 +422,6 @@ export function setupRecordingLibrary({ showDialogue, notify, isOwner }) {
       void refreshSnapshots()
     }, Math.min(86400000, expiry - now + 1))
     id('record-empty').hidden = available
-    const recovery = rows.some(take => ['local', 'partial'].includes(recordingStorage(take)))
-    id('record-retention').hidden = !available || recovery ||
-      !takes.some(take => take.imported || take.notes?.cues?.length || take.notes?.summary)
-    id('recovery-retention').hidden = !recovery
     id('record-import').hidden = Boolean(checking)
     id('record-checking').hidden = !checking
     protect()

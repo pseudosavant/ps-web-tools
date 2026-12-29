@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="room-to-meet-version" content="0.27.0">
+  <meta name="room-to-meet-version" content="0.28.0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#081521" media="(prefers-color-scheme: dark)">
@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="saved-meetings.css">
   <link rel="stylesheet" href="calendar.css">
   <link rel="stylesheet" href="in-call.css">
+  <link rel="stylesheet" href="recording-player.css">
   <link rel="modulepreload" href="transport.js">
   <link rel="modulepreload" href="vendor/trystero-0.27.0.js">
   <link rel="modulepreload" href="session.js">
@@ -504,7 +505,7 @@ line two
     <section id="summary-output" aria-labelledby="summary-heading" hidden>
       <div class="ai-output-header"><h3 id="summary-heading" tabindex="-1">Summary</h3>
         <button type="button" class="button button-quiet button-small" id="summary-again" aria-expanded="false" aria-controls="summary-start">Regenerate</button>
-        <button type="button" class="button button-quiet button-small" id="summary-copy">Copy summary</button>
+        <button type="button" class="button button-quiet button-small" id="summary-copy" title="Copy summary"><span>Copy summary</span></button>
       </div>
       <div id="summary-tools" hidden>
         <select id="summary-jump" aria-label="Jump to section" aria-controls="summary-text"></select>
@@ -521,10 +522,10 @@ line two
       <button id="transcript-review" class="button button-quiet" type="button" aria-expanded="false" aria-controls="transcript-reader">Review transcript</button>
       <div id="transcript-reader" hidden>
       <div class="ai-output-header"><h3 id="transcript-heading">Transcript</h3>
-        <button type="button" class="button button-quiet button-small" id="transcript-edit" aria-controls="transcript-cues" aria-pressed="false" hidden>Edit transcript</button>
-        <button type="button" class="button button-quiet button-small" id="transcript-copy">Copy transcript</button>
+        <button type="button" class="button button-quiet button-small" id="transcript-edit" aria-controls="transcript-cues" aria-pressed="false" title="Edit transcript" hidden><span>Edit transcript</span></button>
+        <button type="button" class="button button-quiet button-small" id="transcript-copy" title="Copy transcript"><span>Copy transcript</span></button>
       </div>
-      <audio controls preload="metadata" id="transcript-audio" aria-label="Meeting mix" aria-describedby="transcript-listen"></audio>
+      <audio hidden preload="metadata" id="transcript-audio" aria-label="Meeting mix" aria-describedby="transcript-listen"></audio>
       <p class="hint" id="transcript-listen">Select a timestamp to listen to the mix.</p>
       <p class="take-warning" id="transcript-bleed" hidden>Similar speech appears on several mics. Check the speaker names.</p>
       <label class="check" id="mic-only-option" hidden><input type="checkbox" id="mic-only" autocomplete="off"> Play only the speaker’s mic at each timestamp</label>
@@ -577,12 +578,14 @@ line two
   </dialog>
 
   <dialog id="recordings-dialog" aria-labelledby="recordings-title">
-    <div class="dialog-header"><h2 id="recordings-title">Recordings</h2><button class="icon-button" type="button" data-close="recordings-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button></div>
-    <button id="record-new" type="button" class="button button-secondary" aria-haspopup="dialog" hidden>
-      <svg class="record-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg>
-      New recording
-    </button>
-    <p id="record-unsaved" hidden>Your audio is still in this tab. Download it before closing or reloading.</p>
+    <div class="dialog-header">
+      <h2 id="recordings-title">Recordings</h2>
+      <button id="record-new" type="button" class="button button-secondary button-small" aria-haspopup="dialog" hidden>
+        <svg class="record-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg>
+        New recording
+      </button>
+      <button class="icon-button" type="button" data-close="recordings-dialog" aria-label="Close"><span class="icon icon-close" aria-hidden="true"></span></button>
+    </div>
     <div id="record-empty">
       <svg aria-hidden="true" viewBox="0 0 40 40"><path d="M5 17v6m6-12v18m6-25v32m6-26v20m6-16v12m6-9v6"/></svg>
       <h3>No recordings yet</h3>
@@ -590,8 +593,7 @@ line two
       <p id="record-guest-tip" hidden>Only the organizer can start a recording in this meeting.</p>
     </div>
     <div id="recordings-list"></div>
-    <p id="record-retention" class="hint" hidden>Audio and generated text are kept in this tab until you delete them or reload.</p>
-    <p id="recovery-retention" class="hint" hidden>Text and unsaved changes stay in this tab. Recovery copies contain only audio and speaker names.</p>
+    <p id="record-unsaved" class="hint" hidden></p>
     <p id="record-error" role="alert"></p>
     <input id="record-file" type="file" accept=".zip,application/zip" hidden>
     <div class="record-import" id="record-checking" hidden>
@@ -600,9 +602,9 @@ line two
       <button class="button button-secondary" type="button" id="record-import-cancel">Cancel</button>
     </div>
     <div class="dialog-actions">
-      <button class="button button-secondary" type="button" id="record-import">Open recording ZIP</button>
-      <button class="button button-quiet button-small" type="button" id="record-ai" aria-haspopup="dialog">AI settings</button>
-      <button class="button button-primary" type="button" data-close="recordings-dialog">Done</button>
+      <button class="button button-secondary" type="button" id="record-import" title="Open recording ZIP">Open ZIP</button>
+      <button class="button button-secondary" type="button" id="record-ai" aria-haspopup="dialog">AI settings</button>
+      <button class="button button-secondary" type="button" data-close="recordings-dialog">Done</button>
     </div>
   </dialog>
 
