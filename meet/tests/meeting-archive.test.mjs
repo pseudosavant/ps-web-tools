@@ -6,6 +6,7 @@ import { recordingFiles } from '../recording-files.js'
 import { openRecording, recordingDate } from '../recording-import.js'
 import { editCue, estimateSpeech, newTranscript, transcribe } from '../transcript.js'
 import { transcriptionFiles } from '../transcript-inputs.js'
+import { prepareTranscript } from '../transcript-layout.js'
 
 function sample() {
   const microphones = ['', 'Amy', 'Amy', 'A/B', 'AB'].map((label, i) => ({
@@ -154,6 +155,28 @@ test('edits are local, invalidate summaries and update every output without chan
   assert.equal((await reopen(await files.archive())).notes, undefined)
   const date = recordingDate({ name: 'room-to-meet-2026-12-22T15-36-48-meeting.zip' })
   assert.equal(date.toISOString(), '2026-12-22T15:36:48.000Z')
+})
+
+test('a meeting ZIP preserves precise paragraph splits and rebuilds the original turn for regeneration', async () => {
+  const take = sample()
+  const text = 'Before the change, we had two project teams. Now we have four. 接下来我们谈预算。'
+  const original = [{ speaker: 'Amy (2)', start: 1200, end: 12500, text: text + ' Further context.'.repeat(5) }]
+  const plan = prepareTranscript(original, take.files.gaps)
+  const cues = plan.layout(['Now we have', '接下来我们谈'])
+  assert.equal(cues.length, 3)
+  Object.assign(take.notes, { complete: true, track: 3, cues, summary: '## Overview\n- Four teams.' })
+  const blob = await meetingArchive(take)
+  const state = JSON.parse((await entries(blob)).get('transcription.json'))
+  assert.deepEqual(state.paragraphs, [[1, ' '], [2, ' ']])
+  const restored = await reopen(blob)
+  assert.deepEqual(restored.notes.cues, cues)
+  const again = prepareTranscript(restored.notes.cues, restored.files.gaps)
+  assert.equal(again.input(), plan.input())
+  assert.deepEqual(again.layout([]), original)
+  for (const paragraphs of [[[0]], [[3]], [[1, 'extra words']], [[1], [1]], [[2], [1]]]) {
+    const transcription = new Blob([JSON.stringify({ ...state, paragraphs })])
+    await assert.rejects(openTranscript({ ...take.files, transcription }))
+  }
 })
 
 test('malformed data, foreign members, corrupt captions and interrupted ZIP jobs fail closed', async () => {

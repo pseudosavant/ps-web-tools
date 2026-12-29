@@ -10,10 +10,11 @@ import { mkdir, readFile } from 'node:fs/promises'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)))
 const home = 'http://127.0.0.1:4173/meet/'
-const sample = execFileSync('ffmpeg', [
-  '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=580:sample_rate=48000:duration=3',
+const tone = seconds => execFileSync('ffmpeg', [
+  '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=580:sample_rate=48000:duration=' + seconds,
   '-ac', '1', '-c:a', 'libopus', '-b:a', '32k', '-f', 'webm', 'pipe:1',
 ])
+const sample = tone(3)
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
 try {
   const page = await browser.newPage({ serviceWorkers: 'block', locale: 'en', viewport: { width: 320, height: 700 } })
@@ -133,51 +134,102 @@ try {
   assert.ok(await page.isVisible('#entry-recordings'))
   assert.equal(await page.textContent('#entry-recording-count'), '')
 
-  // Show a genuine completed in-tab recording. Use one uninterrupted
-  // microphone and a local provider fixture with a mid-sentence boundary.
+  // Three clip replies, each continuing a single speaker's thought. The
+  // natural paragraph breaks and the audio cuts are deliberately different.
   await start()
   await page.emulateMedia({ colorScheme: 'dark' })
-  const text = 'We will meet at the new office on Monday to review the garden plan. Please bring the detailed plans for the courtyard.'
-  await page.evaluate(async ({ bytes, text }) => {
+  const lines = [
+    'We will meet at the new office on Monday to review the garden plan. The designer has finished the first map and measured the paths around the back of the building.',
+    'The east entrance will stay open during the work so visitors can get from the street to the reception desk.',
+    'For the courtyard, we need enough room to turn a wheelchair without moving any furniture. Please bring the detailed plans for the courtyard.',
+    'The old drawings are missing the raised planter that the school installed last year. A new bench could fit between the planter and the gate.',
+    'Before we order the trees, we need to know which ones can grow in shallow soil. We can ask the local nursery for a few ideas about roots and watering.',
+    'We have enough money for two mature trees and a small delivery van. I will send everyone the price list on Thursday afternoon.',
+  ]
+  const text = lines.join(' ')
+  const clips = text.split(/ (?=we need enough|local nursery)/)
+  assert.equal(clips.length, 3)
+  await page.evaluate(async ({ bytes, clips }) => {
     const { recordingFiles } = await import('./recording-files.js')
     const { saveService } = await import('./ai-services.js')
     saveService('openai', 'sk-local-synthetic-test-only', true)
     const local = window.fetch
+    const requests = window.requests = []
+    window.uploads = 0
     window.fetch = async (url, options) => {
       if (!String(url).startsWith('https://api.openai.com/')) return local(url, options)
-      if (url.endsWith('/transcriptions')) return Response.json({ text })
-      const anchors = JSON.parse(options.body).input.match(/^\[(\d\d:\d\d:\d\d)\]/gm)
-      const time = anchors.at(-1).slice(1, -1)
+      if (url.endsWith('/transcriptions')) return Response.json({ text: clips[window.uploads++] })
+      const { input, model, reasoning, store } = JSON.parse(options.body)
+      requests.push({ input, model, effort: reasoning.effort, store })
+      const first = requests.length === 2 ? 'The east entrance will stay' : 'For the courtyard, we need'
+      const time = '00:00:00'
       return Response.json({ output: [{ type: 'message', content: [
-        { type: 'output_text', text: JSON.stringify({ language: 'en',
-          overview: [{ time: '00:00:00', text: 'The team will review the garden plan on Monday.' }],
-          decisions: [], actions: [{ time, text: 'Bring the courtyard plans.' }], questions: [],
+        { type: 'output_text', text: JSON.stringify({ language: requests.length === 3 ? 'sv' : 'en',
+          newParagraphs: [first, 'Before we order the trees'],
+          overview: [{ time, source: '', text: 'The team will review the garden plan on Monday.' }],
+          decisions: [], actions: [{ time, source: 'Please bring the detailed plans', text: 'Bring the courtyard plans.' }], questions: [],
         }) },
       ] }] })
     }
     Object.defineProperty(navigator, 'clipboard', { value: { writeText(value) { window.copied = value } } })
     const blob = new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], { type: 'audio/webm' })
-    const files = recordingFiles(['', 'Robin'].map(label => ({ label, offsetMs: 0, blob })), 3000)
+    const files = recordingFiles(['', 'Robin'].map(label => ({ label, offsetMs: 0, blob })), 55000)
     document.getElementById('record-new').hidden = false
     window.library.finished(Promise.resolve({ files }))
-  }, { bytes: sample.toString('base64'), text })
+  }, { bytes: tone(55).toString('base64'), clips })
   await page.click('[data-record=notes]')
   await page.click('#transcribe')
   await page.waitForSelector('#summary-download')
   assert.equal(await page.locator('#summary-text [data-cue]').count(), 2)
+  const request = { input: '[00:00:00] Robin: ' + text + '\n', model: 'gpt-6-luna', effort: 'low', store: false }
+  assert.deepEqual(await page.evaluate(() => window.requests), [request])
   await page.click('#transcript-review')
-  assert.equal(await page.locator('#transcript-cues [data-cue]').count(), 1)
-  await page.click('#transcript-copy')
-  assert.equal(await page.evaluate(() => window.copied.trim()), '[00:00:00] Robin: ' + text)
-  await page.locator('#summary-text [data-cue]').last().click()
-  await page.waitForSelector('#summary-text [data-cue]:last-child[aria-current=time]')
-  assert.ok(await page.isVisible('#transcript-cues [aria-current=time]'))
-  assert.ok(await page.evaluate(() => document.getElementById('transcript-audio').currentTime > 0))
+  const paragraphs = page.locator('#transcript-cues p span')
+  const stamps = page.locator('#transcript-cues [data-cue]')
+  async function checkParagraphs(expected) {
+    assert.deepEqual(await paragraphs.allTextContents(), expected)
+    const times = await stamps.allTextContents()
+    assert.equal(times[0], '00:00:00')
+    assert.ok(times[0] < times[1] && times[1] < times[2])
+    await page.click('#transcript-copy')
+    assert.equal(await page.evaluate(() => window.copied.trim()), expected.map((text, i) => '[' + times[i] + '] Robin: ' + text).join('\n'))
+    return times
+  }
+  const last = lines.slice(4).join(' ')
+  const original = await checkParagraphs([lines.slice(0, 2).join(' '), lines.slice(2, 4).join(' '), last])
+  await page.locator('#transcript-audio').evaluate(audio => { audio.muted = true })
   const citation = page.locator('#summary-text [data-cue]').last()
+  const source = Number(await citation.getAttribute('data-cue'))
+  assert.ok(source > Number(await stamps.nth(1).getAttribute('data-cue')) && source < Number(await stamps.nth(2).getAttribute('data-cue')))
+  await citation.click()
+  await page.waitForSelector('#summary-text [data-cue]:last-child[aria-current=time]')
+  assert.equal(await stamps.nth(1).getAttribute('aria-current'), 'time')
+  assert.ok(await page.evaluate(start => document.getElementById('transcript-audio').currentTime >= start / 1000, source))
   await page.fill('#transcript-search', await citation.textContent())
   assert.equal(await page.getAttribute('#transcript-cues [data-cue]', 'data-cue'), await citation.getAttribute('data-cue'))
   await page.fill('#transcript-search', '')
   assert.equal(await page.getAttribute('#transcript-cues [data-cue]', 'data-cue'), '0')
+  await stamps.nth(2).click()
+  await page.waitForSelector('#transcript-cues p:last-child [aria-current=time]')
+  await page.locator('#transcript-audio').evaluate(audio => audio.pause())
+  // Regeneration changes only paragraph positions. No audio should be sent
+  // again and the reader must refresh even with the same number of rows.
+  await page.click('#summary-again')
+  await page.click('#summarize')
+  await page.waitForSelector('#summary-start', { state: 'hidden' })
+  await page.click('#transcript-review')
+  const revised = [lines[0], lines.slice(1, 4).join(' '), last]
+  const times = await checkParagraphs(revised)
+  assert.ok(times[1] < original[1])
+  assert.equal(times[2], original[2])
+  const before = await page.innerText('#summary-text')
+  await page.click('#summary-again')
+  await page.click('#summarize')
+  await page.waitForSelector('#transcript-error:not(:empty)')
+  assert.equal(await page.innerText('#summary-text'), before)
+  assert.deepEqual(await checkParagraphs(revised), times)
+  assert.equal(await page.evaluate(() => window.uploads), clips.length)
+  assert.deepEqual(await page.evaluate(() => window.requests), [request, request, request])
   await page.keyboard.press('Escape')
   await page.waitForSelector('#recordings-dialog')
   assert.equal(await page.textContent('[data-record=notes]'), 'Summary and transcript')
@@ -194,6 +246,15 @@ try {
       await page.locator('#recordings-dialog').screenshot({ path: resolve(process.env.SCREEN_DIR, 'Completed-' + width + '.png') })
     }
   }
+  await page.click('[data-record=notes]')
+  await page.click('#transcript-review')
+  await page.click('#transcript-edit')
+  await page.locator('#transcript-cues .edit-line').nth(1).click()
+  assert.equal(await page.inputValue('#edit-line-text'), revised[1])
+  await page.fill('#edit-line-text', 'Please bring the revised courtyard plans.')
+  await page.click('#edit-line-save')
+  assert.ok(await page.isHidden('#summary-output'))
+  assert.deepEqual(await checkParagraphs([revised[0], 'Please bring the revised courtyard plans.', last]), times)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ browser: browser.version(), checks, decoded, reload: true, expired: true }))
 } finally { await browser.close() }

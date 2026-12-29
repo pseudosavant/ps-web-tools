@@ -67,7 +67,7 @@ export function timedCues(speaker, start, end, result) {
   return cuesForText(speaker, start, end, text || joined)
 }
 
-function spaceBetween(left, right) {
+export function spaceBetween(left, right) {
   if (/^[,.;:!?)\]}…。、，：；！？）」』،؟।]/u.test(right) || /[(\[「『（]$/u.test(left)) return ''
   return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}。、，：；！？]$/u.test(left) &&
     /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}「『（]/u.test(right) ? '' : ' '
@@ -83,7 +83,7 @@ export function speakerTurns(cues, gaps = []) {
   for (const cue of cues) {
     const turn = turns.at(-1)
     while (pauses[gap] <= last?.start) gap++
-    if (!turn || turn.speaker !== cue.speaker || cue.start - turn.end > 450 ||
+    if (!turn || cue.paragraph || turn.speaker !== cue.speaker || cue.start - turn.end > 450 ||
         pauses[gap] <= cue.start || turn.text.length + 1 + cue.text.length > 65536) {
       turns.push(cue)
     } else {
@@ -158,6 +158,11 @@ export function editCue(take, cue, name, line) {
     cue.speaker = speaker
   }
   if (cue.text !== text) {
+    // A user edit replaces real words. Do not try to stitch its edges back
+    // onto a previously split word or cue when the summary is regenerated.
+    delete parts[0].joiner
+    const after = notes.cues[first + parts.length]
+    if (after) delete after.joiner
     parts[0].text = text
     parts[0].end = cue.end
     if (parts.length > 1) notes.cues.splice(first + 1, parts.length - 1)

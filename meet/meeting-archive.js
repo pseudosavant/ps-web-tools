@@ -14,6 +14,10 @@ function checkpoint(take) {
   const names = transcriptSpeakers(take)
   const indices = new Map(names.map((name, i) => [name, i]))
   const receipts = []
+  const paragraphs = []
+  notes.cues.forEach((cue, i) => {
+    if (cue.paragraph) paragraphs.push(cue.joiner === undefined ? [i] : [i, cue.joiner])
+  })
   for (const [key, { start, end }] of notes.receipts || []) {
     const [track, clip] = key.split('/').map(Number)
     receipts.push([track, clip, start, end])
@@ -22,6 +26,7 @@ function checkpoint(take) {
     version: 1, names, excluded: [...(notes.excluded || [])],
     track: notes.track, clips: notes.clips, checkpoint: notes.checkpoint, receipts,
     complete: notes.complete,
+    ...(paragraphs.length && { paragraphs }),
     cues: notes.cues.map(({ speaker, start, end, text }) => [indices.get(speaker), start, end, text]),
     summary: notes.summary,
   }
@@ -79,6 +84,25 @@ function restore(files, data) {
     notes.cues.push({ speaker: names[index], start, end, text })
   }
   check(typeof summary === 'string' && summary.length <= 262144 && (!summary || complete && cues.length))
+  if (data.paragraphs !== undefined) {
+    check(complete && Array.isArray(data.paragraphs) && data.paragraphs.length < cues.length)
+    let previous = -1, length = 0
+    for (const marker of data.paragraphs) {
+      check(Array.isArray(marker) && (marker.length === 1 || marker.length === 2))
+      const [i, joiner] = marker
+      check(Number.isInteger(i) && i > previous && i > 0 && i < cues.length)
+      const cue = notes.cues[i], left = notes.cues[i - 1]
+      check(cue.speaker === left.speaker)
+      if (marker.length === 2) {
+        check((joiner === '' || joiner === ' ') && cue.start === left.end)
+        length = (i === previous + 1 ? length : left.text.length) + joiner.length + cue.text.length
+        check(length <= 65536)
+        cue.joiner = joiner
+      } else length = cue.text.length
+      cue.paragraph = true
+      previous = i
+    }
+  }
   // Never take upload preferences from a file. Recheck the timing of
   // partially processed microphones locally before offering a paid resume.
   return Object.assign(notes, {

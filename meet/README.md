@@ -6,12 +6,13 @@ The unlisted [meeting app](https://pseudosavant.github.io/ps-web-tools/meet/) is
 
 ## Portable download
 
-Download [meet.html for 0.28.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.28.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.28.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
+Download [meet.html for 0.29.0](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.29.0/meet.html) and optionally its [SHA-256 checksum](https://github.com/pseudosavant/ps-web-tools/releases/download/room-to-meet-v0.29.0/meet.html.sha256). Serve the HTML file from a dedicated HTTPS origin. It includes all nine languages, effects, models, workers and backgrounds. You can rename it. Calls still use discovery relays and WebRTC. Updates are manual.
 
 To build it yourself, run `uv run --locked meet/build.py` from the repository root. See the [packaging and hosting guide](benchmarks/portable.md).
 
 ## Recent measurements
 
+- [0.29.0 results](benchmarks/release-029.md) cover Luna Low summaries, multilingual paragraphs and finding pauses in noisy audio.
 - [0.28.0 results](benchmarks/release-028.md) cover continuous speaker turns, sentence timing, recording playback and the updated controls.
 - [0.27.0 results](benchmarks/release-027.md) cover the recording toolbar, one-step transcripts and summaries, SRT downloads and retry checks.
 - [0.26.0 results](benchmarks/release-026.md) cover summary languages, optional transcription hints and regenerating a summary from a meeting ZIP.
@@ -282,7 +283,9 @@ In **Transcript and summary**, **Save meeting ZIP → Download meeting ZIP** sav
 
 Under **More options**, clear **Include summary** to send only the selected audio and optional spelling hints. You can review or correct the transcript before deciding whether to send the text for a summary. Enter unusual names and terms separated by commas. These spellings go with each clip. Quiet stretches are skipped locally. Background noise can still be included. OpenAI sends the first clip alone and then up to three at a time. You can turn off parallel uploads. OpenRouter sends one at a time.
 
-**Review transcript** and **Copy transcript** group continuous speech under one name and timestamp. A pause or another speaker starts a new turn. The SRT download uses shorter blocks for playback, with breaks between sentences where possible. Times inside a clip are estimates when the provider returns only text.
+**Review transcript** and **Copy transcript** show timestamped paragraphs. Both providers use GPT-6 Luna with low reasoning for summaries. In the same request, Luna suggests where to start a new paragraph by quoting the opening words. Room to Meet matches those words against the original speech. It keeps speaker changes and pauses separate. Without a summary, the browser can still group sentences locally. The SRT download uses shorter blocks for playback.
+
+The original recording stays intact. For transcription, the browser sends clips of up to 25 seconds. Near the limit it looks for a pause in the last six seconds. With continuous speech, a cut may still fall inside a word. The transcript joins consecutive clips from one speaker. Times inside a clip are estimates when the provider returns only text.
 
 **Review transcript** opens search, editing and playback. Search covers all pages. Browser Find covers only the visible page. Filter by speaker or use the arrow keys to move between lines. Press Enter on a timestamp to play it. **Show current line** returns to the playing section. For overlapping voices, try **Play only the speaker’s mic at each timestamp**. Two people using one mic share a label. Check names and timing, especially if nearby mics picked up the same speech. Overlapping speakers retain overlapping cues. Search and speaker filters leave the download unchanged.
 

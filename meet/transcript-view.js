@@ -6,6 +6,7 @@ import { languageName, locale, t } from './i18n.js'
 import { configured, temporaryKey, selectedService, serviceName, saveService, removeKey, ServiceError, spellingHints, transcribeClip, summarize } from './ai-services.js'
 import { parallelClips, transcriptSpeakers, speakerTurns, editCue, clean, possibleCrosstalk, estimatedPrice, captions, stamp, newTranscript, transcribe } from './transcript.js'
 import { meetingArchive } from './meeting-archive.js'
+import { prepareTranscript } from './transcript-layout.js'
 import { clearPrivateField } from './privacy-tools.js'
 
 const id = name => document.getElementById(name)
@@ -273,6 +274,7 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
     const combined = action === 'transcribe' && notes.includeSummary !== false
     const language = locale()
     let summarizing = isSummary
+    let layout
     if (!isSummary && (notes.excluded?.size || 0) >= files.microphones.length) return
     const controller = new AbortController()
     const { signal } = controller
@@ -337,8 +339,13 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
           onProgress(take, t(notes.message))
           if (selected === take) render()
         }
-        const result = await summarize(provider, captions(notes.cues, 'summary'), signal)
+        layout = prepareTranscript(notes.cues, files.gaps)
+        let phrases
+        const result = await summarize(provider, layout.input(), signal, value => { phrases = value }, layout.sourceTime)
         signal.throwIfAborted()
+        const rows = layout.layout(phrases)
+        if (rows !== notes.cues) notes.saved = 0
+        notes.cues = rows
         notes.summary = result
         notes.summarySaved = false
         if (selected === take) {
@@ -357,6 +364,11 @@ export function setupTranscripts({ showDialogue, download, protect, notify, onPr
       else if (error.name === 'EncodingError') notes.error = 'This browser could not read a microphone track. You can still download the audio.'
       else notes.error = error instanceof ServiceError ? error.message : 'The provider returned an unreadable response.'
     } finally {
+      // No summary requested, stopped, or failed. Local formatting needs no
+      // further upload. A failed regeneration keeps the previous layout.
+      if (action === 'transcribe' && notes.complete && notes.cues.length && !notes.summary) {
+        notes.cues = (layout || prepareTranscript(notes.cues, files.gaps)).layout()
+      }
       const refocus = document.activeElement === id('transcript-stop')
       notes.busy = notes.packing = notes.estimating = false
       job = null
@@ -470,7 +482,7 @@ function setupReview(audio, preview, showDialogue, changed) {
   clock.dir = 'ltr'
   const recap = setupRecap(audio, { playAt: ms => listen(ms), pause: preview.pause })
   const pageSize = 96
-  let take, timeline, anchors, tracks, language, renderedCount
+  let take, timeline, anchors, tracks, language, renderedCount, renderedCues
   let source, isolated, started = false
   let matches = [], buttons = [], marked = new Set()
   let first = 0, here = -1, editing = false, correcting, timeQuery
@@ -739,7 +751,8 @@ function setupReview(audio, preview, showDialogue, changed) {
       renderedCount = null
     }
     recap.render(take)
-    if (renderedCount === cues.length && language === document.documentElement.lang) return sync()
+    if (renderedCues === cues && renderedCount === cues.length && language === document.documentElement.lang) return sync()
+    renderedCues = cues
     renderedCount = cues.length
     language = document.documentElement.lang
     const turns = speakerTurns(cues, take.files.gaps)
@@ -768,7 +781,7 @@ function setupReview(audio, preview, showDialogue, changed) {
     editing = false
     edit.setAttribute('aria-pressed', 'false')
     started = micOnly.checked = false
-    take = timeline = anchors = tracks = source = isolated = renderedCount = null
+    take = timeline = anchors = tracks = source = isolated = renderedCount = renderedCues = null
     preview.clear()
     search.value = id('transcript-count').textContent = id('transcript-listen').textContent = ''
     audio.setAttribute('aria-label', t('Meeting mix'))

@@ -229,6 +229,34 @@ test('speech ending just beyond the cutoff leaves enough context in its final cl
   assert.ok(last.endMs - last.startMs >= 300)
 })
 
+test('a pause with room noise beats a slightly quieter dip inside speech without losing or doubling samples', async t => {
+  const samples = frames(55000).fill(.0625)
+  for (const at of [21000, 44000]) {
+    samples.fill(.0021, (at - 300) * 16, (at + 300) * 16)
+    samples.fill(.002, (at + 1500) * 16, (at + 1620) * 16)
+  }
+  const mic = webm(25)
+  const step = 2200 * 16
+  decoder(t, data => [data.length === file.size ? samples : samples.slice(data[17] * step, (data.at(-1) + 1) * step)])
+  const expected = [[0, 21000], [21000, 44000], [44000, 55000]]
+  const times = ({ startMs, endMs }) => [startMs, endMs]
+  assert.deepEqual((await collect(speechRanges(file))).map(times), expected)
+  assert.deepEqual((await collect(speechRanges(mic))).map(times), expected)
+  const clips = await collect(speechClips(mic))
+  assert.deepEqual(clips.map(times), expected)
+  const raw = await Promise.all(clips.map(async c => Buffer.from(await c.blob.arrayBuffer(), 44)))
+  const reference = Int16Array.from(samples, s => Math.round(s * 32768))
+  assert.ok(Buffer.concat(raw).equals(Buffer.from(reference.buffer)))
+})
+
+test('without a clear pause the cut keeps contiguous audio and respects the WAV cap', async t => {
+  const samples = frames(55000).fill(.03)
+  decoder(t, () => [samples])
+  const clips = await collect(speechClips(file))
+  assert.deepEqual(clips.map(c => [c.startMs, c.endMs]), [[0, 24940], [24940, 49880], [49880, 55000]])
+  assert.equal(clips.reduce((sum, c) => sum + c.blob.size - 44, 0), samples.length * 2)
+})
+
 test('a pause crossing the 25-second cap cannot send an oversized WAV', async t => {
   const pcm = frames(30000).fill(.05).fill(0, 24960 * 16, 25860 * 16)
   decoder(t, () => [pcm])

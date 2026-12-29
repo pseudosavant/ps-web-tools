@@ -50,7 +50,8 @@ function wav(parts, start, end) {
   return new Blob([data], { type: 'audio/wav' })
 }
 
-// Prefer the quietest 120 ms in the last six seconds over splitting a word.
+// Within the last six seconds, favor a sustained break over a brief dip
+// inside a word. Never trim or overlap the audio to create that break.
 function split(energy, start, at) {
   // The first active frame after a pause can be past the 25 second limit.
   // Include up to 240 ms of trailing padding in the next clip's 300 ms
@@ -62,13 +63,36 @@ function split(energy, start, at) {
     for (let j = i - 3; j < i + 3; j++) sum += energy[j]
     if (sum < best) { best = sum; cut = i }
   }
-  if (energy[cut - 1] > quiet || energy[cut] > quiet) return cut
+  // A steady fan can keep an entire pause above the mute gate. Accept
+  // frames close to the quietest 120 ms, provided they are at least 12 dB
+  // below the local mean. This threshold only selects a cut, never a mute.
+  let left = cut, right = cut
+  const from = at - 300
+  let total = 0
+  for (let i = from; i < at; i++) total += energy[i]
+  const floor = Math.max(quiet, Math.min(best / 6 * 1.3, total / 300 / 16))
+  // Keep at least 80 ms on each side. Favor the later of equal pauses.
+  let edge = from, margin = 4
+  for (let i = from; i <= at; i++) {
+    if (i < at && energy[i] <= floor) continue
+    const middle = Math.min(latest, Math.round((edge + i) / 2))
+    const distance = Math.min(middle - edge, i - middle)
+    if (distance >= margin) {
+      margin = distance
+      left = edge
+      right = i
+    }
+    edge = i + 1
+  }
+  if (left === right) {
+    // No sustained pause. Use the quietest 120 ms as before.
+    if (energy[cut - 1] > quiet || energy[cut] > quiet) return cut
+    while (left > at - 300 && energy[left - 1] <= quiet) left--
+    while (right < at && energy[right] <= quiet) right++
+  }
   // Center the cut in a genuine pause to give both words some context.
   // A nearby whole second also avoids rounding up a request. Only use it
   // with 120 ms of silence on either side and within 100 ms of the middle.
-  let left = cut, right = cut
-  while (left > at - 300 && energy[left - 1] <= quiet) left--
-  while (right < at && energy[right] <= quiet) right++
   const middle = Math.min(latest, Math.round((left + right) / 2))
   const whole = start + Math.round((middle - start) / 50) * 50
   return whole >= left + 6 && whole <= right - 6 && whole <= latest && Math.abs(whole - middle) <= 5 ? whole : middle
