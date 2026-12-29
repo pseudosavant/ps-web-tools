@@ -1,0 +1,16 @@
+{"cap":120,"pass":1,"wallMs":7394,"recapMs":6725,"totalMs":14119,"paragraphs":11,"input":2106,"cached":0,"output":1218,"recapUSD":0.0008196,"totalUSD":0.0345696}
+{"cap":60,"pass":1,"wallMs":8033,"recapMs":6249,"totalMs":14282,"paragraphs":10,"input":2106,"cached":0,"output":1143,"recapUSD":0.0007821,"totalUSD":0.0346821}
+{"cap":25,"pass":1,"wallMs":7312,"recapMs":8248,"totalMs":15560,"paragraphs":10,"input":2111,"cached":0,"output":1186,"recapUSD":0.0008041,"totalUSD":0.0352291}
+{"cap":30,"pass":1,"wallMs":7756,"recapMs":5920,"totalMs":13676,"paragraphs":13,"input":2109,"cached":0,"output":1181,"recapUSD":0.0008014,"totalUSD":0.0350014}
+{"cap":60,"pass":2,"wallMs":7119,"recapMs":6052,"totalMs":13171,"paragraphs":10,"input":2106,"cached":0,"output":1148,"recapUSD":0.0007846,"totalUSD":0.0346846}
+{"cap":30,"pass":2,"wallMs":9165,"recapMs":4796,"totalMs":13961,"paragraphs":12,"input":2109,"cached":0,"output":990,"recapUSD":0.0007059,"totalUSD":0.0349059}
+{"cap":120,"pass":2,"wallMs":9555,"recapMs":5752,"totalMs":15307,"paragraphs":10,"input":2106,"cached":0,"output":1061,"recapUSD":0.0007411,"totalUSD":0.0344911}
+{"cap":25,"pass":2,"wallMs":7905,"recapMs":7439,"totalMs":15344,"paragraphs":12,"input":2111,"cached":2108,"output":1200,"recapUSD":0.00062138,"totalUSD":0.03504638}
+{"cap":30,"pass":3,"wallMs":7777,"recapMs":7151,"totalMs":14928,"paragraphs":13,"input":2109,"cached":2106,"output":1033,"recapUSD":0.00053786,"totalUSD":0.03473786}
+{"cap":25,"pass":3,"wallMs":7826,"recapMs":6313,"totalMs":14139,"paragraphs":10,"input":2110,"cached":0,"output":1150,"recapUSD":0.000786,"totalUSD":0.035211}
+{"cap":60,"pass":3,"wallMs":7204,"recapMs":5530,"totalMs":12734,"paragraphs":12,"input":2106,"cached":0,"output":1030,"recapUSD":0.0007256,"totalUSD":0.0346256}
+{"cap":120,"pass":3,"wallMs":8062,"recapMs":6122,"totalMs":14184,"paragraphs":10,"input":2106,"cached":2103,"output":1218,"recapUSD":0.00063033,"totalUSD":0.03438033}
+{"cap":25,"pass":4,"wallMs":7215,"recapMs":6076,"totalMs":13291,"paragraphs":10,"input":2110,"cached":0,"output":1167,"recapUSD":0.0007945,"totalUSD":0.0352195}
+{"cap":120,"pass":4,"wallMs":7695,"recapMs":5638,"totalMs":13333,"paragraphs":12,"input":2109,"cached":0,"output":1074,"recapUSD":0.0007479,"totalUSD":0.0344979}
+{"cap":30,"pass":4,"wallMs":7852,"recapMs":6759,"totalMs":14611,"paragraphs":10,"input":2108,"cached":0,"output":1296,"recapUSD":0.0008588,"totalUSD":0.0350588}
+{"cap":60,"pass":4,"wallMs":8152,"recapMs":5219,"totalMs":13371,"paragraphs":10,"input":2106,"cached":2103,"output":1046,"recapUSD":0.00054433,"totalUSD":0.03444433}
