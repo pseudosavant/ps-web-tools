@@ -112,7 +112,12 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   vec2 cut = st.xy + vec2(.049,.029) * (grain.xy - .5)
     + vec2(.006,.004) * (fleck.zw - .5);
   vec3 raw = texture(timber,cut).rgb;
-  vec4 plate = texture(charcoal,cut);
+  // At a distance an open seam can be narrower than a pixel. Measure
+  // the smaller footprint to avoid overcorrecting on grazing surfaces.
+  vec3 dx = dFdx(world), dy = dFdy(world);
+  float footprint = min(dot(dx,dx),dot(dy,dy));
+  float minified = smoothstep(3.1e-7,1.17e-6,footprint);
+  vec4 plate = texture(charcoal,cut,-.25*minified);
   float scale = plate.g;
   float plateHeight = textureLod(charcoal,cut,2.45).g;
   float bank = textureLod(charcoal,cut,4.6).g;
@@ -154,7 +159,8 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float weathering = smoothstep(.35,.82,age) * shell * (1.-.81*cap);
   float seam = sat(plate.r*(.47+.88*weathering));
   float groove = max(1. - smoothstep(.044,.215,plateHeight),.84*seam);
-  float check = 1. - smoothstep(.045,.32,(scale+.014) / (.117+bank));
+  float check = 1. - smoothstep(.045-.024*minified,.32+.039*minified,
+    (scale+.014) / (.117+bank));
   check *= smoothstep(.053,.21,bank) * shell * charred;
 
   // Continue each drying check through the actual notch in the rim.
@@ -216,7 +222,6 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   // gradient on the very steep walls so a seam cannot flip the normal.
   vec3 normal = base;
   if (detail > 0) {
-    vec3 dx = dFdx(world), dy = dFdy(world);
     vec3 rx = cross(dy,base), ry = cross(base,dx);
     float relief = .006 * bank + .004 * plateHeight + .0012 * scale - .002 * groove
       + .00145 * chips - .00081 * pits + .0027*weathering*(plate.a - seam);
@@ -225,7 +230,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     float height = mix(fibre,relief*shellRelief,charred) - .003 * split;
     float det = dot(dx,rx);
     vec3 slope = (dFdx(height)*rx + dFdy(height)*ry) * sign(det) / max(.00000001,abs(det));
-    normal = normalize(base - slope * inversesqrt(1. + .54 * dot(slope,slope)));
+    normal = normalize(base - slope * inversesqrt(1. + .95 * dot(slope,slope)));
   }
   float incidence = sat(dot(normal,direction));
   float bed = sat(dot(normal,vec3(-.19,-.94,.29)));
@@ -258,7 +263,9 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     + .1 * lit + .13 * rim + .31 * fireSide.y;
   float temp = smoothstep(.31,.91,skin.r) * smoothstep(.12,.52,age);
   float heat = temp * (.19 + .93 * smoothstep(.23,.94,oxygen)) * (1. - .45 * ash);
-  float deep = crack * crack * (1. - .77*smoothstep(.1,.56,chips));
+  // Retain some light from partially covered fissures without
+  // turning every bright fleck into a hot spot.
+  float deep = crack * (crack + .15*minified*(.62-crack)) * (1. - .77*smoothstep(.1,.56,chips));
   deep *= .32 + 1.06 * smoothstep(.24,.63,.54*grain.z + .54*fleck.y);
   // Where the flaked coating and deep checks intersect, a few pinholes
   // expose the incandescent core.
