@@ -1,7 +1,7 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project } from './flow.js'
 import { solidVertex, solid, room } from './materials.js'
-import { radiance, composite, sparksVertex, sparks } from './composite.js'
+import { radiance, highlights, composite, sparksVertex, sparks } from './composite.js'
 import { buildGeometry, pile, Supports } from './geometry.js'
 import { Combustion } from './combustion.js'
 import { illumination, measure } from './illumination.js'
@@ -17,7 +17,8 @@ const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
-  exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17
+  exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
+  scatter: 18
 }
 
 function program(gl, vs, fs) {
@@ -171,6 +172,7 @@ export class Renderer {
     this.illumination = program(gl, vertex, illumination)
     this.solid = program(gl, solidVertex, solid)
     this.radiance = program(gl, vertex, radiance)
+    this.highlights = program(gl, vertex, highlights)
     this.composite = program(gl, vertex, composite)
     this.sparks = program(gl, sparksVertex, sparks)
     const { vertices, indices, parts } = buildGeometry()
@@ -203,6 +205,8 @@ export class Renderer {
     this.emitters = target(gl,3,1,false,gl.RGBA8)
     gl.activeTexture(gl.TEXTURE11)
     this.shadow = target(gl,256,144,false,gl.RGBA8)
+    gl.activeTexture(gl.TEXTURE18)
+    this.glare = target(gl,384,240,false)
     gl.activeTexture(gl.TEXTURE0)
   }
 
@@ -286,6 +290,10 @@ export class Renderer {
       this.warm = true
     }
     this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
+    // Shade at least one sample per simulation cell. In a wide view, cap
+    // the oversampling at the next rung above 125% of projected height.
+    const full = fields[this.quality][1] * 2
+    this.coverage = Math.max(.5, Math.min(1, Math.ceil(10*h/(this.lens[1]*full))/8))
   }
 
   position(state) {
@@ -332,6 +340,7 @@ export class Renderer {
     if (pass.lining) gl.uniform1f(pass.lining,rooms[this.scene].lining)
     if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
     if (pass.detail) gl.uniform1i(pass.detail, this.detail)
+    if (pass.coverage) gl.uniform1f(pass.coverage,this.coverage)
   }
 
   currents(dt) {
@@ -396,26 +405,30 @@ export class Renderer {
       return
     }
     const count = type === 'pop' ? Math.floor(strength * 3) : Math.floor(42 * strength)
-    if (count > 0 && this.bursts.length < 32) this.bursts.push({ count, index, pan, strength })
+    const debris = type === 'collapse' ? .76 : type === 'log' ? .53 : .18
+    if (count > 0 && this.bursts.length < 32) this.bursts.push({ count, index, pan, strength, debris })
   }
 
   emitSparks() {
     // Use this frame's settled wood position, especially on impact.
-    for (const { count, index, pan, strength } of this.bursts) {
-      for (let i = 0; i < count; i++) this.spark(index, pan, strength)
+    for (const { count, index, pan, strength, debris } of this.bursts) {
+      for (let i = 0; i < count; i++) this.spark(index, pan, strength,Math.random() < debris)
     }
     this.bursts.length = 0
   }
 
-  spark(index, pan, strength) {
+  spark(index, pan, strength, heavy = false) {
     if (this.particles.length >= 192) return
-    const x = .34 * (Math.random() - .5) + pan * .34
     const k = index * 4
+    const x = this.source[k] + .34 * (Math.random() - .5) + pan * .105
     const y = this.source[k+1] + (x - this.source[k]) * this.source[k+2] + .055
     const life = .45 + Math.random() * 1.6
     this.particles.push({
-      x, y, life, max: life, phase: Math.random() * 13, size: .003 + Math.random() * .005,
-      vx: (Math.random() - .5) * strength * .62, vy: .18 + Math.random() * (.29 + strength * .74)
+      x, y, life, max: life, phase: Math.random() * 13, size: (heavy ? .007 : .004) + Math.random() * .005,
+      weight: heavy ? 1.9 + Math.random() * 2.2 : 0,
+      bed: .038 + Math.random() * .085, settled: false,
+      vx: (Math.random() - .5) * strength * (heavy ? 1.05 : .62),
+      vy: .18 + Math.random() * (.29 + strength * .74)
     })
   }
 
@@ -432,19 +445,37 @@ export class Renderer {
       const e = particles[j]
       e.life -= dt
       if (e.life <= 0 || e.y > 1.03) { particles.splice(j,1); continue }
-      e.vx += dt * (.47 * Math.sin(this.time * 9 + e.phase + e.y * 13) - .8 * e.x - 1.8 * e.vx)
-      e.vy += dt * (.75 - 2.9 * e.vy)
-      e.x += e.vx * dt
-      e.y += e.vy * dt
+      if (!e.settled) {
+        // Small sparks follow the draft. Heavier pieces arc back onto the
+        // coal bed, losing energy on each bounce and dimming in place.
+        const flutter = Math.sin(this.time * 9 + e.phase + e.y * 13)
+        e.vx += dt * (.47 * flutter - .8 * e.x - 1.8 * e.vx)
+        const ay = e.weight ? -e.weight - 1.15 * e.vy : .54 + .38 * state.air - 2.9 * e.vy
+        e.x += e.vx * dt
+        e.y += (e.vy + .5*dt*ay) * dt
+        e.vy += dt * ay
+        if (e.weight && e.y <= e.bed) {
+          e.y = e.bed
+          e.vx *= .58
+          e.vy *= -.26
+          if (e.vy < .15) {
+            e.settled = true
+            e.vx = e.vy = 0
+            e.life = Math.min(e.life,.39)
+          }
+        }
+      }
       const ratio = e.life / e.max
       vertices[n++] = e.x
       vertices[n++] = e.y
-      vertices[n++] = e.size * (.35 + 3.4 * e.vy)
-      const opening = this.opening - (this.scene === 'brick' ? .13 * e.x * e.x : 0)
-      const mask = Math.max(0,Math.min(1,ratio * 2.1,(opening - e.y) * 12))
-      vertices[n++] = state.fade * mask * (1.28 + .43 * Math.sin(e.life * 27))
-      vertices[n++] = e.vx / e.vy
-      vertices[n++] = 1.23 + e.vy * 4.2
+      vertices[n++] = e.size + .017 * Math.hypot(e.vx,e.vy)
+      const room = rooms[this.scene]
+      const opening = this.opening - room.arch / room.unit * (e.x / this.plate[3]) ** 2
+      const edge = Math.min(opening - e.y,this.plate[3] - Math.abs(e.x))
+      const mask = Math.max(0,Math.min(1,ratio * 2.1,edge * 12))
+      vertices[n++] = this.settings.brightness*.01 * state.fade * mask * (1.28 + .43 * Math.sin(e.life * 27))
+      vertices[n++] = e.vx
+      vertices[n++] = -e.vy
     }
     if (!n) return
     this.use(this.sparks)
@@ -509,7 +540,7 @@ export class Renderer {
     gl.generateMipmap(gl.TEXTURE_2D)
     gl.activeTexture(gl.TEXTURE0)
     const look = looks.indexOf(settings.look)
-    gl.viewport(0,0,this.layers.width,this.layers.height)
+    gl.viewport(0,0,this.layers.width*this.coverage,this.layers.height*this.coverage)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
     this.use(this.radiance)
     gl.uniform1i(this.radiance.look,look)
@@ -540,9 +571,18 @@ export class Renderer {
     }
     gl.disable(gl.DEPTH_TEST)
     gl.bindVertexArray(null)
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
+    if (this.detail) {
+      gl.viewport(0,0,this.glare.width,this.glare.height)
+      gl.bindFramebuffer(gl.FRAMEBUFFER,this.glare.fb)
+      this.use(this.highlights)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+      gl.activeTexture(gl.TEXTURE18)
+      gl.generateMipmap(gl.TEXTURE_2D)
+      gl.viewport(0,0,this.surface.width,this.surface.height)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
     gl.activeTexture(gl.TEXTURE0)
     this.use(this.composite)
     gl.uniform1f(this.composite.exposure,settings.brightness * .01 * state.fade)

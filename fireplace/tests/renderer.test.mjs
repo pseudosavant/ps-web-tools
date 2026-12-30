@@ -150,6 +150,32 @@ test('a log settles onto the grate after the log beneath it burns away', () => {
   assert.ok(Math.abs(above[1] - above[5]) < .001)
 })
 
+test('heavy sparks fall and settle while light sparks rise without invalid trail vertices', () => {
+  const gl = new Proxy({ drawingBufferHeight: 2160 }, {
+    get(object,name) { return object[name] ?? (() => {}) }
+  })
+  const r = new Renderer(gl,defaults)
+  r.scene = 'brick'
+  r.opening = .99
+  r.plate[3] = .9
+  r.sparks = r.points = {}
+  r.use = () => {}
+  const state = { fire: 0, air: .5, fade: 1 }
+  const a = { x: 0, y: .34, life: 2, max: 2, phase: 0, size: .005,
+    weight: 3, bed: .07, vx: 0, vy: 0, settled: false }
+  const b = { ...a, weight: 0 }
+  r.particles.push(a,b)
+  for (let i=0; i<60; i++) {
+    r.drawSparks(1/60,state)
+    assert.ok(r.vertices.every(Number.isFinite))
+    assert.ok(a.y >= a.bed)
+  }
+  assert.ok(a.settled)
+  assert.equal(a.y,a.bed)
+  assert.ok(b.y > .50)
+  assert.ok(!b.settled)
+})
+
 test('a new log lands on top without moving the rest of the pile', () => {
   const r = new Renderer(null,defaults)
   const f = new Fire(undefined,() => .51)
@@ -217,6 +243,8 @@ test('the camera stays inside the room from portrait through ultrawide', () => {
         assert.ok(u + x * .5625 * unit <= 1.0001 && u >= -.0001)
         assert.ok(v >= -.0001 && v + y * unit <= 1.0001)
         assert.ok(Math.abs(x / y - width / height) < .0001)
+        assert.ok(r.coverage >= .5 && r.coverage <= 1)
+        assert.ok(Number.isInteger(8 * r.coverage))
         if (frameX === 0) assert.ok(Math.abs(u) < .0001)
         if (frameY === 100) assert.ok(Math.abs(v + y * unit - 1) < .0001)
       }

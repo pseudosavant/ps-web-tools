@@ -86,13 +86,45 @@ void main() {
   front = vec4(emission(energy.b,max(base,lower),young.b) * .6, halo);
 }`
 
-export const composite = `
+const optics = `
 in vec2 uv;
 out vec4 result;
 uniform sampler2D solids;
 uniform sampler2D farLight;
 uniform sampler2D midLight;
 uniform sampler2D nearLight;
+uniform float coverage;
+vec2 layer(vec2 q) {
+  // The shaded layers occupy a subrectangle in wide views. Never filter
+  // across its edge into pixels left by a previous camera position.
+  vec2 d = .5 / vec2(textureSize(farLight,0));
+  return clamp(q*coverage,d,coverage-d);
+}
+vec3 energyAt(vec3 a,vec3 b,vec3 c,float depth) {
+  vec3 weight = clamp(vec3(1.,2.,3.) - 3. * depth,0.,1.);
+  return mat3(a*a,b*b,c*c) * weight;
+}
+`
+
+// Estimate lens scatter from visible light, including incandescent splits
+// and the coal bed. Black iron and solid wood must eclipse a rear flame
+// before its light can contribute to the camera's point spread.
+export const highlights = optics + `
+void main() {
+  vec2 p = vec2((uv.x-.5)*1.6,uv.y);
+  vec2 st = (p - lens.zw) / lens.xy;
+  vec4 surface = textureLod(solids,st,0.);
+  vec2 q = layer(uv);
+  vec3 a = textureLod(farLight,q,0.).rgb;
+  vec3 b = textureLod(midLight,q,0.).rgb;
+  vec3 c = textureLod(nearLight,q,0.).rgb;
+  vec3 flux = energyAt(a,b,c,surface.a) / .36 + surface.rgb*surface.rgb;
+  float hot = dot(flux,vec3(.36,.55,.09));
+  result = vec4(min(flux,vec3(2.)) * (.5*smoothstep(.21,.84,hot)),1.);
+}`
+
+export const composite = optics + `
+uniform sampler2D scatter;
 uniform float exposure;
 uniform int look;
 
@@ -105,9 +137,10 @@ void main() {
     result = vec4(wall * exposure,1.);
     return;
   }
-  vec4 rear = texture(farLight,q);
-  vec4 middle = texture(midLight,q);
-  vec4 front = texture(nearLight,q);
+  vec2 coords = layer(q);
+  vec4 rear = texture(farLight,coords);
+  vec4 middle = texture(midLight,coords);
+  vec4 front = texture(nearLight,coords);
   vec2 shimmer = (vec2(rear.a,middle.a) - 128./255.) * .0036 / lens.xy;
   vec2 st = uv + shimmer;
   vec4 surface;
@@ -119,13 +152,19 @@ void main() {
   } else {
     surface = texture(solids,st);
   }
-  vec3 weight = clamp(vec3(1.,2.,3.) - 3. * surface.a,0.,1.);
   // Sum overlapping radiance in approximate linear light. Preserve thin
   // golden layers over charred wood instead of clipping every intersection.
-  vec3 flux = mat3(rear.rgb*rear.rgb,middle.rgb*middle.rgb,front.rgb*front.rgb) * weight;
+  vec3 flux = energyAt(rear.rgb,middle.rgb,front.rgb,surface.a);
   vec3 fire = sqrt(flux);
   float halo = front.a * (1. - .65 * surface.a);
-  vec3 color = sqrt(surface.rgb * surface.rgb + flux / .36) + vec3(.71,.255,.072) * halo;
+  vec3 color = sqrt(surface.rgb * surface.rgb + flux / .36);
+  if (detail > 0) {
+    vec3 soft = textureLod(scatter,q,1.75).rgb;
+    vec3 wide = textureLod(scatter,q,3.95).rgb;
+    color += (.19 * soft + .27 * wide) * vec3(1.,.77,.55);
+    halo *= .63;
+  }
+  color += vec3(.71,.255,.072) * halo;
   if (look == 1) {
     color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.07,.92,.8);
     color += vec3(.013,.022,.031) * (1. - smoothstep(.04,.47,color.r));
@@ -152,7 +191,7 @@ uniform float pixels;
 void main() {
   vec2 clip = (ember.xy - lens.zw) / lens.xy * 2. - 1.;
   gl_Position = vec4(clip,0.,1.);
-  gl_PointSize = max(1., pixels / lens.y * ember.z);
+  gl_PointSize = clamp(pixels / lens.y * ember.z,1.,64.);
   trail = vec3(velocity, ember.w);
 }`
 
@@ -161,7 +200,13 @@ in vec3 trail;
 out vec4 result;
 void main() {
   vec2 p = gl_PointCoord - .5;
-  float d = length(vec2((p.x + p.y * trail.x) * trail.y, p.y));
-  float a = 1. - smoothstep(.0,.49,d);
-  result = vec4(vec3(1., .32 + .5 * a, .074 + .22 * a) * trail.z * a, 1.);
+  float speed = length(trail.xy);
+  vec2 axis = speed > .001 ? trail.xy / speed : vec2(0.,1.);
+  float along = dot(axis,p);
+  float across = dot(vec2(axis.y,-axis.x),p);
+  float d = length(vec2(across*(1. + 4.3*speed),along));
+  float a = (1. - smoothstep(.0,.40,d)) * (1. + along);
+  float glow = .21 * (1. - smoothstep(.03,.50,length(p)));
+  vec3 flash = vec3(1., .32 + .5 * a, .074 + .22 * a) * a;
+  result = vec4((flash + vec3(1.,.3,.04)*glow) * trail.z, 1.);
 }`
