@@ -11,15 +11,16 @@ void main() {
   for (int i=0;i<layers;i++) {
     float z = (float(i)+.5)/float(layers);
     vec4 v = textureLod(gases,vec3(uv,z),0.);
-    float lit = max(dot(v.rb,vec2(.68,.32)),.24*v.a);
+    float lit = max(v.b,.25*v.a);
     vec3 distanceToBand = abs(vec3(1.,3.,5.)/6.-z);
-    found = max(found,step(.005,lit)*step(distanceToBand,vec3(1./6.+1./float(layers))));
+    found = max(found,step(.003,lit)*step(distanceToBand,vec3(1./6.+1./float(layers))));
   }
   result = vec4(found,1.);
 }`
 
 // Accumulate the volume into three depth ranges. Store their individual
 // centers of light for the full resolution visibility test against wood.
+const encoding = .46
 export const radiance = `
 in vec2 uv;
 layout(location=0) out vec4 rear;
@@ -34,26 +35,6 @@ uniform float opening;
 uniform float arch;
 uniform vec4 plate;
 
-vec3 emission(float heat, float base, float root, float depth, float temperature) {
-  // Translucent amber soot at the outer boundary, then a luminous mantle
-  // and a much cooler blue root where the volatiles first meet oxygen.
-  float shell = smoothstep(.051,.247,heat);
-  float incandescence = .43*heat + .26*temperature + .187*depth;
-  float bright = smoothstep(.13,.70,incandescence);
-  float yellow = smoothstep(.04,.46,incandescence);
-  vec3 color = vec3(1.26,.187 + .64*yellow,.046 + .439*bright);
-  color += vec3(.16,.24,.32)*bright;
-  float core = smoothstep(.379,.912,heat);
-  color *= (1. - .55*core) * (.71 + .41*smoothstep(.04,.60,depth));
-  float blue = smoothstep(.095,.48,heat) * base * (.17 + 1.10 * root);
-  if (look == 2) {
-    float jet = smoothstep(.12,.5,heat) * smoothstep(.18,.82,base + .62 * root);
-    color = mix(color,vec3(.019,.396,1.14),jet);
-  }
-  return mix(color, vec3(.057,.306,.76), sat(blue))
-    * shell * (.65 + .64 * bright) * (1. - (look == 2 ? .48 : .63) * root);
-}
-
 void main() {
   vec2 q = uv;
   vec2 p = vec2((q.x - .5) * 1.6,q.y);
@@ -62,7 +43,6 @@ void main() {
   float lod = detail == 0 ? 3. : detail == 1 ? 3.65 : 4.15;
   vec4 spill = textureLod(field,q,lod);
   vec3 broad = textureLod(field,q,lod+2.).rgb;
-  vec4 plume;
   vec2 shimmer = vec2(0.);
   vec2 ripple = vec2(0.);
   vec4 turbulenceMap = vec4(.5);
@@ -73,49 +53,20 @@ void main() {
     ripple = (turbulenceMap.xy - .5) * .017;
     ripple += (turbulenceMap.zw - .5) * .003;
     if (detail > 1) ripple += (noise4(p*8. - vec2(-.14,t*4.)).xy - .5) * .003;
-    // Approximate a short camera exposure along the rising column. Limit
-    // blur to the flame field so the outline of the charcoal stays crisp.
-    vec2 path = vec2(.004 * (turbulenceMap.y-.5),.0035 + .003 * air);
-    float focus = detail > 1 ? .91 : .44;
-    plume = textureLod(field,q + ripple,focus) * .50;
-    plume += textureLod(field,q + ripple + path,focus) * .25;
-    plume += textureLod(field,q + ripple - path,focus) * .25;
-  } else plume = textureLod(field,q,0.);
-  vec3 energy = max(vec3(0.),plume.rgb - .027);
-  if (detail > 0) {
-    vec3 fold = textureLod(field,q + ripple,2.35).rgb;
-    vec3 sheet = smoothstep(vec3(.012),vec3(.115),abs(plume.rgb - fold));
-    energy *= (.84 + .32 * turbulenceMap.x) * (.9 + .27 * sheet);
   }
   vec3 bloom = max(vec3(0.),mix(spill.rgb, broad, .55) - .018);
   float halo = dot(bloom,vec3(.71,.64,.59));
   halo += dot(max(vec3(0.),textureLod(field,q,lod-1.8).rgb - .17),vec3(.18));
-  float base = (1. - smoothstep(.15,.37,p.y)) * (.85 + .24 * air);
-  // Recently released gas is translucent. Delay incandescence until it
-  // has had a little time to heat up and mix with the air above the wood.
-  vec3 young = vec3(0.);
-  float soot = smoothstep(.065,.47,plume.a) * smoothstep(.24,.82,p.y);
   float lintel = opening - arch * sq(p.x / plate.w);
-  // The convection column disappears up the flue behind the lintel.
   float clearance = 1. - smoothstep(lintel - .096,lintel,p.y);
-  energy *= clearance;
-  soot *= clearance;
   halo *= clearance * smoothstep(.0,.1,p.y);
   shimmer *= clearance;
-  float lower = look == 2 ? .45 : .26;
   vec3 center = vec3(.27,.58,.842);
-  vec3 peak = vec3(0.);
-  vec3 concentration = vec3(0.);
-  vec3 attenuation = vec3(1.);
+  mat3 radiance = mat3(0.);
   float transmission = 1.;
   if (clearance > 0. && abs(p.x) < .742 && p.y > .05) {
     int n = 4 + 2*detail;
     float stride = 1. / (3.*float(n));
-    vec3 total = vec3(0.);
-    vec3 moment = vec3(0.);
-    vec3 gas = vec3(0.);
-    vec3 veil = vec3(0.);
-    vec3 mantle = vec3(0.);
     vec2 billow = noise4(vec2(1.2*p.x,.75*p.y-.56*t) + .04*(turbulenceMap.xy-.5)).xy-.5;
     vec2 bend = (billow * .041 + ripple) * smoothstep(.18,.58,p.y);
     vec2 scene = (p - lens.zw) / lens.xy;
@@ -123,87 +74,85 @@ void main() {
     // at output resolution still protects the silhouette on enlargement.
     float stopAt = textureLod(solids,scene,0.).a * 1.4 - .15;
     float sn = sin(16.*stride), cs = cos(16.*stride);
-    mat2 turn = mat2(cs,sn,-sn,cs);
+    mat2 turn = mat2(cs,-sn,sn,cs);
     vec2 origin = q + ripple*.38 + bend*1.25;
     vec2 drift = ripple*.54 - bend*1.2;
     // The footprint covers the full deflection in either direction.
     vec3 live = vec3(textureLod(activity,origin+drift/6.,2.).r,
                      textureLod(activity,origin+.5*drift,2.).g,
                      textureLod(activity,origin+drift*(5./6.),2.).b);
-    if (!any(greaterThan(live,vec3(0.)))) {
-      // The finer smoke tracer can outlive the luminous part of a plume.
-      rear = vec4(vec3(.15,.109,.081)*(.35*.6*soot),center.r);
-      middle = vec4(0.,0.,0.,center.g);
-      front = vec4(0.,0.,0.,center.b);
-      optics = vec4(shimmer+.502,halo,1.);
-      return;
-    }
-    for(int band = 0; band<3; band++) {
-      if (live[band] == 0. || stopAt > float(band+1)/3.) continue;
-      float phase = 5.*p.y+8.*stride+float(band)*(16./3.);
-      vec2 twist = vec2(cos(phase),sin(phase));
-      float sum = 0., path = 0., fuel = 0., smoke = 0., reaction = 0., hottest = 0.;
-      for(int i=0; i<8; i++) {
-        if (i>=n) break;
-        float z = (float(band*n+i)+.5)*stride;
-        vec2 address = origin + drift*z
-          + .009*(turbulenceMap.xy-.5)*twist.y;
-        twist = turn*twist;
-        vec4 cell = textureLod(gases,vec3(address,z),0.);
-        float visible = sat((z-stopAt)/stride+.5);
-        float heat = max(0.,.68*cell.r+.32*cell.b-.035) * visible;
-        // The brightest reaction occurs on the mixing boundary. A deep
-        // path through hot, fuel-rich gas can have a translucent center.
-        float skin = smoothstep(.09,.38,heat) * (1. - smoothstep(.39,.77,heat));
-        reaction += skin * (.26 + .74*cell.b);
-        smoke += max(0.,cell.a-.15) * (1.-smoothstep(.07,.26,heat)) * visible;
-        float amount = heat * heat;
-        sum += amount;
-        path += z * amount;
-        fuel += cell.g*amount;
-        hottest = max(hottest,heat);
+    if (stopAt < 1. && any(greaterThan(live,vec3(0.)))) {
+      vec4 plume;
+      if (detail > 0) {
+        // Approximate a short camera exposure along the rising column. Limit
+        // blur to the flame field so the outline of the charcoal stays crisp.
+        vec2 path = vec2(.004 * (turbulenceMap.y-.5),.0035 + .003 * air);
+        float focus = detail > 1 ? .91 : .44;
+        plume = textureLod(field,q + ripple,focus) * .50;
+        plume += textureLod(field,q + ripple + path,focus) * .25;
+        plume += textureLod(field,q + ripple - path,focus) * .25;
+      } else plume = textureLod(field,q,0.);
+      vec3 energy = max(vec3(0.),plume.rgb - .027);
+      if (detail > 0) {
+        vec3 fold = textureLod(field,q + ripple,2.35).rgb;
+        vec3 sheet = smoothstep(vec3(.012),vec3(.115),abs(plume.rgb - fold));
+        energy *= (.84 + .32 * turbulenceMap.x) * (.9 + .27 * sheet);
       }
-      total[band] = sum;
-      moment[band] = path;
-      gas[band] = fuel;
-      peak[band] = hottest;
-      veil[band] = smoke;
-      mantle[band] = reaction;
+      vec3 body = textureLod(field,q+ripple,3.3).rgb;
+      vec3 wrinkle = energy - body;
+      vec3 sheet = smoothstep(vec3(.026),vec3(.425),energy + .58*wrinkle);
+      vec3 lift = .97*wrinkle + .647*sheet;
+      float lookBlue = look == 2 ? 10. : 1.;
+      for(int band=2; band>=0; band--) {
+        if (live[band]==0. || stopAt > float(band+1)/3.) continue;
+        float phase = 5.*p.y-8.*stride+float(band+1)*(16./3.);
+        vec2 twist = vec2(cos(phase),sin(phase));
+        vec3 color = vec3(0.);
+        float moment = 0.;
+        for(int i=0; i<8; i++) {
+          if (i>=n) break;
+          float z = (float((band+1)*n-i)-.5)*stride;
+          if (z+.5*stride<=stopAt) break;
+          vec2 address = origin + drift*z
+            + .009*(turbulenceMap.xy-.5)*twist.y;
+          twist = turn*twist;
+          vec4 cell = textureLod(gases,vec3(address,z),0.);
+          if (cell.b <= .021 && cell.a <= .14) continue;
+          float visible = sat((z-stopAt)/stride+.5);
+          // Fresh vapour carries little hot soot. The brighter sheets
+          // form as air mixes into the gas and the carbon incandesces.
+          float haze = max(0.,cell.a-.14)*(1.-smoothstep(.09,.29,cell.r));
+          float carbon = max(.0,cell.b-.021)*(1.-smoothstep(.105,.41,cell.g));
+          float hot = sat(.85*cell.r+.23*cell.b-.69*cell.g-.087+lift[band]);
+          float heat2 = hot*hot;
+          float root = smoothstep(.014,.12,cell.g)*(1.-smoothstep(.147,.36,cell.g))
+            * smoothstep(.063,.235,cell.b)*sat(1.-2.*cell.b)*(.008+1.45*sheet[band]);
+          // Integrate from the viewer into the hearth. The midpoint
+          // approximation to Beer extinction is (1 - tau/2)/(1 + tau/2).
+          // Even a full cell at maximum density has tau below 1.
+          float span = stride*clearance*visible;
+          float tau = span*(5.5*carbon+3.6*haze);
+          float stepVisibility = transmission/(1.+.5*tau);
+          float glow = 37.*carbon*heat2*heat2*(.154+.856*sheet[band]);
+          float tint = sq(sat(.63*hot+.52*cell.r-.29*cell.g));
+          vec3 luminous = glow*vec3(1.,.037+.57*tint*tint,.002+.235*tint*tint*tint);
+          luminous += vec3(.06,.67,2.43)*root*lookBlue;
+          luminous += vec3(.163,.098,.067)*haze;
+          luminous *= span*stepVisibility;
+          float mass = dot(luminous,vec3(.6,.3,.1));
+          moment += z*mass;
+          color += luminous;
+          transmission -= tau*stepVisibility;
+        }
+        float weight = dot(color,vec3(.6,.3,.1));
+        center[band] = (moment + .0001*center[band]) / (weight+.0001);
+        radiance[band] = color;
+      }
     }
-    center = (moment + center*.002) / (total + .002);
-    concentration = sqrt(total * (2.6 / float(n)));
-    vec3 fresh = gas / (total+.002);
-    vec3 optical = mix(concentration,peak,.45);
-    vec3 boundary = mantle * (3.8/float(n));
-    vec3 thin = smoothstep(vec3(.042),vec3(.183),optical);
-    // The finer advected field stretches the reaction sheet into folds.
-    // Let a flame window show the wood through the orange mantle.
-    vec3 local = textureLod(field,q+ripple,3.3).rgb;
-    vec3 folds = energy - local;
-    vec3 tongues = max(vec3(0.),energy*.67 + folds*.92);
-    // Hot, diluted gas outside the reaction zone contributes soft light
-    // rather than a solid orange cloud. Keep the thin folds incandescent.
-    vec3 burning = smoothstep(vec3(.048),vec3(.233),local+.59*energy);
-    // Thin, hot fronts can be luminous even where the finer tracer
-    // passes behind a log. Suppress this term in dense, fuel-rich gas.
-    vec3 hotSheet = smoothstep(vec3(.17),vec3(.52),peak) * (1.-smoothstep(vec3(.29),vec3(.74),concentration));
-    burning = max(burning,.37*hotSheet);
-    vec3 reaction = optical*.228 + .165*boundary + (.017+.049*clamp(1.45*boundary,0.,1.))*hotSheet;
-    energy = (reaction*(.29+.71*burning) + tongues*thin) * clearance;
-    energy *= vec3(.94,1.,1.17);
-    peak *= 1. - .34*smoothstep(.45,.95,p.y);
-    young = smoothstep(vec3(.017),vec3(.257),fresh);
-    soot = .35*soot + .34*clearance*dot(veil,vec3(1./float(n)));
-    // Extinction along the line of sight. Luminous soot and the cooling
-    // smoke in a near fold veil the wood and the flames behind it.
-    vec3 thickness = (.78*concentration*(1.-.82*young) + .87*veil/float(n)) * clearance;
-    vec3 through = exp(-thickness);
-    attenuation = vec3(through.g * through.b,through.b,1.);
-    transmission = through.r * attenuation.r;
-  } else energy = vec3(0.);
-  rear = vec4((emission(energy.r,base,.5*young.r,concentration.r,peak.r) + vec3(.15,.109,.081)*soot) * (.6*sqrt(attenuation.r)), center.r);
-  middle = vec4(emission(energy.g,base,young.g,concentration.g,peak.g) * (.6*sqrt(attenuation.g)), center.g);
-  front = vec4(emission(energy.b,max(base,lower),young.b,concentration.b,peak.b) * .6, center.b);
+  }
+  rear = vec4(${encoding}*sqrt(radiance[0]),center.r);
+  middle = vec4(${encoding}*sqrt(radiance[1]),center.g);
+  front = vec4(${encoding}*sqrt(radiance[2]),center.b);
   optics = vec4(shimmer+.502,halo,transmission);
 }`
 
@@ -224,7 +173,7 @@ vec2 layer(vec2 q) {
 vec3 energyAt(vec4 a,vec4 b,vec4 c,float depth) {
   float z = depth * 1.4 - .15;
   vec3 weight = smoothstep(vec3(z-.028),vec3(z+.065),vec3(a.w,b.w,c.w));
-  return mat3(a.rgb*a.rgb,b.rgb*b.rgb,c.rgb*c.rgb) * weight;
+  return mat3(a.rgb*a.rgb,b.rgb*b.rgb,c.rgb*c.rgb) * weight / ${encoding * encoding};
 }
 `
 
@@ -240,7 +189,7 @@ void main() {
   vec4 a = textureLod(farLight,q,0.);
   vec4 b = textureLod(midLight,q,0.);
   vec4 c = textureLod(nearLight,q,0.);
-  vec3 flux = energyAt(a,b,c,surface.a) / .36 + surface.rgb*surface.rgb;
+  vec3 flux = energyAt(a,b,c,surface.a) + surface.rgb*surface.rgb;
   float hot = dot(flux,vec3(.36,.55,.09));
   result = vec4(min(flux,vec3(2.)) * (.5*smoothstep(.21,.84,hot)),1.);
 }`
@@ -278,9 +227,8 @@ void main() {
   // Sum overlapping radiance in approximate linear light. Preserve thin
   // golden layers over charred wood instead of clipping every intersection.
   vec3 flux = energyAt(rear,middle,front,surface.a);
-  vec3 fire = sqrt(flux);
   float halo = haze.z * (1. - .65 * surface.a);
-  vec3 color = sqrt(haze.w * surface.rgb * surface.rgb + flux / .36);
+  vec3 color = sqrt(haze.w * surface.rgb * surface.rgb + flux);
   if (detail > 0) {
     vec3 soft = textureLod(scatter,q,2.).rgb;
     vec3 wide = textureLod(scatter,q,4.).rgb;
@@ -293,7 +241,7 @@ void main() {
     color += vec3(.013,.022,.031) * (1. - smoothstep(.04,.47,color.r));
   } else if (look == 2) {
     // Preserve the cool roots even over incandescent charcoal.
-    float cobalt = smoothstep(-.03,.475,fire.b - fire.r);
+    float cobalt = smoothstep(-.03,.475,${encoding}*(sqrt(flux.b)-sqrt(flux.r)));
     color *= mix(vec3(1.03,1.,1.16),vec3(.27,.95,1.26),cobalt);
   } else if (look == 3) {
     float key = floor(sat(dot(color, vec3(.32,.54,.14))) * 8.) * .125;
