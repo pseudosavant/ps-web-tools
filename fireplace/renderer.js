@@ -3,7 +3,7 @@ import { accelerate, project, grids } from './flow.js'
 import { gasVolume, sliceMask, volume } from './volume.js'
 import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
-import { occupied, radiance, highlights, composite } from './composite.js'
+import { occupied, radiance, highlights, composite, antialias } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, fractureU, pile, Sections } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
@@ -24,7 +24,8 @@ const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
-  scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23
+  scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
+  displayColor: 25
 }
 
 function program(gl, vs, fs) {
@@ -92,6 +93,49 @@ function target(gl, width, height, depth, flatFormat) {
       gl.deleteFramebuffer(fb)
     }
   }
+}
+
+// The depth and color renderbuffers must support the same sample count.
+// Query once per WebGL context, including after a restore.
+export function sampleCount(gl) {
+  const counts = format => gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES) || []
+  const color = counts(gl.RGBA8), depth = counts(gl.DEPTH_COMPONENT16)
+  return [4,2].find(n => color.includes(n) && depth.includes(n)) || 0
+}
+
+export function smoothingMode(settings, pixels, samples) {
+  if (settings.aa === 'off') return 'off'
+  if (!samples || settings.aa === 'fxaa') return 'fxaa'
+  if (settings.aa === 'msaa') return 'msaa'
+  // Use the pixel ceiling so an adaptive resolution change never adds
+  // a more expensive pass while trying to relieve pressure on the GPU.
+  return settings.quality !== 'performance' && pixels <= 2304000 ? 'msaa' : 'fxaa'
+}
+
+function multisampleSurface(gl, width, height, samples) {
+  const surface = target(gl,width,height,false,gl.RGBA8)
+  const fb = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
+  function attach(format,slot) {
+    const buffer = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER,buffer)
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,format,width,height)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,slot,gl.RENDERBUFFER,buffer)
+    return buffer
+  }
+  const color = attach(gl.RGBA8,gl.COLOR_ATTACHMENT0)
+  const depth = attach(gl.DEPTH_COMPONENT16,gl.DEPTH_ATTACHMENT)
+  function release() {
+    gl.deleteFramebuffer(fb)
+    gl.deleteRenderbuffer(color)
+    gl.deleteRenderbuffer(depth)
+    surface.release()
+  }
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    release()
+    return null
+  }
+  return {width,height,fb,resolve:surface.fb,tex:surface.tex,release}
 }
 
 function lighting(gl, width, height) {
@@ -185,6 +229,8 @@ export class Renderer {
   async init() {
     const gl = this.gl
     this.depthAttachment = [gl.DEPTH_ATTACHMENT]
+    this.colorAttachment = [gl.COLOR_ATTACHMENT0]
+    this.samples = sampleCount(gl)
     this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
     this.requested = this.scene = this.settings.scene
     const blocks = this.scene === 'toy'
@@ -204,6 +250,7 @@ export class Renderer {
     this.occupied = program(gl,vertex,occupied)
     this.highlights = program(gl, vertex, highlights)
     this.composite = program(gl, vertex, composite)
+    this.antialias = program(gl, vertex, antialias)
     this.sparks = program(gl, sparksVertex, sparks)
     const { vertices, indices, parts } = buildGeometry()
     this.parts = parts
@@ -325,10 +372,25 @@ export class Renderer {
   resize() {
     const { gl, settings } = this
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight
-    if (w !== this.surface?.width || h !== this.surface.height) {
-      this.surface?.release()
-      this.surface = target(gl,w,h,true)
+    const mode = smoothingMode(settings,this.pixelCeiling ?? w*h,this.samples)
+    if (this.color && (mode !== 'fxaa' || w !== this.color.width || h !== this.color.height)) {
+      this.color.release()
+      this.color = null
     }
+    if (w !== this.surface?.width || h !== this.surface.height || !!this.surface.resolve !== (mode === 'msaa')) {
+      this.surface?.release()
+      this.surface = mode === 'msaa' ? multisampleSurface(gl,w,h,this.samples) : null
+      if (!this.surface) {
+        if (mode === 'msaa') this.samples = 0
+        this.surface = target(gl,w,h,true)
+      }
+    }
+    if (!this.surface.resolve && mode !== 'off' && !this.color) {
+      gl.activeTexture(gl.TEXTURE25)
+      this.color = target(gl,w,h,false,gl.RGBA8)
+      gl.activeTexture(gl.TEXTURE0)
+    }
+    this.smoothing = this.surface.resolve ? this.samples+'× MSAA' : this.color ? 'fxaa' : 'off'
     if (this.quality !== settings.quality) {
       this.quality = settings.quality
       const [width,height,detail] = fields[this.quality]
@@ -640,6 +702,12 @@ export class Renderer {
     else this.drawWood(state)
     // Surface alpha already contains optical depth for the later passes.
     gl.invalidateFramebuffer(gl.FRAMEBUFFER,this.depthAttachment)
+    if (this.surface.resolve) {
+      const {width:w,height:h,resolve} = this.surface
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolve)
+      gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,this.colorAttachment)
+    }
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
     const width = this.layers.width*this.coverage, height = this.layers.height*this.coverage
@@ -665,12 +733,17 @@ export class Renderer {
       gl.generateMipmap(gl.TEXTURE_2D)
     }
     gl.viewport(0,0,this.surface.width,this.surface.height)
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.color?.fb ?? null)
     gl.activeTexture(gl.TEXTURE0)
     this.use(this.composite)
     gl.uniform1f(this.composite.exposure,settings.brightness * .01 * state.fade)
     gl.uniform1i(this.composite.look,look)
     gl.drawArrays(gl.TRIANGLES,0,3)
+    if (this.color) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+      this.use(this.antialias)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+    }
     this.drawSparks(dt,state)
   }
 }

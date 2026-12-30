@@ -200,13 +200,20 @@ uniform sampler2D opticsMap;
 uniform float exposure;
 uniform int look;
 
+// The anti-aliasing pass sees the same contrast as the display. Once
+// the wood has occluded the fire we can use alpha for perceptual luma.
+vec4 display(vec3 rgb) {
+  vec3 mapped = clamp(rgb*exposure,0.,1.);
+  return vec4(mapped,dot(mapped,vec3(.30,.59,.11)));
+}
+
 void main() {
   vec2 q = toUV(view(uv));
   if (look == 0 && (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.)) {
     vec3 wall = texture(solids,uv).rgb;
     vec3 over = max(vec3(0.),wall - .73);
     wall = min(wall,vec3(.73)) + over / (1. + over * 3.12);
-    result = vec4(wall * exposure,1.);
+    result = display(wall);
     return;
   }
   vec2 coords = layer(q);
@@ -216,14 +223,7 @@ void main() {
   vec4 haze = texture(opticsMap,coords);
   vec2 shimmer = (haze.xy - 128./255.) * .0036 / lens.xy;
   vec2 st = uv + shimmer;
-  vec4 surface;
-  if (detail > 0) {
-    // Two opposing bilinear taps cover seven subpixel neighbours.
-    vec2 d = vec2(.31,.31) / vec2(textureSize(solids,0));
-    surface = .5 * (texture(solids,st+d) + texture(solids,st-d));
-  } else {
-    surface = texture(solids,st);
-  }
+  vec4 surface = texture(solids,st);
   // Sum overlapping radiance in approximate linear light. Preserve thin
   // golden layers over charred wood instead of clipping every intersection.
   vec3 flux = energyAt(rear,middle,front,surface.a);
@@ -251,5 +251,80 @@ void main() {
   // A soft shoulder keeps the core of a bright flame from clipping hard.
   vec3 over = max(vec3(0.),color - .73);
   color = min(color,vec3(.73)) + over / (1. + over * 3.12);
-  result = vec4(color * exposure, 1.);
+  result = display(color);
+}`
+
+// An FXAA-style search on the final image, before the spark trails.
+// Narrow plumes change too quickly to reuse pixels from earlier frames.
+export const antialias = `
+in vec2 uv;
+out vec4 result;
+uniform sampler2D displayColor;
+uniform sampler2D solids;
+uniform bool blocks;
+
+float luma(vec2 pos) {
+  return textureLod(displayColor,pos,0.).a;
+}
+
+// Follow the half-pixel line between two rows or columns. Stop where
+// the edge turns, leaving the distance and the side it turns towards.
+vec2 follow(vec2 edge, vec2 stepAlong, float middle, float threshold) {
+  float distance = 1.;
+  float delta = 0.;
+  for (int i=0; i<5; i++) {
+    delta = luma(edge+stepAlong*distance)-middle;
+    if (abs(delta) >= threshold) return vec2(distance,delta);
+    distance += i < 2 ? 1. : 2.;
+  }
+  return vec2(11.,0.);
+}
+
+void main() {
+  vec2 pixel = 1./vec2(textureSize(displayColor,0));
+  vec2 x = vec2(pixel.x,0.), y = vec2(0.,pixel.y);
+  vec4 here = textureLod(displayColor,uv,0.);
+  float mid = here.a;
+  float left = luma(uv-x), right = luma(uv+x);
+  float up = luma(uv+y), down = luma(uv-y);
+  float lightest = max(mid,max(max(left,right),max(up,down)));
+  float darkest = min(mid,min(min(left,right),min(up,down)));
+  float contrast = lightest-darkest;
+  float limit = blocks ? max(.067,.2*lightest) : max(.042,.12*lightest);
+  if (contrast < limit) {
+    result = vec4(here.rgb,1.);
+    return;
+  }
+  if (!blocks) {
+    float depth = textureLod(solids,uv,0.).a;
+    vec4 others = vec4(textureLod(solids,uv+x,0.).a,textureLod(solids,uv-x,0.).a,
+                     textureLod(solids,uv+y,0.).a,textureLod(solids,uv-y,0.).a);
+    vec4 dz = abs(others-depth);
+    if (max(max(dz.x,dz.y),max(dz.z,dz.w)) < .012 && contrast < .61) {
+      result = vec4(here.rgb,1.);
+      return;
+    }
+  }
+  float nw = luma(uv-x+y), ne = luma(uv+x+y);
+  float sw = luma(uv-x-y), se = luma(uv+x-y);
+  float h = abs(nw+sw-2.*left)+2.*abs(up+down-2.*mid)+abs(ne+se-2.*right);
+  float v = abs(nw+ne-2.*up)+2.*abs(left+right-2.*mid)+abs(sw+se-2.*down);
+  vec2 normal = h>v ? y : x;
+  vec2 along = h>v ? x : y;
+  vec2 sides = (h>v ? vec2(down,up) : vec2(left,right)) - mid;
+  bool negative = abs(sides.x)>abs(sides.y);
+  if (negative) normal = -normal;
+  float slope = negative ? sides.x : sides.y;
+  float level = mid+.5*slope;
+  vec2 edge = uv+.5*normal;
+  vec2 a = follow(edge,along,level,.25*abs(slope));
+  vec2 b = follow(edge,-along,level,.25*abs(slope));
+  vec2 nearest = a.x<b.x ? a : b;
+  float shift = nearest.y*slope > 0. ? .5-nearest.x/(a.x+b.x) : 0.;
+  // Thin highlights can have the same luma on both sides. Give them a
+  // small coverage correction without softening the entire texture.
+  float mean = (2.*(left+right+up+down)+nw+ne+sw+se)/12.;
+  float subpixel = (blocks ? .31 : .38)*sq(smoothstep(.0,1.,abs(mean-mid)/contrast));
+  vec2 pos = uv+normal*max(shift,subpixel);
+  result = vec4(textureLod(displayColor,pos,0.).rgb,1.);
 }`

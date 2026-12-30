@@ -6,7 +6,7 @@ const preset1 = Object.freeze({
   intensity: 65, airflow: 55, zoom: 100, brightness: 100,
   frameX: 50, frameY: 37,
   muted: false, volume: 65, ambience: 'quiet', ambientVolume: 23,
-  quality: 'balanced', scale: 100, auto: true, diagnostics: false, timer: 0
+  quality: 'balanced', scale: 100, auto: true, aa: 'auto', diagnostics: false, timer: 0
 })
 export const defaults = preset1
 
@@ -21,7 +21,8 @@ const choices = {
   mode: ['endless', 'realistic', 'wind'],
   speed: ['1', '10'],
   ambience: ['quiet', 'off', 'rain', 'storm', 'wind'],
-  quality: ['performance', 'balanced', 'quality']
+  quality: ['performance', 'balanced', 'quality'],
+  aa: ['auto', 'fxaa', 'msaa', 'off']
 }
 
 // At 450% zoom on a 4K TV, a whole percent can move the image 134 pixels.

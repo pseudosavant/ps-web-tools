@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildGeometry, pile, Sections, Supports } from '../geometry.js'
 import { architecture, rooms } from '../architecture.js'
-import { Renderer, rayWindow } from '../renderer.js'
+import { Renderer, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
 import { sliceMask } from '../volume.js'
 import { Fire } from '../simulation.js'
 import { dimensions, defaults } from '../settings.js'
@@ -278,7 +278,7 @@ test('a cropped ray pass preserves filter taps, including the clamped boundary',
 
 test('the camera stays inside the room from portrait through ultrawide', () => {
   const gl = {}
-  const settings = { ...defaults }
+  const settings = { ...defaults, aa:'off' }
   const r = new Renderer(gl,settings)
   r.quality = settings.quality
   for (const [w,h] of [[390,844],[1024,768],[3840,2160],[3440,1440]]) {
@@ -305,4 +305,63 @@ test('the camera stays inside the room from portrait through ultrawide', () => {
       }
     }
   }
+})
+
+test('MSAA uses a common supported color and depth sample count', () => {
+  const query = (color,depth) => sampleCount({
+    RGBA8: 1, DEPTH_COMPONENT16: 2,
+    getInternalformatParameter: (_,format) => new Int32Array(format === 1 ? color : depth)
+  })
+  assert.equal(query([8,4,2],[4,2]),4)
+  assert.equal(query([8,4,2],[2]),2)
+  assert.equal(query([4],[2]),0)
+  assert.equal(query([],[]),0)
+})
+
+test('automatic edge smoothing respects the resolution budget and explicit preferences', () => {
+  const tv = 1920*1080
+  assert.equal(smoothingMode(defaults,tv,4),'msaa')
+  assert.equal(smoothingMode(defaults,tv,0),'fxaa')
+  assert.equal(smoothingMode(defaults,4*tv,4),'fxaa')
+  assert.equal(smoothingMode({...defaults,quality:'performance'},tv,4),'fxaa')
+  assert.equal(smoothingMode({...defaults,aa:'off'},tv,4),'off')
+  assert.equal(smoothingMode({...defaults,aa:'fxaa'},tv,4),'fxaa')
+  assert.equal(smoothingMode({...defaults,aa:'msaa'},4*tv,4),'msaa')
+  assert.equal(smoothingMode({...defaults,aa:'msaa'},tv,0),'fxaa')
+})
+
+test('switching anti-aliasing releases attachments and reuses the fire simulation', () => {
+  const buffers = new Set()
+  const gl = new Proxy({
+    FRAMEBUFFER_COMPLETE: 1, drawingBufferWidth:1920, drawingBufferHeight:1080,
+    createFramebuffer: () => ({}),
+    createRenderbuffer() {
+      const buffer = {}
+      buffers.add(buffer)
+      return buffer
+    },
+    deleteRenderbuffer(buffer) { assert.ok(buffers.delete(buffer)) },
+    checkFramebufferStatus: () => 1
+  }, { get(object,name) { return object[name] ?? (() => {}) } })
+  const settings = {...defaults}
+  const r = new Renderer(gl,settings)
+  r.samples = 4
+  r.resize()
+  const original = r.gas
+  assert.equal(buffers.size,2)
+  assert.ok(r.surface.resolve)
+  r.pixelCeiling = 3840*2160
+  r.resize()
+  assert.equal(buffers.size,1)
+  assert.ok(r.color)
+  settings.aa = 'off'
+  r.resize()
+  assert.equal(buffers.size,1)
+  assert.equal(r.color,null)
+  settings.aa = 'msaa'
+  r.resize()
+  assert.equal(buffers.size,2)
+  assert.equal(r.gas,original)
+  r.surface.release()
+  assert.equal(buffers.size,0)
 })

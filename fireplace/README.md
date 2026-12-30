@@ -49,6 +49,8 @@ The velocity grid models buoyancy and air moving around the wood. Pressure redir
 
 The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
 
+**Settings → Graphics → Anti-aliasing** smooths the outlines of the wood, grate and surround. Auto uses up to 4× MSAA for Balanced and Quality at 1080p when the device supports it. Performance and larger render sizes use FXAA, which requires less memory. The label beneath the buttons shows the active method. Choose Off for a comparison. A bookmark saves your selection. Auto adapts to the device opening the link.
+
 The performance overlay reports the actual drawing buffer, frame rate, p95 frame time and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
 
 **Settings → Graphics → Test frame rate** measures 30 seconds after a two-second warmup. You can close settings while the test runs. It reports average fps, p95 frame time, the range of actual render sizes, and how many frames took more than 33.5 ms. These are browser frame intervals. The TV may display frames at a different rate. The test runs locally and leaves your settings and bookmark alone.

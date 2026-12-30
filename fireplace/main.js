@@ -43,8 +43,10 @@ function report(message, time = 2400) {
   if (time) noticeTimer = setTimeout(() => notice.classList.remove('visible'), time)
 }
 
-function resize() {
+function resize(target = renderer) {
   const [width,height] = dimensions(innerWidth,innerHeight,devicePixelRatio || 1,resolution.scale)
+  const [maxWidth,maxHeight] = dimensions(innerWidth,innerHeight,devicePixelRatio || 1,settings.scale)
+  if (target) target.pixelCeiling = maxWidth * maxHeight
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
   dirty = true
@@ -81,6 +83,7 @@ function updateUI() {
   const width = gl.drawingBufferWidth
   const height = gl.drawingBufferHeight
   ui?.update({
+    smoothing: renderer.smoothing,
     fps: fire.paused || lost || atRest() ? 0 : meter.fps, p95: meter.p95, width, height,
     testing: test.running, measurement: test.message,
     scale: 100 * width * height / (innerWidth * innerHeight * devicePixelRatio ** 2),
@@ -144,12 +147,12 @@ function action(name,key,flush = false) {
       break
     case 'change':
     case 'reset':
-      if (name === 'reset' || ['scene','look','zoom','frameX','frameY','quality','auto','scale'].includes(key)) stopTest()
+      if (name === 'reset' || ['scene','look','zoom','frameX','frameY','quality','aa','auto','scale'].includes(key)) stopTest()
       if (name === 'reset') Object.assign(settings,defaults)
       if (name === 'reset' || key === 'timer') {
         bedtime = settings.timer ? Date.now() + settings.timer * 60000 : 0
       }
-      if (name === 'reset' || ['auto','scale','quality'].includes(key)) {
+      if (name === 'reset' || ['auto','scale','quality','aa'].includes(key)) {
         meter.reset()
         resolution.reset()
         resize()
@@ -285,7 +288,7 @@ async function startGL() {
     const next = new Renderer(gl,settings,sceneFailed)
     await next.init()
     if (generation !== attempt || gl.isContextLost()) return
-    resize()
+    resize(next)
     next.render(0,fire)
     if (gl.isContextLost()) return
     renderer = next

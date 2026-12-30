@@ -7,12 +7,14 @@ const custom = {
   scene: 'stone', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
   intensity: 32, airflow: 94, zoom: 171, frameX: 29, frameY: 81, brightness: 89,
   muted: true, volume: 32, ambience: 'storm', ambientVolume: 48,
-  quality: 'quality', scale: 45, auto: false, diagnostics: true, timer: 30
+  quality: 'quality', scale: 45, auto: false, aa: 'off', diagnostics: true, timer: 30
 }
 
 test('links restore every setting and preserve the host and tool path', () => {
   const url = sceneURL(custom, address)
   assert.equal(defaults.speed, '1')
+  assert.equal(defaults.aa, 'auto')
+  assert.equal(new URL(url).searchParams.get('aa'), 'off')
   assert.equal(new URL(url).searchParams.get('speed'), '10')
   assert.deepEqual(readSettings(url), custom)
   assert.equal(url,sceneURL(readSettings(url),address))
@@ -41,6 +43,7 @@ test('unknown choices and nonfinite numbers are ignored and ranges are clamped',
 
 test('pixel count, DPR and independent adaptive limits', () => {
   assert.deepEqual(dimensions(3840,2160,1,25),[1920,1080])
+  assert.deepEqual(dimensions(1920,1080,1,25),[960,540])
   assert.deepEqual(dimensions(1920,1080,2,100),[3840,2160])
   const controller = new Resolution({ ...defaults, scale: 75 })
   for (let i = 0; i < 15; i++) controller.sample(12)
