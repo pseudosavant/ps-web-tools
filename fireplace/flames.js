@@ -33,6 +33,7 @@ in vec2 uv;
 out vec4 result;
 uniform float dt;
 uniform float swirl;
+uniform sampler2D thermal;
 uniform vec4 source[7]; // center x, y, slope, strength
 
 // The curl of a scalar field turns in on itself without compressing
@@ -43,8 +44,8 @@ vec2 whirl(vec2 p) {
 }
 
 vec2 wind(vec2 p, vec2 offset) {
-  vec2 q = p - vec2(0., t * .56);
-  q.x += .029 * sin(13. * p.y - swirl + offset.y * 13.) * (.45 + p.y);
+  vec2 q = vec2(p.x * 1.12,p.y * .79 - t * .50);
+  q.x += .017 * sin(13. * p.y - swirl + offset.y * 13.) * (.45 + p.y);
   vec2 eddies = whirl(.52 * q + offset + vec2(.047 * t, 0.));
   vec2 roll = whirl(1.31 * (q + eddies * .026) + offset + vec2(-.061 * t, -.14 * t));
   // Lift the small eddies with the column so the edges fold without
@@ -54,16 +55,25 @@ vec2 wind(vec2 p, vec2 offset) {
   if (detail > 1) flow += .115 * whirl(6.3 * q + vec2(-.024*t,-.83*t) + offset);
   float h = smoothstep(.13, .67, p.y);
   // Inward entrainment increases with height. Hot gas accelerates upwards.
-  return vec2(flow.x * (.79 + .51 * h) - p.x * (.16 + h * .52),
-              .33 + .26 * air + .19 * power + flow.y * .83 + .12 * h);
+  return vec2(flow.x * (.64 + .27 * h) - p.x * (.16 + h * .52),
+              max(.18, .33 + .26 * air + .19 * power + flow.y * .76 + .12 * h));
 }
 
-float feed(vec2 p, vec4 s, float width, float seed) {
+float feed(vec2 p, vec4 s, float width, float seed, int index) {
   vec2 d = p - s.xy;
   vec2 r = vec2(d.x, d.y - d.x * s.z);
+  if (abs(r.y) > .068 || abs(r.x) > width || s.w < .001) return 0.;
   vec4 gas = noise4(vec2(.87 * p.x + seed, t * .092 + seed));
   float jet = .53 + .51 * gas.x + .24 * (gas.z - .5);
   float ridge = 1. - smoothstep(.08, 1., sq(r.x / width) + sq((r.y + .068 * (gas.y - .5)) / .028));
+  // Vapour comes off the hotter parts of each split. The source follows
+  // its local heat and exposure as a neighbouring billet collapses.
+  if (index >= 0) {
+    float u = sat(.5 + .5 * r.x / width);
+    float v = .67 + .18 * (gas.g - .5);
+    vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+.5+15.*v)/112.),0.);
+    jet *= .56 + .39 * skin.r + .23 * skin.a + .15 * (skin.r - skin.b);
+  }
   return ridge * jet * s.w;
 }
 
@@ -82,17 +92,17 @@ void main() {
   body -= dt * (fade * vec3(.91, 1.12, 1.46) + (eddies.xyz - .5) * 1.1
     + .8 * (1. - smoothstep(vec3(.0), vec3(.2), body)));
   vec3 fuel = vec3(0.);
-  fuel.x = max(feed(p, source[0], .34, .03), feed(p, source[1], .31, .57));
-  fuel.y = max(feed(p, source[2], .33, .17), feed(p, source[3], .32, .34));
-  fuel.z = max(feed(p, source[4], .31, .06), feed(p, source[5], .29, .21));
-  fuel.z = max(fuel.z, feed(p, source[6], .28, .83));
+  fuel.x = max(feed(p, source[0], .34, .03,0), feed(p, source[1], .31, .57,1));
+  fuel.y = max(feed(p, source[2], .33, .17,2), feed(p, source[3], .32, .34,3));
+  fuel.z = max(feed(p, source[4], .31, .06,4), feed(p, source[5], .29, .21,5));
+  fuel.z = max(fuel.z, feed(p, source[6], .28, .83,6));
   // Hot gases from the other billets still reach the chimney when one
   // side of the rear layer has burned out.
   float gap = 1. - smoothstep(.05,.85,min(source[0].w,source[1].w));
   if (gap > 0.) {
     float live = max(max(source[2].w,source[3].w),max(source[4].w,max(source[5].w,source[6].w)));
     float center = gap * min(1.04,max(.92 * max(source[0].w,source[1].w),1.16 * live));
-    fuel.x = max(fuel.x,feed(p,vec4(.0,.306,.015,center),.235,.42));
+    fuel.x = max(fuel.x,feed(p,vec4(.0,.306,.015,center),.235,.42,-1));
   }
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
   vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;

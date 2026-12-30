@@ -108,7 +108,9 @@ uniform sampler2D charcoal;
 uniform vec4 logs[14];
 uniform int piece;
 out vec3 world;
+out vec2 local;
 out vec3 st;
+uniform sampler2D thermal;
 out vec3 radial;
 out float occlusion;
 
@@ -132,6 +134,7 @@ float contact(vec3 p,vec3 normal) {
 void main() {
   if (tail.w > 2.5) {
     world = pos;
+    local = vec2(0.);
     st = tex;
     radial = vec3(0.);
     occlusion = 1.;
@@ -148,8 +151,13 @@ void main() {
     if (wood.w > .54) st.y = 1. - st.y;
     if (fract(wood.w * 6.) > .5) st.x = 1. - st.x;
     if (abs(tex.z) > .5) st.xy = tex.xy;
+    local = abs(tex.z) > .5 ? vec2(pos.x, .5) : tex.xy;
+    vec2 sampleAt = vec2((.5+47.*sat(local.x))/48., (float(piece)*16.+.5+15.*local.y)/112.);
+    vec4 carbon = textureLod(thermal,sampleAt,0.);
     float relief = textureLod(charcoal, st.xy, 2.).g - .39;
-    world = mix(head.xyz, tail.xyz, pos.x) + delta * head.w * (1. + .11 * relief * wood.x);
+    // Recede into hot patches at the surface as the earlywood burns away.
+    float shrink = .10 * carbon.g * carbon.r;
+    world = mix(head.xyz, tail.xyz, pos.x) + delta * head.w * (1.024 + .16 * relief * carbon.g - shrink);
     occlusion = contact(world,normalize(radial));
   }
   float w = 1. - world.z / 3.1;
@@ -160,7 +168,10 @@ void main() {
 
 export const solid = `
 in vec3 world;
+in vec2 local;
 in vec3 st;
+uniform sampler2D thermal;
+uniform int piece;
 in vec3 radial;
 in float occlusion;
 out vec4 result;
@@ -214,6 +225,13 @@ void main() {
     result = vec4(iron,world.z > .27 ? 1. : .3333);
     return;
   }
+  // Each point keeps its history as the log rolls. On the end grain,
+  // continue the hot shell around the edge and keep the heartwood cooler.
+  vec2 bark = local;
+  float cutEnd = abs(st.z);
+  if (cutEnd > .5) bark.y = fract(atan(st.x - .5,.5 - st.y + .00001) * .15915494);
+  vec2 sampleAt = vec2((.5+47.*sat(bark.x))/48., (float(piece)*16.+.5+15.*bark.y)/112.);
+  vec4 skin = textureLod(thermal,sampleAt,0.);
   vec4 fleck = noise4(st.xy * vec2(2.1,1.32));
   vec4 grain = noise4(st.xy * vec2(.61,.43) + wood.w);
   vec2 cut = st.xy + .009 * (fleck.xy - .5) + .035 * (grain.xy - .5);
@@ -226,20 +244,33 @@ void main() {
     raw = mix(raw, vec3(.58,.39,.22), .54) * (.93 + .14 * rings);
     ridges *= .75 + .19 * rings;
   }
-  vec3 normal = normalize(mix(normalize(radial), n, .29));
+  vec3 normal = normalize(mix(normalize(radial), n, .27));
+  if (detail > 0) {
+    // Perturb the cylinder normal with the measured surface gradient.
+    // Tangent lengths come from the projected geometry, including end caps.
+    vec3 dx = dFdx(world), dy = dFdy(world);
+    vec3 rx = cross(dy,normal), ry = cross(normal,dx);
+    float height = mix(raw.g,ridges,skin.g) * .00175;
+    float det = dot(dx,rx);
+    vec3 slope = (dFdx(height)*rx + dFdy(height)*ry) * sign(det);
+    normal = normalize(normal - slope / max(.0000001,abs(det)));
+  }
   float lower = sat(.5 - .59 * normal.y);
   float rim = pow(1. - abs(normal.z), 2.);
   float end = smoothstep(.78,1.1,length(st.xy - .5) * 2.) * abs(st.z);
   float checking = 1. - smoothstep(.023, .19, ridges + .118 * (fleck.z - .46));
   float channel = textureLod(charcoal,cut,4.5).g;
   checking *= .2 + .8 * smoothstep(.08,.32,channel);
-  float age = wood.x * 1.04 + .37 * (grain.x-.5) + .22 * (fleck.g-.5) + .12 * lower;
-  float charred = smoothstep(.43,.79,age);
+  float age = skin.g * 1.06 + .31 * (grain.x-.5) + .17 * (fleck.g-.5) + .06 * lower;
+  float charred = smoothstep(.38,.74,age);
   float flake = smoothstep(.46, .82, ridges) * (.35 + .65 * grain.b);
   float incidence = max(0., dot(normal, normalize(vec3(-world.x,.52-world.y,-world.z))));
   float uplight = lower * lower * coals * 1.2;
   vec3 albedo = mix(raw * .49, vec3(.026 + .54 * ridges * ridges + .28 * flake), charred);
-  float irradiance = lamp * (.38 + incidence * .95) + uplight + .75 * lit + rim * 1.12 * lamp;
+  float ash = smoothstep(.04,.47, skin.b * (.74 + .56 * fleck.b));
+  vec3 chalk = vec3(.64,.59,.56) * (.27 + .69 * ridges + .16 * fleck.w);
+  albedo = mix(albedo,chalk,ash * (.86 - .76 * checking));
+  float irradiance = lamp * (.31 + incidence * .87) + uplight + .64 * lit + rim * .94 * lamp + .45 * skin.a;
   vec3 color = albedo * (vec3(.09,.085,.09) + irradiance * vec3(1.,.59,.34));
   color += rim * rim * fireColor * (lit * .38 + lamp * .11) * (.5 + fleck.z);
   color *= .13 + .87 * occlusion;
@@ -248,11 +279,11 @@ void main() {
   // covering it remains opaque except where the shell has actually split.
   float hot = .25 * grain.y + .33 * fleck.y + .62 * lower + .18 * rim + .29 * lit + .26 * end;
   hot += .12 * (noise4(st.xy * .8 + vec2(t*.035, wood.w)).z - .5);
-  float temp = wood.y * charred * (.62 + .32 * coals);
-  float glow = smoothstep(.32, 1.12, hot) * temp;
+  float temp = smoothstep(.36,.99,skin.r) * charred;
+  float glow = smoothstep(.25, 1.04, hot + .25 * skin.a) * temp * (1. - .38 * ash);
   float cracks = checking * glow * (.28 + .88 * grain.z + .44 * fleck.x);
   cracks *= 1. - .69 * abs(st.z);
-  color += vec3(1.64,.69,.094) * cracks * vec3(1.,cracks,cracks*cracks);
+  color += vec3(1.72,.74,.118) * cracks * vec3(1.,cracks,cracks*cracks);
   color += vec3(.51,.092,.012) * glow * (1. - smoothstep(.08,.39,channel)) * grain.x;
   color += vec3(1.,.22,.036) * glow * glow * (.075 + .83 * flake + .55 * rim);
   color += vec3(.42,.14,.021) * lower * lower * (rim + .26) * coals * (.6 + .5 * fleck.y);

@@ -2,6 +2,7 @@ import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { solidVertex, solid, room } from './materials.js'
 import { radiance, composite, sparksVertex, sparks } from './composite.js'
 import { buildGeometry, pile, Supports } from './geometry.js'
+import { Combustion } from './combustion.js'
 import { illumination } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, rooms } from './architecture.js'
 
@@ -144,6 +145,7 @@ export class Renderer {
     this.beams = new Float32Array(pile.length * 8)
     this.endpoints = pile.map((_, i) => this.beams.subarray(i*8,i*8+8))
     this.supports = new Supports()
+    this.burn = new Combustion()
     this.beneath = new Array(pile.length)
     this.order = pile.map((_,i) => i)
     this.particles = []
@@ -184,6 +186,9 @@ export class Renderer {
       if (i === 4) this.exterior = handle
       this.upload(img)
     })
+    gl.activeTexture(gl.TEXTURE13)
+    this.thermal = texture(gl,false,false)
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.burn.width,this.burn.height)
     this.buildRoom()
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false)
@@ -418,6 +423,13 @@ export class Renderer {
       light[i] = (.61 + flutter) * state.fire + .29 * state.coals
     }
     this.position(state)
+    if (this.burn.update(dt,state,this.endpoints)) {
+      gl.activeTexture(gl.TEXTURE13)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,this.burn.width,this.burn.height,gl.RGBA,gl.UNSIGNED_BYTE,this.burn.data)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
+      gl.activeTexture(gl.TEXTURE0)
+    }
     this.simulate(dt)
     gl.viewport(0,0,this.shadow.width,this.shadow.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.shadow.fb)

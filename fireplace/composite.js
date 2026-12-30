@@ -41,12 +41,13 @@ void main() {
   vec3 broad = textureLod(field,q,lod+2.).rgb;
   vec4 plume;
   vec2 shimmer = vec2(0.);
+  vec2 ripple = vec2(0.);
   vec4 turbulenceMap = vec4(.5);
   if (detail > 0) {
     turbulenceMap = noise4(p * vec2(3.45,2.2) - vec2(0.,t*1.56));
     float haze = sat(spill.a * 1.5 + dot(spill.rgb,vec3(.62))) * smoothstep(.22,.6,p.y);
     shimmer = (turbulenceMap.zw - .5) * haze;
-    vec2 ripple = (turbulenceMap.xy - .5) * .017;
+    ripple = (turbulenceMap.xy - .5) * .017;
     ripple += (turbulenceMap.zw - .5) * .003;
     if (detail > 1) ripple += (noise4(p*8. - vec2(-.14,t*4.)).xy - .5) * .003;
     // Finite exposure softens the hottest moving gas. The sharper
@@ -55,9 +56,9 @@ void main() {
   } else plume = textureLod(field,q,0.);
   vec3 energy = max(vec3(0.),plume.rgb - .027);
   if (detail > 0) {
-    vec3 fold = textureLod(field,q + (turbulenceMap.xy-.5)*.023 + vec2(.006,-.012),2.).rgb;
-    vec3 lead = clamp((plume.rgb - fold)*.25,vec3(-.075),vec3(.075));
-    energy = max(vec3(0.), energy * (.81 + .34 * turbulenceMap.x) + lead);
+    vec3 fold = textureLod(field,q + ripple,2.35).rgb;
+    vec3 sheet = smoothstep(vec3(.012),vec3(.115),abs(plume.rgb - fold));
+    energy *= (.84 + .32 * turbulenceMap.x) * (.9 + .27 * sheet);
   }
   vec3 bloom = max(vec3(0.),mix(spill.rgb, broad, .55) - .018);
   float halo = dot(bloom,vec3(.66,.62,.59));
@@ -115,9 +116,12 @@ void main() {
     surface = texture(solids,st);
   }
   vec3 weight = clamp(vec3(1.,2.,3.) - 3. * surface.a,0.,1.);
-  vec3 fire = mat3(rear.rgb,middle.rgb,front.rgb) * weight;
-  float halo = front.a * (1. - .73 * surface.a);
-  vec3 color = surface.rgb + fire / .6 + vec3(.81,.29,.084) * halo;
+  // Sum overlapping radiance in approximate linear light. Preserve thin
+  // golden layers over charred wood instead of clipping every intersection.
+  vec3 flux = mat3(rear.rgb*rear.rgb,middle.rgb*middle.rgb,front.rgb*front.rgb) * weight;
+  vec3 fire = sqrt(flux);
+  float halo = front.a * (1. - .65 * surface.a);
+  vec3 color = sqrt(surface.rgb * surface.rgb + flux / .36) + vec3(.71,.255,.072) * halo;
   if (look == 1) {
     color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.07,.92,.8);
     color += vec3(.013,.022,.031) * (1. - smoothstep(.04,.47,color.r));

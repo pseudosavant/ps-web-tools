@@ -181,9 +181,9 @@ export class Fallback {
     ctx.globalAlpha = 0.14 + light * 0.48
     if (back) ctx.drawImage(back, 0, 0, 960, 540)
     const box = rooms[this.scene || scene]
-    const base = box.unit * 540/941
-    ctx.translate(box.cx * 960/1672 - base * 8/9, (box.floor - box.unit) * 540/941)
-    ctx.scale(base / 540,base / 540)
+    const viewport = box.unit * 540/941
+    ctx.translate(box.cx * 960/1672 - viewport * 8/9, (box.floor - box.unit) * 540/941)
+    ctx.scale(viewport / 540, viewport / 540)
     ctx.globalAlpha = light
     const glow = ctx.createRadialGradient(480, 377, 5, 480, 377, 425)
     glow.addColorStop(0, '#ff8719')
