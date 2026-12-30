@@ -2,6 +2,7 @@ import { Fire } from './simulation.js'
 import { Renderer } from './renderer.js'
 import { createControls } from './controls.js'
 import { HearthAudio } from './audio.js'
+import { FrameTest } from './frame-test.js'
 import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, Resolution, FrameMeter } from './settings.js'
 
 const version = document.querySelector('meta[name="fireplace-version"]').content
@@ -9,6 +10,7 @@ const settings = readSettings()
 bookmark(settings)
 const resolution = new Resolution(settings)
 const meter = new FrameMeter()
+const test = new FrameTest()
 const sound = new HearthAudio()
 const fire = new Fire((...event) => {
   renderer?.event(...event)
@@ -86,6 +88,7 @@ function updateUI() {
   const height = gl?.drawingBufferHeight ?? canvas.height
   ui?.update({
     fps: fire.paused || lost || atRest() ? 0 : meter.fps, p95: meter.p95, width, height,
+    testing: test.running, measurement: test.message,
     scale: 100 * width * height / (innerWidth * innerHeight * devicePixelRatio ** 2),
     renderer: (gl ? 'WebGL 2 · ' + settings.quality : 'Canvas 2D') + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: fullscreen(),
@@ -115,6 +118,10 @@ function sceneFailed(source, name) {
   }
 }
 
+function stopTest() {
+  if (test.running) test.stop('View or playback changed. Run the test again when ready.')
+}
+
 function action(name,key,flush = false) {
   if (name === 'commit') return bookmark(settings,true)
   if (name === 'unlock') {
@@ -122,6 +129,12 @@ function action(name,key,flush = false) {
     return
   }
   switch (name) {
+    case 'measure':
+      if (test.running) test.stop('Frame rate test canceled.')
+      else if (fire.paused || atRest() || lost) test.stop('Start the fire to measure frame rate.')
+      else test.start()
+      updateUI()
+      return
     case 'unavailable':
       report('This browser has no Web Audio support')
       return
@@ -136,6 +149,7 @@ function action(name,key,flush = false) {
       break
     case 'change':
     case 'reset':
+      if (name === 'reset' || ['scene','look','zoom','frameX','frameY','quality','auto','scale'].includes(key)) stopTest()
       if (name === 'reset') Object.assign(settings,defaults)
       if (name === 'reset' || key === 'timer') {
         bedtime = settings.timer ? Date.now() + settings.timer * 60000 : 0
@@ -169,6 +183,7 @@ function action(name,key,flush = false) {
       report('Fresh fire')
       break
     case 'pause':
+      stopTest()
       fire.paused = !fire.paused
       meter.reset()
       if (fire.paused) allowSleep()
@@ -188,6 +203,7 @@ function checkSleep() {
   if (fade !== fire.fade) dirty = true
   fire.fade = fade
   if (!fade) {
+    stopTest()
     asleep = true
     canvas.style.visibility = 'hidden'
     allowSleep()
@@ -211,6 +227,7 @@ function tick(now) {
     fire.update(delta,settings)
     cooling = fire.remaining ? 0 : cooling + dt
     if (atRest()) {
+      stopTest()
       meter.reset()
       allowSleep()
     }
@@ -225,6 +242,10 @@ function tick(now) {
     }
   }
   sound.update(fire,settings)
+  if (test.running && test.sample(delta,gl?.drawingBufferWidth ?? canvas.width,gl?.drawingBufferHeight ?? canvas.height)) {
+    report(test.message,8000)
+    updateUI()
+  }
   if (playing && delta > 0 && meter.sample(delta) && gl && resolution.sample(meter.fps)) {
     meter.reset()
     resize()
@@ -275,6 +296,7 @@ async function startCanvas() {
 }
 
 async function recover(error) {
+  stopTest()
   ++generation
   clearTimeout(recovery)
   lost = true
@@ -309,6 +331,7 @@ async function start() {
   ui = createControls(settings, action)
   canvas.addEventListener('webglcontextlost',event => {
     if (event.target !== canvas || !gl || switchingToCanvas) return
+    stopTest()
     event.preventDefault()
     ++generation
     clearTimeout(recovery)
@@ -333,12 +356,16 @@ async function start() {
   })
   document.addEventListener('visibilitychange',() => {
     if (document.hidden) {
+      stopTest()
       bookmark(settings,true)
       allowSleep()
       sound.suspend()
     } else resumePlayback()
   })
-  window.addEventListener('resize',resize)
+  window.addEventListener('resize',() => {
+    stopTest()
+    resize()
+  })
   document.addEventListener('fullscreenchange',updateUI)
   document.addEventListener('webkitfullscreenchange',updateUI)
   keepAwake()

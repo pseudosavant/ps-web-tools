@@ -45,7 +45,9 @@ The resolution slider controls pixel count independently of the preset. On a 384
 
 The performance overlay reports the actual drawing buffer, frame rate, p95 frame time and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
 
-**Settings → Graphics → Check WebGPU** tests this browser locally. It requests an adapter and device, runs a tiny compute shader, verifies the returned value and releases the test device. It leaves the fireplace renderer and bookmark unchanged. A pass confirms compute support on that browser. It does not measure frame rate.
+**Settings → Graphics → Test frame rate** measures 30 seconds after a two-second warmup. You can close settings while the test runs. It reports average fps, p95 frame time, the range of actual render sizes, and how many frames took more than 33.5 ms. These are browser frame intervals. The TV may display frames at a different rate. The test runs locally and leaves your settings and bookmark alone.
+
+**Settings → Graphics → Check WebGPU** requests an adapter and device, runs a tiny compute shader, verifies the returned value and releases the test device. It leaves the fireplace renderer and bookmark unchanged. A pass confirms compute support on that browser. It does not measure frame rate.
 
 ## Local checks
 

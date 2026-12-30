@@ -136,6 +136,10 @@ function markup() {
               <p id="monitor"></p>
             </div>
             <div data-row>
+              <button data-cmd="measure" aria-describedby="test-info">Test frame rate</button>
+              <p id="test-info"></p>
+            </div>
+            <div data-row>
               <button data-cmd="compute">Check WebGPU</button>
               <p id="compute-info" role="status">Test compute support on this device. The renderer stays the same.</p>
             </div>
@@ -352,6 +356,8 @@ export function createControls(settings, action) {
       const timing = fps && p95 ? `\np95 frame time · ${p95.toFixed(1)} ms` : ''
       setText(stats, `${perf}${timing}\n${renderer}`)
       setText(find('#monitor'), perf)
+      setText(find('[data-cmd=measure]'),status.testing ? 'Cancel frame rate test' : 'Test frame rate')
+      setText(find('#test-info'),status.measurement || '')
     }
     if (shade.hidden) return
     audioInfo.hidden = soundSupported && (settings.muted || !!sound)
