@@ -42,6 +42,26 @@ vec3 ray(vec2 p,float z) {
 vec3 grid(vec3 p) {
   return vec3(toUV((p.xy-vec2(0.,.5))/(1.-p.z/3.1)+vec2(0.,.5)),p.z+.5);
 }
+vec4 sampleGas(vec3 back) {
+  vec4 gas = textureLod(gases,back,0.);
+  // Estimate the mixing introduced by linear interpolation. Limit the
+  // curvature correction near steep fronts and the fuel bed.
+  if (gas.r > .055 && detail > 0) {
+    vec3 f = fract(back*vec3(textureSize(gases,0))-.5);
+    vec3 weight = f*(1.-f);
+    vec3 sx = textureLodOffset(gases,back,0.,ivec3(-1,0,0)).rgb +
+              textureLodOffset(gases,back,0.,ivec3( 1,0,0)).rgb;
+    vec3 sy = textureLodOffset(gases,back,0.,ivec3(0,-1,0)).rgb +
+              textureLodOffset(gases,back,0.,ivec3(0, 1,0)).rgb;
+    vec3 sz = textureLodOffset(gases,back,0.,ivec3(0,0,-1)).rgb +
+              textureLodOffset(gases,back,0.,ivec3(0,0, 1)).rgb;
+    vec3 correction = .5*(gas.rgb*(2.*dot(weight,vec3(1.)))-mat3(sx,sy,sz)*weight);
+    vec3 limit = min(.21*gas.rgb,vec3(.038,.018,.035));
+    // Short steps resample the volume more often per second.
+    gas.rgb += clamp(correction,-limit,limit)*(.35+.21*sat(2.-120.*dt));
+  }
+  return gas;
+}
 vec4 evolve(float plane) {
   vec3 q = vec3(uv,(plane+.5)*dz);
   vec3 p = ray(vec2((uv.x-.5)*1.6,uv.y),q.z-.5);
@@ -112,21 +132,29 @@ vec4 evolve(float plane) {
   }
   velocity += .83 * diversion * inversesqrt(1. + .86*dot(diversion,diversion));
   vec3 back = grid(p - dt * velocity);
-  vec4 gas = textureLod(gases,back,0.);
+  vec4 gas = sampleGas(back);
   // R is hot gas concentration, G unburned vapour, B luminous soot and
   // A the dim smoke trail. Burning and dilution continue between logs.
-  float heat = gas.r;
-  float vapour = gas.g;
-  float burn = min(vapour,dt * (1.6+air+g.y));
+  // Limit reaction in rich pockets until dilution brings in fresh air.
+  // Integrate a first-order rate for any substep, including warm-up.
+  float rich = smoothstep(.105,.42,gas.g);
+  float rate = (8.4+3.3*air+2.2*g.y)*(1.-.61*rich);
+  float capacity = rate*dt;
+  float burn = gas.g*capacity/(1.+.5*capacity);
   float cooling = (.776 + .54 * g.x) / (.48 + .65*power);
-  heat = max(0.,heat + burn * .30 - dt * (cooling + .51*(1.-smoothstep(.0,.2,heat))));
-  vapour = max(.0,vapour - burn);
-  float smoke = max(0.,gas.a - dt*.42);
-  fuel *= .57 + .56 * power;
-  vapour = max(vapour,.42 * fuel);
-  heat = max(heat,fuel);
-  float soot = mix(gas.b,heat*sat(1.25-vapour*2.2),sat(dt*18.));
-  smoke = max(smoke,soot * (.39+.42*g.z));
+  float heat = gas.r + burn * 1.03 - dt * (cooling + .51*(1.-smoothstep(.0,.2,gas.r)));
+  fuel = min(1.12,fuel*(.57 + .56*power));
+  float vapour = max(gas.g-burn,.42*fuel);
+  heat = max(heat,.71*fuel);
+
+  // Soot builds slowly on the fuel side of the reaction zone. Stop
+  // replenishing it in spent gas and let it oxidize in the rising flow.
+  float activeGas = smoothstep(.002,.052,vapour);
+  float target = heat*(1.14-.88*smoothstep(.088,.38,vapour));
+  float grow = dt*21.*activeGas;
+  float fade = dt*(1.4+air)*(1.-activeGas);
+  float soot = max(0.,gas.b+(grow*(target-gas.b)-fade*(gas.b+.22))/(1.+.5*(grow+fade)));
+  float smoke = max(gas.a-dt*.42,soot*(.39+.42*g.z));
   float border = smoothstep(.0,.075,q.y)*smoothstep(.0,.07,min(q.z,1.-q.z));
   return vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
 }

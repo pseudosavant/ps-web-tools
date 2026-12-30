@@ -35,7 +35,9 @@ Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps
 
 ## Graphics
 
-On every preset the WebGL 2 renderer transports heat, wood gas, soot and smoke through a three-dimensional grid. Each viewing ray starts at the front of the fire and stops at the first solid surface. At each step, hot soot adds warm light and smoke absorbs some of the light from farther back. A faint blue component follows fresh gas near the reaction zone. These are visual approximations.
+On every preset the WebGL 2 renderer transports heat, wood gas, soot and smoke through a three-dimensional grid. Fresh gas starts cooler than the flame. Its concentration helps estimate where it mixes with air. The reaction releases heat and produces soot, which gradually burns away as the fuel runs out. Balanced and Quality compensate for detail lost when gas moves between grid cells.
+
+Each viewing ray starts at the front of the fire and stops at the first solid surface. At each step, hot soot adds warm light and smoke absorbs some of the light from farther back. A faint blue component follows fresh gas near the reaction zone. These are visual approximations. The model does not calculate oxygen transport or physical temperatures.
 
 Each log tracks heat, charring and ash around its surface. Hot patches release gas. In turn the moving gas heats the wood, deepens scorch marks and lifts ash. As the core weakens the log breaks open. Both pieces settle independently. The airflow, shadows and sparks follow those moving surfaces.
 

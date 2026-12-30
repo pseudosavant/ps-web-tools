@@ -17,7 +17,7 @@ void main() {
     vec3 distanceToBand = abs(vec3(1.,3.,5.)/6.-z);
     // Sample freshly released wood gas while these cells are in hand.
     // Overlap the three layers by a narrow margin across each boundary.
-    float fresh = min(v.r,2.38*v.g);
+    float fresh = min(1.4*v.r,2.38*v.g);
     vec3 weight = 1.-smoothstep(vec3(1./6.),vec3(1./6.+.05),distanceToBand);
     peak = max(peak,fresh*weight);
     found = max(found,step(.003,lit)*step(distanceToBand,vec3(1./6.+1./float(layers))));
@@ -111,7 +111,10 @@ void main() {
       vec3 body = textureLod(field,q+ripple,3.3).rgb;
       vec3 wrinkle = energy - body;
       vec3 sheet = smoothstep(vec3(.026),vec3(.425),energy + .58*wrinkle);
-      vec3 lift = .97*wrinkle + .647*sheet;
+      // A bright reaction surface wraps the still-rich interior. Let
+      // its near and far sides overlap with different optical depths.
+      vec3 shell = sheet*(1.-smoothstep(vec3(.27),vec3(.69),energy));
+      vec3 lift = 1.06*wrinkle+.29*sheet+.412*shell;
       float lookBlue = look == 2 ? 10. : 1.;
       for(int band=2; band>=0; band--) {
         if (live[band]==0. || stopAt > float(band+1)/3.) continue;
@@ -136,17 +139,17 @@ void main() {
           float hot = sat(.85*cell.r+.23*cell.b-.69*cell.g-.087+lift[band]*smoothstep(.03,.35,cell.b));
           float heat2 = hot*hot;
           float root = smoothstep(.014,.12,cell.g)*(1.-smoothstep(.147,.36,cell.g))
-            * smoothstep(.063,.235,cell.b)*sat(1.-2.*cell.b)*(.012+.92*sheet[band]);
+            * smoothstep(.063,.235,cell.b)*sat(1.-2.*cell.b)*(.009+.88*sheet[band]);
           // Integrate from the viewer into the hearth. The midpoint
           // approximation to Beer extinction is (1 - tau/2)/(1 + tau/2).
           // Even a full cell at maximum density has tau below 1.
           float span = stride*clearance*visible;
           float tau = span*(5.5*carbon+3.6*haze);
           float stepVisibility = transmission/(1.+.5*tau);
-          float glow = 37.*carbon*heat2*heat2*(.21+.71*sheet[band]);
+          float glow = 37.*carbon*heat2*heat2*(.205+.35*sheet[band]+.647*shell[band]);
           float tint = sq(sat(.63*hot+.52*cell.r-.29*cell.g));
           vec3 luminous = glow*vec3(1.,.037+.57*tint*tint,.002+.235*tint*tint*tint);
-          luminous += vec3(.06,.67,2.43)*root*lookBlue;
+          luminous += vec3(.054,.82,2.04)*root*lookBlue;
           luminous += vec3(.163,.098,.067)*haze;
           luminous *= span*stepVisibility;
           float mass = dot(luminous,vec3(.6,.3,.1));
