@@ -161,7 +161,7 @@ void main() {
         high = low;
       }
       // Carry each channel's near and far profile through the layer.
-      float lookBlue = look == 2 ? 12. : .61;;
+      float lookBlue = look == 2 ? 12. : .61;
       for(int band=2; band>=0; band--) {
         if (live[band]==0.) continue;
         float phase = 5.*p.y-8.*stride+float(band+1)*(16./3.);

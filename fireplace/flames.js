@@ -88,6 +88,13 @@ void main() {
   // Match the gas jets on both sides of every fracture. A cool gap
   // between two separated pieces can no longer ignite a tracer.
   vec3 fuel = source.rgb;
+  // During startup or a long frame a tracer can jump over a thin jet.
+  // Include the halfway point along the shared updraft to keep the
+  // flame continuous without running a second advection pass.
+  if (dt > .019) {
+    vec3 mid = textureLod(freshGas, uv - vec2(0.,.5*dt*draftSpeed()),0.).rgb;
+    fuel = mix(fuel, max(fuel,mid), smoothstep(.019,.025,dt));
+  }
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
   vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;
   jets = jets * .55 + veins * .45;
