@@ -196,7 +196,8 @@ vec4 evolve(float plane,int row) {
         dist = rho - head.w;
       }
       if (cutPlane > .052) continue;
-      vec4 outlet = textureLod(outlets,vec2((.5+47.*u)/48.,(16.*float(i)+.5+15.*theta)/112.),0.);
+      float column = timberColumn(u,cuts[i],part>=7);
+      vec4 outlet = textureLod(outlets,vec2((.5+column)/48.,(16.*float(i)+.5+15.*theta)/112.),0.);
       if (!blocks) dist += head.w*(1.-1.25*outlet.g);
       dist = max(dist,cutPlane);
       if (dist > .052) continue;

@@ -138,6 +138,7 @@ uniform float cuts[7];
 uniform int piece;
 out vec3 world;
 out vec2 local;
+out float thermalX;
 out vec3 st;
 uniform sampler2D thermal;
 out vec3 radial;
@@ -165,10 +166,10 @@ vec2 nearby(vec3 p,vec3 n,vec3 axis) {
 
 // Estimate the projected solid angle of the other logs at each vertex.
 // Keeps the underside of a new billet and its contacts in shadow as it falls.
-float contact(vec3 p,vec3 normal) {
+float contact(vec3 p,vec3 normal,int id,float broken) {
   float cover = 0.;
   for (int i = 0; i < 14; i++) {
-    if (i%7 == piece || logs[i*2].w == 0.) continue;
+    if (i == id || logs[i*2].w == 0.) continue;
     vec3 toA = logs[i*2].xyz - p;
     vec3 axis = logs[i*2+1].xyz - logs[i*2].xyz;
     float r = logs[i*2].w;
@@ -176,13 +177,16 @@ float contact(vec3 p,vec3 normal) {
     float inv = inversesqrt(max(1e-8,dot(d,d)));
     float attenuation = r * inv;
     float cosine = sat(dot(d,normal) * inv);
-    cover += min(1.,attenuation * attenuation) * (.25 + .75 * cosine);
+    // Let the two halves shade one another as the seam opens.
+    float other = i%7 == piece ? broken : 1.;
+    cover += other * min(1.,attenuation * attenuation) * (.25 + .75 * cosine);
   }
   return 1. / (1. + cover * 1.83);
 }
 
 void main() {
   fireSide = vec2(0.);
+  thermalX = 0.;
   if (cutProfile.w > 2.5) {
     world = pos;
     local = vec2(0.);
@@ -215,7 +219,8 @@ void main() {
     if (abs(local.x - wood.x) < .001) local.x = wood.x;
     st = tex;
     st.xy = timberUV(local,wood.w);
-    vec2 sampleAt = vec2((.5+47.*sat(local.x))/48., (float(piece)*16.+.5+15.*local.y)/112.);
+    thermalX = (.5+timberColumn(local.x,cut,second))/48.;
+    vec2 sampleAt = vec2(thermalX, (float(piece)*16.+.5+15.*local.y)/112.);
     vec4 carbon = textureLod(thermal,sampleAt,0.);
     // Sample the same warped plate field as the surface shader.
     // Apply this before changing to end grain coordinates so the two
@@ -239,7 +244,7 @@ void main() {
     float lever = sat(1. - abs(local.x-wood.x)/mix(wood.x,1.-wood.x,step(0.,side)));
     world += head.w * broken * lever * axis * side * .14*pos.z;
     vec3 normal = normalize(radial);
-    occlusion = contact(world,normal);
+    occlusion = contact(world,normal,id,broken);
     fireSide = detail > 0 ? nearby(world,normal,axis) : vec2(radiated(world + .044*normal));
   }
   float w = 1. - world.z / 3.1;
@@ -252,6 +257,7 @@ void main() {
 export const solid = `
 in vec3 world;
 in vec2 local;
+in float thermalX;
 in vec3 st;
 uniform sampler2D thermal;
 uniform sampler2D emberBed;

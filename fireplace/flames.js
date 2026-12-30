@@ -25,6 +25,15 @@ vec2 view(vec2 st) { return st * lens.xy + lens.zw; }
 vec4 noise4(vec2 p) { return textureLod(turbulence, p, 0.); }
 float sat(float x) { return clamp(x, 0., 1.); }
 float sq(float x) { return x*x; }
+
+// The thermal map has 48 columns. Once the wood breaks, the column
+// past the cut belongs to the other piece, even if the two still touch.
+float timberColumn(float u,float cut,bool second) {
+  float last = floor(47.*cut);
+  float x = 47.*sat(u);
+  return second ? max(x,last+1.) : min(x,last);
+}
+
 float draftSpeed() { return .465+.29*air+.125*power; }
 // Three area lights share the same center of emission across the room,
 // firebox, grate and timber passes. The map never leaves the GPU.

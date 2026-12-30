@@ -95,7 +95,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float endGrain = step(1.5,abs(st.z));
   float radius = length(st.xy - .5) / .45;
   if (cap > .5) bark.y = fract(atan(st.x - .5,.5 - st.y + .00001) * .15915494);
-  vec2 sampleAt = vec2((.5+47.*sat(bark.x))/48., (float(piece)*16.+.5+15.*bark.y)/112.);
+  vec2 sampleAt = vec2(thermalX, (float(piece)*16.+.5+15.*bark.y)/112.);
   vec4 skin = textureLod(thermal,sampleAt,0.);
   // Rounded outer faces keep bark. The two flatter faces expose the
   // lighter fibres even before the log has been heated.
@@ -182,7 +182,19 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     split = max(split,endChecks);
     seam *= 1.-.58*saw;
   }
-  float crack = max(check,split);
+  // The lower side opens first. Keep this check on the ring where
+  // the core will part, with a ragged edge following the surface grain.
+  float stress = 0.;
+  if (wood.z > .104 && wood.z < .57) {
+    float strain = smoothstep(.104,.18,wood.z)*smoothstep(.47,.85,skin.g);
+    float growth = strain + .21*(grain.x-.5) + .32*(plate.b-.5) + .45*(lower-.5);
+    float width = .0064*strain*smoothstep(.24,.91,growth)*(.76+.56*fleck.z);
+    float fault = abs(bark.x-wood.x+.021*(grain.z-.5)+.006*(fleck.y-.5));
+    float aa = clamp(.52*fwidth(fault),.0004,.009);
+    stress = (1.-smoothstep(width-aa,width+aa,fault))*sat(width/aa);
+    stress *= (1.-cap)*(1.-broken);
+  }
+  float crack = max(stress,max(check,split));
   float gap = max(crack,seam*charred);
   float lifted = smoothstep(.23,.62,scale + .37 * (scale-plateHeight) + .28*(chips-.33));
   float edge = smoothstep(.06,.29,abs(scale-bank)) + .66*groove;
@@ -208,7 +220,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     vec3 rx = cross(dy,base), ry = cross(base,dx);
     float relief = .006 * bank + .004 * plateHeight + .0012 * scale - .002 * groove
       + .00145 * chips - .00081 * pits + .0027*weathering*(plate.a - seam);
-    relief += .0025*torn - .0045*loss;
+    relief += .0025*torn - .0045*loss - .0041*stress;
     float fibre = .0034*raw.g + rind*(.0024*husk-.0013*plate.r);
     float height = mix(fibre,relief*shellRelief,charred) - .003 * split;
     float det = dot(dx,rx);
@@ -260,6 +272,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   // Crumbling coal exposes an incandescent center at the fresh break.
   // The colder outer flakes stay opaque, with red light between them.
   float heart = wood.y * (.19+.81*skin.r) * (.51+.49*grain.r);
+  core += .82*heart*stress*(.19+.64*groove+.42*exposed+.39*lower);
   core += heart * fracture * (.17 + .63*groove + .31*pits + endGrain*(1.14-.69*radius));
   core += heart * broken * (1.-ash) * (.53*groove + .43*pits + .64*crack) * (.26+lower);
   // Keep the deepest slits dark until heat reaches the exposed grain.
