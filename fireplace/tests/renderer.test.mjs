@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { buildGeometry, pile, Sections, Supports } from '../geometry.js'
 import { architecture, rooms } from '../architecture.js'
 import { Renderer } from '../renderer.js'
+import { sliceMask } from '../volume.js'
 import { Fire } from '../simulation.js'
 import { dimensions, defaults } from '../settings.js'
 
@@ -212,6 +213,47 @@ test('the calibrated room meshes include a recessed firebox and projecting heart
   }
 })
 
+test('gas batches retain every section in reach of any slice, including broken ends', () => {
+  const logs = new Sections()
+  logs.axes[0].set([-.3,.1,-.39,.08,.3,.1,-.29,0])
+  logs.axes[5].set([-.3,.1,.31,.006,.3,.1,-.14,0])
+  logs.axes[8].set([-.3,.1,.28,.005,.3,.1,.25,0])
+  logs.axes[13].set([-.3,.1,.27,.06,.3,.1,.32,0])
+  for (const depth of [16,24,32]) for (let first=0; first<depth; first+=4) {
+    const mask = sliceMask(logs.data,first,depth)
+    for (const [i,axis] of logs.axes.entries()) {
+      let reaches = false
+      for (let j=first; j<first+4; j++) {
+        const z = (j+.5)/depth-.5
+        const nearest = Math.max(Math.min(axis[2],axis[6]),Math.min(z,Math.max(axis[2],axis[6])))
+        if (axis[3] >= .006 && Math.abs(nearest-z)-axis[3] <= .116) reaches = true
+      }
+      assert.equal(!!(mask & (1 << i)),reaches)
+    }
+  }
+})
+
+test('lighting allocations fit the maximum viewport and preserve the sampling grid', () => {
+  const gl = new Proxy({FRAMEBUFFER_COMPLETE: 1, checkFramebufferStatus: () => 1}, {
+    get(object,name) { return object[name] ?? (() => {}) }
+  })
+  const settings = { ...defaults, scene: 'brick' }
+  const r = new Renderer(gl,settings)
+  for (const [quality,w,h] of [['performance',384,240],['balanced',576,360],['quality',832,520]]) {
+    settings.quality = quality
+    gl.drawingBufferHeight = 1.5*h
+    gl.drawingBufferWidth = Math.round(gl.drawingBufferHeight*16/9)
+    for (const [zoom,scale] of [[100,1],[140,1.25],[200,1.5]]) {
+      settings.zoom = zoom
+      r.resize()
+      assert.equal(r.layers.width,w*1.5)
+      assert.equal(r.layers.height,h*1.5)
+      assert.equal(r.layers.width*r.coverage,w*scale)
+      assert.equal(r.layers.height*r.coverage,h*scale)
+    }
+  }
+})
+
 test('the camera stays inside the room from portrait through ultrawide', () => {
   const gl = {}
   const settings = { ...defaults }
@@ -234,8 +276,8 @@ test('the camera stays inside the room from portrait through ultrawide', () => {
         assert.ok(u + x * .5625 * unit <= 1.0001 && u >= -.0001)
         assert.ok(v >= -.0001 && v + y * unit <= 1.0001)
         assert.ok(Math.abs(x / y - width / height) < .0001)
-        assert.ok(r.coverage >= .5 && r.coverage <= 1)
-        assert.ok(Number.isInteger(8 * r.coverage))
+        assert.ok(r.coverage >= 2/3 && r.coverage <= 1)
+        assert.ok(Number.isInteger(6 * r.coverage))
         if (frameX === 0) assert.ok(Math.abs(u) < .0001)
         if (frameY === 100) assert.ok(Math.abs(v + y * unit - 1) < .0001)
       }

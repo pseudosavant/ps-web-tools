@@ -1,5 +1,22 @@
 import { windGrid } from './flow.js'
 
+const wake = .116
+
+// Reject a section only when all four slice centers lie beyond its
+// radius and wake. Allow for float rounding at the boundary in GLSL.
+export function sliceMask(logs,first,depth) {
+  const low = (first+.5)/depth-.5, high = (first+3.5)/depth-.5
+  let mask = 0
+  for (let k=0; k<logs.length; k+=8) {
+    const radius = logs[k+3]
+    if (radius < Math.fround(.006)) continue
+    const z0 = logs[k+2], z1 = logs[k+6]
+    const reach = radius + wake + 1e-6
+    if (Math.min(z0,z1)-reach <= high && Math.max(z0,z1)+reach >= low) mask |= 1 << (k/8)
+  }
+  return mask
+}
+
 // A camera-aligned volume stores the fire in a frustum extending from
 // behind the fuel to the front of the grate. Four slices share each draw.
 export const volume = windGrid + `
@@ -15,7 +32,7 @@ uniform vec4 logs[28];
 uniform float cuts[7];
 uniform vec4 source[7];
 uniform float dt;
-uniform float slice;
+uniform ivec2 batch; // first slice and active section mask
 uniform float dz;
 
 vec3 ray(vec2 p,float z) {
@@ -43,22 +60,22 @@ vec4 evolve(float plane) {
   float solid = 0.;
   if (p.y<.81 && abs(p.x)<.69) {
     for (int part=0;part<14;part++) {
+      if ((batch.y & (1 << part)) == 0) continue;
       vec4 head = logs[part*2];
-      if (head.w < .006) continue;
       int i = part%7;
       vec3 axis = logs[part*2+1].xyz - head.xyz;
       vec3 r = p - head.xyz;
       float u = sat(dot(r,axis) / dot(axis,axis));
       vec3 radial = r - u*axis;
       float dist = length(radial) - head.w;
-      if (dist > .116) continue;
+      if (dist > ${wake}) continue;
       // Potential flow around the cross section. Split the updraft on
       // the underside and bring it back together in the wake. Keep the
       // component parallel to the grain, including on a sloping log.
       vec3 normal = radial / max(.0001,dist+head.w);
       vec3 crossflow = velocity - axis * dot(axis,velocity) / dot(axis,axis);
       float influence = sq(head.w / max(head.w,head.w+dist))
-        * (1. - smoothstep(.041,.116,dist));
+        * (1. - smoothstep(.041,${wake},dist));
       diversion += influence * (crossflow - 2. * normal * dot(normal,crossflow));
       if (dist > .052) continue;
       solid = max(solid,1. - smoothstep(-.042,-.004,dist));
@@ -106,6 +123,7 @@ vec4 evolve(float plane) {
   return vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
 }
 void main() {
+  float slice = float(batch.x);
   a = evolve(slice);
   b = evolve(slice+1.);
   c = evolve(slice+2.);

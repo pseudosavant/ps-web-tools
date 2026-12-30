@@ -1,6 +1,6 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project, grids } from './flow.js'
-import { gasVolume, volume } from './volume.js'
+import { gasVolume, sliceMask, volume } from './volume.js'
 import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite } from './composite.js'
@@ -315,7 +315,7 @@ export class Renderer {
       this.layers?.release()
       this.current = target(gl,width,height,false)
       this.next = target(gl,width,height,false)
-      this.layers = lighting(gl,width*2,height*2)
+      this.layers = lighting(gl,width*1.5,height*1.5)
       this.flow?.release()
       this.scratch?.release()
       gl.activeTexture(gl.TEXTURE17)
@@ -339,8 +339,9 @@ export class Renderer {
     this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
     // Shade at least one sample per simulation cell. In a wide view, cap
     // the oversampling at the next rung above 125% of projected height.
-    const full = fields[this.quality][1] * 2
-    this.coverage = Math.max(.5, Math.min(.75, Math.ceil(10*h/(this.lens[1]*full))/8))
+    // Four, five or six quarter-cell increments fill the 1.5x texture.
+    const rows = fields[this.quality][1]
+    this.coverage = Math.max(4, Math.min(6, Math.ceil(5*h/(this.lens[1]*rows))))/6
   }
 
   position(state) {
@@ -458,7 +459,7 @@ export class Renderer {
       gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
       for (let i=0;i<this.fresh.targets.length;i++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER,this.fresh.targets[i])
-        gl.uniform1f(volume.slice,i*4)
+        gl.uniform2i(volume.batch,i*4,sliceMask(this.sections.data,i*4,this.gas.depth))
         gl.drawArrays(gl.TRIANGLES,0,3)
       }
       const tmp = this.gas
