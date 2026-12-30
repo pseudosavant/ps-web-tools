@@ -31,16 +31,38 @@ export function sliceBatch(logs,first,depth,boxes,lists) {
   boxes[first+3] = Math.min(.81,top)
 }
 
+// Transport and the fine tracers share the same large eddies.
+export const carrier = windGrid + `
+uniform sampler2D vortices;
+vec3 ray(vec2 p,float z) {
+  return vec3((p - vec2(0.,.5)) * (1. - z / 3.1) + vec2(0.,.5),z);
+}
+
+vec3 velocityAt(vec3 p,vec4 flow,out vec4 g) {
+  // Vortices perpendicular to the grate as well as along it. Advect
+  // eddies with the hot gas to hold a coherent curl over several frames.
+  vec2 s = vec2(p.x,p.y - t*.64);
+  vec2 v = textureLod(vortices,s * vec2(.74,.47) + p.z*vec2(.28,-.21) + vec2(t*.04,.2),0.).rg-.5;
+  vec2 w = textureLod(vortices,vec2(p.z,s.y) * vec2(.91,.67) + p.x * vec2(.56,.14) - vec2(.23,.04*t),0.).rg-.5;
+  g = noise4(s * vec2(1.9,.98) + p.z * vec2(-1.3,.66) + v*.032);
+  vec2 curl = textureLod(vortices,s*vec2(1.47,1.1)+v*.073-p.z*.38+vec2(.054*t,.08*t),0.).rg-.5;
+  vec3 velocity = vec3(v.x*1.08+.15*(g.x-.5),draftSpeed()+.57*v.y+.27*w.y,w.x*.47+.15*(g.z-.5));
+  float spin = smoothstep(.035,.33,flow.w);
+  velocity.xy += curl*vec2(.82,.54)*(.67+.91*spin);
+  velocity += flow.xyz * vec3(.84,.46,.69);
+  velocity.xz -= p.xz * (.13 + p.y*.48);
+  return velocity;
+}`
+
 // A camera-aligned volume stores the fire in a frustum extending from
 // behind the fuel to the front of the grate. Four slices share each draw.
-export const volume = windGrid + `
+export const volume = carrier + `
 in vec2 uv;
 layout(location=0) out vec4 a;
 layout(location=1) out vec4 b;
 layout(location=2) out vec4 c;
 layout(location=3) out vec4 d;
 uniform highp sampler3D gases;
-uniform sampler2D vortices;
 uniform sampler2D outlets;
 uniform vec4 logs[28];
 uniform float cuts[7];
@@ -52,9 +74,6 @@ uniform float dz;
 uniform float phase;
 uniform vec4 bounds;
 
-vec3 ray(vec2 p,float z) {
-  return vec3((p - vec2(0.,.5)) * (1. - z / 3.1) + vec2(0.,.5),z);
-}
 vec3 grid(vec3 p) {
   return vec3(toUV((p.xy-vec2(0.,.5))/(1.-p.z/3.1)+vec2(0.,.5)),p.z+.5);
 }
@@ -81,17 +100,8 @@ vec4 sampleGas(vec3 back) {
 vec4 evolve(float plane) {
   vec3 q = vec3(uv,(plane+.5)*dz);
   vec3 p = ray(vec2((uv.x-.5)*1.6,uv.y),q.z-.5);
-  // Vortices perpendicular to the grate as well as along it. Advect
-  // eddies with the hot gas to hold a coherent curl over several frames.
-  vec2 s = vec2(p.x,p.y - t*.64);
-  vec2 v = textureLod(vortices,s * vec2(.74,.47) + p.z*vec2(.28,-.21) + vec2(t*.04,.2),0.).rg-.5;
-  vec2 w = textureLod(vortices,vec2(p.z,s.y) * vec2(.91,.67) + p.x * vec2(.56,.14) - vec2(.23,.04*t),0.).rg-.5;
-  vec4 g = noise4(s * vec2(1.9,.98) + p.z * vec2(-1.3,.66) + v*.032);
-  vec2 curl = textureLod(vortices,s*vec2(1.47,1.1)+v*.073-p.z*.38+vec2(.054*t,.08*t),0.).rg-.5;
-  vec3 velocity = vec3(v.x*1.08+.15*(g.x-.5),.465+.29*air+.125*power+.57*v.y+.27*w.y,w.x*.47+.15*(g.z-.5));
-  velocity.xy += curl*vec2(.82,.54);
-  velocity += currentAt(q) * vec3(.84,.46,.69);
-  velocity.xz -= p.xz * (.13 + p.y*.48);
+  vec4 g;
+  vec3 velocity = velocityAt(p,windAt(q),g);
   vec3 diversion = vec3(0.);
   float fuel = 0.;
   float solid = 0.;

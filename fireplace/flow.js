@@ -9,14 +9,15 @@ uniform highp sampler2D flowField;
 uniform vec3 cells;
 const float neutral = 128./255.;
 
-vec3 currentAt(vec3 q) {
+// XYZ holds local motion. W holds the magnitude of the last curl.
+vec4 windAt(vec3 q) {
   vec2 edge = .5/cells.xy;
   vec2 xy = clamp(q.xy,edge,1.-edge);
   float z = clamp(cells.z*q.z-.5,0.,cells.z-1.);
   vec2 uv0 = vec2(xy.x,(xy.y+floor(z))/cells.z);
   vec2 uv1 = uv0 + vec2(0.,1./cells.z);
-  vec3 one = textureLod(flowField,uv0,0.).rgb;
-  vec3 two = textureLod(flowField,uv1,0.).rgb;
+  vec4 one = textureLod(flowField,uv0,0.);
+  vec4 two = textureLod(flowField,uv1,0.);
   return 2.*(mix(one,two,fract(z))-neutral);
 }`
 
@@ -59,7 +60,7 @@ void main() {
   vec3 draft = vec3(-.22*p.x,.51+.27*air,-.21*p.z);
   vec3 v = sampleCell(cell).rgb*2.;
   vec3 origin = q-(v+draft)*vec3(.625,1.,1.)*dt;
-  v = currentAt(origin);
+  v = windAt(origin).xyz;
 
   // Heating the rear face and heating the near face create different
   // plumes. A small amount of the fine tracer survives on narrow jets.

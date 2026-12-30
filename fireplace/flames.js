@@ -25,6 +25,7 @@ vec2 view(vec2 st) { return st * lens.xy + lens.zw; }
 vec4 noise4(vec2 p) { return textureLod(turbulence, p, 0.); }
 float sat(float x) { return clamp(x, 0., 1.); }
 float sq(float x) { return x*x; }
+float draftSpeed() { return .465+.29*air+.125*power; }
 // Three area lights share the same center of emission across the room,
 // firebox, grate and timber passes. The map never leaves the GPU.
 vec4 firelight(int zone) {
@@ -38,7 +39,6 @@ export const advect = `
 in vec2 uv;
 out vec4 result;
 uniform float dt;
-uniform float swirl;
 uniform sampler2D freshGas;
 uniform sampler2D activity;
 uniform sampler2D projectedWind;
@@ -50,33 +50,31 @@ vec2 whirl(vec2 p) {
   return textureLod(vortices,p,0.).xy - .5;
 }
 
-vec2 wind(vec2 p, vec2 offset) {
-  vec2 q = vec2(p.x * 1.12,p.y * .79 - t * .50);
-  q.x += .017 * sin(13. * p.y - swirl + offset.y * 13.) * (.45 + p.y);
-  vec2 eddies = whirl(.52 * q + offset + vec2(.047 * t, 0.));
-  vec2 roll = whirl(1.31 * (q + eddies * .026) + offset + vec2(-.061 * t, -.14 * t));
-  // Lift the small eddies with the column so the edges fold without
-  // boiling in place. A second, finer wake breaks up long straight jets.
-  vec2 flow = eddies * 1.02 + roll * .81;
-  if (detail > 0) flow += .43 * whirl((q + roll * .051) * 3.25 + vec2(.17*t,-.45*t) + offset);
-  if (detail > 1) flow += .115 * whirl(6.3 * q + vec2(-.024*t,-.83*t) + offset);
-  float h = smoothstep(.13, .67, p.y);
-  // Inward entrainment increases with height. Hot gas accelerates upwards.
-  return vec2(flow.x * (.59 + .24 * h) - p.x * (.16 + h * .52),
-              max(.18, .36 + .26 * air + .21 * power + flow.y * .72 + .15 * h));
+vec2 fineWind(vec2 p, vec2 offset, float spin) {
+  vec2 q = vec2(1.47*p.x,1.09*p.y-.72*t);
+  vec2 roll = whirl(q + offset + vec2(.023*t,0.));
+  vec2 flow = roll*(.37+.56*spin);
+  if (detail > 0) flow += (.24+.61*spin)*whirl(2.39*(q+.03*roll)+offset+vec2(-.055*t,.077*t));
+  if (detail > 1) flow += (.055+.24*spin)*whirl(4.8*q + vec2(.04*t,-.18*t) + offset);
+  return flow*vec2(.81,.63);
 }
 
 void main() {
   vec2 p = vec2((uv.x - .5) * 1.6, uv.y);
-  vec2 v1 = wind(p, vec2(.2, .6));
-  vec2 v2 = wind(p, vec2(.73, .18));
-  vec2 v3 = wind(p, vec2(.42, .02));
+  // Keep the smallest rolls near the vortices that produced them.
+  // Each layer inherits the spin at its own depth in the plume.
+  vec4 layer = textureLod(activity,uv,0.);
+  vec3 spin = smoothstep(vec3(.276),vec3(.498),layer.rgb);
+  vec2 v1 = fineWind(p, vec2(.2, .6),spin.x);
+  vec2 v2 = fineWind(p, vec2(.73, .18),spin.y);
+  vec2 v3 = fineWind(p, vec2(.42, .02),spin.z);
   vec4 source = textureLod(freshGas,uv,0.);
   vec4 velocity = 2.*(textureLod(projectedWind,uv,0.)-128./255.);
-  vec2 nearFlow = 2.*(vec2(textureLod(activity,uv,0.).a,source.a)-128./255.);
-  v1 = v1 * vec2(.83,.81) + velocity.xy*vec2(1.22,.49);
-  v2 = v2 * vec2(.83,.80) + velocity.zw*vec2(1.18,.48);
-  v3 = v3 * vec2(.85,.81) + nearFlow*vec2(1.2,.47);
+  vec2 nearFlow = 2.*(vec2(layer.a,source.a)-128./255.);
+  vec2 draft = vec2(0.,draftSpeed());
+  v1 += draft + velocity.xy;
+  v2 += draft + velocity.zw;
+  v3 += draft + nearFlow;
   vec4 rear = textureLod(field, toUV(p - dt * v1), 0.);
   vec4 middle = textureLod(field, toUV(p - dt * v2), 0.);
   vec4 front = textureLod(field, toUV(p - dt * v3), 0.);
@@ -84,7 +82,8 @@ void main() {
   vec4 eddies = noise4(1.45 * p + vec2(.03, -.91) * t);
   // Linear heat loss plus rapid cooling where fuel has mixed with air.
   float fade = 1.25 / (.46 + .75 * power);
-  body -= dt * (fade * vec3(.91, 1.12, 1.24) + (eddies.xyz - .5) * 1.1
+  vec3 losses = fade*vec3(.91,1.12,1.24)*(1.1+.18*spin);
+  body -= dt * (losses + (eddies.xyz - .5) * 1.1
     + .8 * (1. - smoothstep(vec3(.0), vec3(.2), body)));
   // Match the gas jets on both sides of every fracture. A cool gap
   // between two separated pieces can no longer ignite a tracer.

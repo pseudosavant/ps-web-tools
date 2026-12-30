@@ -705,7 +705,6 @@ export class Renderer {
       const now = this.time - (steps - i - 1) * step
       this.env[0] = now % 5000
       gl.uniform4fv(plume.env,this.env)
-      gl.uniform1f(plume.swirl,(now * 5.3) % (2 * Math.PI))
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.next.fb)
       gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
       gl.drawArrays(gl.TRIANGLES,0,3)
@@ -797,8 +796,8 @@ export class Renderer {
     this.time += dt
     const now = this.time
     // Keep sub-frame precision after long sessions. Every texture drift
-    // traverses an integer number of tiles in 5000 seconds. The oscillator,
-    // fuel, sparks and the advected field continue across that boundary.
+    // traverses an integer number of tiles in 5000 seconds. The fuel,
+    // sparks and the advected field continue across that boundary.
     env[0] = now % 5000
     env[1] = state.fire
     env[2] = state.coals

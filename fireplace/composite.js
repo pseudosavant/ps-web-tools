@@ -1,14 +1,28 @@
-import { windGrid } from './flow.js'
+import { carrier } from './volume.js'
 
 // Mark gas that could contribute light or smoke to each third of a ray.
 // A sample midway between four cells gives their mean. Scale the test
 // for a single hot corner and include an extra slice on either side.
-export const occupied = windGrid + `
+export const occupied = carrier + `
 in vec2 uv;
 layout(location=0) out vec4 result;
 layout(location=1) out vec4 fuel;
 layout(location=2) out vec4 drift;
 uniform highp sampler3D gases;
+
+vec3 layerVelocity(float z) {
+  vec2 screen = vec2((uv.x-.5)*1.6,uv.y);
+  vec3 p = ray(screen,z-.5);
+  vec4 flow = windAt(vec3(uv,z));
+  vec4 noise;
+  vec3 velocity = velocityAt(p,flow,noise);
+  // Motion along the viewing ray expands the projection. Store the
+  // departure from the chimney draft to leave headroom in the atlas.
+  vec2 projected = (velocity.xy + (screen-vec2(0.,.5))*(velocity.z/3.1))/(1.-p.z/3.1);
+  projected.y -= draftSpeed();
+  return vec3(projected,flow.w);
+}
+
 void main() {
   int layers = textureSize(gases,0).z;
   vec3 found = vec3(0.);
@@ -35,12 +49,15 @@ void main() {
   // Sample the 3D current at each plume's thermal centroid. Store
   // the near velocity in the two remaining alpha channels.
   depth /= mass;
-  vec2 rear = currentAt(vec3(uv,depth.r)).xy;
-  vec2 middle = currentAt(vec3(uv,depth.g)).xy;
-  vec2 front = currentAt(vec3(uv,depth.b)).xy;
-  result = vec4(found,neutral+.5*front.x);
+  vec3 rear = layerVelocity(depth.r);
+  vec3 middle = layerVelocity(depth.g);
+  vec3 front = layerVelocity(depth.b);
+  // Spare range in each occupied channel carries the strength of
+  // the local curl. Even a still cell survives the mip filter.
+  vec3 curl = vec3(rear.z,middle.z,front.z);
+  result = vec4(found*(.25+.75*curl),neutral+.5*front.x);
   fuel = vec4(peak,neutral+.5*front.y);
-  drift = neutral+.5*vec4(rear,middle);
+  drift = neutral+.5*vec4(rear.xy,middle.xy);
 }`
 
 // Accumulate the volume into three depth ranges. Store their individual
