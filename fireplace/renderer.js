@@ -465,14 +465,18 @@ export class Renderer {
       const [x0,y0,z0,x1,y1,z1,r] = (blocks ? this.toy.pile : pile)[i]
       const out = endpoints[i]
       const wobble = (seed - .5) * .043
-      const radius = r * (blocks ? 1 : .67 + .33 * Math.sqrt(fuel)) * Math.sqrt(visibility)
+      const scale = blocks ? 1 : logs[i].thickness * (.67 + .33 * Math.sqrt(fuel))
+      const radius = r * scale * Math.sqrt(visibility)
+      // Trim both ends equally to keep the midpoint and draw order fixed.
+      const trim = blocks ? 0 : logs[i].trim
+      const dx = (x1-x0)*trim, dz = (z1-z0)*trim
       const fall = drop * (.84 + .04 * i)
       const shrink = blocks ? 0 : settle
-      out[0] = x0 + wobble + .08 * shrink
-      out[2] = z0
+      out[0] = x0 + dx + wobble + .08 * shrink
+      out[2] = z0 + dz
       out[3] = radius
-      out[4] = x1 + wobble - .075 * shrink
-      out[6] = z1
+      out[4] = x1 - dx + wobble - .075 * shrink
+      out[6] = z1 - dz
       out[7] = (seed - .5) * .82 + .23 * settle
       const tilt = (y1-y0) * (1 - .66 * settle) + wobble
       sections.supports.fit(out,sections.beneath,count,tilt)

@@ -405,3 +405,24 @@ test('changing simulation detail releases both gas projection textures', () => {
     assert.equal(r.activity.height*2,r.gas.height)
   }
 })
+
+test('thicker refills last longer and a new cut changes length around a fixed midpoint', () => {
+  function refill(seed, cut) {
+    const f = new Fire(undefined, () => .5)
+    const r = new Renderer(null,defaults)
+    const choices = [seed,cut]
+    f.random = () => choices.shift() ?? .5
+    f.update(0,{mode:'realistic'})
+    assert.ok(f.addLog())
+    r.position(f)
+    const a = r.endpoints[5]
+    assert.equal(f.remaining,Math.max(...f.logs.map(log => log.left)) / f.rate)
+    return {length:Math.hypot(a[4]-a[0],a[6]-a[2]), radius:a[3],
+      x:a[0]+a[4], z:a[2]+a[6], life:f.logs[5].life}
+  }
+  const thin = refill(.01,.01), thick = refill(.99,.01), long = refill(.99,.99)
+  assert.ok(thick.radius > thin.radius && thick.life > thin.life)
+  assert.ok(long.length > thick.length)
+  assert.equal(long.radius,thick.radius)
+  assert.ok(Math.abs(long.x-thick.x) < 1e-6 && Math.abs(long.z-thick.z) < 1e-6)
+})

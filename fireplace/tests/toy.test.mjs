@@ -39,6 +39,20 @@ test('all piece indices stay within their vertex buffers', () => {
   }
 })
 
+test('the direct view and floor reflection each draw only the facing stud cap', () => {
+  const {vertices,indices,cap} = shape(4)
+  assert.ok(cap>0 && cap%3===0)
+  for (const i of indices.slice(0,cap)) assert.equal(vertices[i*6+4],-1)
+  for (const i of indices.slice(-cap)) assert.equal(vertices[i*6+4],1)
+  // The eye and its reflection see every clear piece from opposite sides.
+  const glass = model()[4]
+  for (let i=0; i<glass.length; i+=16) {
+    assert.equal(glass[i+12],1)
+    assert.ok(.074*(glass[i+1]+glass[i+5])<.5)
+    assert.ok(.074*(glass[i+1]-glass[i+5])>-.5)
+  }
+})
+
 test('every round log has a joint where its two sections separate', () => {
   const cylinders = model()[1]
   assert.equal(blockPile.length,blockCuts.length)
@@ -114,5 +128,32 @@ test('clear coals draw in depth order with a separate stud on each plate', () =>
     assert.equal(coals[i+2],coals[i+18])
     assert.ok(coals[i+4] > coals[i+20])
     assert.ok(coals[i+11] > 0)
+  }
+})
+
+test('switching rooms preserves fuel and never resizes round bricks to a real wood variant', () => {
+  for (const seed of [.01,.99]) {
+    const f = new Fire(undefined, () => seed)
+    const r = new Renderer(null,defaults)
+    r.scene = 'brick'
+    f.addLog()
+    f.addLog()
+    f.update(.6,{mode:'realistic'})
+    r.position(f)
+    const before = r.beams.slice()
+    const remaining = f.remaining
+    r.scene = 'toy'
+    r.toy = {pile:blockPile,supports:new BlockSupports(),sources:Array(7).fill(1)}
+    r.position(f)
+    for (const i of [5,6]) {
+      const a = r.endpoints[i], b = blockPile[i]
+      assert.ok(Math.abs(a[3]-b[6]) < 1e-6)
+      assert.ok(Math.abs(a[4]-a[0]-(b[3]-b[0])) < 1e-6)
+      assert.ok(Math.abs(a[6]-a[2]-(b[5]-b[2])) < 1e-6)
+    }
+    r.scene = 'brick'
+    r.position(f)
+    assert.deepEqual(r.beams,before)
+    assert.equal(f.remaining,remaining)
   }
 })

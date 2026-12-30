@@ -85,6 +85,7 @@ export class BlockSupports extends Supports {
 // Separate batches for boxes, cylinders, arch segments, balls and glass.
 export function shape(kind) {
   const vertices = [], indices = []
+  let cap = 0
   function vertex(x,y,z,nx,ny,nz) {
     vertices.push(x,y,z,nx,ny,nz)
     return vertices.length / 6 - 1
@@ -124,6 +125,7 @@ export function shape(kind) {
     }
   } else if (kind) {
     const sides = kind === 4 ? 24 : 44
+    const lower = [], upper = []
     const top = vertex(0,1,0,0,1,0), bottom = vertex(0,-1,0,0,-1,0)
     for (let i=0; i<sides; i++) {
       const angle = -2 * Math.PI * i / sides
@@ -133,9 +135,19 @@ export function shape(kind) {
       vertex(x,1,z,x,0,z)
       vertex(x,1,z,0,1,0)
       const b = 2 + (i+1) % sides * 4
-      indices.push(b,a,bottom,a+3,b+3,top)
+      if (kind === 4) {
+        lower.push(b,a,bottom)
+        upper.push(a+3,b+3,top)
+      } else indices.push(b,a,bottom,a+3,b+3,top)
+      // The clear studs are upright and stay close to the center.
+      // This rear arc faces away from both the eye and its mirror.
+      if (kind === 4 && Math.sin(angle-Math.PI/sides) < -.5) continue
       for (let j=0;j<3;j++) indices.push(a+j,b+j,b+j+1, a+j,b+j+1,a+j+1)
     }
+    // A draw range can omit the hidden cap of every clear stud.
+    indices.unshift(...lower)
+    indices.push(...upper)
+    cap = lower.length
   } else {
     // Three vertices per corner give each flat face its own normal.
     // Interpolate across the twelve bevels and eight corner triangles.
@@ -160,7 +172,7 @@ export function shape(kind) {
       }
     }
   }
-  return {vertices,indices}
+  return {vertices,indices,cap}
 }
 
 export function model() {
@@ -176,9 +188,14 @@ export function model() {
   const firebox = [0x511c10,0x3f1510,0x381711,0x531d17]
   const iron = 0x141114, mocha = 0x5b1c0b, wood = 0x862e0e
   function add(kind,x,y,z,w,h,d,r,color,axis,heat,turn=0) {
+    // The mirror only sees points below y = .30 - .8*z/3.1.
+    // Use the lowest and farthest extents and always keep moving logs.
+    const low = y - (axis === 3 || axis === 7 ? w : h)
+    const far = z - d - (turn ? h : 0)
+    const mirror = log || (axis !== 6 && y >= 0 && unit*(low+.8*far/3.1) <= .301)
     pieces[kind].push(x,y,z,log, w,h,d,r,
       (color >> 16)/255, (color >> 8 & 255)/255, (color & 255)/255, heat,
-      axis,1,turn,kind)
+      axis,mirror ? 1 : 0,turn,kind)
   }
   // Boxes use a centered X, bottom Y and front Z. Axis 1 has top studs.
   function box(x,y,z,w,h,d,color,axis=0,kind=0) {
@@ -394,6 +411,10 @@ vec3 orient(vec3 p) {
 }
 
 void main() {
+  if (reflected && mount.y < .5) {
+    gl_Position = vec4(3.,3.,3.,1.);
+    return;
+  }
   shelter = 1.;
   halfSize = size.xyz;
   local = corner * (size.xyz - size.w) + normal * size.w;
@@ -406,7 +427,7 @@ void main() {
   }
   world = .074 * p;
   dye = tint;
-  partStyle = vec4(mount.x,mount.y,mount.w,center.w);
+  partStyle = vec4(mount.x,1.,mount.w,center.w);
   float x = .074*center.x;
   if (center.w > .5) {
     int index = int(center.w)-1;
@@ -436,7 +457,7 @@ void main() {
     vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+8.)/112.),0.);
     dye.rgb *= 1. - .21*skin.g;
     partStyle.y *= .91+.15*skin.r;
-  } else {
+  } else if (mount.w == 4.) {
     dye.a *= coals * (.94+.11*sin(3.7*t+4.2*center.x+9.4*center.z));
   }
   // One moving key light per piece.
@@ -447,7 +468,6 @@ void main() {
     // below the fireplace can contribute to its reflection.
     vec2 q = vec2(world.x,-world.y+.5*(w-1.));
     gl_Position = vec4(q.x/1.552,(q.y+.10*w)*5.,-world.z*.29,w);
-    if (mount.x == 6. || center.y < 0.) gl_Position = vec4(3.,3.,3.,1.);
     return;
   }
   vec2 projected = world.xy + vec2(0.,.5*(w-1.));
@@ -510,16 +530,6 @@ void main() {
   float opening = 1. - smoothstep(.67,.84,max(x,1.47*abs(y-.48)));
   float firebox = opening * (1. - smoothstep(.52,.61,z));
   float dark = .093+.91*smoothstep(-.62,.56,z);
-  float ao = style.y*contact();
-  if (style.w < .5) {
-    vec3 stud = world/.074;
-    vec2 uv = vec2((stud.x+24.)/48.,(stud.y+4.)/32.);
-    vec2 front = textureLod(toyContact,uv,0.).rg;
-    vec2 top = textureLod(toyContact,vec2(uv.x,(stud.z+12.)/32.),0.).ba;
-    vec2 gap = abs(vec2(front.y,top.y)*(255./7.)-12.-stud.zy);
-    vec2 fade = 1.-smoothstep(vec2(.12),vec2(.8),gap);
-    ao *= 1. - dot(vec2(1.-front.x,1.-top.x)*fade,max(vec2(0.),n.zy)*.88);
-  }
   // The surrounding masonry gets a softer wash from the opening.
   float bounce = .059*flux + .048*light.y;
   if (z < -.5 && firebox > 0.) {
@@ -564,6 +574,29 @@ void main() {
       shine += hot*vec3(.44,.189,.065)*(.58+rim);
     }
   }
+  if (style.z == 4.) {
+    // The thick lip catches more of the light inside a clear round plate.
+    float height = local.y/halfSize.y;
+    float r = radial;
+    float band = smoothstep(.54,.92,abs(height));
+    float lensing = .36 + .45*band + .51*rim + .16*smoothstep(.66,.97,r);
+    vec3 lit = vec3(1.9,.018+.91*dye.g,.002);
+    vec3 color = base*.38 + shine*1.48 + lit*dye.a*lensing;
+    color += vec3(1.,.38,.018)*dye.a*pow(sat(dot(n,normalize(vec3(.42,.033,1.)))),56.);
+    color += vec3(1.,.68,.22)*dye.a*(.39*band*rim+.42*strip+.23*pow(r,10.)*band);
+    result = vec4(color,sat((z+.65)/1.4));
+    return;
+  }
+  float ao = style.y*contact();
+  if (style.w < .5) {
+    vec3 stud = world/.074;
+    vec2 uv = vec2((stud.x+24.)/48.,(stud.y+4.)/32.);
+    vec2 front = textureLod(toyContact,uv,0.).rg;
+    vec2 top = textureLod(toyContact,vec2(uv.x,(stud.z+12.)/32.),0.).ba;
+    vec2 gap = abs(vec2(front.y,top.y)*(255./7.)-12.-stud.zy);
+    vec2 fade = 1.-smoothstep(vec2(.12),vec2(.8),gap);
+    ao *= 1. - dot(vec2(1.-front.x,1.-top.x)*fade,max(vec2(0.),n.zy)*.88);
+  }
   float crown = smoothstep(.02,.19,n.y)*(1.-smoothstep(.21,.49,n.y))*(style.z == 0. ? 1. : .0);
   shine += vec3(1.,.77,.59) * crown * (.3+.32*mirror.x*mirror.x);
   vec3 color = (base+shine)*ao;
@@ -589,17 +622,6 @@ void main() {
     color += vec3(1.,.66,.55)*smoothstep(.25,.73,abs(n.x))*max(n.z,0.)*.32;
     color += vec3(.16,.038,.014)*smoothstep(1.13,1.28,x)*(1.-smoothstep(-.64,-.33,z));
   }
-  if (style.z == 4.) {
-    // The thick lip catches more of the light inside a clear round plate.
-    float height = local.y/halfSize.y;
-    float r = length(local.xz)/halfSize.x;
-    float band = smoothstep(.54,.92,abs(height));
-    float lensing = .36 + .45*band + .51*rim + .16*smoothstep(.66,.97,r);
-    vec3 lit = vec3(1.9,.018+.91*dye.g,.002);
-    color = base*.38 + shine*1.48 + lit*dye.a*lensing;
-    color += vec3(1.,.38,.018)*dye.a*pow(sat(dot(n,normalize(vec3(.42,.033,1.)))),56.);
-    color += vec3(1.,.68,.22)*dye.a*(.39*band*rim+.42*strip+.23*pow(r,10.)*band);
-  }
   if (style.x == 6. && n.y > .15) {
     float w = 1.-z/3.1;
     vec2 p = (world.xy+vec2(0.,.5*(w-1.)))/w;
@@ -615,7 +637,7 @@ void main() {
 }`
 
 function upload(gl,round,instances) {
-  const {vertices,indices} = shape(round)
+  const {vertices,indices,cap} = shape(round)
   const vao = gl.createVertexArray()
   const mesh = gl.createBuffer(), elements = gl.createBuffer(), data = gl.createBuffer()
   gl.bindVertexArray(vao)
@@ -635,7 +657,7 @@ function upload(gl,round,instances) {
     gl.vertexAttribDivisor(i+2,1)
   }
   gl.bindVertexArray(null)
-  return {vao,count:indices.length,instances:instances.length/16,release() {
+  return {vao,count:indices.length-cap,offset:2*cap,instances:instances.length/16,release() {
     gl.deleteVertexArray(vao)
     for (const b of [mesh,elements,data]) gl.deleteBuffer(b)
   }}
@@ -682,7 +704,7 @@ export class ToyHearth {
       gl.bindFramebuffer(gl.FRAMEBUFFER,reflection.fb)
       gl.viewport(0,0,reflection.width,reflection.height)
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
-      this.drawPieces()
+      this.drawPieces(true)
       gl.cullFace(gl.BACK)
       gl.viewport(0,0,renderer.surface.width,renderer.surface.height)
       gl.bindFramebuffer(gl.FRAMEBUFFER,renderer.surface.fb)
@@ -696,7 +718,7 @@ export class ToyHearth {
     gl.disable(gl.DEPTH_TEST)
   }
 
-  drawPieces() {
+  drawPieces(reflected=false) {
     const {gl} = this
     for (const part of this.parts) {
       if (part === this.parts[4]) {
@@ -706,7 +728,7 @@ export class ToyHearth {
         gl.blendFuncSeparate(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA,gl.ONE,gl.ZERO)
       }
       gl.bindVertexArray(part.vao)
-      gl.drawElementsInstanced(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,0,part.instances)
+      gl.drawElementsInstanced(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,reflected ? 0 : part.offset,part.instances)
     }
     gl.disable(gl.BLEND)
   }

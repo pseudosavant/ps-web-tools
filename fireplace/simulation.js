@@ -43,7 +43,13 @@ export class Fire {
   _place(i, fuel, automatic = false) {
     const log = this.logs[i]
     const seed = this.random()
-    let life = BURN * (0.93 + 0.14 * seed)
+    const fresh = fuel === 1
+    // Reuse the variation in drying and fracture to size the new wood.
+    // Keep the starting pile calibrated and leave room under the lintel.
+    const cut = this.random()
+    const thickness = fresh ? 0.84 + 0.24 * seed : 1
+    const trim = fresh ? 0.06 * (1 - cut) : 0
+    let life = BURN * (fresh ? thickness : 0.93 + 0.14 * seed)
     if (automatic) {
       // Stagger replenishments even after many hours. Unconstrained random
       // lifetimes can drift together and leave the grate nearly empty.
@@ -52,16 +58,15 @@ export class Fire {
       const next = last + spacing * (0.87 + 0.26 * seed)
       life = Math.min(BURN * 1.08, Math.max(BURN * 0.1, next - GLOW))
     }
-    const fresh = fuel === 1
     this.sequence++
     // Keep the same slots and objects throughout the session. New wood has
     // its own grain, drying time and point at which it breaks under load.
     Object.assign(log, {
-      seed, life, fuel, automatic, order: fresh ? this.sequence : i,
+      seed, thickness, trim, life, fuel, automatic, order: fresh ? this.sequence : i,
       left: fuel ? life * fuel + GLOW : 0,
       age: fresh ? 0 : life * (1 - fuel),
       burnAge: fresh ? 0 : life * (1 - fuel),
-      fracture: 0.24 + 0.12 * this.random(),
+      fracture: 0.24 + 0.12 * cut,
       drop: fresh && !automatic ? 1 : 0,
       settle: 0,
       visibility: fresh && automatic ? 0 : Number(fuel > 0),
