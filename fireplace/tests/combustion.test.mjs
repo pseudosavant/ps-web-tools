@@ -42,6 +42,46 @@ test('one tightly packed texture, sealed cylindrical seams and no updates while 
   assert.equal(field.data, data)
 })
 
+test('a change of burn speed preserves partial steps and leaves the surface heat clock alone', () => {
+  const {fire,field,update} = setup()
+  update(0)
+  assert.equal(update(.04),false)
+  fire.speed = 10
+  fire.paused = true
+  assert.equal(update(3),false)
+  fire.paused = false
+  assert.ok(update(.04))
+  assert.equal(field.time,.08)
+  assert.equal(field.burnStep,.44)
+  const phase = field.phase
+  fire.addLog()
+  assert.ok(update(0))
+  assert.equal(field.burnStep,0)
+  assert.equal(field.phase,phase)
+  assert.ok(update(.1))
+  assert.equal(field.burnStep,1)
+  assert.notEqual(field.phase,phase)
+})
+
+test('ash deposits faster at 10x while exposed surfaces still heat in real time', () => {
+  const run = speed => {
+    const {fire,field,update} = setup()
+    const log = fire.logs[0]
+    log.char = 0
+    log.burnAge = 0
+    fire.speed = speed
+    update(0)
+    assert.equal(field.ash.slice(0,48*15).some(value => value > 0),false)
+    log.char = .97
+    update(.1)
+    return field
+  }
+  const slow = run(1), fast = run(10)
+  const sum = field => field.ash.slice(0,48*15).reduce((a,b) => a+b,0)
+  assert.ok(sum(fast) > 9*sum(slow))
+  assert.deepEqual(fast.temperature,slow.temperature)
+})
+
 test('radiant transfer heats the facing side and follows the actual length of a neighbouring split', () => {
   const {fire, endpoints, update, pixel} = setup()
   // Two parallel billets. The shorter one sits behind the right half of the first.

@@ -48,12 +48,18 @@ export class Combustion {
     this.dustWeight = new Float64Array(RING)
     this.sources = Array.from({length: 2 * COUNT}, () => ({}))
     this.elapsed = 0
+    this.fuelElapsed = 0
+    this.burnStep = 0
+    this.phase = 0
     this.time = 0
     this.resetMask = 0
   }
 
   update(dt, fire, endpoints, cuts) {
-    if (!fire.paused && dt > 0 && Number.isFinite(dt)) this.elapsed += dt
+    if (!fire.paused && dt > 0 && Number.isFinite(dt)) {
+      this.elapsed += dt
+      this.fuelElapsed += dt * fire.speed
+    }
     const changed = this.sequence !== fire.sequence || this.out !== (fire.remaining === 0)
     if (!changed && this.elapsed < 0.08) return false
     const reset = fire.sequence - this.sequence >= COUNT
@@ -63,6 +69,9 @@ export class Combustion {
     dt = this.elapsed
     this.elapsed = 0
     this.time += dt
+    this.burnStep = this.fuelElapsed
+    this.fuelElapsed = 0
+    if (dt) this.phase = (this.phase + .61803398875) % 1
     // Each hot section illuminates every other section. Reuse its axis
     // and squared length across all 48 columns of all receiving logs.
     this.sourceCount = 0
@@ -121,8 +130,8 @@ export class Combustion {
       dustWeight[j] = 0.47 + 0.34 * slope
     }
     const warm = fresh ? 1 : -Math.expm1(-dt * 2.1)
-    const dry = fresh ? 1 : -Math.expm1(-dt / 18)
-    const deposit = fresh ? 1 : -Math.expm1(-dt / 23)
+    const dry = fresh ? 1 : -Math.expm1(-this.burnStep / 18)
+    const deposit = fresh ? 1 : -Math.expm1(-this.burnStep / 23)
     const shed = fresh ? 1 : -Math.expm1(-dt * (0.27 + 2 * fire.boost))
     // A thin skin can scorch against a hot neighbour long before the
     // new log has lost an appreciable fraction of its mass.
@@ -209,6 +218,8 @@ uniform vec4 logs[28];
 uniform float cuts[7];
 uniform int resetMask;
 uniform float dt;
+uniform float burnStep;
+uniform float rounding;
 out vec4 result;
 
 float received(vec3 p) {
@@ -250,7 +261,14 @@ void main() {
   float temp = mix(previous.r,target,1.-exp(-dt*(target > previous.r ? 4.8 : 1.9)));
   float dose = smoothstep(.56,.93,temp)*smoothstep(.08,.7,wash);
   float limit = ground.g + .34*(1.-ground.g)*dose;
-  float depth = max(max(previous.g,ground.g),min(limit,previous.g+dt*.072*dose));
+  // Round fractional increments across the surface and over time.
+  // A weak dose can add much less than half a byte per update.
+  // Match both sides of the seam. Never reverse a scorch mark.
+  float threshold = fract(rounding + .754878*float(pixel.x) + .56984*float(pixel.y%16%15));
+  float before = floor(previous.g*255.+.5);
+  float grown = before + floor(burnStep*.072*255.*dose+threshold);
+  float depth = max(before,min(grown,floor(limit*255.+.5)))/255.;
+  depth = max(depth,ground.g);
   float dust = mix(previous.b,ground.b*(1.-.87*wash),1.-exp(-dt*3.));
   result = vec4(temp,depth,dust,incident);
 }`

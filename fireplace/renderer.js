@@ -605,6 +605,8 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.heat.fb)
     this.use(scorch)
     gl.uniform1f(scorch.dt,burn.time-start)
+    gl.uniform1f(scorch.burnStep,burn.burnStep)
+    gl.uniform1f(scorch.rounding,burn.phase)
     gl.uniform4fv(scorch.logs,this.sections.data)
     gl.uniform1i(scorch.resetMask,burn.resetMask)
     gl.drawArrays(gl.TRIANGLES,0,3)

@@ -143,7 +143,10 @@ vec4 evolve(float plane) {
   float burn = gas.g*capacity/(1.+.5*capacity);
   float cooling = (.776 + .54 * g.x) / (.48 + .65*power);
   float heat = gas.r + burn * 1.03 - dt * (cooling + .51*(1.-smoothstep(.0,.2,gas.r)));
-  fuel = min(1.12,fuel*(.57 + .56*power));
+  // Broader cells flatten narrow fuel jets. Compensate at the outlet
+  // before the gas mixes, keeping the same optical model at each size.
+  float sampling = detail == 0 ? 1.08 : detail == 1 ? 1. : 0.95;
+  fuel = min(1.12,sampling*fuel*(.57 + .56*power));
   float vapour = max(gas.g-burn,.42*fuel);
   heat = max(heat,.71*fuel);
 
