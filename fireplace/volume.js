@@ -252,15 +252,20 @@ vec4 evolve(float plane,int row) {
   // before the gas mixes, keeping the same optical model at each size.
   float sampling = detail == 0 ? 1.08 : detail == 1 ? 1. : 0.95;
   fuel = min(1.12,sampling*fuel*(.57 + .56*power));
-  float vapour = max(gas.g-burn,.42*fuel);
-  heat = max(heat,.71*fuel);
+  // At the exposed face, mix part of the emitted vapour with
+  // incoming air before it rises. Use the same heat yield as above.
+  float early = .156*fuel*smoothstep(.676,.86,q.z);
+  float seedGas = .42*fuel-early;
+  float seedHeat = .71*fuel+1.03*early;
+  float vapour = max(gas.g-burn,seedGas);
+  heat = max(heat,seedHeat);
 
   // Soot builds slowly on the fuel side of the reaction zone. Stop
   // replenishing it in spent gas and let it oxidize in the rising flow.
   // Evaluate soot formation halfway through the reaction. The
   // freshly released gas sets a lower bound throughout the step.
-  float midFuel = max(.42*fuel,gas.g-.5*burn);
-  float midHeat = max(.71*fuel,.5*(heat+gas.r));
+  float midFuel = max(seedGas,gas.g-.5*burn);
+  float midHeat = max(seedHeat,.5*(heat+gas.r));
   float activeGas = smoothstep(.002,.052,midFuel);
   float target = midHeat*(1.14-.88*smoothstep(.088,.38,midFuel));
   float grow = dt*21.*activeGas;
