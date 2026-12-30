@@ -10,6 +10,54 @@ const follow = (dt,duration) => -Math.expm1(-dt/duration)
 const centerX = x => ((x+.5)/width-.5)*1.29
 const centerZ = z => .55-(z+.5)/height
 
+// Each patch sees a different part of the moving column. Look up
+// and inward so flame behind the rail can also light the front row.
+export const coalLight = `
+in vec2 uv;
+out vec4 result;
+uniform sampler2D emberBed;
+uniform sampler2D emberBase;
+uniform highp sampler3D gases;
+uniform float dt;
+uniform float rounding;
+uniform bool resetBed;
+uniform bool blocks;
+
+float radiation(vec3 p) {
+  vec2 projected = (p.xy-vec2(0.,.5))/(1.-p.z/3.1) + vec2(0.,.5);
+  vec4 gas = textureLod(gases,vec3(toUV(projected),p.z+.5),0.);
+  float hot = max(0.,gas.r+.23*gas.b-.45*gas.g);
+  return hot*(.21+1.94*gas.b);
+}
+
+void main() {
+  vec2 pos = vec2((uv.x-.5)*1.29,.55-uv.y);
+  float x = pos.x, z = pos.y;
+  float low = radiation(vec3(x,.215,z*.86));
+  float above = radiation(vec3(x*.95,.297,z*.71));
+  float side = radiation(vec3(.87*x-.054,.39,z*.61))
+             + radiation(vec3(.87*x+.054,.39,z*.61));
+  float high = radiation(vec3(.79*x,.475,z*.47));
+  float light = .49*low+.48*above+.22*side+.29*high;
+  float flame = 1.-exp(-1.49*light);
+  vec4 base = blocks ? vec4(.57,.4,0.,.5) : textureLod(emberBase,uv,0.);
+  vec4 last = textureLod(emberBed,uv,0.);
+  // The carbon core warms faster than it cools. The exposed face
+  // responds to a passing tongue on a shorter time scale.
+  float target = sat(.59*base.r+.73*flame+.22*base.b);
+  float rate = target>last.r ? 1.88 : .57;
+  float core = mix(last.r,target,1.-exp(-dt*rate));
+  float face = mix(last.a,flame,1.-exp(-dt*4.3));
+  if (resetBed) {
+    core = target;
+    face = flame;
+  }
+  // Round small changes over time, so a dim patch still cools at 120 Hz.
+  float offset = fract(dot(gl_FragCoord.xy,vec2(.75487767,.5698403))+rounding);
+  // Keep ash and impact heat from the slower bed model in G and B.
+  result = floor(255.*vec4(core,base.g,base.b,face)+offset)/255.;
+}`
+
 export class CoalBed {
   constructor() {
     this.width = width

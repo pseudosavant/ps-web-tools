@@ -432,6 +432,7 @@ uniform vec4 logs[28];
 uniform float cuts[7];
 uniform bool reflected;
 uniform sampler2D thermal;
+uniform sampler2D emberBed;
 out vec3 world;
 out vec3 face;
 out vec3 local;
@@ -515,7 +516,9 @@ void main() {
       // Less light reaches the bases of the stacked clear plates.
       dye.a *= .32 + .68*smoothstep(.58,2.45,p.y);
     }
-    dye.a *= coals * (.94+.11*sin(3.7*t+4.2*center.x+9.4*center.z));
+    vec2 bed = vec2(x/1.29+.5,.55-.019*center.z);
+    vec4 ember = textureLod(emberBed,bed,0.);
+    dye.a *= coals * (.2+.62*ember.r+.99*smoothstep(.087,.55,ember.a));
   }
   // One moving key light per piece.
   flame = mix(firelight(1),firelight(x < 0. ? 0 : 2),sat(abs(x)*2.9));

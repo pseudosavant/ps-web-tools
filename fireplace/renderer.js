@@ -7,7 +7,7 @@ import { occupied, radiance, highlights, composite, antialias } from './composit
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, fractureU, pile, Sections, skinProfiles } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
-import { CoalBed } from './coals.js'
+import { CoalBed, coalLight } from './coals.js'
 import { illumination, lightField, measure } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, insideOpening, rooms } from './architecture.js'
 
@@ -26,7 +26,7 @@ const slots = {
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
-  displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29, emberBed: 30
+  displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29, emberBed: 30, emberBase: 31
 }
 
 function program(gl, vs, fs) {
@@ -303,6 +303,7 @@ export class Renderer {
     this.plume = program(gl, vertex, advect)
     this.volume = program(gl,vertex,volume)
     this.scorch = program(gl,vertex,scorch)
+    this.coalLight = program(gl,vertex,coalLight)
     this.accelerate = program(gl,vertex,accelerate)
     this.project = program(gl,vertex,project)
     this.room = program(gl, roomVertex, room)
@@ -346,9 +347,14 @@ export class Renderer {
       if (img) this.upload(img)
       if (i === 0) this.makeCharcoal(handle,img)
     })
-    gl.activeTexture(gl.TEXTURE30)
+    gl.activeTexture(gl.TEXTURE31)
     texture(gl,false,false)
     gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.bed.width,this.bed.height)
+    gl.activeTexture(gl.TEXTURE30)
+    this.nextBed = target(gl,this.bed.width,this.bed.height,false,gl.RGBA8)
+    this.liveBed = target(gl,this.bed.width,this.bed.height,false,gl.RGBA8)
+    this.bedScene = null
+    this.bedPhase = 0
     gl.activeTexture(gl.TEXTURE22)
     texture(gl,false,false)
     gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.burn.width,this.burn.height)
@@ -679,7 +685,7 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
     if (!blocks) {
       bed.update(burn,state,burn.time-start)
-      gl.activeTexture(gl.TEXTURE30)
+      gl.activeTexture(gl.TEXTURE31)
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,bed.width,bed.height,gl.RGBA,gl.UNSIGNED_BYTE,bed.data)
     }
     gl.activeTexture(gl.TEXTURE22)
@@ -700,6 +706,26 @@ export class Renderer {
     this.heat = previous
     gl.activeTexture(gl.TEXTURE13)
     gl.bindTexture(gl.TEXTURE_2D,this.thermal.tex)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
+  lightCoals(dt) {
+    const reset = this.bedScene !== this.scene
+    if (!reset && !dt) return
+    const {gl,coalLight,liveBed,nextBed} = this
+    gl.bindFramebuffer(gl.FRAMEBUFFER,nextBed.fb)
+    gl.viewport(0,0,nextBed.width,nextBed.height)
+    this.use(coalLight)
+    this.bedPhase = (this.bedPhase+.61803398875)%1
+    gl.uniform1f(coalLight.rounding,this.bedPhase)
+    gl.uniform1f(coalLight.dt,dt)
+    gl.uniform1i(coalLight.resetBed,reset)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    this.liveBed = nextBed
+    this.nextBed = liveBed
+    this.bedScene = this.scene
+    gl.activeTexture(gl.TEXTURE30)
+    gl.bindTexture(gl.TEXTURE_2D,nextBed.tex)
     gl.activeTexture(gl.TEXTURE0)
   }
 
@@ -742,7 +768,10 @@ export class Renderer {
   }
 
   event(...args) {
-    if (args[0] === 'restart') this.bed.ready = false
+    if (args[0] === 'restart') {
+      this.bed.ready = false
+      this.bedScene = null
+    }
     queueBurst(this,...args)
   }
   emitSparks() { emitSparks(this) }
@@ -831,6 +860,7 @@ export class Renderer {
     this.heatWood(dt,state)
     this.emitSparks()
     this.simulate(dt)
+    this.lightCoals(dt)
     gl.viewport(0,0,24,16)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.glare.fb)
     this.use(this.lightField)

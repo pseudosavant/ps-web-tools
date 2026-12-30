@@ -291,15 +291,17 @@ void main() {
     vec4 ash = noise4(world.xz * vec2(5.,6.));
     float grain = noise4(world.xz * 15.).b;
     vec4 deposit = textureLod(emberBed,bed,0.);
-    float pulse = noise4(world.xz * 1.26 + vec2(.031,-.019)*t).r;
-    float embers = coals*(.66 + .58*deposit.r + .66*deposit.b);
-    float residue = .49*(deposit.g-.45);
-    float direct = (1.-.56*deposit.a)*nearest.w / (.61 + 2.7*dot(toGas,toGas));
+    // The thin crust follows passing flames. The core stays hot
+    // longer and only the hottest parts shine through ash.
+    float pulse = smoothstep(.081,.59,deposit.a);
+    float embers = coals*(.502 + .76*deposit.r + .25*(pulse-.51) + .68*deposit.b);
+    float residue = .49*(deposit.g-.45)+.12*(.5-pulse);
+    float direct = (1.-.47*deposit.r)*nearest.w / (.61 + 2.7*dot(toGas,toGas));
     if (st.x < -.5) {
       vec3 c = texture(clinker,bed).rgb;
       float front = smoothstep(.68,1.,st.z);
       float crust = smoothstep(.42,.84,.47*st.y+.53*grain+.19*front-.27*c.g+residue);
-      float glow = embers*(1.04 + .61*(pulse-.5) + .42*(ash.g-.5)) * (1.-.77*front);
+      float glow = embers*(1.04 + .65*(pulse-.48) + .42*(ash.g-.5)) * (1.-.77*front);
       vec3 color = c * vec3(1.22,.91,.68)*glow;
       color += vec3(.36,.13,.021)*glow*glow*(.65+c.r);
       float diffuse = direct*sat(dot(n,direction));
@@ -315,7 +317,7 @@ void main() {
     vec3 flake = normalize(mix(n,radial,.33));
     float top = max(0.,flake.y);
     float dust = smoothstep(.29,.82,.53*ash.x+.47*grain+.19*top-.16*st.x+residue);
-    float heat = sat(st.x + .43*pulse + .23*ash.y - .39*top - .32*grain) * embers;
+    float heat = sat(st.x + .49*pulse + .23*ash.y - .39*top - .32*grain) * embers;
     float diffuse = direct*sat(dot(flake,direction));
     vec3 color = vec3(.047,.035,.032) + vec3(.61,.54,.47) * top * dust * .44;
     color *= (.15 + .42*lamp + .41*lit + vec3(1.33,.87,.56)*diffuse) * (.48 + .81*ash.w);

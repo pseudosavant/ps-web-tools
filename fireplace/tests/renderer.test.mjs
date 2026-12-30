@@ -551,6 +551,39 @@ test('gas rounding advances once per transport step across all depth batches', (
   }
 })
 
+test('moving coals use fresh history on restart or scene change and stay still on pause', () => {
+  const calls = []
+  const gl = {
+    TEXTURE30:30, TEXTURE0:0,
+    bindFramebuffer(_,fb) { this.fb = fb },
+    viewport() {}, uniform1f() {},
+    uniform1i(_,reset) { this.reset = reset },
+    activeTexture(slot) { this.slot = slot },
+    bindTexture(_,tex) { this.tex = tex },
+    drawArrays() { calls.push([this.fb,this.tex,this.reset]) }
+  }
+  const r = new Renderer(gl,defaults)
+  r.scene = 'brick'
+  r.use = () => {}
+  r.coalLight = {}
+  r.bedPhase = 0
+  r.liveBed = {fb:1,tex:'a'}
+  r.nextBed = {fb:2,tex:'b'}
+  gl.tex = 'a'
+  r.lightCoals(0)
+  const phase = r.bedPhase
+  r.lightCoals(0)
+  assert.equal(r.bedPhase,phase)
+  r.lightCoals(1/60)
+  r.scene = 'toy'
+  r.lightCoals(0)
+  r.event('restart',1,0,2)
+  r.lightCoals(1/60)
+  assert.deepEqual(calls,[[2,'a',true],[1,'b',false],[2,'a',true],[1,'b',true]])
+  assert.equal(gl.tex,r.liveBed.tex)
+  assert.equal(gl.slot,gl.TEXTURE0)
+})
+
 test('a paused resize rebinds the tracer texture without stepping the gas', () => {
   const bindings = []
   const gl = {TEXTURE_2D:3553,bindTexture: (...args) => bindings.push(args)}
