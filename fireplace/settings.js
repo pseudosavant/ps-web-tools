@@ -16,7 +16,7 @@ const ranges = {
   ambientVolume: [0, 100], scale: [25, 100], timer: [0, 240]
 }
 const choices = {
-  scene: ['brick', 'stone', 'steel', 'stove'],
+  scene: ['brick', 'stone', 'steel', 'stove', 'toy'],
   look: ['natural', 'cinema', 'vivid', 'ink'],
   mode: ['endless', 'realistic', 'wind'],
   ambience: ['quiet', 'off', 'rain', 'storm', 'wind'],

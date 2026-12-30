@@ -97,7 +97,7 @@ function markup(canExpand) {
             <div data-row>${button('restart', 'Start a new fire')}</div>
           </div>
           <div id="panel-view" role="tabpanel" aria-labelledby="tab-view">
-            ${choices('scene', 'Fireplace', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove'})}
+            ${choices('scene', 'Fireplace', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove', toy:'Blocks'})}
             ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink'})}
             ${slider('zoom', 'Zoom', 100, 450)}
             <div class="choices framing" data-row role="group" aria-label="Framing presets">
@@ -183,7 +183,7 @@ function setButton(button, symbol, label) {
   setText(button.querySelector('span'), label)
 }
 
-const closeupY = { brick: 28, stone: 32, steel: 38, stove: 26 }
+const closeupY = { brick: 28, stone: 32, steel: 38, stove: 26, toy: 28 }
 function preset(name, scene) {
   return {
     zoom: name === 'closeup' ? 245 : name === 'hearth' ? 162 : defaults.zoom,

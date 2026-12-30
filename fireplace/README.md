@@ -49,9 +49,9 @@ The performance overlay reports the actual drawing buffer, frame rate, p95 frame
 
 **Settings → Graphics → Check WebGPU** requests an adapter and device, runs a tiny compute shader, verifies the returned value and releases the test device. It leaves the fireplace renderer and bookmark unchanged. A pass confirms compute support on that browser. It does not measure frame rate.
 
-## Planned scene
+## Toy bricks
 
-After the realistic fireplaces, add a LEGO fireplace. Build the full surround, mantel, firebox, grate and logs from interlocking bricks. Give the flames a distinct appearance with translucent pieces and glowing studs for embers. Keep the live fire, lighting and tending controls.
+Choose **Settings → View → Blocks** or [open the interlocking-brick fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy). The mantel, firebox, grate, logs and coals are built from individual pieces. The molded flame shapes react to the live fire and the mantel clock follows local time during playback. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
 
 ## Local checks
 

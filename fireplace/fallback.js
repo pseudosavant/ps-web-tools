@@ -1,4 +1,4 @@
-import { rooms } from './architecture.js'
+import { rooms, clockHands } from './architecture.js'
 
 // In software mode only the moving sheet of fire needs per-pixel work.
 // Keep the masonry, fuel and ash at the resolution of the main canvas.
@@ -42,6 +42,136 @@ function ash(image) {
   return layer
 }
 
+function tile(ctx, x, y, w, h, color) {
+  ctx.fillStyle = color
+  ctx.fillRect(x, y, w, h)
+  ctx.fillStyle = '#fff7ce3d'
+  ctx.fillRect(x + 1, y + 1, w - 2, h * 0.12)
+  ctx.strokeStyle = '#11090799'
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1)
+}
+
+function stud(ctx, x, y, r, color, h = r) {
+  ctx.beginPath()
+  ctx.ellipse(x, y, r, h, 0, 0, 2 * Math.PI)
+  ctx.fillStyle = color
+  ctx.fill()
+  ctx.strokeStyle = '#13080aa6'
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.ellipse(x, y, r * 0.85, h * 0.85, 0, 3.5, 5.8)
+  ctx.strokeStyle = '#ffecb87d'
+  ctx.stroke()
+}
+
+// Cache the molded surfaces once. Draw each layer with its own light.
+function toyLayer(width, height) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 2 * width
+  canvas.height = 2 * height
+  const ctx = canvas.getContext('2d')
+  ctx.scale(2, 2)
+  return ctx
+}
+
+function toyRoom() {
+  const ctx = toyLayer(960, 540)
+  const rows = (x, y, w, h, count, size, colors) => {
+    for (let j = 0; j < count; j++) {
+      for (let a = x, i = 0; a < x + w; i++) {
+        const width = Math.min(x + w - a, !i && j % 2 ? size / 2 : size)
+        tile(ctx, a, y + j * h, width, h, colors[(i + j * 2) % colors.length])
+        a += width
+      }
+    }
+  }
+  rows(0, 0, 960, 18, 25, 64, ['#19333e', '#1d3842', '#162d39'])
+  rows(0, 450, 960, 18, 5, 90, ['#825040', '#72362c'])
+  rows(262, 212, 426, 20, 12, 60, ['#441d18', '#301012', '#52221c'])
+  for (const x of [262, 628]) rows(x, 212, 60, 24, 10, 40, ['#862b18', '#77251b'])
+  const red = ['#a92217', '#dc3e22', '#c1311a', '#bd2618']
+  rows(131, 146, 688, 22, 3, 88, red)
+  for (const x of [131, 688]) {
+    rows(x, 212, 131, 24, 10, 88, red)
+    for (const y of [306, 402]) {
+      for (let i = 0; i < 6; i++) stud(ctx, x + 11 + 22 * i, y, 7, '#d13a22')
+    }
+    tile(ctx, x - 7, 444, 145, 20, '#77301e')
+    tile(ctx, x - 7, 443, 145, 8, '#db8124')
+    tile(ctx, x + 20, 148, 91, 20, '#622419')
+    tile(ctx, x + 34, 168, 63, 30, '#75291a')
+  }
+  tile(ctx, 454, 183, 42, 34, '#cb5920')
+  stud(ctx, 475, 200, 11, '#ffba39')
+  rows(75, 102, 800, 18, 1, 100, ['#6f3021', '#663027'])
+  tile(ctx, 75, 120, 800, 9, '#eb952a')
+  tile(ctx, 103, 129, 744, 17, '#213b48')
+  tile(ctx, 206, 71, 77, 31, '#128988')
+  for (let i = 0; i < 3; i++) {
+    stud(ctx, 220 + i * 24, 86, 7, '#24aeac')
+    tile(ctx, 644 + 6 * i, 82 - 20 * i, 122 - 4 * i, 20, ['#1e8588', '#efa32f', '#ae261a'][i])
+    tile(ctx, 650 + 6 * i, 86 - 20 * i, 110 - 4 * i, 12, '#efca8a')
+  }
+  tile(ctx, 213, 51, 63, 20, '#5b9e43')
+  stud(ctx, 244, 44, 17, '#efb91a')
+  stud(ctx, 244, 44, 8, '#eb541f')
+  stud(ctx, 475, 62, 40, '#163748')
+  stud(ctx, 475, 62, 34, '#ffbf67')
+  rows(80, 464, 790, 19, 3, 92, ['#1f435d', '#274866'])
+  for (let x = 92; x < 870; x += 23) stud(ctx, x, 464, 8, '#496780', 4)
+  return ctx.canvas
+}
+
+function toyCoals() {
+  const ctx = toyLayer(640, 110)
+  const colors = ['#ff6820', '#ffb21f', '#501b20', '#d83810', '#ffd039']
+  for (let i = 0; i < 51; i++) {
+    const x = 2 + i % 17 * 37, y = 11 + Math.floor(i / 17) * 29
+    tile(ctx, x, y, 37, 32, colors[i % 5])
+    stud(ctx, x + 18, y, 12, colors[i % 5], 6)
+  }
+  return ctx.canvas
+}
+
+function toyLog() {
+  const ctx = toyLayer(300, 70)
+  tile(ctx, 0, 12, 300, 55, '#883916')
+  tile(ctx, 0, 54, 300, 14, '#36141b')
+  tile(ctx, 0, 6, 300, 10, '#be5c24')
+  for (let x = 19; x < 300; x += 37.5) {
+    stud(ctx, x, 36, 12, '#883916')
+    stud(ctx, x, 6, 11, '#c56d2f', 5)
+  }
+  return ctx.canvas
+}
+
+function toyFire(ctx, power, t) {
+  ctx.clearRect(0, 0, W, H)
+  for (let i = 0; i < 9; i++) {
+    const sway = noise(i * 11, t * 0.59)
+    const h = power * (0.55 + 0.42 * noise(i * 23, t * 0.81)) * (1 - (i - 4) ** 2 / 25)
+    ctx.save()
+    ctx.translate(24 + i * 24, H)
+    ctx.transform(1, 0, -0.22 * h * sway, h, 0, 0)
+    for (const color of ['#ff471de8', '#ffae14', '#fff187']) {
+      ctx.beginPath()
+      ctx.moveTo(-16, 0)
+      ctx.lineTo(-22, -55)
+      ctx.lineTo(-10, -42)
+      ctx.lineTo(-14, -92)
+      ctx.lineTo(7, -147)
+      ctx.lineTo(4, -99)
+      ctx.lineTo(18, -50)
+      ctx.lineTo(27, -75)
+      ctx.lineTo(16, 0)
+      ctx.fillStyle = color
+      ctx.fill()
+      ctx.scale(0.66, 0.73)
+    }
+    ctx.restore()
+  }
+}
+
 export class Fallback {
   constructor(canvas, settings, sceneFailed) {
     this.sceneFailed = sceneFailed
@@ -57,10 +187,14 @@ export class Fallback {
     this.flame = this.sheet.getContext('2d')
     this.pixels = this.flame.createImageData(W, H)
     this.sources = new Float32Array(W)
-    for (const key of ['coals', 'char', 'wood', settings.scene]) this.load(key)
+    if (settings.scene !== 'toy') {
+      for (const key of ['coals', 'char', 'wood']) this.load(key)
+    }
+    this.load(settings.scene)
   }
 
   load(name) {
+    if (name === 'toy') return this.textures.toy ??= toyRoom()
     if (!this.textures[name]) {
       const image = this.textures[name] = new Image()
       image.onload = () => { this.dirty = true }
@@ -89,6 +223,7 @@ export class Fallback {
   // Convect two scales of noise past a row of changing heat sources.
   // Distort the coordinates before sampling to curl and split the tongues.
   fire(state) {
+    if (this.scene === 'toy') return toyFire(this.flame, Math.min(1, state.fire), this.rise)
     const t = this.time, heat = this.sources, data = this.pixels.data
     const ink = this.settings.look === 'ink'
     for (let x = 0; x < W; x++) {
@@ -125,6 +260,16 @@ export class Fallback {
     ctx.translate(x, mix(429, y + log.settle * 36, support) - log.drop * 445)
     ctx.rotate(tilt * support * (1 - log.settle * 0.45) + log.drop * 0.24)
     ctx.scale(width / 300, h / 60)
+    if (this.scene === 'toy') {
+      ctx.globalAlpha = log.visibility
+      this.billet ??= toyLog()
+      ctx.drawImage(this.billet, -150, -40, 300, 70)
+      ctx.globalAlpha *= 0.4 * log.char + 0.35 * (1 - light)
+      ctx.fillStyle = '#1d0803'
+      ctx.fillRect(-150, -27, 300, 54)
+      ctx.restore()
+      return
+    }
     ctx.beginPath()
     ctx.moveTo(-146, -27)
     for (let x = -140; x <= 140; x += 8) ctx.lineTo(x, -28 + noise(x / 15, 32 * log.seed) * 4)
@@ -177,9 +322,26 @@ export class Fallback {
     ctx.fillRect(0, 0, 960, 540)
     if (state.fade === 0) return
     if (this.load(scene)) this.scene = scene
-    const back = this.textures[this.scene], coals = this.load('coals')
-    ctx.globalAlpha = 0.14 + light * 0.48
+    const toy = this.scene === 'toy'
+    const back = this.textures[this.scene], coals = !toy && this.load('coals')
+    ctx.globalAlpha = toy ? 0.44 + light * 0.54 : 0.14 + light * 0.48
     if (back) ctx.drawImage(back, 0, 0, 960, 540)
+    if (toy) {
+      const minute = Math.floor(Date.now()/60000)
+      if (this.minute !== minute) {
+        this.minute = minute
+        this.hands = clockHands(minute)
+      }
+      const [m,h] = this.hands
+      ctx.beginPath()
+      ctx.moveTo(475+18*Math.cos(h),62-18*Math.sin(h))
+      ctx.lineTo(475,62)
+      ctx.lineTo(475+26*Math.cos(m),62-26*Math.sin(m))
+      ctx.strokeStyle = '#34141c'
+      ctx.lineWidth = 3
+      ctx.stroke()
+      ctx.lineWidth = 1
+    }
     const box = rooms[this.scene || scene]
     const viewport = box.unit * 540/941
     ctx.translate(box.cx * 960/1672 - viewport * 8/9, (box.floor - box.unit) * 540/941)
@@ -196,7 +358,11 @@ export class Fallback {
     ctx.rect(480 - 540 * box.radius/box.unit,540 - 540 * (box.floor-box.top)/box.unit,
       1080 * box.radius / box.unit,540 * (box.floor - box.top)/box.unit)
     ctx.clip()
-    if (coals) {
+    if (toy) {
+      ctx.globalAlpha = 0.15 + 0.85 * state.coals
+      this.blocks ??= toyCoals()
+      ctx.drawImage(this.blocks, 166, 431, 640, 110)
+    } else if (coals) {
       ctx.globalAlpha = state.coals
       this.ash ??= ash(coals)
       ctx.drawImage(this.ash, 30, 375)
@@ -248,6 +414,7 @@ export class Fallback {
       ctx.ellipse(x + 8.5, 393, 8.5, 3, 0, 0, Math.PI * 2)
       ctx.fillStyle = '#77331a'
       ctx.fill()
+      if (toy) stud(ctx, x + 8.5, 462, 9, x === 154 || x === 802 ? '#ffc43c' : '#444960')
     }
     ctx.fillStyle = '#ffb64e'
     for (let i = this.sparks.length - 1; i >= 0; i--) {

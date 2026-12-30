@@ -16,6 +16,15 @@ export const rooms = {
       [452,1215,306,787,.59],[733,940,17,139,.65]]}
 }
 
+// The block diorama shares the brick room's camera and opening.
+rooms.toy = rooms.brick
+
+export function clockHands(minute) {
+  const now = new Date(minute*60000)
+  const m = now.getMinutes(), h = now.getHours()%12 + m/60
+  return [Math.PI*(.5-m/30),Math.PI*(.5-h/6)]
+}
+
 // Screen in the unit-square room, then a calibrated perspective crop into
 // hearth space. Use the same transforms for the mesh, shaders and fallback.
 export function frame(lens, plate, width, height, settings, scene) {

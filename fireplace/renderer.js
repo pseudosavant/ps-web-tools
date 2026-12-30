@@ -20,7 +20,7 @@ const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
-  scatter: 18, gases: 19, opticsMap: 20
+  scatter: 18, gases: 19, opticsMap: 20, toyContact: 21
 }
 
 function program(gl, vs, fs) {
@@ -164,7 +164,9 @@ export class Renderer {
     const gl = this.gl
     this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
     this.requested = this.scene = this.settings.scene
-    const bitmaps = Promise.all(['char','wood','coals',this.scene,this.scene+'-wide'].map(image))
+    const blocks = this.scene === 'toy'
+    const bitmaps = Promise.all([image('char'), image('wood'), image('coals'),
+      blocks ? null : image(this.scene), blocks ? null : image(this.scene+'-wide')])
     this.plume = program(gl, vertex, advect)
     this.volume = program(gl,vertex,volume)
     this.accelerate = program(gl,vertex,accelerate)
@@ -196,12 +198,15 @@ export class Renderer {
       const handle = texture(gl)
       if (i === 3) this.surround = handle
       if (i === 4) this.exterior = handle
-      this.upload(img)
+      if (img) this.upload(img)
     })
     gl.activeTexture(gl.TEXTURE13)
     this.thermal = texture(gl,false,false)
     gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.burn.width,this.burn.height)
-    this.buildRoom()
+    if (blocks) {
+      const { ToyHearth } = await import('./toy.js')
+      this.toy = new ToyHearth(gl,program)
+    } else this.buildRoom()
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false)
     gl.activeTexture(gl.TEXTURE16)
@@ -246,16 +251,21 @@ export class Renderer {
     const name = this.requested = this.settings.scene
     if (name === this.scene) return
     const gl = this.gl
-    return Promise.all([image(name),image(name+'-wide')]).then(([img,wide]) => {
+    const load = name === 'toy' ? import('./toy.js') : Promise.all([image(name),image(name+'-wide')])
+    return load.then(assets => {
       if (this.settings.scene !== name || this.requested !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
-      gl.activeTexture(gl.TEXTURE5)
-      gl.bindTexture(gl.TEXTURE_2D, this.surround)
-      this.upload(img)
-      gl.activeTexture(gl.TEXTURE12)
-      gl.bindTexture(gl.TEXTURE_2D,this.exterior)
-      this.upload(wide)
+      if (name === 'toy') {
+        this.toy ??= new assets.ToyHearth(gl,program)
+      } else {
+        gl.activeTexture(gl.TEXTURE5)
+        gl.bindTexture(gl.TEXTURE_2D, this.surround)
+        this.upload(assets[0])
+        gl.activeTexture(gl.TEXTURE12)
+        gl.bindTexture(gl.TEXTURE_2D,this.exterior)
+        this.upload(assets[1])
+      }
       this.scene = name
-      this.buildRoom()
+      if (name !== 'toy') this.buildRoom()
       this.dirty = true
     }).catch(() => {
       if (this.requested !== name || gl.isContextLost()) return
@@ -462,8 +472,42 @@ export class Renderer {
   emitSparks() { emitSparks(this) }
   drawSparks(dt,state) { drawSparks(this,dt,state) }
 
+  drawWood(state) {
+    const { gl, solid } = this
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.enable(gl.DEPTH_TEST)
+    gl.bindVertexArray(this.models.vao)
+    this.use(solid)
+    gl.uniform4fv(solid.logs,this.beams)
+    // Draw nearer billets first to reject the occluded fragments early.
+    for (let i = this.parts.length - 1; i >= 0; i--) {
+      const part = this.parts[i]
+      if (i < pile.length) {
+        // Each split is a closed mesh with outward winding. The reverse
+        // faces of the iron and the open clinker mesh are still visible.
+        if (i === pile.length - 1) gl.enable(gl.CULL_FACE)
+        const log = state.logs[i]
+        if (log.visibility < .001) continue
+        gl.uniform1i(solid.piece,i)
+        gl.uniform4fv(solid.head,this.endpoints[i],0,4)
+        gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
+        gl.uniform4f(solid.wood,log.char,log.heat,log.settle,log.seed)
+      } else {
+        gl.uniform4f(solid.tail,0,0,0,i === pile.length ? 3 : 4)
+      }
+      gl.drawElements(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,part.offset)
+    }
+    gl.disable(gl.CULL_FACE)
+    gl.bindVertexArray(null)
+    // Put the room at the far plane, so early depth rejection skips the
+    // masonry and coal shader under opaque iron, charcoal and wood.
+    this.use(this.room)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.disable(gl.DEPTH_TEST)
+  }
+
   render(dt, state) {
-    const { gl, settings, light, env, solid } = this
+    const { gl, settings, light, env } = this
     if (gl.isContextLost()) return
     this.dirty = false
     if (settings.scene !== this.requested) this.changeScene()
@@ -502,46 +546,21 @@ export class Renderer {
     this.use(this.illumination)
     gl.uniform4fv(this.illumination.logs,this.beams)
     gl.drawArrays(gl.TRIANGLES,0,3)
-    this.lightRoom()
+    if (this.scene !== 'toy') this.lightRoom()
     const look = looks.indexOf(settings.look)
     gl.viewport(0,0,this.surface.width,this.surface.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)
-    gl.clear(gl.DEPTH_BUFFER_BIT)
-    gl.enable(gl.DEPTH_TEST)
-    gl.bindVertexArray(this.models.vao)
-    this.use(solid)
-    gl.uniform4fv(solid.logs,this.beams)
-    // Draw nearer billets first to reject the occluded fragments early.
-    for (let i = this.parts.length - 1; i >= 0; i--) {
-      const part = this.parts[i]
-      if (i < pile.length) {
-        // Each split is a closed mesh with outward winding. The reverse
-        // faces of the iron and the open clinker mesh are still visible.
-        if (i === pile.length - 1) gl.enable(gl.CULL_FACE)
-        const log = state.logs[i]
-        if (log.visibility < .001) continue
-        gl.uniform1i(solid.piece,i)
-        gl.uniform4fv(solid.head,this.endpoints[i],0,4)
-        gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
-        gl.uniform4f(solid.wood,log.char,log.heat,log.settle,log.seed)
-      } else {
-        gl.uniform4f(solid.tail,0,0,0,i === pile.length ? 3 : 4)
-      }
-      gl.drawElements(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,part.offset)
-    }
-    gl.disable(gl.CULL_FACE)
-    gl.bindVertexArray(null)
-    // Put the room at the far plane, so early depth rejection skips the
-    // masonry and coal shader under opaque iron, charcoal and wood.
-    this.use(this.room)
-    gl.drawArrays(gl.TRIANGLES,0,3)
-    gl.disable(gl.DEPTH_TEST)
+    if (this.scene === 'toy') this.toy.draw(this,look)
+    else this.drawWood(state)
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
     gl.viewport(0,0,this.layers.width*this.coverage,this.layers.height*this.coverage)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
-    this.use(this.radiance)
-    gl.uniform1i(this.radiance.look,look)
+    if (this.scene === 'toy') this.use(this.toy.flames.glow)
+    else {
+      this.use(this.radiance)
+      gl.uniform1i(this.radiance.look,look)
+    }
     gl.drawArrays(gl.TRIANGLES,0,3)
     if (this.detail) {
       gl.viewport(0,0,this.glare.width,this.glare.height)
