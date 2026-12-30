@@ -129,11 +129,16 @@ test('the lens stays in the firebox from portrait through ultrawide', () => {
       gl.drawingBufferWidth = width
       gl.drawingBufferHeight = height
       settings.zoom = zoom
-      r.resize()
-      const [x,y,left,bottom] = r.lens
-      assert.ok(x + left <= 8/9 + .0001 && left >= -8/9 - .0001)
-      assert.ok(bottom >= 0 && bottom + y <= 1)
-      assert.ok(Math.abs(x / y - width / height) < .0001)
+      for (const [frameX,frameY] of [[0,0],[50,37],[100,100],[0,100],[100,0]]) {
+        Object.assign(settings,{frameX,frameY})
+        r.resize()
+        const [x,y,left,bottom] = r.lens
+        assert.ok(x + left <= 8/9 + .0001 && left >= -8/9 - .0001)
+        assert.ok(bottom >= 0 && bottom + y <= 1.0001)
+        assert.ok(Math.abs(x / y - width / height) < .0001)
+        if (frameX === 0) assert.ok(Math.abs(left + 8/9) < .0001)
+        if (frameY === 100) assert.ok(Math.abs(bottom + y - 1) < .0001)
+      }
     }
   }
 })

@@ -161,7 +161,7 @@ export class Fallback {
   render(dt, state) {
     this.dirty = false
     const ctx = this.ctx, { width, height, style } = ctx.canvas
-    const { zoom, brightness, scene, look } = this.settings
+    const { zoom, brightness, scene, look, frameX, frameY } = this.settings
     const scale = Math.max(width / 960, height / 540) * zoom / 100
     const filter = (brightness === 100 ? '' : 'brightness(' + brightness / 100 + ') ') + looks[look]
     if (this.filter !== filter) this.filter = style.filter = filter
@@ -169,7 +169,8 @@ export class Fallback {
     this.time += dt
     this.rise += dt * (2.7 + state.air * 1.1)
     const light = clamp((state.fire * 0.74 + state.coals * 0.32) * (1 + noise(this.time * 8, 2) * 0.09))
-    ctx.setTransform(scale, 0, 0, scale, (width - 960 * scale) / 2, (height - 540 * scale) * 0.65)
+    ctx.setTransform(scale, 0, 0, scale, (width - 960 * scale) * frameX / 100,
+      (height - 540 * scale) * (1 - frameY / 100))
     ctx.fillStyle = state.fade === 0 ? '#000' : '#080302'
     ctx.fillRect(0, 0, 960, 540)
     if (state.fade === 0) return

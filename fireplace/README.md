@@ -19,15 +19,23 @@ Move the pointer, tap, or press A on a connected gamepad to show the controls. C
 
 **Endless** replaces spent wood automatically. **Realistic** consumes the wood on the grate. More air and higher intensity burn it faster. **Wind down** stretches the burn to fit a chosen duration, including the final glow. The sleep timer fades the screen and audio independently. Tap or press a key to wake.
 
+When the last sparks die, the renderer leaves the cold hearth on screen and releases the screen wake lock. Room or weather sounds can continue. Add wood, start a new fire with **R** or switch to Endless to relight it.
+
+## Framing and bookmarks
+
+Pinch, scroll or use **+** and **−** to zoom. Drag the fire to position it. For a controller, open **Settings → View** and use the D-pad to adjust the framing sliders. Each slider appears when there is room to move in that direction. **Reset framing** returns to the original view and keeps the other settings.
+
 Bookmark the address bar at any time or use **Copy link** to send the same configuration to a TV. The URL updates as you adjust the controls. A bookmark restores the settings independently of device preferences and starts a fresh fire. A saved timer restarts with its full duration. Full screen and playback position are temporary.
 
-For example, [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=stone&zoom=125&ambience=rain). The `preset=1` parameter supplies a fixed baseline, so only changes need to appear in the URL. Opening the plain address uses your last local settings without a sleep timer.
+Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=stone&zoom=125&frameY=58&ambience=rain). The `preset=1` parameter supplies a fixed baseline, so only changes need to appear in the URL. Opening the plain address uses your last local settings without a sleep timer. The same framing values work on different displays. The visible area depends on the aspect ratio.
 
 ## Graphics
 
 The WebGL 2 renderer advects three layers of hot gas at a resolution set by the graphics preset. It draws split wood meshes and a forged grate, then composites fire, smoke, heat haze and sparks. The backgrounds and material maps are original generated still textures. The flames and stereo sound are synthesized during playback. A simpler Canvas 2D renderer runs when WebGL 2 is unavailable.
 
-The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. The performance overlay reports the actual drawing buffer, frame rate and build version. The console's browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
+The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
+
+The performance overlay reports the actual drawing buffer, frame rate, p95 frame time and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
 
 ## Local checks
 

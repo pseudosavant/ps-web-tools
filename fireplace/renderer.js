@@ -234,8 +234,10 @@ export class Renderer {
     const width = height * w / h
     this.lens[0] = width
     this.lens[1] = height
-    this.lens[2] = -.5 * width
-    this.lens[3] = (.5 - height * .5) * .74
+    // Store the crop as a fraction of the room available for panning.
+    // The same framing remains valid when a TV and a phone differ in aspect.
+    this.lens[2] = -8/9 + (16/9 - width) * settings.frameX / 100
+    this.lens[3] = (1 - height) * settings.frameY / 100
   }
 
   position(state) {

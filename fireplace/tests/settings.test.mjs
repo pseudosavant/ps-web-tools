@@ -5,7 +5,7 @@ import { defaults, dimensions, readSettings, sceneURL, Resolution, FrameMeter } 
 const address = 'https://example.org/tools/fireplace/?unrelated=1#old'
 const custom = {
   scene: 'stone', look: 'cinema', mode: 'wind', duration: 90,
-  intensity: 32, airflow: 94, zoom: 171, brightness: 89,
+  intensity: 32, airflow: 94, zoom: 171, frameX: 29, frameY: 81, brightness: 89,
   muted: true, volume: 32, ambience: 'storm', ambientVolume: 48,
   quality: 'quality', scale: 45, auto: false, diagnostics: true, timer: 30
 }

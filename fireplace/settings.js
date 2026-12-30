@@ -4,6 +4,7 @@ const storageKey = 'fireplace.v1'
 const preset1 = Object.freeze({
   scene: 'brick', look: 'natural', mode: 'endless', duration: 30,
   intensity: 65, airflow: 55, zoom: 100, brightness: 100,
+  frameX: 50, frameY: 37,
   muted: false, volume: 65, ambience: 'quiet', ambientVolume: 23,
   quality: 'balanced', scale: 100, auto: true, diagnostics: false, timer: 0
 })
@@ -11,7 +12,7 @@ export const defaults = preset1
 
 const ranges = {
   duration: [5, 180], intensity: [0, 100], airflow: [0, 100],
-  zoom: [100, 200], brightness: [50, 150], volume: [0, 100],
+  zoom: [100, 200], frameX: [0, 100], frameY: [0, 100], brightness: [50, 150], volume: [0, 100],
   ambientVolume: [0, 100], scale: [25, 100], timer: [0, 240]
 }
 const choices = {

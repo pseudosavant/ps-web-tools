@@ -344,7 +344,7 @@ body.hide-pointer { cursor: none }
   display: block;
   width: 100%;
   border-radius: .65em;
-  margin: 0;
+  margin: .35em 0 0;
   height: max(2.2em, 36px);
   font: inherit;
   cursor: pointer;
@@ -373,7 +373,7 @@ body.hide-pointer { cursor: none }
   box-shadow: 0 1px 4px #0008;
 }
 
-#ui [data-cmd=restart] {
+#ui :is([data-cmd=restart], [data-cmd=frame]) {
   font-size: .93em;
   width: 100%;
   background: rgb(255 222 183 / 6%);
@@ -387,7 +387,7 @@ body.hide-pointer { cursor: none }
 }
 
 #ui footer button { font-size: .9em; color: var(--soft) }
-#ui :is(footer button, [data-cmd=restart]) svg { width: 1.25em; height: 1.25em }
+#ui :is(footer button, [data-cmd=restart], [data-cmd=frame]) svg { width: 1.25em; height: 1.25em }
 #ui [data-cmd=share] { color: var(--highlight) }
 #ui table { width: 100%; border-spacing: 0; font-size: .92em }
 #ui th { color: var(--highlight); font-weight: 600; text-align: left }

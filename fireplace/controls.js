@@ -1,3 +1,5 @@
+import { defaults } from './settings.js'
+
 const paths = {
   log: 'M10 4 4 10.5C.4 14 5.5 23 10 20l10-9c.7-.7 1-1.6 1-2.5M4 10.5c4-3 10 5 6 9.5m-4-6c1.1-.9 3 2 2 2.9M10 12l3-3m4-7v6m-3-3h6',
   stoke: 'M9 21c-6-2.8-5.2-9.7-1.4-13.3C7 11 9 12 9 12c4.6-3 0-7 3-10 1 5 8 7 8 13 0 3-2 5.1-5 6 2.5-4.5-2.5-5.4-2-8-1.5 2-5 4-4 8Z',
@@ -97,8 +99,11 @@ function markup() {
             ${choices('scene', 'Fireplace', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove'})}
             ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink'})}
             ${slider('zoom', 'Zoom', 100, 200)}
+            ${slider('frameX', 'Horizontal framing')}
+            ${slider('frameY', 'Vertical framing')}
+            <div data-row id="reset-frame">${button('frame', 'Reset framing', 'restart')}</div>
             ${slider('brightness', 'Brightness', 50, 150)}
-            <p>Pinch or scroll to zoom. Double-click the fire for full screen.</p>
+            <p>Pinch or scroll to zoom. Drag to frame the fire. Double-click for full screen.</p>
           </div>
           <div id="panel-sound" role="tabpanel" aria-labelledby="tab-sound">
             ${toggle('muted', 'Sound')}
@@ -218,7 +223,24 @@ export function createControls(settings, action) {
     if (!timer && shade.hidden && !holding) timer = setTimeout(checkIdle, idleMs)
   }
 
+  // CSS pixels outside the viewport at this zoom. The axes are independent
+  // so a phone in portrait can still pan at minimum zoom.
+  function overflow() {
+    const scale = Math.max(innerWidth / 16, innerHeight / 9) * settings.zoom / 100
+    return [16 * scale - innerWidth, 9 * scale - innerHeight]
+  }
+
+  function framingControls() {
+    const [x,y] = overflow()
+    find('[data-key=frameX]').parentElement.hidden = x < 1
+    find('[data-key=frameY]').parentElement.hidden = y < 1
+    find('#reset-frame').hidden = settings.zoom === defaults.zoom &&
+      settings.frameX === defaults.frameX && settings.frameY === defaults.frameY
+  }
+  window.addEventListener('resize',framingControls)
+
   function renderValues() {
+    framingControls()
     for (const field of fields) {
       const key = field.dataset.key
       const value = settings[key]
@@ -263,7 +285,9 @@ export function createControls(settings, action) {
     setButton(pause, paused ? 'play' : 'pause', paused ? 'Resume' : 'Pause')
     stats.hidden = !settings.diagnostics || !!asleep
     if (!stats.hidden || (!shade.hidden && page === 'graphics')) {
-      const perf = `${(fps || 0).toFixed(1)} fps  ·  ${width} × ${height}  ·  ${Math.round(scale)}%`
+      const rate = paused ? 'Paused' : !fps && remaining === 0 ? 'Fire out'
+        : fps ? fps.toFixed(1) + ' fps' : 'Measuring'
+      const perf = `${rate}  ·  ${width} × ${height}  ·  ${Math.round(scale)}%`
       const timing = fps && p95 ? `\np95 frame time · ${p95.toFixed(1)} ms` : ''
       setText(stats, `${perf}${timing}\n${renderer}`)
       setText(find('#monitor'), perf)
@@ -364,6 +388,12 @@ export function createControls(settings, action) {
         else action('unlock')
         return
       case 'diagnostics': return change('diagnostics', !settings.diagnostics)
+      case 'frame':
+        for (const key of ['zoom','frameX','frameY']) settings[key] = defaults[key]
+        action('change','zoom',true)
+        renderValues()
+        focus(find('[data-key=zoom]'))
+        return
       case 'reset':
         action('reset')
         renderValues()
@@ -475,34 +505,59 @@ export function createControls(settings, action) {
   })
 
   // A graphics recovery may replace the canvas while the controls live on.
-  const touches = new Map()
-  let pinch
+  const pointers = new Map()
+  let pinch, drag
   const isAudioControl = event => event.target.closest?.('[data-cmd=sound], [data-key=muted]')
   function distance() {
-    const [a, b] = touches.values()
+    const [a, b] = pointers.values()
     return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+  }
+  function beginDrag() {
+    const [p] = pointers.values()
+    const [x,y] = overflow()
+    drag = {x,y,start:p,left:settings.frameX,bottom:settings.frameY}
+  }
+  function pan(event) {
+    const dx = event.clientX - drag.start.clientX
+    const dy = event.clientY - drag.start.clientY
+    if (!drag.moved && Math.hypot(dx,dy) < 5) return
+    drag.moved = true
+    const percent = value => Math.max(0,Math.min(100,Math.round(value)))
+    const x = drag.x < 1 ? drag.left : percent(drag.left - 100 * dx / drag.x)
+    const y = drag.y < 1 ? drag.bottom : percent(drag.bottom + 100 * dy / drag.y)
+    if (x === settings.frameX && y === settings.frameY) return
+    settings.frameX = x
+    settings.frameY = y
+    adjusting = true
+    action('change','frame',false)
   }
   window.addEventListener('pointerdown', event => {
     holding = true
     // Touch activates browser media on release. Let the sound button
     // handle its own unlock so a long press cannot immediately mute it.
     if (!beginInput(false, event.pointerType === 'mouse' && !isAudioControl(event))) return
-    if (event.target.id === 'hearth' && event.pointerType === 'touch') {
-      touches.set(event.pointerId, event)
-      if (touches.size === 2) pinch = {distance: distance(), zoom: settings.zoom}
+    if (event.target.id === 'hearth' && event.button === 0) {
+      event.target.setPointerCapture(event.pointerId)
+      pointers.set(event.pointerId, event)
+      if (pointers.size === 1) beginDrag()
+      if (pointers.size === 2) pinch = {distance: distance(), zoom: settings.zoom}
     }
   })
   window.addEventListener('pointermove', event => {
-    if (touches.has(event.pointerId)) {
-      touches.set(event.pointerId, event)
-      if (touches.size === 2 && pinch?.distance > 0) {
+    if (pointers.has(event.pointerId)) {
+      pointers.set(event.pointerId, event)
+      if (pointers.size === 1) pan(event)
+      if (pointers.size === 2 && pinch?.distance > 0) {
         adjust('zoom', Math.max(100, Math.min(200, Math.round(pinch.zoom * distance() / pinch.distance))))
       }
     } else if (event.pointerType !== 'touch') reveal()
   })
   function release(event) {
-    if (touches.delete(event.pointerId) && touches.size < 2) commit()
-    holding = touches.size > 0
+    if (pointers.delete(event.pointerId)) {
+      if (pointers.size === 1) beginDrag()
+      if (pointers.size < 2) commit()
+    }
+    holding = pointers.size > 0
     if (event.pointerType !== 'mouse' && event.type === 'pointerup' && !status.asleep && !status.sound && !isAudioControl(event)) {
       action('unlock')
     }
@@ -512,7 +567,7 @@ export function createControls(settings, action) {
   window.addEventListener('pointercancel', release)
   window.addEventListener('blur', () => {
     holding = false
-    touches.clear()
+    pointers.clear()
     rangeKey = null
     commit()
     if (shade.hidden) hide()

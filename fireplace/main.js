@@ -24,6 +24,13 @@ let generation = 0
 let dirty = true, lost = false, asleep = false
 let last, statusTime = 0, noticeTimer
 let bedtime = settings.timer ? Date.now() + 60000 * settings.timer : 0
+let cooling = 0
+
+// Continue to advect the last smoke and let the remaining sparks die
+// before leaving the cold hearth on screen as a still frame.
+function atRest() {
+  return fire.remaining === 0 && cooling >= 4
+}
 
 function report(message, time = 2400) {
   const notice = document.getElementById('notice')
@@ -57,10 +64,10 @@ async function toggleFullscreen() {
 }
 
 async function keepAwake() {
-  if (!navigator.wakeLock || document.hidden || lost || asleep || fire.paused || lock) return
+  if (!navigator.wakeLock || document.hidden || lost || asleep || fire.paused || lock || atRest()) return
   try {
     const next = await navigator.wakeLock.request('screen')
-    if (asleep || lost || fire.paused || document.hidden || lock) {
+    if (asleep || lost || fire.paused || document.hidden || lock || atRest()) {
       await next.release()
       return
     }
@@ -78,7 +85,7 @@ function updateUI() {
   const width = gl?.drawingBufferWidth ?? canvas.width
   const height = gl?.drawingBufferHeight ?? canvas.height
   ui?.update({
-    fps: fire.paused || lost ? 0 : meter.fps, p95: meter.p95, width, height,
+    fps: fire.paused || lost || atRest() ? 0 : meter.fps, p95: meter.p95, width, height,
     scale: 100 * width * height / (innerWidth * innerHeight * devicePixelRatio ** 2),
     renderer: (gl ? 'WebGL 2 · ' + settings.quality : 'Canvas 2D') + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: fullscreen(),
@@ -194,11 +201,19 @@ function tick(now) {
   if (lost || asleep) return
   const delta = last == null ? 0 : Math.max(0,(now - last) * .001)
   last = now
-  const dt = fire.paused ? 0 : Math.min(.1,delta)
+  const playing = !fire.paused && !atRest()
+  const dt = playing ? Math.min(.1,delta) : 0
   // Fuel and the wind-down deadline follow elapsed time even during a
   // slow frame. Limit only the gas simulation to a small number of steps.
-  if (!fire.paused) fire.update(delta,settings)
-  if (!fire.paused || dirty || renderer.dirty) {
+  if (playing) {
+    fire.update(delta,settings)
+    cooling = fire.remaining ? 0 : cooling + dt
+    if (atRest()) {
+      meter.reset()
+      allowSleep()
+    }
+  }
+  if (playing || dirty || renderer.dirty) {
     try {
       renderer.render(dt,fire)
       dirty = false
@@ -208,7 +223,7 @@ function tick(now) {
     }
   }
   sound.update(fire,settings)
-  if (!fire.paused && delta > 0 && meter.sample(delta) && gl && resolution.sample(meter.fps)) resize()
+  if (playing && delta > 0 && meter.sample(delta) && gl && resolution.sample(meter.fps)) resize()
   if (now - statusTime >= 300) {
     updateUI()
     statusTime = now
