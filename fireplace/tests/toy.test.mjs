@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { blockPile, model, shape } from '../toy.js'
-import { fractureU } from '../geometry.js'
+import { blockPile, BlockSupports, blockCuts, model, shape } from '../toy.js'
 import { Renderer } from '../renderer.js'
 import { Fire } from '../simulation.js'
 import { defaults, readSettings, sceneURL } from '../settings.js'
@@ -42,8 +41,8 @@ test('all piece indices stay within their vertex buffers', () => {
 
 test('every round log has a joint where its two sections separate', () => {
   const cylinders = model()[1]
-  assert.equal(blockPile.length,fractureU.length)
-  for (const [log,cut] of fractureU.entries()) {
+  assert.equal(blockPile.length,blockCuts.length)
+  for (const [log,cut] of blockCuts.entries()) {
     const pieces = []
     for (let i=0;i<cylinders.length;i+=16) {
       if (cylinders[i+3] !== log+1) continue
@@ -51,9 +50,23 @@ test('every round log has a joint where its two sections separate', () => {
       pieces.push([center-half,center+half])
       assert.ok(center-half > cut || center+half < cut)
     }
-    assert.equal(pieces.length,6)
+    assert.equal(pieces.length,log<2 ? 5 : 6)
     assert.ok(pieces.some(([,end])=>Math.abs(end-cut)<.001))
     assert.ok(pieces.some(([start])=>Math.abs(start-cut)<.001))
+  }
+})
+
+test('the spare stack and every log on the grate use matching round bricks', () => {
+  const cylinders = model()[1]
+  const spare = []
+  for (let i=0;i<cylinders.length;i+=16) {
+    if (!cylinders[i+3] && cylinders[i+12] === 7) spare.push(cylinders[i+4])
+  }
+  assert.equal(spare.length,12)
+  for (const [x,y,z,u,v,w,r] of blockPile) {
+    assert.ok(spare.every(radius => Math.abs(.074*radius-r)<.00001))
+    const length = Math.hypot(x-u,y-v,z-w)/.074
+    assert.ok(Math.abs(length/1.2-Math.round(length/1.2)) < .12)
   }
 })
 
@@ -62,7 +75,7 @@ test('the crosspiece rests at an angle and separates when the supports burn down
     const settings = {...defaults,scene:'toy',mode:'realistic',speed:'10'}
     const r = new Renderer(null,settings)
     r.scene = settings.scene
-    r.toy = {pile:blockPile,sources:Array(7).fill(1)}
+    r.toy = {pile:blockPile,supports:new BlockSupports(),sources:Array(7).fill(1)}
     const f = new Fire(undefined,()=>seed)
     r.position(f)
     const axis = r.sections.axes[4]
@@ -73,6 +86,21 @@ test('the crosspiece rests at an angle and separates when the supports burn down
     assert.ok(axis[5] < original)
     assert.ok(r.sections.cuts[4] < 1)
     assert.ok(r.sections.axes[11][3] > 0)
+  }
+})
+
+test('the free end of a broken log lands on the grate during a fast burn', () => {
+  const settings = {...defaults,scene:'toy',mode:'wind',duration:5,speed:'10'}
+  const r = new Renderer(null,settings)
+  r.scene = settings.scene
+  r.toy = {pile:blockPile,supports:new BlockSupports(),sources:Array(7).fill(1)}
+  for (const seed of [.03,.52,.87]) {
+    const f = new Fire(undefined,()=>seed)
+    f.update(20,settings)
+    r.position(f)
+    const end = r.sections.axes[11]
+    assert.ok(end[3] > .06)
+    for (const y of [end[1],end[5]]) assert.ok(Math.abs(y-end[3]-r.toy.supports.base)<.002)
   }
 })
 

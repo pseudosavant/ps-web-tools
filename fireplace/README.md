@@ -59,7 +59,7 @@ For Xbox Edge, start at 100% with Balanced. The browser may supply a 1920 × 108
 
 ## Toy bricks
 
-Choose **Settings → View → Blocks** or [open the interlocking-brick fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy). The mantel, firebox, grate, logs and coals are built from individual pieces. Translucent round studs glow under the grate and reflect in the glossy floor. Each log has six round pieces. The same volumetric flames flow around them as in the other scenes. When a log breaks at a joint, each half settles against the remaining wood. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
+Choose **Settings → View → Blocks** or [open the interlocking-brick fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy). The mantel, firebox, grate, logs and coals are built from individual pieces. Translucent round studs glow under the grate and reflect in the glossy floor. The logs on the fire and the shorter spares use the same diameter of round brick. The same volumetric flames flow around them as in the other scenes. When a log breaks at a joint, each half settles against the remaining wood or the grate. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
 
 ## Local checks
 

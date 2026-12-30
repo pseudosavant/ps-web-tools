@@ -217,6 +217,7 @@ export class Renderer {
     this.beams = new Float32Array(pile.length * 8)
     this.endpoints = pile.map((_, i) => this.beams.subarray(i*8,i*8+8))
     this.sections = new Sections()
+    this.woodSupports = this.sections.supports
     this.burn = new Combustion()
     this.order = pile.map((_,i) => i)
     this.particles = []
@@ -436,7 +437,7 @@ export class Renderer {
     // Align the detail tracers with the hot surface of each log. Keep
     // the broad toy flames behind the raised bridge of round pieces.
     const lift = blocks ? .79 : .38
-    sections.supports.base = blocks ? .145 : .191
+    sections.supports = blocks ? this.toy.supports : this.woodSupports
     let count = 0
     if (this.sequence !== state.sequence) {
       this.order.sort((a,b) => logs[a].order - logs[b].order)
@@ -447,12 +448,13 @@ export class Renderer {
       const [x0,y0,z0,x1,y1,z1,r] = (blocks ? this.toy.pile : pile)[i]
       const out = endpoints[i]
       const wobble = (seed - .5) * .043
-      const radius = r * (.67 + .33 * Math.sqrt(fuel)) * Math.sqrt(visibility)
+      const radius = r * (blocks ? 1 : .67 + .33 * Math.sqrt(fuel)) * Math.sqrt(visibility)
       const fall = drop * (.84 + .04 * i)
-      out[0] = x0 + wobble + .08 * settle
+      const shrink = blocks ? 0 : settle
+      out[0] = x0 + wobble + .08 * shrink
       out[2] = z0
       out[3] = radius
-      out[4] = x1 + wobble - .075 * settle
+      out[4] = x1 + wobble - .075 * shrink
       out[6] = z1
       out[7] = (seed - .5) * .82 + .23 * settle
       const tilt = (y1-y0) * (1 - .66 * settle) + wobble

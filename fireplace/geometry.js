@@ -17,9 +17,11 @@ export class Supports {
   constructor() {
     this.heights = new Float32Array(21)
     this.base = .191
+    this.cuts = fractureU
+    this.rigid = false
   }
 
-  fit(a, beneath, count, tilt) {
+  profile(a, beneath, count) {
     const h = this.heights
     const steps = h.length - 1
     const floor = this.base + a[3] * .87
@@ -44,9 +46,16 @@ export class Supports {
       }
     }
 
+    return .04
+  }
+
+  fit(a, beneath, count, tilt) {
+    const swing = this.profile(a,beneath,count)
+    const h = this.heights
+    const steps = h.length - 1
     // Minimize the center height with a small bias toward the original
     // angle of the split. The highest contact gives the direction of torque.
-    let lo = Math.min(-.04, tilt * 1.1), hi = Math.max(.04, tilt * 1.1)
+    let lo = Math.min(-swing,tilt*1.1), hi = Math.max(swing,tilt*1.1)
     for (let n = 0; n < 10; n++) {
       const slope = (lo + hi) * .5
       let y = -Infinity, pivot = 0
@@ -99,9 +108,10 @@ export class Sections {
     }
     const f = Math.min(1,(settle-.245)/.325)
     const split = f*f*(3-2*f)
-    const u = this.cuts[i] = fractureU[i]
+    const u = this.cuts[i] = this.supports.cuts[i]
     const dx = beam[4]-beam[0], dz = beam[6]-beam[2]
-    const gap = (.105 + .14*settle)*beam[3]*split / Math.hypot(dx,dz)
+    const opening = this.supports.rigid ? .045 + .085*settle : .105 + .14*settle
+    const gap = opening*beam[3]*split / Math.hypot(dx,dz)
     right.set(beam)
     left[4] = beam[0] + dx*(u-gap)
     left[6] = beam[2] + dz*(u-gap)
@@ -111,7 +121,7 @@ export class Sections {
     right[7] += .22*split
     // The broken ends shed some of the original cross section. Fit both
     // before adding either to the support list to avoid stacking siblings.
-    left[3] = right[3] = beam[3]*(1-.078*split)
+    if (!this.supports.rigid) left[3] = right[3] = beam[3]*(1-.078*split)
     const y = beam[1] + (beam[5]-beam[1])*u
     this.supports.fit(left,this.beneath,count,tilt*u-.034)
     this.supports.fit(right,this.beneath,count,tilt*(1-u)+.034)

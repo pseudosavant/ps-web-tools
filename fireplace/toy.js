@@ -1,16 +1,85 @@
-import { fractureU } from './geometry.js'
+import { fractureU, Supports } from './geometry.js'
 
-// Two short supports behind a pair of splayed logs and their crosspiece.
-// The last two slots are available for logs added during playback.
+const piecesPerLog = [5,5,6,6,6,6,6]
+export const blockCuts = fractureU.map((u,i) => Math.round(u*piecesPerLog[i])/piecesPerLog[i])
+
+// Dimension the assembly in stud pitches. One round brick is 1.2 studs tall.
+const unit = .074
+const radius = .99
 export const blockPile = [
-  [-.47,.25,-.365, .008,.25,-.365,.085],
-  [ .03,.25,-.31, .50,.25,-.315,.089],
-  [-.55,.267,.36,-.087,.29,-.13,.132],
-  [ .14,.31,-.13, .574,.258,.36,.148],
-  [-.422,.435,-.31, .322,.63,.121,.134],
-  [-.46,.37,-.21, .21,.44,-.13,.094],
-  [-.19,.57,.275, .46,.43,.18,.092]
-]
+  [ .58,0,-2.78,6.58,0,-2.78],
+  [-6.88,0,-4.27,-.88,0,-4.27],
+  [-6.62,0,3.8,-1.62,0,-1.4],
+  [1.60,1.59,-1.55,6.46,0,3.52],
+  [-3.36,0,-1.03,3.33,1.33,1.26],
+  [-5.1,0,-1.9,2.08,1.,-1.1],
+  [-2.35,1.4,3.3,4.71,0,2.9]
+].map(coords => [...coords,radius].map(x => x*unit))
+
+function addSpareLogs(round,wood) {
+  const angle = .73, c = Math.cos(angle), s = Math.sin(angle)
+  for (const j of [-1,1,0]) {
+    const x = -11.59 - j*radius*s
+    const z = 10.5 + j*radius*c
+    const y = .60 + radius + (j ? 0 : radius*Math.sqrt(3))
+    for (let i=-1.5; i<=1.5; i++) {
+      const q = i*1.2
+      round(x+q*c,y,z+q*s,radius,1.185,wood,7,angle)
+    }
+  }
+}
+
+// A round tile has a flat end, so the space just beyond it cannot
+// support another log. Search the disk at each station along the axis.
+export class BlockSupports extends Supports {
+  constructor() {
+    super()
+    this.base = .151
+    this.rigid = true
+    this.cuts = blockCuts
+  }
+
+  profile(a,beneath,count) {
+    const h = this.heights, floor = this.base + a[3]*.995
+    const steps = h.length-1
+    h.fill(floor)
+    const ux = a[4]-a[0], uz = a[6]-a[2]
+    const length = Math.hypot(ux,uz)
+    const wx = -uz/length, wz = ux/length, ra = a[3]
+    const limit = Math.min(.151,.48*length)
+    if (ra < .0001) return limit
+    for (let i=0; i<count; i++) {
+      const b = beneath[i], rb = b[3]
+      const dx = b[4]-b[0], dz = b[6]-b[2], dy = b[5]-b[1]
+      const span = Math.hypot(dx,dz), vx = dx/span, vz = dz/span
+      // Walk the first cylinder in horizontal slices. A lateral offset q
+      // on a slice lands at v+c*q along the second cylinder and d+s*q
+      // across it. Clip the contact to the flat ends of each piece.
+      const c = wx*vx+wz*vz, s = wz*vx-wx*vz
+      const fraction = -ra*s/(rb+ra*s*s)
+      const x = a[0]-b[0], z = a[2]-b[2]
+      let v = x*vx+z*vz, d = z*vx-x*vz
+      const dv = (ux*vx+uz*vz)/steps, dd = (uz*vx-ux*vz)/steps
+      const reach = rb+Math.abs(ra*s), edge = Math.abs(ra*c), rise = dy/span
+      const load = Math.min(1,rb*36)
+      for (let j=0; j<=steps; j++,v+=dv,d+=dd) {
+        if (Math.abs(d)>=reach || v < -edge || v>span+edge) continue
+        let q = Math.max(-ra,Math.min(ra,fraction*d))
+        const u = v+c*q
+        if (u<0) q = -v/c
+        else if (u>span) q = (span-v)/c
+        const lateral = d+s*q
+        if (Math.abs(lateral)>=rb) continue
+        const aa = ra*ra-q*q, bb = rb*rb-lateral*lateral
+        if (aa<=0) continue
+        const y = b[1]+rise*(v+q*c)+Math.sqrt(aa)+Math.sqrt(bb)
+        const fade = Math.min(load,aa*1700,bb*1700)
+        h[j] = Math.max(h[j],floor+(y-floor)*fade)
+      }
+    }
+    return limit
+  }
+}
 
 // Dimensions are in studs. One full-height brick is three plates high.
 // Separate batches for boxes, cylinders, arch segments, balls and glass.
@@ -156,8 +225,9 @@ export function model() {
     box(x,13.8,8.82,2.6,.4,1.32,mocha)
     box(x,14.2,8.52,3.2,.6,1.02,0x431408)
     box(x,14.8,8.82,4.4,.4,1.32,mocha)
-    box(11.8*side,0,11.5,6,.6,4,mocha)
-    for (let i=-2.5; i<=2.5; i++) pin(11.8*side+i,.6,11,mocha)
+    const depth = side < 0 ? 6 : 4
+    box(11.8*side,0,7.5+depth,6,.6,depth,mocha)
+    for (let i=-2.5; i<=2.5; i++) pin(11.8*side+i,.6,7+depth,mocha)
     for (let i=0; i<5; i++) pin(side*(10.5+i),16.36,8.85,mocha)
   }
   row(-15,15,13.2,7.5,1.2,3,reds)
@@ -186,13 +256,7 @@ export function model() {
   box(tx+1.01,3.04,tz+.66,1.48,.49,.74,iron)
   for (let i=-4; i<=4; i++) round(tx+1.01+i*.145,2.33,tz+.42,.064,1.51,iron)
   // Three spare logs built from short round bricks.
-  for (const [x,y] of [[-12.99,1.45],[-11.18,1.45],[-12.085,2.96]]) {
-    const angle = .772
-    for (let i=0;i<4;i++) {
-      const q = (i-1.5)*.92
-      round(x+q*Math.cos(angle),y,9.52+q*Math.sin(angle),.88,.905,wood,7,angle)
-    }
-  }
+  addSpareLogs(round,wood)
 
   // Firebox, tiled floor and the unbroken backing seen in narrow seams.
   for (let j=0; j<16; j++) {
@@ -207,6 +271,7 @@ export function model() {
   round(0,1.45,7.67,.4,15,iron,3)
   for (let i=-2; i<=2; i++) {
     const x = i*3.72
+    box(x,1.64,7.5,.52,.4,13,iron)
     box(x,0,8.3,1.18,.47,1.18,iron)
     box(x,.47,8.3,1.18,1.74,1.18,iron)
     pin(x,2.21,7.71,iron)
@@ -219,7 +284,7 @@ export function model() {
       if (z >= 7 ? Math.abs(x+.5) > 6.5 || Math.abs((x+.5)/3.72-Math.round((x+.5)/3.72))<.27
         : r > 1.03 || (r>.66 && random(4)===0)) continue
       const heat = (.6+random(8)/17)*(z >= 7 ? 1.33 : 1.07-.31*r)
-      const h = z >= 7 ? .4 : .4 * Math.max(1,Math.round(5.34-3.99*r+random(3)*.46))
+      const h = z >= 7 ? .4 : .4 * Math.max(1,Math.round(4.28-3.39*r+random(3)*.22))
       const color = pick([0xff4a01,0xff8102,0xff0100,0xd80200])
       if (h>.4) round(x+.5,(h-.4)*.5,z,.47,h-.41,0xda2901,1,0,heat*.72)
       round(x+.5,h-.2,z,.487,.399,color,1,0,heat)
@@ -227,17 +292,10 @@ export function model() {
     }
   }
 
-  // Fit the seam between two round bricks to the actual break point.
-  // The two groups can then settle on their own without stretching a brick.
+  // Place the fracture at a joint between two equal round bricks.
   for (log=1; log<=blockPile.length; log++) {
-    const cut = fractureU[log-1]
-    const n = Math.round(cut*6)
-    let start = 0
-    for (let i=1; i<=6; i++) {
-      const end = i<=n ? i*cut/n : cut+(i-n)*(1-cut)/(6-n)
-      round(4*(start+end),0,0,1,8*(end-start)-.015,wood,7)
-      start = end
-    }
+    const count = piecesPerLog[log-1], step = 8/count
+    for (let i=0; i<count; i++) round((i+.5)*step,0,0,1,step-.015,wood,7)
   }
   return pieces
 }
@@ -442,6 +500,10 @@ void main() {
   vec3 incident = toFire * inversesqrt(max(distance2,.0001));
   float incidence = sat(dot(n,incident));
   float flux = flame.w / (.34+distance2);
+  // Filter the thin studio reflection and printed rings at pixel scale.
+  float bandWidth = max(.035,.62*fwidth(mirror.y));
+  float radial = length(local.xz)/halfSize.x;
+  float footprint = 27.2*fwidth(radial);
   float x = abs(world.x);
   float y = world.y;
   float z = world.z;
@@ -466,15 +528,16 @@ void main() {
   }
   float fill = sat(dot(n,vec3(-.49,.72,.47)));
   float facing = sat(dot(n,eye));
-  float ambient = dark*(.29+.6*fill+.16*facing);
+  float ambient = dark*(.179+.554*fill+.22*facing);
   ambient *= 1. - .47*smoothstep(1.18,2.37,length(vec2(x,.69*(y-.65))));
   vec3 key = vec3(1.,.57,.25)*(bounce + (.13+.44*firebox)*flux*incidence);
   vec3 albedo = dye.rgb;
   if (style.x == 7.) {
     // Concentric growth rings printed on the smooth round end tiles.
-    float radial = length(local.xz)/halfSize.x;
     float cap = smoothstep(halfSize.y-.045,halfSize.y-.008,abs(local.y));
-    float rings = smoothstep(-.42,.22,-cos(27.2*radial));
+    float soft = max(.32,.57*footprint);
+    float rings = smoothstep(-.1-soft,-.1+soft,-cos(27.2*radial));
+    rings = mix(rings,.54,smoothstep(2.4,5.7,footprint));
     vec3 printColor = mix(vec3(.44,.208,.062),vec3(.94,.653,.308),rings);
     albedo = mix(albedo,printColor,cap*(1.-smoothstep(.83,.86,radial)));
     ambient += .08 + .465*cap;
@@ -488,9 +551,10 @@ void main() {
   float left = pow(sat(dot(mirror,normalize(vec3(-.67,.44,.71)))),34.);
   float panel = smoothstep(.14,.25,mirror.y-.14*mirror.x)
     * (1.-smoothstep(.25,.54,mirror.y-.14*mirror.x)) * (1.-smoothstep(-.32,.16,mirror.x));
-  float strip = smoothstep(.32,.39,mirror.y)*(1.-smoothstep(.435,.51,mirror.y));
-  float spec = (.09*stripe+.43*left+.14*rim+.072*panel+.87*strip)*dark;
-  if (style.x == 7.) spec *= .37+.63*smoothstep(-.9,.1,mirror.z);
+  float strip = smoothstep(.355-bandWidth,.355+bandWidth,mirror.y)
+    - smoothstep(.4725-bandWidth,.4725+bandWidth,mirror.y);
+  float spec = (.09*stripe+.35*left+.105*rim+.069*panel+1.04*strip)*dark;
+  if (style.x == 7.) spec *= .29+.71*smoothstep(-.9,.1,mirror.z);
   vec3 shine = vec3(1.,.90,.86)*spec*min(1.,.43+1.5*ambient);
   shine += vec3(.18,.058,.009)*flux*pow(sat(dot(mirror,incident)),24.);
   if (mirror.z < -.13 && z > .01) {
@@ -509,7 +573,7 @@ void main() {
   if (style.z == 3.) color = base + vec3(1.,.98,.94)*(.73*left+.16*stripe+.23*rim);
   color *= vec3(.92,.81,.72);
   if (style.x == 7.) {
-    color *= .93+.22*smoothstep(-.46,.56,n.y);
+    color *= .85+.40*smoothstep(-.46,.56,n.y);
     color += vec3(.33,.073,.008)*flux*pow(1.-facing,3.);
   }
   if (style.z == 0. || style.z == 2.) {
@@ -581,6 +645,7 @@ export class ToyHearth {
   constructor(gl,program,target) {
     this.pass = program(gl,vertex,fragment)
     this.pile = blockPile
+    this.supports = new BlockSupports()
     this.sources = [2.42,2.42,1.44,1.44,1.63,1.44,1.44]
     this.gl = gl
     const pieces = model()
