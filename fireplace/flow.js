@@ -63,6 +63,13 @@ float expansion(vec4 v) {
   return mixed*smoothstep(.075,.48,v.r);
 }
 
+// Use the same four heat samples on each level for both the bend
+// of a rising pocket and the upward acceleration at its center.
+vec4 heatRing(vec3 p,vec3 right,vec3 front) {
+  return vec4(textureLod(gases,p+right,0.).r,textureLod(gases,p-right,0.).r,
+              textureLod(gases,p+front,0.).r,textureLod(gases,p-front,0.).r);
+}
+
 void main() {
   ivec3 cell = volumeCell();
   vec3 q = (vec3(cell)+.5)/cells;
@@ -84,15 +91,19 @@ void main() {
   // outward at its head. Use a discrete double curl of the heat field
   // to add a local roll without pushing the whole column sideways.
   if (detail > 0 && (gas.r > .008 || local > .017)) {
-    vec2 dr = vec2(.030,.039);
-    vec3 L = vec3(dr.x,0.,0.), H = vec3(0.,dr.y,0.), D = vec3(0.,0.,.064);
-    float bendX = textureLod(gases,q+L+H,0.).r - textureLod(gases,q+L-H,0.).r
-                - textureLod(gases,q-L+H,0.).r + textureLod(gases,q-L-H,0.).r;
-    float bendZ = textureLod(gases,q+D+H,0.).r - textureLod(gases,q+D-H,0.).r
-                - textureLod(gases,q-D+H,0.).r + textureLod(gases,q-D-H,0.).r;
-    float plumeX = 2.*gas.r-textureLod(gases,q+L,0.).r-textureLod(gases,q-L,0.).r;
-    float plumeZ = 2.*gas.r-textureLod(gases,q+D,0.).r-textureLod(gases,q-D,0.).r;
-    force += vec3(1.07*bendX,2.43*plumeX+1.38*plumeZ,.805*bendZ);
+    vec3 L = vec3(.042,0.,0.), H = vec3(0.,.047,0.), D = vec3(0.,0.,.085);
+    vec3 up = q+H, down = q-H;
+    vec4 above = heatRing(up,L,D);
+    vec4 below = heatRing(down,L,D);
+    vec4 swing = above-below;
+    vec4 around = .5*(above+below);
+    float core = textureLod(gases,up,0.).r+textureLod(gases,down,0.).r;
+    vec2 plume = core - around.xz - around.yw;
+    vec2 bend = swing.xz - swing.yw;
+    vec3 roll = vec3(1.07*bend.x,2.43*plume.x+1.38*plume.y,.805*bend.y);
+    // Stronger rolls above the grate stretch and pinch off tips.
+    vec3 lift = vec3(3.36,1.67,3.36);
+    force += roll * mix(vec3(1.),lift,smoothstep(.37,.69,q.y));
   }
 
   // Vorticity confinement returns some of the small rolls lost to
