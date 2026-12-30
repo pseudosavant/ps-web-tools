@@ -87,6 +87,7 @@ function markup(canExpand) {
               ${choices('mode', 'Burn mode', {endless:'Endless', realistic:'Realistic', wind:'Wind down'})}
               <p id="fuel"></p>
             </div>
+            ${choices('speed', 'Burn speed', {1:'1×', 10:'10×'})}
             ${slider('duration', 'Burn duration', 5, 180)}
             ${slider('intensity', 'Intensity')}
             ${slider('airflow', 'Airflow')}
@@ -161,8 +162,15 @@ function markup(canExpand) {
     </div>`
 }
 
-function duration(seconds) {
+function duration(seconds, precise = false) {
   if (!seconds) return 'Off'
+  if (precise && seconds < 3600) {
+    const total = Math.ceil(seconds)
+    const minutes = Math.floor(total / 60)
+    const rest = total % 60
+    if (!minutes) return `${rest} sec`
+    if (rest) return `${minutes} min ${rest} sec`
+  }
   const minutes = Math.ceil(seconds / 60)
   const hours = Math.floor(minutes / 60)
   if (!hours) return `${minutes} min`
@@ -344,6 +352,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
       }
     }
     find('[data-key=duration]').parentElement.hidden = settings.mode !== 'wind'
+    setText(find('#label-duration'), settings.speed === '10' ? 'Burn duration at 1×' : 'Burn duration')
     find('[data-key=ambientVolume]').parentElement.hidden = settings.ambience === 'off'
     setText(find('#soundscape'), {
       off: 'Only the sound of the fire.',
@@ -377,7 +386,8 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     }
     if (shade.hidden) return
     audioInfo.hidden = soundSupported && (settings.muted || !!sound)
-    const timeLeft = !Number.isFinite(remaining) ? '' : remaining > 0 ? `About ${duration(remaining)} left.` : 'The fire is out.'
+    const timeLeft = !Number.isFinite(remaining) ? '' : remaining > 0
+      ? `About ${duration(remaining, settings.speed === '10')} left.` : 'The fire is out.'
     setText(find('#fuel'), settings.mode === 'endless'
       ? 'Adds wood automatically to keep the fire going.'
       : (settings.mode === 'wind' ? 'Fades to embers. ' : 'Add logs by hand. ') + timeLeft)

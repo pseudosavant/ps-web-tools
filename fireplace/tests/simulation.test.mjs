@@ -107,6 +107,65 @@ test('realistic consumes fuel, settles, cools, goes out and can be rekindled', (
   assert.ok(f.fire > 0.2 && f.remaining > 2500)
 })
 
+test('10× advances fuel, char and embers while keeping motion on the real clock', () => {
+  const fast = { ...realistic, speed: '10' }
+  const normal = fireplace().update(600, realistic)
+  const f = fireplace().update(60, fast)
+  const wood = log => [log.left, log.fuel, log.char, log.visibility]
+  assert.deepEqual(f.logs.map(wood), normal.logs.map(wood))
+  assert.ok(Math.abs(f.remaining * 10 - normal.remaining) < 1e-6)
+  f.update(0, realistic)
+  assert.equal(f.remaining, normal.remaining)
+  assert.deepEqual(f.logs.map(wood), normal.logs.map(wood))
+
+  for (const fire of [normal, f]) {
+    fire.addLog()
+    fire.stoke()
+  }
+  for (const dt of [0.3, 0.3]) {
+    f.update(dt, fast)
+    normal.update(dt, realistic)
+    assert.equal(f.logs[5].drop, normal.logs[5].drop)
+    assert.equal(f.logs[5].age, normal.logs[5].age)
+    assert.equal(f.boost, normal.boost)
+  }
+  assert.ok(f.logs[5].fuel < normal.logs[5].fuel)
+  f.update(f.remaining + 1, fast)
+  assert.equal(f.remaining, 0)
+  assert.equal(f.fire + f.coals, 0)
+})
+
+test('10× endless replaces the first spent log automatically', () => {
+  const f = fireplace()
+  const first = f.logs.slice(0, 5).reduce((a, b) => a.left < b.left ? a : b)
+  f.update(first.left / 10 + 0.1, { speed: '10' })
+  assert.ok(first.automatic)
+  assert.equal(first.drop, 0)
+  assert.ok(f.fire > 0 && f.coals > 0)
+  assert.equal(f.remaining, Infinity)
+})
+
+test('wind-down speed changes preserve progress and report real seconds left', () => {
+  const fast = { ...wind, speed: '10' }
+  const f = fireplace().update(60, wind)
+  const fuel = f.logs.map(log => log.left)
+  f.update(0, fast)
+  assert.equal(f.remaining, 24)
+  assert.deepEqual(f.logs.map(log => log.left), fuel)
+  f.update(4, fast)
+  f.update(0, wind)
+  assert.equal(f.remaining, 200)
+  f.addLog()
+  f.update(20, fast)
+  assert.equal(f.remaining, 0)
+  assert.equal(f.fire + f.coals, 0)
+  f.addLog()
+  assert.equal(f.remaining, 30)
+  f.update(15, fast)
+  f.restart()
+  assert.equal(f.remaining, 30)
+})
+
 test('wind-down keeps its deadline through new fuel, draft and stoking', () => {
   for (const fps of [24, 60, 144]) {
     const f = fireplace()

@@ -19,6 +19,8 @@ Move the pointer, tap, or press A on a connected gamepad to show the controls. C
 
 **Endless** replaces spent wood automatically. **Realistic** consumes the wood on the grate. More air and higher intensity burn it faster. **Wind down** stretches the burn to fit a chosen duration, including the final glow. The sleep timer fades the screen and audio independently. Tap or press a key to wake.
 
+Switch **Burn speed** from **1×** to **10×** to watch the wood deteriorate faster. A five-minute Wind down takes 30 seconds at 10×. Flames, falling logs, sound and the sleep timer keep their usual pace. [Try a fast burn](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&mode=realistic&speed=10).
+
 When the last sparks die, the renderer leaves the cold hearth on screen and releases the screen wake lock. Room or weather sounds can continue. Add wood, start a new fire with **R** or switch to Endless to relight it.
 
 ## Framing and bookmarks

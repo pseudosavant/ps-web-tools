@@ -19,6 +19,7 @@ export class Fire {
     this.random = random
     this.mode = 'endless'
     this.duration = 30 * 60
+    this.speed = 1
     this.rate = 1
     this.air = 0.55
     this.logs = PAN.map(() => ({}))
@@ -77,7 +78,7 @@ export class Fire {
   _timer() {
     const left = this._timeLeft()
     this.remaining = this.mode === 'endless' ? Infinity
-      : this.mode === 'wind' && left ? this.duration : left / this.rate
+      : this.mode === 'wind' && left ? this.duration / this.speed : left / this.rate
   }
 
   restart() {
@@ -151,7 +152,7 @@ export class Fire {
     }
     this.draft = follow(this.draft, this.nextDraft, dt, 1.3)
 
-    // Only the fuel clock is stretched in Wind Down. Motion, sounds,
+    // Only the fuel clock changes with burn speed and Wind down. Motion, sounds,
     // air response and the fall of a new log still use real seconds.
     let burn = dt * this.rate * (1 + 0.4 * this.boost)
     if (this.mode === 'wind') {
@@ -191,11 +192,16 @@ export class Fire {
     const airflow = clamp((settings.airflow ?? 55) / 100)
     const mode = settings.mode ?? 'endless'
     const duration = Math.max(1, (settings.duration ?? 30) * 60)
-    this.rate = (0.545 + 0.7 * intensity) * (0.615 + 0.7 * airflow)
+    const previousSpeed = this.speed
+    this.speed = Number(settings.speed) === 10 ? 10 : 1
+    this.rate = this.speed * (0.545 + 0.7 * intensity) * (0.615 + 0.7 * airflow)
     if (mode !== this.mode || duration !== this.duration || (dt === 0 && mode === 'realistic')) {
       this.mode = mode
       this.duration = duration
       this._timer()
+    } else if (mode === 'wind' && previousSpeed !== this.speed) {
+      // Preserve elapsed burn progress. The countdown is in wall seconds.
+      this.remaining *= previousSpeed / this.speed
     }
     // Integrate stalls in short steps. Never replay a backlog of sounds.
     if (!Number.isFinite(dt)) return this

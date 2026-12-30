@@ -4,7 +4,7 @@ import { defaults, dimensions, readSettings, sceneURL, Resolution, FrameMeter } 
 
 const address = 'https://example.org/tools/fireplace/?unrelated=1#old'
 const custom = {
-  scene: 'stone', look: 'cinema', mode: 'wind', duration: 90,
+  scene: 'stone', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
   intensity: 32, airflow: 94, zoom: 171, frameX: 29, frameY: 81, brightness: 89,
   muted: true, volume: 32, ambience: 'storm', ambientVolume: 48,
   quality: 'quality', scale: 45, auto: false, diagnostics: true, timer: 30
@@ -12,6 +12,8 @@ const custom = {
 
 test('links restore every setting and preserve the host and tool path', () => {
   const url = sceneURL(custom, address)
+  assert.equal(defaults.speed, '1')
+  assert.equal(new URL(url).searchParams.get('speed'), '10')
   assert.deepEqual(readSettings(url), custom)
   assert.equal(url,sceneURL(readSettings(url),address))
   assert.equal(sceneURL(defaults,address),'https://example.org/tools/fireplace/?preset=1')
@@ -33,7 +35,7 @@ test('URL settings take precedence over saved preferences including omitted defa
 })
 
 test('unknown choices and nonfinite numbers are ignored and ranges are clamped', () => {
-  const url = sceneURL(defaults,address) + '&scene=/other&quality=potato&auto=0&scale=-5&brightness=999&airflow=NaN&zoom=Infinity'
+  const url = sceneURL(defaults,address) + '&scene=/other&quality=potato&speed=5&auto=0&scale=-5&brightness=999&airflow=NaN&zoom=Infinity'
   assert.deepEqual(readSettings(url),{...defaults, scale:25, auto:false, brightness:150})
 })
 
