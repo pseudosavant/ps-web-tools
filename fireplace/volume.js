@@ -2,33 +2,38 @@ import { windGrid } from './flow.js'
 
 const wake = .116
 
-// Test the wake of each section against the four slice centers. Pack
-// the surviving section numbers + 1 into two words, seven per word.
-// A zero nibble ends the list. Traverse backwards to preserve the
-// original summation order. Leave a little margin for GLSL rounding.
-export function sliceBatch(logs,first,depth,boxes,lists) {
-  let left = 1, bottom = 1, right = -1, top = -1
-  const low = (first+.5)/depth-.5, high = (first+3.5)/depth-.5
-  let head = 0, tail = 0
-  for (let k=logs.length-8; k>=0; k-=8) {
+// Test each section against the slice centers within reach of its wake.
+// Pack the indices + 1 into two words per slice, seven per word. A zero
+// nibble ends a list. Traverse backwards to keep the summation order.
+export function sliceBatches(logs,depth,boxes,lists) {
+  lists.fill(0,0,depth*2)
+  for (let i = 0; i < depth*4; i += 4) {
+    boxes[i] = boxes[i+1] = 1
+    boxes[i+2] = boxes[i+3] = -1
+  }
+  for (let k = logs.length-8; k >= 0; k -= 8) {
     const radius = logs[k+3]
     if (radius < Math.fround(.006)) continue
-    const z0 = logs[k+2], z1 = logs[k+6]
+    // Leave a little margin for rounding in the fragment shader.
     const reach = radius + wake + 1e-6
-    if (Math.min(z0,z1)-reach > high || Math.max(z0,z1)+reach < low) continue
-    tail = (tail << 4) | (head >>> 24)
-    head = ((head & 0xffffff) << 4) | (k/8+1)
-    left = Math.min(left,Math.min(logs[k],logs[k+4])-reach)
-    right = Math.max(right,Math.max(logs[k],logs[k+4])+reach)
-    bottom = Math.min(bottom,Math.min(logs[k+1],logs[k+5])-reach)
-    top = Math.max(top,Math.max(logs[k+1],logs[k+5])+reach)
+    const z0 = logs[k+2], z1 = logs[k+6]
+    const start = Math.max(0,Math.ceil((Math.min(z0,z1)-reach+.5)*depth-.5))
+    const end = Math.min(depth-1,Math.floor((Math.max(z0,z1)+reach+.5)*depth-.5))
+    const left = Math.max(-.69,Math.min(logs[k],logs[k+4])-reach)
+    const right = Math.min(.69,Math.max(logs[k],logs[k+4])+reach)
+    const bottom = Math.min(logs[k+1],logs[k+5])-reach
+    const top = Math.min(.81,Math.max(logs[k+1],logs[k+5])+reach)
+    for (let i = start; i <= end; i++) {
+      const j = i*2, b = i*4
+      const head = lists[j]
+      lists[j+1] = (lists[j+1] << 4) | (head >>> 24)
+      lists[j] = ((head & 0xffffff) << 4) | (k/8+1)
+      boxes[b] = Math.min(boxes[b],left)
+      boxes[b+1] = Math.min(boxes[b+1],bottom)
+      boxes[b+2] = Math.max(boxes[b+2],right)
+      boxes[b+3] = Math.max(boxes[b+3],top)
+    }
   }
-  lists[first/2] = head
-  lists[first/2+1] = tail
-  boxes[first] = Math.max(-.69,left)
-  boxes[first+1] = bottom
-  boxes[first+2] = Math.min(.69,right)
-  boxes[first+3] = Math.min(.81,top)
 }
 
 // Transport and the fine tracers share the same large eddies.
@@ -86,10 +91,11 @@ uniform float cuts[7];
 uniform vec4 source[7];
 uniform float dt;
 uniform bool blocks;
-uniform ivec3 batch; // first slice and two packed lists of active sections
+uniform int batch; // first slice of the current draw
+uniform ivec2 listAt[4];
 uniform float dz;
 uniform float phase;
-uniform vec4 bounds;
+uniform vec4 region[4];
 
 vec3 grid(vec3 p) {
   return vec3(toUV((p.xy-vec2(0.,.5))/(1.-p.z/3.1)+vec2(0.,.5)),p.z+.5);
@@ -114,7 +120,8 @@ vec4 sampleGas(vec3 back) {
   }
   return gas;
 }
-vec4 evolve(float plane) {
+vec4 evolve(float plane,int row) {
+  vec4 bounds = region[row];
   vec3 q = vec3(uv,(plane+.5)*dz);
   vec3 p = ray(vec2((uv.x-.5)*1.6,uv.y),q.z-.5);
   vec4 g;
@@ -123,9 +130,9 @@ vec4 evolve(float plane) {
   float fuel = 0.;
   float solid = 0.;
   if (all(greaterThan(p.xy,bounds.xy)) && all(lessThan(p.xy,bounds.zw))) {
-    int list = batch.y;
+    int list = listAt[row].x;
     for (int j=0;j<14;j++) {
-      if (j == 7) list = batch.z;
+      if (j == 7) list = listAt[row].y;
       if (list == 0) break;
       int part = (list & 15)-1;
       list >>= 4;
@@ -217,6 +224,8 @@ vec4 evolve(float plane) {
   velocity += limitBend(diversion);
   vec3 back = grid(p - dt * velocity);
   vec4 gas = sampleGas(back);
+  // Empty air cannot react, glow or leave smoke on this step.
+  if (fuel == 0. && all(equal(gas,vec4(0.)))) return vec4(0.);
   // R is hot gas concentration, G unburned vapour, B luminous soot and
   // A the dim smoke trail. Burning and dilution continue between logs.
   // Limit reaction in rich pockets until dilution brings in fresh air.
@@ -257,11 +266,11 @@ vec4 evolve(float plane) {
   return floor(result*255. + offset)/255.;
 }
 void main() {
-  float slice = float(batch.x);
-  a = evolve(slice);
-  b = evolve(slice+1.);
-  c = evolve(slice+2.);
-  d = evolve(slice+3.);
+  float slice = float(batch);
+  a = evolve(slice,0);
+  b = evolve(slice+1.,1);
+  c = evolve(slice+2.,2);
+  d = evolve(slice+3.,3);
 }`
 
 export function gasVolume(gl,detail) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { buildGeometry, fractureU, pile, Sections, Supports } from '../geometry.js'
 import { architecture, insideOpening, rooms } from '../architecture.js'
 import { Renderer, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
-import { sliceBatch } from '../volume.js'
+import { sliceBatches } from '../volume.js'
 import { Fire } from '../simulation.js'
 import { curlTexture } from '../flames.js'
 import { dimensions, defaults } from '../settings.js'
@@ -271,52 +271,52 @@ test('the two-channel curl map keeps both periodic wind derivatives', () => {
   }
 })
 
-test('gas batches retain every section in reach of any slice, including broken ends', () => {
+test('each gas slice retains only sections within reach, including broken ends', () => {
   const logs = new Sections()
   logs.axes[0].set([-.3,.1,-.39,.08,.3,.1,-.29,0])
   logs.axes[5].set([-.3,.1,.31,.006,.3,.1,-.14,0])
   logs.axes[8].set([-.3,.1,.28,.005,.3,.1,.25,0])
   logs.axes[13].set([-.3,.1,.27,.06,.3,.1,.32,0])
-  for (const depth of [16,24,32]) for (let first=0; first<depth; first+=4) {
-    const boxes = new Float32Array(32), lists = new Int32Array(16)
-    sliceBatch(logs.data,first,depth,boxes,lists)
-    const parts = []
-    for (const list of lists.slice(first/2,first/2+2)) {
-      for (let word = list; word; word >>>= 4) parts.push((word & 15)-1)
-    }
-    for (const [i,axis] of logs.axes.entries()) {
-      let reaches = false
-      for (let j=first; j<first+4; j++) {
-        const z = (j+.5)/depth-.5
-        const nearest = Math.max(Math.min(axis[2],axis[6]),Math.min(z,Math.max(axis[2],axis[6])))
-        if (axis[3] >= .006 && Math.abs(nearest-z)-axis[3] <= .116) reaches = true
+  for (const depth of [16,24,32]) {
+    const boxes = new Float32Array(4*depth), lists = new Int32Array(2*depth)
+    sliceBatches(logs.data,depth,boxes,lists)
+    for (let j=0; j<depth; j++) {
+      const parts = []
+      for (const list of lists.subarray(j*2,j*2+2)) {
+        for (let word = list; word; word >>>= 4) parts.push((word & 15)-1)
       }
-      assert.equal(parts.includes(i),reaches)
-      if (reaches) {
+      const z = (j+.5)/depth-.5
+      for (const [i,axis] of logs.axes.entries()) {
+        const nearest = Math.max(Math.min(axis[2],axis[6]),Math.min(z,Math.max(axis[2],axis[6])))
+        const reaches = axis[3] >= .006 && Math.abs(nearest-z)-axis[3] <= .116
+        assert.equal(parts.includes(i),reaches)
+        if (!reaches) continue
         const reach = axis[3]+.116
-        assert.ok(boxes[first] < Math.min(axis[0],axis[4])-reach)
-        assert.ok(boxes[first+1] < Math.min(axis[1],axis[5])-reach)
-        assert.ok(boxes[first+2] > Math.max(axis[0],axis[4])+reach)
-        assert.ok(boxes[first+3] > Math.max(axis[1],axis[5])+reach)
+        assert.ok(boxes[j*4] < Math.min(axis[0],axis[4])-reach)
+        assert.ok(boxes[j*4+1] < Math.min(axis[1],axis[5])-reach)
+        assert.ok(boxes[j*4+2] > Math.max(axis[0],axis[4])+reach)
+        assert.ok(boxes[j*4+3] > Math.max(axis[1],axis[5])+reach)
       }
     }
   }
 })
 
-test('a full gas batch keeps all fourteen indices in order and clears stale entries', () => {
+test('a full gas slice keeps all fourteen indices in order and clears stale entries', () => {
   const logs = new Sections()
-  const boxes = new Float32Array(32), lists = new Int32Array(16)
+  const boxes = new Float32Array(96), lists = new Int32Array(48)
   for (const axis of logs.axes) axis.set([-.6,.2,-.12,.075,.64,.8,.05,0])
-  sliceBatch(logs.data,12,24,boxes,lists)
-  assert.equal(lists[6],0x7654321)
-  assert.equal(lists[7],0xedcba98)
-  assert.equal(boxes[12],Math.fround(-.69))
-  assert.equal(boxes[14],Math.fround(.69))
-  assert.equal(boxes[15],Math.fround(.81))
+  sliceBatches(logs.data,24,boxes,lists)
+  assert.equal(lists[24],0x7654321)
+  assert.equal(lists[25],0xedcba98)
+  assert.equal(boxes[48],Math.fround(-.69))
+  assert.equal(boxes[50],Math.fround(.69))
+  assert.equal(boxes[51],Math.fround(.81))
   logs.data.fill(0)
-  sliceBatch(logs.data,12,24,boxes,lists)
-  assert.equal(lists[6] | lists[7],0)
-  assert.ok(boxes[12] > boxes[14] && boxes[13] > boxes[15])
+  sliceBatches(logs.data,24,boxes,lists)
+  assert.ok(lists.every(word => word === 0))
+  for (let j=0; j<boxes.length; j+=4) {
+    assert.ok(boxes[j] > boxes[j+2] && boxes[j+1] > boxes[j+3])
+  }
 })
 
 test('lighting allocations fit the maximum viewport and preserve the sampling grid', () => {
