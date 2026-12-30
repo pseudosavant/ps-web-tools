@@ -214,7 +214,7 @@ export class Renderer {
     if (blocks) {
       const { ToyHearth } = await import('./toy.js')
       if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
-      this.toy = new ToyHearth(gl,program)
+      this.toy = new ToyHearth(gl,program,target)
     } else this.buildRoom()
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false)
@@ -280,7 +280,7 @@ export class Renderer {
     return load.then(assets => {
       if (this.settings.scene !== name || this.requested !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
       if (name === 'toy') {
-        this.toy ??= new assets.ToyHearth(gl,program)
+        this.toy ??= new assets.ToyHearth(gl,program,target)
       } else {
         gl.activeTexture(gl.TEXTURE5)
         gl.bindTexture(gl.TEXTURE_2D, this.surround)
@@ -347,6 +347,8 @@ export class Renderer {
   position(state) {
     const { source, endpoints, sections } = this
     const logs = state.logs
+    const blocks = this.scene === 'toy'
+    sections.supports.base = blocks ? .145 : .191
     let count = 0
     if (this.sequence !== state.sequence) {
       this.order.sort((a,b) => logs[a].order - logs[b].order)
@@ -354,7 +356,7 @@ export class Renderer {
     }
     for (const i of this.order) {
       const { drop, settle, visibility, heat, fuel, seed } = logs[i]
-      const [x0,y0,z0,x1,y1,z1,r] = pile[i]
+      const [x0,y0,z0,x1,y1,z1,r] = (blocks ? this.toy.pile : pile)[i]
       const out = endpoints[i]
       const wobble = (seed - .5) * .043
       const radius = r * (.67 + .33 * Math.sqrt(fuel)) * Math.sqrt(visibility)
@@ -369,12 +371,12 @@ export class Renderer {
       sections.supports.fit(out,sections.beneath,count,tilt)
       out[1] += fall * 1.09
       out[5] += fall * .92
-      count = sections.place(i,out,tilt,count,this.scene === 'toy' ? 0 : settle,visibility > 0 && !drop)
+      count = sections.place(i,out,tilt,count,settle,visibility > 0 && !drop)
       const k = i * 4, lens = 1 / (1 - (z0 + z1) / 6.2)
       source[k] = (out[0] + out[4]) * .5 * lens
       source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * (i < 2 ? .14 : 1.1)
       source[k + 2] = (out[5] - out[1]) / (out[4] - out[0])
-      source[k + 3] = heat * sources[i] * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
+      source[k + 3] = heat * (blocks ? (i<2 ? 2.04 : 1.37) : sources[i]) * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
     }
   }
 
@@ -584,15 +586,13 @@ export class Renderer {
     this.emitSparks()
     this.heatWood(dt,state)
     this.simulate(dt)
-    if (this.scene !== 'toy') {
-      gl.viewport(0,0,this.activity.width,this.activity.height)
-      gl.bindFramebuffer(gl.FRAMEBUFFER,this.activity.fb)
-      this.use(this.occupied)
-      gl.drawArrays(gl.TRIANGLES,0,3)
-      gl.activeTexture(gl.TEXTURE23)
-      gl.generateMipmap(gl.TEXTURE_2D)
-      gl.activeTexture(gl.TEXTURE0)
-    }
+    gl.viewport(0,0,this.activity.width,this.activity.height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.activity.fb)
+    this.use(this.occupied)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.activeTexture(gl.TEXTURE23)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.activeTexture(gl.TEXTURE0)
     gl.viewport(0,0,3,1)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.emitters.fb)
     this.use(this.measure)
@@ -606,17 +606,14 @@ export class Renderer {
     const look = looks.indexOf(settings.look)
     gl.viewport(0,0,this.surface.width,this.surface.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)
-    if (this.scene === 'toy') this.toy.draw(this,look)
+    if (this.scene === 'toy') this.toy.draw(this)
     else this.drawWood(state)
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
     gl.viewport(0,0,this.layers.width*this.coverage,this.layers.height*this.coverage)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
-    if (this.scene === 'toy') this.use(this.toy.flames.glow)
-    else {
-      this.use(this.radiance)
-      gl.uniform1i(this.radiance.look,look)
-    }
+    this.use(this.radiance)
+    gl.uniform1i(this.radiance.look,look)
     gl.drawArrays(gl.TRIANGLES,0,3)
     if (this.detail) {
       gl.viewport(0,0,this.glare.width,this.glare.height)

@@ -1,25 +1,71 @@
-import { ToyFlames } from './toy-flames.js'
-import { clockHands } from './architecture.js'
+import { fractureU } from './geometry.js'
+
+// Two short supports behind a pair of splayed logs and their crosspiece.
+// The last two slots are available for logs added during playback.
+export const blockPile = [
+  [-.47,.25,-.365, .008,.25,-.365,.085],
+  [ .03,.25,-.31, .50,.25,-.315,.089],
+  [-.55,.267,.36,-.087,.29,-.13,.132],
+  [ .14,.31,-.13, .574,.258,.36,.148],
+  [-.422,.435,-.158, .292,.63,.301,.134],
+  [-.46,.37,-.21, .21,.44,-.13,.094],
+  [-.19,.57,.275, .46,.43,.18,.092]
+]
 
 // Dimensions are in studs. One full-height brick is three plates high.
-// Each shape shares one mesh across the entire room, including the wood.
-export function shape(round) {
+// Separate batches for boxes, cylinders, arch segments, balls and glass.
+export function shape(kind) {
   const vertices = [], indices = []
   function vertex(x,y,z,nx,ny,nz) {
     vertices.push(x,y,z,nx,ny,nz)
     return vertices.length / 6 - 1
   }
-  if (round) {
-    const sides = 20
-    const center = vertex(0,1,0,0,1,0)
-    for (let i = 0; i < sides; i++) {
+  if (kind === 2) {
+    // Tessellate across the width so the lower lip can follow an ellipse.
+    const box = shape(0)
+    const point = i => box.vertices.slice(6*i,6*i+6)
+    for (let i=0; i<box.indices.length; i+=3) {
+      const tri = box.indices.slice(i,i+3).map(point)
+      if (tri[0][0] === tri[1][0] && tri[1][0] === tri[2][0]) {
+        indices.push(...tri.map(v=>vertex(...v)))
+        continue
+      }
+      while (tri[0][0] === tri[1][0] || tri[0][0] === tri[2][0]) tri.push(tri.shift())
+      const [a,b,c] = tri
+      let l = vertex(...a), r = l
+      for (let j=1; j<=18; j++) {
+        const sample = v => vertex(...v.map((x,k)=>a[k]+(x-a[k])*j/18))
+        const u = sample(b), v = sample(c)
+        indices.push(l,u,v)
+        if (l !== r) indices.push(l,v,r)
+        l = u
+        r = v
+      }
+    }
+  } else if (kind === 3) {
+    const sides = 24
+    for (let j=0; j<=16; j++) {
+      const y = -Math.cos(j*Math.PI/16), r = Math.sin(j*Math.PI/16)
+      for (let i=0; i<sides; i++) {
+        const a = -2*Math.PI*i/sides
+        const x = r*Math.cos(a), z = r*Math.sin(a)
+        const u = vertex(x,y,z,x,y,z), v = j*sides+(i+1)%sides
+        if (j) indices.push(u-sides,v-sides,v, u-sides,v,u)
+      }
+    }
+  } else if (kind) {
+    const sides = kind === 4 ? 24 : 44
+    const top = vertex(0,1,0,0,1,0), bottom = vertex(0,-1,0,0,-1,0)
+    for (let i=0; i<sides; i++) {
       const angle = -2 * Math.PI * i / sides
       const x = Math.cos(angle), z = Math.sin(angle)
-      const a = vertex(x,-1,z,x,0,z)
+      const a = vertex(x,-1,z,0,-1,0)
+      vertex(x,-1,z,x,0,z)
       vertex(x,1,z,x,0,z)
       vertex(x,1,z,0,1,0)
-      const b = 1 + (i+1) % sides * 3
-      indices.push(a,b,b+1, a,b+1,a+1, a+1,b+1,b+2, a+1,b+2,a+2, a+2,b+2,center)
+      const b = 2 + (i+1) % sides * 4
+      indices.push(b,a,bottom,a+3,b+3,top)
+      for (let j=0;j<3;j++) indices.push(a+j,b+j,b+j+1, a+j,b+j+1,a+j+1)
     }
   } else {
     // Three vertices per corner give each flat face its own normal.
@@ -49,175 +95,151 @@ export function shape(round) {
 }
 
 export function model() {
-  const blocks = [], pins = []
+  const pieces = [[],[],[],[],[]]
   let seed = 61, log = 0
   const random = n => {
     seed = (Math.imul(seed,1664525) + 1013904223) >>> 0
     return Math.floor(n * seed / 4294967296)
   }
   const pick = colors => colors[random(colors.length)]
-  const reds = [0xba3425,0xc83921,0xaa271e,0xa82521,0xbc3525,0xd4542d,0x95231f]
-  const wall = [0x21505c,0x1e4855,0x234d5e,0x264b55]
-  const firebox = [0x692c21,0x682b22,0x532923,0x3e2325,0x823527]
-  const wood = [0x833a1e,0xa44c22,0x622b21,0x77301a,0x73351d]
-  const iron = 0x222639, ink = 0x102f43, gold = 0xf3a028, cream = 0xffe1a8
-  const mocha = 0x54231b, coal = 0x25161c, brick = 0x94211d
-  function add(list,x,y,z,w,h,d,r,color,axis,heat,ao,turn) {
-    list.push(x,y,z,log, w,h,d,r,
+  const red = 0xcb090a, wine = 0x88120d, ochre = 0xff5908, clay = 0xc53e10
+  const reds = [red,red,wine,ochre,clay,0xb4140c]
+  const firebox = [0x511c10,0x3f1510,0x381711,0x531d17]
+  const iron = 0x141114, mocha = 0x491704, wood = 0x862e0e
+  function add(kind,x,y,z,w,h,d,r,color,axis,heat,turn=0) {
+    pieces[kind].push(x,y,z,log, w,h,d,r,
       (color >> 16)/255, (color >> 8 & 255)/255, (color & 255)/255, heat,
-      axis,ao,turn,list === pins ? 1 : 0)
+      axis,1,turn,kind)
   }
-  // Axes 1 and 2 point up and toward the camera. The two end faces use ±3.
-  function pin(x,y,z,color,axis=2,r=.299,h=.192,heat=0,ao=1) {
-    const a = h*.5-.012
-    add(pins,x + (Math.abs(axis)===3 ? Math.sign(axis)*a : 0),
-      y+(axis===1 ? a : 0),z+(axis===2 ? a : 0),r,h*.5,r,Math.min(.033,.28*h,.2*r),color,axis,heat,ao,0)
-  }
-  // Boxes use a centered X, bottom Y and front Z.
-  function box(x,y,z,w,h,d,color,axis=0,heat=0,ao=1,turn=0) {
-    const bevel = Math.min(.056,.18*h,.19*w,.17*d)
-    add(blocks,x,y+h*.5,z-d*.5,w*.5-.009,h*.5-.009,d*.5-.009,bevel,color,axis,heat,ao,turn)
-    if (!axis || axis >= 4) return
-    const rows = axis === 1 ? Math.floor(d) : Math.floor(h)
-    for (let j = 0; j < rows; j++) {
-      for (let i = .5-w*.5; i < w*.5; i++) {
-        if (axis === 1) pin(x+i,y+h,z-j-.5,color,axis,.299,.2,heat,ao)
-        else pin(x+i,y+h*.5+j-(rows-1)*.5,z,color,axis,.299,.2,heat,ao)
-      }
+  // Boxes use a centered X, bottom Y and front Z. Axis 1 has top studs.
+  function box(x,y,z,w,h,d,color,axis=0,kind=0) {
+    const bevel = Math.min(.048,.18*h,.19*w,.17*d)
+    add(kind,x,y+h*.5,z-d*.5,w*.5-.01,h*.5-.01,d*.5-.01,bevel,color,axis,0)
+    if (axis !== 1) return
+    for (let j=.5; j<d; j++) {
+      for (let i=.5-w*.5; i<w*.5; i++) pin(x+i,y+h,z-j,color)
     }
   }
-  function row(x,end,y,z,h,d,colors,axis=0,ao=1) {
+  // Axes 1 and 3 point up and along X. Axis 7 has printed end caps.
+  function round(x,y,z,r,h,color,axis=1,turn=0,heat=0) {
+    const bevel = Math.min(.055,.24*h,.13*r)
+    add(heat ? 4 : 1,x,y,z,r,h*.5,r,bevel,color,axis,heat,turn)
+  }
+  function pin(x,y,z,color,heat=0) {
+    round(x,y+.09,z,.30,.2,color,1,0,heat)
+  }
+  function row(x,end,y,z,h,d,colors) {
     while (x < end) {
       const w = Math.min(end-x,pick([2,3,4,4,6]))
-      box(x+w*.5,y,z,w,h,d,pick(colors),axis,0,ao)
+      box(x+w*.5,y,z,w,h,d,pick(colors))
       x += w
     }
   }
 
-  // Clock, flowers and books on the shelf. Each detail is a separate
-  // molded piece, down to the small hour markers around the dial.
-  box(0,16.8,8,5,.4,3,mocha)
-  box(0,17.2,7.9,4,.4,2.8,gold)
-  box(0,17.6,7.8,3,.8,2.6,mocha)
-  const cy = 18.95
-  pin(0,cy,5.8,ink,2,1.82,2.2)
-  pin(0,cy,7.99,gold,2,1.59,.17)
-  pin(0,cy,8.14,cream,2,1.37,.12)
-  for (let i = 0; i < 12; i++) {
-    const a = i * Math.PI / 6
-    pin(1.1*Math.cos(a),cy+1.1*Math.sin(a),8.24,ink,2,i%3 ? .063 : .11,.065)
-  }
-  box(0,cy-.062,8.33,1.03,.124,.109,ink,4)
-  box(0,cy-.08,8.34,.73,.16,.109,ink,5)
-  pin(0,cy,8.3,brick,2,.16,.16)
-  const jade = 0x1b8765, lime = 0xa6be3c
-  for (const sign of [-1,1]) {
-    const x = -11 + sign
-    box(x,18.8,7,1,1.2,1,jade)
-    box(x+sign,19.2,7,1,.8,1,0x3d9b3f,1)
-    box(x+sign*.5,20,7,1,.4,1,lime,1)
-  }
-  box(-11,16.8,7.5,3,.4,2,ink)
-  box(-11,17.2,7.5,3,1.2,2,0x24b6bb,2)
-  box(-11,18.4,8,4,.4,3,0x5dd6bb)
-  box(-11,18.8,7.3,1,2,1,lime,1)
-  pin(-11,20.35,7.3,0xffcc29,2,.62,.3)
-  pin(-11,20.35,7.6,0xf76a29,2,.28,.21)
-  for (let i = 0; i < 3; i++) {
-    const y = 16.8+i*1.06, x = [11,10.8,11.25][i], w = 5.4-.47*i
-    const cover = [0x147e79,0xf0a12a,0xb42c27][i]
-    box(x,y,7.8,w,.235,3.1,cover)
-    box(x,y+.235,7.7,w-.24,.59,2.88,cream)
-    box(x,y+.825,7.8,w,.235,3.1,cover)
-    box(x+(i===1?1:-1)*(w-.4)*.5,y+.235,7.79,.4,.59,3,cover)
-  }
-
-  // Stepped mantel and paired supports, with a shallow corbel arch.
+  // Flat tiles surround the opening. Leave studs on the ends of the
+  // shelf and on the two smaller plates for the accessories.
   for (const side of [-1,1]) {
-    const x = 13 * side
-    box(x,0,8,7,.8,5,mocha)
-    box(x,.8,7.8,6.4,.4,4,gold)
-    for (let j = 1; j < 11; j++) {
-      const y = j*1.2, width = j%2 ? 2 : 4
-      box((10+.5*width)*side,y,7.5,width,1.2,3,pick(reds),j%4===2?2:0)
-      box((13+.5*width)*side,y,7.5,6-width,1.2,3,pick(reds),j%4===2?2:0)
+    const x = 12.5*side
+    for (let j=0; j<11; j++) {
+      const width = [6,4,6,2,4,6,3,6,5,3,4][j]
+      const shift = side > 0 ? 3 : 0
+      box((9+.5*width)*side,j*1.2,7.5,width,1.2,3,reds[(j+shift)%6])
+      if (width < 6) box((12+.5*width)*side,j*1.2,7.5,6-width,1.2,3,pick(reds))
+      for (let k=0; k<3; k++) box(10*side,j*1.2,4.5-k*4,2,1.2,4,pick(firebox))
     }
-    box(15.5*side,1.2,7.83,1,10.8,.33,brick)
-    box(x,11.6,7.8,2,1.6,1,mocha,2)
-    box(x,13.2,8.3,4,.8,2,mocha)
-    box(x,14,8.8,5,.8,3,mocha)
-    box(x,14.8,9,6,.4,3,gold)
-    for (let j = 0; j < 3; j++) box((9.5-.5*j)*side,10.8+.4*j,7.5,1+j,.4,3,brick)
-    for (let i = 0; i < 12; i++) {
-      for (let j = 0; j < 3; j++) box(side*11,i*1.2,4.5-j*4.5,2,1.2,4.5,pick(firebox))
+    // Curved underside, with a narrow return along the inside of each pier.
+    for (const [start,end,color] of [[0,3,wine],[3,6,clay],[6,9,ochre]]) {
+      box((start+end)*.5*side,9.6,7.5,end-start,3.6,3,color,0,2)
     }
+    box(x,11.6,7.95,2.1,2.8,.45,mocha)
+    box(x,12.1,8.44,2.1,1.7,.5,mocha)
+    box(x,13.8,8.82,2.6,.4,1.32,mocha)
+    box(x,14.2,8.52,3.2,.6,1.02,0x431408)
+    box(x,14.8,8.82,4.4,.4,1.32,mocha)
+    box(11.8*side,0,11.5,6,.6,4,mocha)
+    for (let i=-2.5; i<=2.5; i++) pin(11.8*side+i,.6,11,mocha)
+    for (let i=0; i<5; i++) pin(side*(10.5+i),16.36,8.85,mocha)
   }
-  row(-10,10,12,7.5,1.2,3,reds)
-  row(-16,16,13.2,7.5,1.2,3,reds)
-  row(-16,16,14.4,7.5,.8,3,reds)
-  box(0,11.8,7.85,2,1.8,.65,0xe48532)
-  pin(0,12.73,7.85,gold,2,.55,.2)
-  box(0,15.2,8.35,34,.4,5,ink)
-  box(0,15.6,9,36,.4,6,gold)
-  row(-18,18,16,9,.8,6,[mocha,0x642c20])
-  for (let i = -17.5; i <= 17.5; i++) {
-    if (Math.abs(i)>14 || Math.abs(i)>2.5 && Math.abs(i)<8) pin(i,16.8,8.5,mocha,1)
-  }
+  row(-15,15,13.2,7.5,1.2,3,reds)
+  row(-15,15,14.4,7.5,.8,3,[red,wine])
+  box(0,12.94,7.93,4.98,2.26,.45,red)
+  box(0,15.2,8.55,30.4,.4,4,0x461808)
+  box(0,15.6,9.35,31,.76,5,mocha)
 
-  // Hearth and floor. A continuous dark substrate closes all the seams.
-  for (let i = 0; i < 2; i++) row(-17,17,-1.6+.8*i,10.5,.8,2,[ink,0x243f53])
-  row(-17,17,0,10.5,.4,2,[0x3a5971,0x476880],1)
-  box(0,-1.6,8.5,34,1.6,17.5,iron)
-  for (let j = 0; j < 10; j++) row(-34,34,-2.4,20-j*3,.8,3,wood)
-  for (let j = 0; j < 28; j++) {
-    row(-36,36,j*1.2-1.6,-10,1.2,2,wall,0,.95)
-    if (j < 14) row(-12,12,j*1.2,-9,1.2,1,firebox,0,.68)
+  // Black fire irons, one shaft with two clips, a scoop and a brush.
+  const tx = 11.8, tz = 9.3
+  round(tx,.88,tz,1.38,.56,iron)
+  round(tx,1.43,tz,.4,.64,iron)
+  round(tx,4.05,tz,.19,5.1,iron)
+  round(tx,6.3,tz,.27,2.55,iron,3)
+  for (const side of [-1,1]) {
+    const x = tx+.93*side
+    round(x,5.41,tz+.29,.15,3.81,iron)
+    round(x,6.3,tz+.23,.34,.23,iron,3)
+    round(x,3.73,tz+.29,.29,.38,iron)
+    add(3,x,7.32,tz+.29,.43,.43,.43,0,iron,1,0)
   }
-  box(0,-3,-12,78,38,1,0x10212a)
-  box(0,-4,21,78,1.6,35,coal)
-
-  // A grate of little black bars with brass button fasteners.
-  box(0,2,5.5,15,.48,.55,iron)
-  for (let i = -3; i <= 3; i++) {
-    const x = i*2.18, outer = Math.abs(i) === 3
-    box(x,1.85,5,.48,.55,9,iron)
-    box(x,outer ? 0 : 2.46,5.57,.56,outer ? 4.6 : 1.54,.65,iron)
-    pin(x,2.23,5.54,outer ? gold : 0x42455b,2,.201,.14)
-    pin(x,outer ? 4.6 : 4,5.24,iron,1,.19,.11)
-    if (outer) box(x,0,6,1.2,.4,2,iron)
-  }
-  for (let z = 6; z >= -4; z--) {
-    for (let x = -8; x < 8; x++) {
-      const r = (x+.5)**2/64 + (z-1)**2/36
-      if (r > 1.05) continue
-      const heat = (.6+random(8)/10)*(1.18-.54*r)
-      const h = .4 * (1+random(2)+Math.round(2.6*(1-r)))
-      const c = pick([0xfd6222,0xffa021,0xcf3318,coal,coal])
-      box(x+.5,0,z+1,1,h,1,c,0,c===coal ? .04 : heat)
-      pin(x+.5,h,z+.5,pick([0xff9221,0xf34510,coal]),1,.31,.23,heat*.7)
+  const shovel = tx-.93
+  box(shovel,1.73,tz+.33,1.21,1.84,.27,iron)
+  box(shovel,1.73,tz+.93,1.21,.16,.62,iron)
+  for (const side of [-1,1]) box(shovel+.53*side,1.86,tz+.79,.15,1.59,.5,iron)
+  box(tx+.93,3.04,tz+.66,1.48,.49,.74,iron)
+  for (let i=-4; i<=4; i++) round(tx+.93+i*.145,2.33,tz+.42,.064,1.51,iron)
+  // Three spare logs built from short round bricks.
+  for (const [x,y] of [[-12.99,1.45],[-11.18,1.45],[-12.085,2.96]]) {
+    const angle = .772
+    for (let i=0;i<4;i++) {
+      const q = (i-1.5)*.92
+      round(x+q*Math.cos(angle),y,9.52+q*Math.sin(angle),.88,.905,wood,7,angle)
     }
   }
 
-  // Billets are eight studs long in their local coordinates. The
-  // vertex shader fits each to its current endpoints and burn radius.
-  for (log = 1; log <= 7; log++) {
-    box(4,-1.15,.65,8,.4,1.3,coal)
-    box(4,.75,.64,8,.4,1.28,pick(wood),1)
-    box(4,-.75,.5,8,1.5,1,pick(wood))
-    for (const sign of [-1,1]) {
-      let i = 0
-      while (i < 8) {
-        const w = Math.min(8-i,pick([1,2,2,3,4]))
-        const x = i+w*.5, front = sign > 0
-        box(x,-.27,front ? 1 : -.5,w,1,.5,pick(wood),front ? 2 : 0)
-        box(x,-.75,front ? .94 : -.5,w,.48,.44,pick([coal,mocha,0x9a3316]),0,random(7)/10)
-        i += w
-      }
-      pin(sign>0?8:0,0,0,0xbf6a32,3*sign,.74,.21)
-      pin(sign>0?8.2:-.2,0,0,0xf6ac57,3*sign,.45,.11)
+  // Firebox, tiled floor and the unbroken backing seen in narrow seams.
+  for (let j=0; j<16; j++) {
+    row(-11,11,j*1.2,-7.5,1.2,1,firebox)
+    row(-27,27,j*1.2,-8.5,1.2,1,[mocha,0x712511,0x843016])
+  }
+  box(0,-3,-9.5,96,42,1,0x180905)
+  for (let j=0; j<10; j++) {
+    for (let i=-6; i<=6; i++) box(i*4,-.8,21-j*3,4,.8,3,mocha,6)
+  }
+  box(0,-2,21,55,1.2,31,0x170905,6)
+  round(0,1.45,7.67,.4,15,iron,3)
+  for (let i=-2; i<=2; i++) {
+    const x = i*3.72
+    box(x,0,8.3,1.18,.47,1.18,iron)
+    box(x,.47,8.3,1.18,1.74,1.18,iron)
+    pin(x,2.21,7.71,iron)
+  }
+
+  // The last batch is translucent, ordered from the back of the bed.
+  for (let z=-4; z<=8; z++) {
+    for (let x=-8; x<8; x++) {
+      const r = (x+.5)**2/68 + (z-1)**2/45
+      if (z >= 7 ? Math.abs(x+.5) > 6.5 || Math.abs((x+.5)/3.72-Math.round((x+.5)/3.72))<.27
+        : r > 1.03 || (r>.66 && random(4)===0)) continue
+      const heat = (.6+random(8)/17)*(z >= 7 ? 1.33 : 1.07-.31*r)
+      const h = z >= 7 ? .4 : .4 * Math.max(1,Math.round(5.34-3.99*r+random(3)*.46))
+      const color = pick([0xff4a01,0xff8102,0xff0100,0xd80200])
+      if (h>.4) round(x+.5,(h-.4)*.5,z,.47,h-.41,0xda2901,1,0,heat*.72)
+      round(x+.5,h-.2,z,.487,.399,color,1,0,heat)
+      pin(x+.5,h,z,color,heat)
     }
   }
-  return [blocks,pins]
+
+  // Fit the seam between two round bricks to the actual break point.
+  // The two groups can then settle on their own without stretching a brick.
+  for (log=1; log<=blockPile.length; log++) {
+    const cut = fractureU[log-1]
+    const n = Math.round(cut*6)
+    let start = 0
+    for (let i=1; i<=6; i++) {
+      const end = i<=n ? i*cut/n : cut+(i-n)*(1-cut)/(6-n)
+      round(4*(start+end),0,0,1,8*(end-start)-.015,wood,7)
+      start = end
+    }
+  }
+  return pieces
 }
 
 // Bake visibility for the front and upper faces of the static model.
@@ -233,15 +255,16 @@ function contacts(model) {
     for (const list of model) {
       for (let i = 0; i < list.length; i+=16) {
         if (list[i+3]) continue
-        const pin = list[i+15], rotate = pin && list[i+12] === 2
+        if (list[i+15] === 2) continue
+        const pin = list[i+15], horizontal = list[i+12] === 3 || list[i+12] === 7
         const x = list[i], y = list[i+1], z = list[i+2]
-        const rx = list[i+4], ry = list[i+(rotate ? 6 : 5)], rz = list[i+(rotate ? 5 : 6)]
+        const rx = list[i+(horizontal ? 5 : 4)], ry = list[i+(horizontal ? 4 : 5)], rz = list[i+6]
         const u = 8*(x+24), v = 8*(floor ? z+12 : y+4)
         const w = rx*8, h = (floor ? rz : ry)*8
         const top = floor ? y+ry : z+rz
         for (let j=Math.max(0,Math.round(v-h)); j<Math.min(height,Math.round(v+h)); j++) {
           for (let k=Math.max(0,Math.round(u-w)); k<Math.min(width,Math.round(u+w)); k++) {
-            if (pin && !!rotate !== floor && (k+.5-u)**2+(j+.5-v)**2>w*w) continue
+            if (pin && !horizontal && floor && (k+.5-u)**2+(j+.5-v)**2>w*w) continue
             const a = j*width+k
             if (top>depth[a]) depth[a] = top
           }
@@ -277,9 +300,10 @@ layout(location=2) in vec4 center;
 layout(location=3) in vec4 size;
 layout(location=4) in vec4 tint;
 layout(location=5) in vec4 mount;
-uniform vec4 logs[14];
+uniform vec4 logs[28];
+uniform float cuts[7];
+uniform bool reflected;
 uniform sampler2D thermal;
-uniform vec2 hands;
 out vec3 world;
 out vec3 face;
 out vec3 local;
@@ -289,29 +313,34 @@ flat out vec4 style;
 flat out vec4 flame;
 
 vec3 orient(vec3 p) {
-  if (mount.w > .5) {
-    if (mount.x == 2.) return vec3(p.x,-p.z,p.y);
-    if (abs(mount.x) == 3.) return vec3(sign(mount.x)*vec2(p.y,-p.x),p.z);
-  }
-  float a = mount.x == 4. ? hands.x : mount.x == 5. ? hands.y : mount.z;
-  return vec3(mat2(cos(a),sin(a),-sin(a),cos(a))*p.xy,p.z);
+  if (mount.x == 3. || mount.x == 7.) p.xy = vec2(p.y,-p.x);
+  float c = cos(mount.z), s = sin(mount.z);
+  p.xz = mat2(c,s,-s,c)*p.xz;
+  return p;
 }
 
 void main() {
   halfSize = size.xyz;
   local = corner * (size.xyz - size.w) + normal * size.w;
-  if (mount.w > .5 && corner.y < 0.) local.y = -size.y;
-  vec3 pivot = vec3(mount.x >= 4. ? size.x : 0.,0.,0.);
-  vec3 p = center.xyz + orient(local+pivot);
+  vec3 p = center.xyz + orient(local);
   face = orient(normal);
+  if (mount.w == 2.) {
+    float part = sqrt(max(.0001,1.-sq(p.x/9.01)));
+    p.y += 3.12*part*(.5-.5*corner.y);
+    face.x += face.y * (3.12*p.x/(9.01*9.01*part));
+  }
   world = .074 * p;
   dye = tint;
   style = vec4(mount.x,mount.y,mount.w,center.w);
   float x = .074*center.x;
   if (center.w > .5) {
     int index = int(center.w)-1;
-    vec4 head = logs[index*2];
-    vec4 tail = logs[index*2+1];
+    float u = center.x*.125;
+    float cut = cuts[index];
+    bool second = u > cut;
+    int part = index+(second ? 7 : 0);
+    vec4 head = logs[part*2];
+    vec4 tail = logs[part*2+1];
     if (head.w < .0004) {
       gl_Position = vec4(3.,3.,3.,1.);
       return;
@@ -320,29 +349,33 @@ void main() {
     vec3 along = normalize(axis);
     vec3 z = normalize(cross(along,vec3(0.,1.,0.)));
     vec3 y = cross(z,along);
-    float c = cos(tail.w), s = sin(tail.w);
-    mat3 basis = mat3(along,c*y+s*z,c*z-s*y);
-    vec3 scale = vec3(length(axis)*.125,head.w*.83,head.w*.88);
+    mat3 basis = mat3(along,y,z);
+    float span = second ? 1.-cut : cut;
+    vec3 scale = vec3(length(axis)*.125/span,head.w,head.w);
+    if (second) p.x -= 8.*cut;
     world = head.xyz + basis * (p * scale);
-    // Hide the incoming part behind the lintel until it drops into view.
     world.y = min(world.y,1.032);
     face = normalize(basis * (face/scale));
-    float u = sat(center.x*.125);
-    x = mix(head.x,tail.x,u);
-    float angle = fract(atan(center.y,-center.z+.0001)*.15915494);
-    vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+.5+15.*angle)/112.),0.);
-    dye.rgb *= 1. - .56*skin.g;
-    dye.a *= skin.r * skin.g * 1.42;
-    style.y *= .94+.2*skin.r;
+    x = mix(head.x,tail.x,(u-(second ? cut : 0.))/span);
+    vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+8.)/112.),0.);
+    dye.rgb *= 1. - .21*skin.g;
+    style.y *= .91+.15*skin.r;
   } else {
     dye.a *= coals * (.94+.11*sin(3.7*t+4.2*center.x+9.4*center.z));
   }
-  // One moving key light per piece. Pick it by the center of the part
-  // to keep reflection direction continuous across adjacent triangles.
+  // One moving key light per piece.
   flame = mix(firelight(1),firelight(x < 0. ? 0 : 2),sat(abs(x)*2.9));
   float w = 1. - world.z/3.1;
+  if (reflected) {
+    // Mirror the scene across the tiled floor. Only the thin strip
+    // below the fireplace can contribute to its reflection.
+    vec2 q = vec2(world.x,-world.y+.5*(w-1.));
+    gl_Position = vec4(q.x/1.552,(q.y+.10*w)*5.,-world.z*.29,w);
+    if (mount.x == 6. || center.y < 0.) gl_Position = vec4(3.,3.,3.,1.);
+    return;
+  }
   vec2 projected = world.xy + vec2(0.,.5*(w-1.));
-  gl_Position = vec4(2.*(projected-lens.zw*w)/lens.xy-w,-world.z*.36,w);
+  gl_Position = vec4(2.*(projected-lens.zw*w)/lens.xy-w,-world.z*.29,w);
 }`
 
 const fragment = `
@@ -355,17 +388,22 @@ flat in vec4 style;
 flat in vec4 flame;
 uniform sampler2D irradianceMap;
 uniform sampler2D toyContact;
+uniform sampler2D floorMirror;
+uniform bool reflected;
 out vec4 result;
 
 float contact() {
-  if (style.z > .5) return .67+.33*smoothstep(-halfSize.y,halfSize.y,local.y);
+  if (style.z == 1. && style.x == 7.) {
+    float seam = halfSize.y-abs(local.y);
+    return .66+.34*smoothstep(.0,.12,seam+max(.0,halfSize.x-length(local.xz)));
+  }
+  if (style.z > .5) return .76+.24*smoothstep(-halfSize.y,halfSize.y,local.y);
   vec3 d = halfSize - abs(local);
   float edge = max(min(d.x,d.y),min(d.z,max(d.x,d.y)));
   float ao = .64+.36*smoothstep(.0,.15,edge);
   // A short, dark shadow at the foot of each circular stud.
-  if ((style.x == 1. && local.y > halfSize.y-.05) ||
-      (style.x == 2. && local.z > halfSize.z-.05)) {
-    vec2 coord = vec2(local.x+halfSize.x,style.x == 1. ? local.z+halfSize.z : local.y+.5);
+  if (style.x == 1. && local.y > halfSize.y-.05) {
+    vec2 coord = local.xz+halfSize.xz;
     vec2 uv = fract(coord+.009)-.5;
     ao *= .47+.53*smoothstep(.26,.51,length(uv));
   }
@@ -374,7 +412,7 @@ float contact() {
 
 void main() {
   vec3 n = normalize(face);
-  vec3 eye = normalize(vec3(0.,.5,3.1) - world);
+  vec3 eye = normalize(vec3(0.,reflected ? -.5 : .5,3.1) - world);
   vec3 mirror = reflect(-eye,n);
   vec3 toFire = flame.xyz - world;
   float distance2 = dot(toFire,toFire);
@@ -386,7 +424,7 @@ void main() {
   float z = world.z;
   float opening = 1. - smoothstep(.67,.84,max(x,1.47*abs(y-.48)));
   float firebox = opening * (1. - smoothstep(.52,.61,z));
-  float dark = .18+.62*smoothstep(-.62,.56,z)+.46*(1.-smoothstep(-.744,-.695,z));
+  float dark = .115+.86*smoothstep(-.62,.56,z);
   float ao = style.y*contact();
   if (style.w < .5) {
     vec3 stud = world/.074;
@@ -398,17 +436,28 @@ void main() {
     ao *= 1. - dot(vec2(1.-front.x,1.-top.x)*fade,max(vec2(0.),n.zy)*.88);
   }
   // The surrounding masonry gets a softer wash from the opening.
-  float bounce = .26*flux + .12*light.y;
+  float bounce = .059*flux + .048*light.y;
   if (z < -.5 && firebox > 0.) {
     vec2 p = (world.xy-vec2(0.,.5))/(1.-z/3.1)+vec2(0.,.5);
-    bounce += .68*textureLod(irradianceMap,vec2(.5625*p.x+.5,p.y),0.).r;
+    bounce += .35*textureLod(irradianceMap,vec2(.5625*p.x+.5,p.y),0.).r;
   }
   float fill = sat(dot(n,vec3(-.49,.72,.47)));
   float facing = sat(dot(n,eye));
-  float ambient = dark*(.33+.52*fill+.11*facing);
+  float ambient = dark*(.29+.6*fill+.16*facing);
   ambient *= 1. - .47*smoothstep(1.18,2.37,length(vec2(x,.69*(y-.65))));
   vec3 key = vec3(1.,.57,.25)*(bounce + (.13+.44*firebox)*flux*incidence);
-  vec3 base = dye.rgb * (ambient * vec3(1.,1.02,1.18) + key);
+  vec3 albedo = dye.rgb;
+  if (style.x == 7.) {
+    // Concentric growth rings printed on the smooth round end tiles.
+    float radial = length(local.xz)/halfSize.x;
+    float cap = smoothstep(halfSize.y-.045,halfSize.y-.008,abs(local.y));
+    float rings = smoothstep(-.42,.22,-cos(27.2*radial));
+    vec3 printColor = mix(vec3(.44,.208,.062),vec3(.94,.653,.308),rings);
+    albedo = mix(albedo,printColor,cap*(1.-smoothstep(.83,.86,radial)));
+    ambient += .037 + .41*cap;
+    albedo *= mix(vec3(.79,.68,.61),vec3(1.,1.,1.),cap);
+  }
+  vec3 base = albedo * (ambient * vec3(1.,1.02,1.09) + key);
   // Two softbox reflections define the gloss of the molded plastic.
   // Use the live flame field for highlights along the floor and edges.
   float rim = sq(1.-facing);
@@ -416,9 +465,11 @@ void main() {
   float left = pow(sat(dot(mirror,normalize(vec3(-.67,.44,.71)))),34.);
   float panel = smoothstep(.14,.25,mirror.y-.14*mirror.x)
     * (1.-smoothstep(.25,.54,mirror.y-.14*mirror.x)) * (1.-smoothstep(-.32,.16,mirror.x));
-  float spec = (.16*stripe+.39*left+.128*rim+.074*panel)*dark;
-  vec3 shine = vec3(.89,.93,1.)*spec*min(1.,.38+1.5*ambient);
-  shine += vec3(.49,.22,.061)*flux*pow(sat(dot(mirror,incident)),24.);
+  float strip = smoothstep(.32,.39,mirror.y)*(1.-smoothstep(.435,.51,mirror.y));
+  float spec = (.08*stripe+.38*left+.12*rim+.06*panel+.68*strip)*dark;
+  if (style.x == 7.) spec *= .37+.63*smoothstep(-.9,.1,mirror.z);
+  vec3 shine = vec3(1.,.79,.64)*spec*min(1.,.43+1.5*ambient);
+  shine += vec3(.18,.058,.009)*flux*pow(sat(dot(mirror,incident)),24.);
   if (mirror.z < -.13 && z > .01) {
     vec2 hit = world.xy - mirror.xy*z/mirror.z;
     if (abs(hit.x) < .82 && hit.y > 0. && hit.y < 1.) {
@@ -426,8 +477,53 @@ void main() {
       shine += hot*vec3(.44,.189,.065)*(.58+rim);
     }
   }
-  vec3 ember = vec3(1.,.15+.36*dye.g,.029)*dye.a*(.64+.48*incidence);
-  vec3 color = (base+shine)*ao+ember;
+  float crown = smoothstep(.02,.19,n.y)*(1.-smoothstep(.21,.49,n.y))*(style.z == 0. ? 1. : .0);
+  shine += vec3(1.,.77,.59) * crown * (.3+.32*mirror.x*mirror.x);
+  vec3 color = (base+shine)*ao;
+  // The grate and shelf reflect thin strips of the brighter room.
+  float glint = smoothstep(.62,.78,abs(mirror.x))*(1.-smoothstep(.78,.89,abs(mirror.x)));
+  if (dye.r < .15 && style.z != 3.) color += (.19*glint+.17*stripe+.12*rim)*vec3(.98,.99,1.)*ao;
+  if (style.z == 3.) color = base + vec3(1.,.98,.94)*(.73*left+.16*stripe+.23*rim);
+  color *= vec3(.92,.81,.72);
+  if (style.x == 7.) {
+    color *= .93+.22*smoothstep(-.46,.56,n.y);
+    color += vec3(.33,.073,.008)*flux*pow(1.-facing,3.);
+  }
+  if (style.z == 0. || style.z == 2.) {
+    // A small bevel and a bright window reflection along the molded rim.
+    vec3 d = halfSize-abs(local);
+    float bevel = 1.-smoothstep(.0,.058,min(d.x,d.y));
+    float softbox = .16+.71*smoothstep(.0,.11,local.y);
+    float edge = smoothstep(.0,.024,d.y) * (1.-smoothstep(.032,.072,d.y));
+    color += vec3(1.,.77,.58)*(.63*edge*softbox+.038*bevel)*max(.0,n.z)*dark;
+    float side = (1.-smoothstep(.0,.019,abs(x-.666))) * smoothstep(.50,.56,z) * (1.-smoothstep(.56,.59,z)) * (1.-smoothstep(.61,.76,y));
+    color += vec3(1.,.29,.049)*flux*side*(.06+.46*bevel);
+    color *= 1.-.29*smoothstep(.67,1.22,y)*(1.-smoothstep(.17,.55,abs(x-.92)));
+    color += vec3(1.,.66,.55)*smoothstep(.25,.73,abs(n.x))*max(n.z,0.)*.32;
+    color += vec3(.25,.054,.014)*smoothstep(1.13,1.28,x)*(1.-smoothstep(-.64,-.33,z));
+  }
+  if (style.z == 4.) {
+    // The thick lip catches more of the light inside a clear round plate.
+    float height = local.y/halfSize.y;
+    float r = length(local.xz)/halfSize.x;
+    float band = smoothstep(.57,.88,abs(height));
+    float lensing = .36 + .45*band + .51*rim + .16*smoothstep(.66,.97,r);
+    vec3 lit = vec3(1.75,.012+.94*dye.g,.001);
+    color = base*.41 + shine*1.16 + lit*dye.a*lensing;
+    color += vec3(1.,.38,.018)*dye.a*pow(sat(dot(n,normalize(vec3(.48,.065,1.)))),56.);
+    color += vec3(1.,.68,.22)*dye.a*(.39*band*rim+.42*strip+.23*pow(r,10.)*band);
+  }
+  if (style.x == 6. && n.y > .15) {
+    float w = 1.-z/3.1;
+    vec2 p = (world.xy+vec2(0.,.5*(w-1.)))/w;
+    vec2 q = vec2(.5+p.x/3.104,.75+2.5*p.y);
+    vec2 blur = vec2(.0015,.01+.023*sat(-p.y*3.));
+    vec3 image = .46*textureLod(floorMirror,q,0.).rgb +
+      .27*(textureLod(floorMirror,q+blur,0.).rgb+textureLod(floorMirror,q-blur,0.).rgb);
+    float gloss = .25+.45*rim;
+    color = .47*color + gloss*image*vec3(1.,.75,.58)*ao;
+    color += vec3(1.,.48,.09)*image.r*image.g*.79;
+  }
   result = vec4(color,sat((z+.65)/1.4));
 }`
 
@@ -459,9 +555,9 @@ function upload(gl,round,instances) {
 }
 
 export class ToyHearth {
-  constructor(gl,program) {
+  constructor(gl,program,target) {
     this.pass = program(gl,vertex,fragment)
-    this.flames = new ToyFlames(gl,program)
+    this.pile = blockPile
     this.gl = gl
     const pieces = model()
     this.parts = pieces.map((list,i)=>upload(gl,i,list))
@@ -474,32 +570,55 @@ export class ToyHearth {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,contacts(pieces))
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
+    gl.activeTexture(gl.TEXTURE24)
+    this.reflection = target(gl,768,96,true)
     gl.activeTexture(gl.TEXTURE0)
   }
 
-  draw(renderer,look) {
-    const {gl,pass} = this
-    gl.clear(gl.DEPTH_BUFFER_BIT)
+  draw(renderer) {
+    const {gl,pass,reflection} = this
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.CULL_FACE)
     renderer.use(pass)
-    gl.uniform4fv(pass.logs,renderer.beams)
-    const minute = Math.floor(Date.now()/60000)
-    if (this.minute !== minute) {
-      this.minute = minute
-      gl.uniform2f(pass.hands,...clockHands(minute))
+    gl.uniform4fv(pass.logs,renderer.sections.data)
+    if (renderer.lens[3] < .08) {
+      gl.uniform1i(pass.reflected,1)
+      gl.uniform1i(pass.floorMirror,0)
+      gl.cullFace(gl.FRONT)
+      gl.bindFramebuffer(gl.FRAMEBUFFER,reflection.fb)
+      gl.viewport(0,0,reflection.width,reflection.height)
+      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+      this.drawPieces()
+      gl.cullFace(gl.BACK)
+      gl.viewport(0,0,renderer.surface.width,renderer.surface.height)
+      gl.bindFramebuffer(gl.FRAMEBUFFER,renderer.surface.fb)
     }
-    for (const part of this.parts) {
-      gl.bindVertexArray(part.vao)
-      gl.drawElementsInstanced(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,0,part.instances)
-    }
-    this.flames.draw(renderer,look)
+    gl.uniform1i(pass.reflected,0)
+    gl.uniform1i(pass.floorMirror,24)
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    this.drawPieces()
+    gl.bindVertexArray(null)
     gl.disable(gl.CULL_FACE)
     gl.disable(gl.DEPTH_TEST)
   }
 
+  drawPieces() {
+    const {gl} = this
+    for (const part of this.parts) {
+      if (part === this.parts[4]) {
+        // Preserve the nearest surface depth in alpha for the gas pass.
+        gl.enable(gl.BLEND)
+        gl.blendColor(0,0,0,.72)
+        gl.blendFuncSeparate(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA,gl.ONE,gl.ZERO)
+      }
+      gl.bindVertexArray(part.vao)
+      gl.drawElementsInstanced(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,0,part.instances)
+    }
+    gl.disable(gl.BLEND)
+  }
+
   release() {
-    this.flames.release(this.gl)
+    this.reflection.release()
     for (const part of this.parts) part.release()
     this.gl.deleteTexture(this.contact)
     this.gl.deleteProgram(this.pass.handle)

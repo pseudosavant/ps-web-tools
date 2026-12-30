@@ -57,7 +57,7 @@ The performance overlay reports the actual drawing buffer, frame rate, p95 frame
 
 ## Toy bricks
 
-Choose **Settings → View → Blocks** or [open the interlocking-brick fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy). The mantel, firebox, grate, logs and coals are built from individual pieces. The molded flame shapes react to the live fire and the mantel clock follows local time during playback. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
+Choose **Settings → View → Blocks** or [open the interlocking-brick fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy). The mantel, firebox, grate, logs and coals are built from individual pieces. Translucent round studs glow under the grate and reflect in the glossy floor. Each log has six round pieces. The same volumetric flames flow around them as in the other scenes. When a log breaks at a joint, each half settles against the remaining wood. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
 
 ## Local checks
 

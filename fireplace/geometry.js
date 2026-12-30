@@ -16,12 +16,13 @@ export const pile = [
 export class Supports {
   constructor() {
     this.heights = new Float32Array(21)
+    this.base = .191
   }
 
   fit(a, beneath, count, tilt) {
     const h = this.heights
     const steps = h.length - 1
-    const floor = .191 + a[3] * .87
+    const floor = this.base + a[3] * .87
     h.fill(floor)
     for (let i = 0; i < count; i++) {
       const b = beneath[i]
