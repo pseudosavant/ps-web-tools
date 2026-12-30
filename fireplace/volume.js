@@ -2,19 +2,33 @@ import { windGrid } from './flow.js'
 
 const wake = .116
 
-// Reject a section only when all four slice centers lie beyond its
-// radius and wake. Allow for float rounding at the boundary in GLSL.
-export function sliceMask(logs,first,depth) {
+// Test the wake of each section against the four slice centers. Pack
+// the surviving section numbers + 1 into two words, seven per word.
+// A zero nibble ends the list. Traverse backwards to preserve the
+// original summation order. Leave a little margin for GLSL rounding.
+export function sliceBatch(logs,first,depth,boxes,lists) {
+  let left = 1, bottom = 1, right = -1, top = -1
   const low = (first+.5)/depth-.5, high = (first+3.5)/depth-.5
-  let mask = 0
-  for (let k=0; k<logs.length; k+=8) {
+  let head = 0, tail = 0
+  for (let k=logs.length-8; k>=0; k-=8) {
     const radius = logs[k+3]
     if (radius < Math.fround(.006)) continue
     const z0 = logs[k+2], z1 = logs[k+6]
     const reach = radius + wake + 1e-6
-    if (Math.min(z0,z1)-reach <= high && Math.max(z0,z1)+reach >= low) mask |= 1 << (k/8)
+    if (Math.min(z0,z1)-reach > high || Math.max(z0,z1)+reach < low) continue
+    tail = (tail << 4) | (head >>> 24)
+    head = ((head & 0xffffff) << 4) | (k/8+1)
+    left = Math.min(left,Math.min(logs[k],logs[k+4])-reach)
+    right = Math.max(right,Math.max(logs[k],logs[k+4])+reach)
+    bottom = Math.min(bottom,Math.min(logs[k+1],logs[k+5])-reach)
+    top = Math.max(top,Math.max(logs[k+1],logs[k+5])+reach)
   }
-  return mask
+  lists[first/2] = head
+  lists[first/2+1] = tail
+  boxes[first] = Math.max(-.69,left)
+  boxes[first+1] = bottom
+  boxes[first+2] = Math.min(.69,right)
+  boxes[first+3] = Math.min(.81,top)
 }
 
 // A camera-aligned volume stores the fire in a frustum extending from
@@ -33,8 +47,9 @@ uniform float cuts[7];
 uniform vec4 source[7];
 uniform float dt;
 uniform bool blocks;
-uniform ivec2 batch; // first slice and active section mask
+uniform ivec3 batch; // first slice and two packed lists of active sections
 uniform float dz;
+uniform vec4 bounds;
 
 vec3 ray(vec2 p,float z) {
   return vec3((p - vec2(0.,.5)) * (1. - z / 3.1) + vec2(0.,.5),z);
@@ -79,9 +94,13 @@ vec4 evolve(float plane) {
   vec3 diversion = vec3(0.);
   float fuel = 0.;
   float solid = 0.;
-  if (p.y<.81 && abs(p.x)<.69) {
-    for (int part=0;part<14;part++) {
-      if ((batch.y & (1 << part)) == 0) continue;
+  if (all(greaterThan(p.xy,bounds.xy)) && all(lessThan(p.xy,bounds.zw))) {
+    int list = batch.y;
+    for (int j=0;j<14;j++) {
+      if (j == 7) list = batch.z;
+      if (list == 0) break;
+      int part = (list & 15)-1;
+      list >>= 4;
       vec4 head = logs[part*2];
       int i = part%7;
       vec3 axis = logs[part*2+1].xyz - head.xyz;

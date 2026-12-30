@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { buildGeometry, pile, Sections, Supports } from '../geometry.js'
 import { architecture, rooms } from '../architecture.js'
 import { Renderer, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
-import { sliceMask } from '../volume.js'
+import { sliceBatch } from '../volume.js'
 import { Fire } from '../simulation.js'
 import { dimensions, defaults } from '../settings.js'
 
@@ -227,7 +227,12 @@ test('gas batches retain every section in reach of any slice, including broken e
   logs.axes[8].set([-.3,.1,.28,.005,.3,.1,.25,0])
   logs.axes[13].set([-.3,.1,.27,.06,.3,.1,.32,0])
   for (const depth of [16,24,32]) for (let first=0; first<depth; first+=4) {
-    const mask = sliceMask(logs.data,first,depth)
+    const boxes = new Float32Array(32), lists = new Int32Array(16)
+    sliceBatch(logs.data,first,depth,boxes,lists)
+    const parts = []
+    for (const list of lists.slice(first/2,first/2+2)) {
+      for (let word = list; word; word >>>= 4) parts.push((word & 15)-1)
+    }
     for (const [i,axis] of logs.axes.entries()) {
       let reaches = false
       for (let j=first; j<first+4; j++) {
@@ -235,9 +240,32 @@ test('gas batches retain every section in reach of any slice, including broken e
         const nearest = Math.max(Math.min(axis[2],axis[6]),Math.min(z,Math.max(axis[2],axis[6])))
         if (axis[3] >= .006 && Math.abs(nearest-z)-axis[3] <= .116) reaches = true
       }
-      assert.equal(!!(mask & (1 << i)),reaches)
+      assert.equal(parts.includes(i),reaches)
+      if (reaches) {
+        const reach = axis[3]+.116
+        assert.ok(boxes[first] < Math.min(axis[0],axis[4])-reach)
+        assert.ok(boxes[first+1] < Math.min(axis[1],axis[5])-reach)
+        assert.ok(boxes[first+2] > Math.max(axis[0],axis[4])+reach)
+        assert.ok(boxes[first+3] > Math.max(axis[1],axis[5])+reach)
+      }
     }
   }
+})
+
+test('a full gas batch keeps all fourteen indices in order and clears stale entries', () => {
+  const logs = new Sections()
+  const boxes = new Float32Array(32), lists = new Int32Array(16)
+  for (const axis of logs.axes) axis.set([-.6,.2,-.12,.075,.64,.8,.05,0])
+  sliceBatch(logs.data,12,24,boxes,lists)
+  assert.equal(lists[6],0x7654321)
+  assert.equal(lists[7],0xedcba98)
+  assert.equal(boxes[12],Math.fround(-.69))
+  assert.equal(boxes[14],Math.fround(.69))
+  assert.equal(boxes[15],Math.fround(.81))
+  logs.data.fill(0)
+  sliceBatch(logs.data,12,24,boxes,lists)
+  assert.equal(lists[6] | lists[7],0)
+  assert.ok(boxes[12] > boxes[14] && boxes[13] > boxes[15])
 })
 
 test('lighting allocations fit the maximum viewport and preserve the sampling grid', () => {

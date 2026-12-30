@@ -1,6 +1,6 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project, grids } from './flow.js'
-import { gasVolume, sliceMask, volume } from './volume.js'
+import { gasVolume, sliceBatch, volume } from './volume.js'
 import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite, antialias } from './composite.js'
@@ -234,7 +234,8 @@ export class Renderer {
     this.time = 1 + Math.random() * 100
     this.lens = new Float32Array(4)
     this.rays = new Int32Array(4)
-    this.masks = new Uint16Array(8)
+    this.lists = new Int32Array(16)
+    this.boxes = new Float32Array(32)
     this.plate = new Float32Array(4)
     this.env = new Float32Array(4)
     this.light = new Float32Array(3)
@@ -594,7 +595,7 @@ export class Renderer {
     gl.uniform1f(volume.dt,step)
     // The wood cannot move between substeps of a single display frame.
     for (let i=0;i<this.fresh.targets.length;i++) {
-      this.masks[i] = sliceMask(this.sections.data,i*4,this.gas.depth)
+      sliceBatch(this.sections.data,i*4,this.gas.depth,this.boxes,this.lists)
     }
     for (let j=0;j<steps;j++) {
       this.env[0] = (this.time - (steps-1-j)*step) % 5000
@@ -602,7 +603,8 @@ export class Renderer {
       gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
       for (let i=0;i<this.fresh.targets.length;i++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER,this.fresh.targets[i])
-        gl.uniform2i(volume.batch,i*4,this.masks[i])
+        gl.uniform3i(volume.batch,i*4,this.lists[2*i],this.lists[2*i+1])
+        gl.uniform4fv(volume.bounds,this.boxes,i*4,4)
         gl.drawArrays(gl.TRIANGLES,0,3)
       }
       const tmp = this.gas
