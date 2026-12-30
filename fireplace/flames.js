@@ -32,6 +32,7 @@ export const advect = `
 in vec2 uv;
 out vec4 result;
 uniform float dt;
+uniform float swirl;
 uniform vec4 source[7]; // center x, y, slope, strength
 
 // The curl of a scalar field turns in on itself without compressing
@@ -43,7 +44,7 @@ vec2 whirl(vec2 p) {
 
 vec2 wind(vec2 p, vec2 offset) {
   vec2 q = p - vec2(0., t * .56);
-  q.x += .029 * sin(13. * p.y - t * 5.3 + offset.y * 13.) * (.45 + p.y);
+  q.x += .029 * sin(13. * p.y - swirl + offset.y * 13.) * (.45 + p.y);
   vec2 eddies = whirl(.52 * q + offset + vec2(.047 * t, 0.));
   vec2 roll = whirl(1.31 * (q + eddies * .026) + offset + vec2(-.061 * t, -.14 * t));
   vec2 flow = eddies * 1.03 + roll * .76;

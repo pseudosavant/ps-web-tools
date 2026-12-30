@@ -4,11 +4,62 @@ export const pile = [
   [-.53, .286,-.18,  .16, .282,-.081, .099, 1],
   [-.09, .305,-.307, .55, .302,-.275, .110, 1],
   [-.18, .264, .215, .39, .290, .071, .078, 1],
-  [-.435,.285, .052, .125,.456, .010, .095, 2],
-  [-.096,.52,  .28,  .496,.272, .195, .095, 2],
+  [-.435,.285, .052, .125,.456, .080, .095, 2],
+  [-.096,.52,  .192, .496,.272, .268, .095, 2],
   [-.43, .395,-.058, .12, .548,-.060, .076, 2],
   [-.16, .635, .306, .44, .460, .284, .068, 2]
 ]
+
+// A height profile across the billet finds both the grate and the highest
+// wood beneath it. Approximate each split section by its inscribed cylinder.
+// The slope is allowed to change as the supporting pieces shrink and break.
+export class Supports {
+  constructor() {
+    this.heights = new Float32Array(21)
+  }
+
+  fit(a, beneath, count, tilt) {
+    const h = this.heights
+    const steps = h.length - 1
+    const floor = .191 + a[3] * .87
+    h.fill(floor)
+    for (let i = 0; i < count; i++) {
+      const b = beneath[i]
+      const dx = b[4] - b[0], dz = b[6] - b[2]
+      const length2 = dx * dx + dz * dz
+      const radius = .91 * (a[3] + b[3])
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps
+        const x = a[0] - b[0] + (a[4] - a[0]) * u
+        const z = a[2] - b[2] + (a[6] - a[2]) * u
+        const v = Math.max(0, Math.min(1, (x * dx + z * dz) / length2))
+        const clearance = radius * radius - (x - v * dx) ** 2 - (z - v * dz) ** 2
+        if (clearance <= 0) continue
+        const y = b[1] + (b[5] - b[1]) * v + Math.sqrt(clearance)
+        // Ease the final contact instead of popping when the last sliver of
+        // a charred support disintegrates.
+        const load = Math.min(1, clearance * 480, b[3] * 35)
+        h[j] = Math.max(h[j],floor + (y - floor) * load)
+      }
+    }
+
+    // Minimize the center height with a small bias toward the original
+    // angle of the split. The highest contact gives the direction of torque.
+    let lo = Math.min(-.04, tilt * 1.1), hi = Math.max(.04, tilt * 1.1)
+    for (let n = 0; n < 10; n++) {
+      const slope = (lo + hi) * .5
+      let y = -Infinity, pivot = 0
+      for (let j = 0; j <= steps; j++) {
+        const height = h[j] - slope * (j / steps)
+        if (height > y) { y = height; pivot = j / steps }
+      }
+      if (.5 - pivot + .85 * (slope - tilt) > 0) hi = slope
+      else lo = slope
+      a[1] = y
+      a[5] = y + slope
+    }
+  }
+}
 
 function unit([x, y, z]) {
   const inv = 1 / Math.hypot(x, y, z)

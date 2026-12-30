@@ -22,6 +22,7 @@ export class Fire {
     this.rate = 1
     this.air = 0.55
     this.logs = PAN.map(() => ({}))
+    this.sequence = 0
     this._light()
   }
 
@@ -51,10 +52,11 @@ export class Fire {
       life = Math.min(BURN * 1.08, Math.max(BURN * 0.1, next - GLOW))
     }
     const fresh = fuel === 1
+    this.sequence++
     // Keep the same slots and objects throughout the session. New wood has
     // its own grain, drying time and point at which it breaks under load.
     Object.assign(log, {
-      seed, life, fuel, automatic,
+      seed, life, fuel, automatic, order: fresh && !automatic ? this.sequence : i,
       left: fuel ? life * fuel + GLOW : 0,
       age: fresh ? 0 : life * (1 - fuel),
       fracture: 0.24 + 0.12 * this.random(),

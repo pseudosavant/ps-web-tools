@@ -1,7 +1,7 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { solidVertex, solid, room } from './materials.js'
 import { radiance, composite, sparksVertex, sparks } from './composite.js'
-import { buildGeometry, pile } from './geometry.js'
+import { buildGeometry, pile, Supports } from './geometry.js'
 import { illumination } from './illumination.js'
 
 const fields = {
@@ -12,7 +12,6 @@ const fields = {
 const looks = ['natural', 'cinema', 'vivid', 'ink']
 const lintels = {brick: 0, stone: .883, steel: .976, stove: .972}
 const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
-const support = log => log.visibility * (1 - log.drop)
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11
@@ -135,13 +134,16 @@ export class Renderer {
     this.gl = gl
     this.settings = settings
     this.report = report
-    this.time = Math.random() * 100
+    this.time = 1 + Math.random() * 100
     this.lens = new Float32Array(4)
     this.env = new Float32Array(4)
     this.light = new Float32Array(3)
     this.source = new Float32Array(4 * pile.length)
     this.beams = new Float32Array(pile.length * 8)
     this.endpoints = pile.map((_, i) => this.beams.subarray(i*8,i*8+8))
+    this.supports = new Supports()
+    this.beneath = new Array(pile.length)
+    this.order = pile.map((_,i) => i)
     this.particles = []
     this.vertices = new Float32Array(192 * 6)
     this.nextSpark = 0
@@ -233,28 +235,28 @@ export class Renderer {
   position(state) {
     const { source, endpoints } = this
     const logs = state.logs
-    // Lower the top layer as its supports burn away.
-    for (let i = 0; i < pile.length; i++) {
+    let count = 0
+    if (this.sequence !== state.sequence) {
+      this.order.sort((a,b) => logs[a].order - logs[b].order)
+      this.sequence = state.sequence
+    }
+    for (const i of this.order) {
       const { drop, settle, visibility, heat, fuel, seed } = logs[i]
       const [x0,y0,z0,x1,y1,z1,r,layer] = pile[i]
       const out = endpoints[i]
-      let rest = 1 - .66 * settle
-      if (i === 3) rest *= Math.max(support(logs[0]),support(logs[2]))
-      if (i === 4) rest *= support(logs[2])
-      if (i === 5) rest *= Math.max(support(logs[0]),support(logs[3]))
-      if (i === 6) rest *= support(logs[4])
       const wobble = (seed - .5) * .043
       const radius = r * (.67 + .33 * Math.sqrt(fuel)) * Math.sqrt(visibility)
       const fall = drop * (.84 + .04 * i)
-      const lower = .191 + radius * .84
       out[0] = x0 + wobble + .08 * settle
-      out[1] = lower + (y0 - lower) * rest + fall * 1.09
       out[2] = z0
       out[3] = radius
       out[4] = x1 + wobble - .075 * settle
-      out[5] = lower + (y1 - lower) * rest + fall * .92 + wobble
       out[6] = z1
       out[7] = layer
+      this.supports.fit(out, this.beneath, count, (y1-y0) * (1 - .66 * settle) + wobble)
+      out[1] += fall * 1.09
+      out[5] += fall * .92
+      if (visibility > 0 && !drop) this.beneath[count++] = out
       const k = i * 4, lens = 1 / (1 - (z0 + z1) / 6.2)
       source[k] = (out[0] + out[4]) * .5 * lens
       source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * (i < 2 ? .14 : 1.1)
@@ -278,8 +280,13 @@ export class Renderer {
     gl.uniform4fv(plume.source, this.source)
     gl.viewport(0,0,this.next.width,this.next.height)
     const steps = this.warm ? 23 : Math.ceil(dt * 36)
-    gl.uniform1f(plume.dt, this.warm ? .034 : dt / Math.max(1, steps))
+    const step = this.warm ? .034 : dt / Math.max(1, steps)
+    gl.uniform1f(plume.dt, step)
     for (let i = 0; i < steps; i++) {
+      const now = this.time - (steps - i - 1) * step
+      this.env[0] = now % 5000
+      gl.uniform4fv(plume.env,this.env)
+      gl.uniform1f(plume.swirl,(now * 5.3) % (2 * Math.PI))
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.next.fb)
       gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
       gl.drawArrays(gl.TRIANGLES,0,3)
@@ -362,7 +369,10 @@ export class Renderer {
     this.resize()
     this.time += dt
     const now = this.time
-    env[0] = now
+    // Keep sub-frame precision after long sessions. Every texture drift
+    // traverses an integer number of tiles in 5000 seconds. The oscillator,
+    // fuel, sparks and the advected field continue across that boundary.
+    env[0] = now % 5000
     env[1] = state.fire
     env[2] = state.coals
     env[3] = state.air

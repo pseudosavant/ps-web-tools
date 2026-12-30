@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildGeometry, pile } from '../geometry.js'
+import { buildGeometry, pile, Supports } from '../geometry.js'
 import { Renderer } from '../renderer.js'
 import { Fire } from '../simulation.js'
 import { dimensions, defaults } from '../settings.js'
@@ -41,6 +41,41 @@ test('fresh fuel, spent slots and moving supports do not create orphaned flames'
   assert.equal(f.remaining,0)
   f.addLog()
   assert.equal(f.logs[2].drop,1)
+})
+
+test('a log settles onto the grate after the log beneath it burns away', () => {
+  const solver = new Supports()
+  const wood = new Float32Array([-.35,.27,0, .09, .35,.27,0,1])
+  const above = new Float32Array([-.26,0,0, .08, .27,0,0,2])
+  const pile = [wood]
+  solver.fit(above,pile,1,.18)
+  assert.ok(above[1] > .4 && above[5] > .4)
+  let previous = above[1]
+  for (let i = 99; i >= 0; i--) {
+    wood[3] = .09 * i / 100
+    solver.fit(above,pile,1,.18)
+    assert.ok(above[1] <= previous)
+    assert.ok(previous - above[1] < .01)
+    previous = above[1]
+  }
+  assert.ok(Math.abs(above[1] - .26) < .002)
+  assert.ok(Math.abs(above[1] - above[5]) < .001)
+})
+
+test('a new log lands on top without moving the rest of the pile', () => {
+  const r = new Renderer(null,defaults)
+  const f = new Fire(undefined,() => .51)
+  const settings = { ...defaults, mode: 'realistic' }
+  f.update(18*60,settings)
+  r.position(f)
+  const before = r.endpoints[4].slice()
+  assert.equal(f.logs[1].left,0)
+  f.addLog()
+  f.update(.6,settings)
+  r.position(f)
+  assert.ok(f.logs[1].order > f.logs[4].order)
+  assert.ok(Math.abs(r.endpoints[4][1] - before[1]) < .002)
+  assert.ok(Math.abs(r.endpoints[4][5] - before[5]) < .002)
 })
 
 test('the lens stays in the firebox from portrait through ultrawide', () => {
