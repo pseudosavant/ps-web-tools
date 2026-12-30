@@ -8,13 +8,15 @@ uniform int look;
 vec3 emission(float heat, float base) {
   // Translucent amber soot at the outer boundary, then a luminous mantle
   // and a much cooler blue root where the volatiles first meet oxygen.
-  float shell = smoothstep(.048,.21,heat);
-  float bright = smoothstep(.08,.54,heat);
-  float yellow = smoothstep(.04,.29,heat);
-  vec3 color = vec3(1.38, .24 + .69 * yellow, .018 + .51 * bright);
-  color += vec3(.21,.34,.5) * smoothstep(.27,.76,heat);
-  float blue = smoothstep(.34,.89,heat) * base;
-  return mix(color, vec3(.15,.45,.94), blue) * shell * (.42 + .78 * bright);
+  float shell = smoothstep(.018,.24,heat);
+  float bright = smoothstep(.15,.55,heat);
+  float yellow = smoothstep(.05,.38,heat);
+  vec3 color = vec3(1.27, .25 + .56 * yellow, .052 + .44 * bright);
+  color += vec3(.14,.37,.43) * smoothstep(.27,.64,heat);
+  float core = smoothstep(.38,.71,heat);
+  color *= 1. - .51 * core;
+  float blue = smoothstep(.31,.63,heat) * base;
+  return mix(color, vec3(.054,.204,.45), blue) * shell * (.48 + .63 * bright);
 }
 
 void main() {
@@ -28,19 +30,23 @@ void main() {
   if (detail > 0) {
     float haze = sat(spill.a * 1.5 + dot(spill.rgb,vec3(.62))) * smoothstep(.22,.6,p.y);
     shimmer = (turbulenceMap.zw - .5) * vec2(.0025,.0036) * haze;
-    vec2 ripple = (turbulenceMap.xy - .5) * .013;
+    vec2 ripple = (turbulenceMap.xy - .5) * .017;
+    ripple += (turbulenceMap.zw - .5) * .003;
     if (detail > 1) ripple += (noise4(p*8. - vec2(-.14,t*4.)).xy - .5) * .003;
     plume = texture(field,q + ripple);
   }
   vec4 surface = texture(solids, uv + shimmer);
   vec3 visible = 1. - step(vec3(.17, .5, .83), vec3(surface.a));
-  vec3 energy = max(vec3(0.),plume.rgb - .038) * visible;
+  vec3 energy = max(vec3(0.),plume.rgb - .027) * visible;
+  vec3 fold = textureLod(field,q + (turbulenceMap.xy-.5)*.023 + vec2(.006,-.012),1.65).rgb;
+  vec3 lead = clamp((plume.rgb - fold)*.31,vec3(-.075),vec3(.075));
+  energy = max(vec3(0.), energy * (.87 + .22 * turbulenceMap.x) + lead * visible);
   vec3 bloom = max(vec3(0.),mix(spill.rgb, broad, .64) - .026);
   float halo = dot(bloom, vec3(.74,.63,.56)) * (1. - .66 * surface.a);
-  float base = (1. - smoothstep(.18,.52,p.y)) * (.42 + .76 * air);
-  vec3 fire = emission(energy.r,base) + emission(energy.g,base) + emission(energy.b,base);
+  float base = (1. - smoothstep(.15,.37,p.y)) * (.85 + .24 * air);
+  vec3 fire = emission(energy.r,base) + emission(energy.g,base) + emission(energy.b,max(base,.44));
   float soot = smoothstep(.045,.39,plume.a) * smoothstep(.24,.82,p.y);
-  vec3 color = surface.rgb + fire + vec3(.98,.32,.072) * halo;
+  vec3 color = surface.rgb + fire + vec3(.86,.26,.056) * halo;
   color += vec3(.15,.109,.081) * soot * visible.x;
   if (look == 1) {
     color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.07,.92,.8);

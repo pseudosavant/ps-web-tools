@@ -19,7 +19,9 @@ Move the pointer, tap, or press A on a connected gamepad to show the controls. C
 
 **Endless** replaces spent wood automatically. **Realistic** consumes the wood on the grate. More air and higher intensity burn it faster. **Wind down** stretches the burn to fit a chosen duration, including the final glow. The sleep timer fades the screen and audio independently. Tap or press a key to wake.
 
-Settings stay on this device. Use **Copy link** to save a preset or send it to a TV. The sleep timer is only remembered in an explicit link.
+Bookmark the address bar at any time or use **Copy link** to send the same configuration to a TV. The URL updates as you adjust the controls. A bookmark restores the settings independently of device preferences and starts a fresh fire. A saved timer restarts with its full duration. Full screen and playback position are temporary.
+
+For example, [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=stone&zoom=125&ambience=rain). The `preset=1` parameter supplies a fixed baseline, so only changes need to appear in the URL. Opening the plain address uses your last local settings without a sleep timer.
 
 ## Graphics
 

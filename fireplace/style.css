@@ -178,7 +178,7 @@ body.hide-pointer { cursor: none }
 }
 
 @keyframes open-settings {
-  from { opacity: 0; transform: translateX(.8em) }
+  from { opacity: 0; transform: translateX(min(.8em, var(--space))) }
 }
 
 #ui :is(header, footer, [role=tablist]) {

@@ -2,10 +2,11 @@ import { Fire } from './simulation.js'
 import { Renderer } from './renderer.js'
 import { createControls } from './controls.js'
 import { HearthAudio } from './audio.js'
-import { defaults, readSettings, sceneURL, saveSettings, dimensions, Resolution } from './settings.js'
+import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, Resolution } from './settings.js'
 
 const version = document.querySelector('meta[name="fireplace-version"]').content
 const settings = readSettings()
+bookmark(settings)
 const resolution = new Resolution(settings)
 const sound = new HearthAudio()
 const fire = new Fire((...event) => {
@@ -98,6 +99,7 @@ function action(name,key) {
     case 'wake':
       asleep = false
       settings.timer = bedtime = 0
+      bookmark(settings)
       fire.fade = 1
       sound.resume()
       last = undefined
@@ -115,6 +117,7 @@ function action(name,key) {
       if (!settings.muted && !sound.active) sound.unlock().then(updateUI)
       fire.update(0, settings)
       saveSettings(settings)
+      bookmark(settings)
       break
     case 'log':
       if (!fire.addLog()) report('The grate is full')

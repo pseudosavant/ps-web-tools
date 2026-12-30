@@ -1,4 +1,4 @@
-import { vertex, shared, advect, windTexture } from './flames.js'
+import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { solidVertex, solid, room } from './materials.js'
 import { composite, sparksVertex, sparks } from './composite.js'
 import { buildGeometry, pile } from './geometry.js'
@@ -9,8 +9,8 @@ const fields = {
   quality: [832, 520, 2]
 }
 const looks = ['natural', 'cinema', 'vivid', 'ink']
-const sources = [.97, 1.05, .87, .83, .67, .63, .58]
-const slots = { field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5, solids: 6 }
+const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
+const slots = { field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5, solids: 6, vortices: 7 }
 
 function program(gl, vs, fs) {
   const handle = gl.createProgram()
@@ -131,9 +131,13 @@ export class Renderer {
     this.parts = parts
     this.models = buffers(gl, vertices, indices, gl.STATIC_DRAW, 3)
     this.points = buffers(gl, this.vertices.byteLength, null, gl.DYNAMIC_DRAW, 4)
+    const noise = windTexture()
+    gl.activeTexture(gl.TEXTURE7)
+    texture(gl, true, false)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,curlTexture(noise))
     gl.activeTexture(gl.TEXTURE1)
     texture(gl, true, false)
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,windTexture())
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,noise)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
     const loaded = await bitmaps
     loaded.forEach((img,i) => {
@@ -215,7 +219,7 @@ export class Renderer {
       out[7] = layer
       const k = i * 4, lens = 1 / (1 - (z0 + z1) / 6.2)
       source[k] = (out[0] + out[4]) * .5 * lens
-      source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * .54
+      source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * (i < 2 ? .14 : 1.1)
       source[k + 2] = (out[5] - out[1]) / (out[4] - out[0])
       source[k + 3] = heat * sources[i] * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
     }

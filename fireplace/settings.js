@@ -1,10 +1,13 @@
 const storageKey = 'fireplace.v1'
-export const defaults = Object.freeze({
+// Published bookmarks use these values for any fields left out of preset 1.
+// Keep this baseline stable if the default scene changes in a later version.
+const preset1 = Object.freeze({
   scene: 'brick', look: 'natural', mode: 'endless', duration: 30,
   intensity: 65, airflow: 55, zoom: 100, brightness: 100,
   muted: false, volume: 65, ambience: 'quiet', ambientVolume: 23,
   quality: 'balanced', scale: 100, auto: true, diagnostics: false, timer: 0
 })
+export const defaults = preset1
 
 const ranges = {
   duration: [5, 180], intensity: [0, 100], airflow: [0, 100],
@@ -20,8 +23,8 @@ const choices = {
 }
 
 export function readSettings(url = location.href) {
-  const result = { ...defaults }
   const params = new URL(url).searchParams
+  const result = { ...defaults, ...(params.has('preset') ? preset1 : {}) }
   let saved
   // Shared links represent complete scenes, including values left at their defaults.
   if (!params.has('preset')) {
@@ -42,14 +45,34 @@ export function readSettings(url = location.href) {
   return result
 }
 
-export function sceneURL(settings) {
-  const url = new URL(location.href)
+export function sceneURL(settings, address = location.href) {
+  const url = new URL(address)
   url.hash = ''
   url.search = '?preset=1'
   for (const key of Object.keys(defaults)) {
-    if (settings[key] !== defaults[key]) url.searchParams.set(key, settings[key])
+    if (settings[key] !== preset1[key]) url.searchParams.set(key, settings[key])
   }
   return url.href
+}
+
+let pending, lastWrite = -Infinity
+export function bookmark(settings) {
+  // Collapse slider and pinch input. Replacing the entry preserves Back
+  // navigation and avoids hitting browser limits on History writes.
+  clearTimeout(pending)
+  const wait = lastWrite + 350 - performance.now()
+  if (wait > 0) {
+    pending = setTimeout(() => bookmark(settings), wait)
+    return
+  }
+  const url = sceneURL(settings)
+  if (url === location.href) return
+  try {
+    history.replaceState(history.state, '', url)
+    lastWrite = performance.now()
+  } catch {
+    // Embedded browsers may prohibit history changes. Copy link still works.
+  }
 }
 
 export function saveSettings(settings) {

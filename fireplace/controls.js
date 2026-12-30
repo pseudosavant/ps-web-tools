@@ -132,7 +132,7 @@ function markup() {
               <thead><tr><th>Action</th><th>Keyboard</th><th>Xbox</th></tr></thead>
               <tbody>${help.map(row => `<tr>${row.map(item => `<td>${item}</td>`).join('')}</tr>`).join('')}</tbody>
             </table>
-            <p>Press A to show the controls. With a mouse or touchscreen, move the pointer or tap the fire.</p>
+            <p>Press A, move the pointer or tap the fire to show controls. Use left and right to adjust sliders.</p>
           </div>
         </div>
         <footer data-row>
@@ -179,6 +179,7 @@ export function createControls(settings, action) {
   const expand = find('[data-cmd=fullscreen]')
   const audio = find('[data-cmd=sound]')
   const pause = find('[data-cmd=pause]')
+  const idleMs = 2700
   let status = {}
   let page = 'fire'
   let timer
@@ -198,7 +199,7 @@ export function createControls(settings, action) {
   function checkIdle() {
     timer = null
     if (!shade.hidden || holding) return
-    const remaining = lastInput + 2800 - performance.now()
+    const remaining = lastInput + idleMs - performance.now()
     if (remaining > 0) timer = setTimeout(checkIdle, remaining)
     else hide()
   }
@@ -208,7 +209,7 @@ export function createControls(settings, action) {
     lastInput = performance.now()
     root.classList.add('show')
     document.body.classList.remove('hide-pointer')
-    if (!timer && shade.hidden && !holding) timer = setTimeout(checkIdle, 2800)
+    if (!timer && shade.hidden && !holding) timer = setTimeout(checkIdle, idleMs)
   }
 
   function renderValues() {
@@ -418,7 +419,7 @@ export function createControls(settings, action) {
     // a button focused. Inside the sheet, Space activates that button.
     if (key === ' ' && !shade.hidden && event.target.tagName === 'BUTTON') return
     if (key.startsWith('arrow')) {
-      if (event.target.type === 'range') return
+      if (event.target.type === 'range' && (key === 'arrowleft' || key === 'arrowright')) return
       move(key.slice(5))
     } else if (key === 'escape') back()
     else if (key === '+' || key === '=' || key === '-') change('zoom', Math.max(100, Math.min(200, settings.zoom + (key === '-' ? -5 : 5))))

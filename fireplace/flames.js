@@ -33,24 +33,32 @@ out vec4 result;
 uniform float dt;
 uniform vec4 source[7]; // center x, y, slope, strength
 
+// The curl of a scalar field turns in on itself without compressing
+// the plume into solid blocks or pulling it apart at the lattice lines.
+uniform sampler2D vortices;
+vec2 whirl(vec2 p) {
+  return textureLod(vortices,p,0.).xy - .5;
+}
+
 vec2 wind(vec2 p, vec2 offset) {
-  vec2 q = p - vec2(0., t * .57);
-  vec4 eddies = noise4(.52 * q + offset + vec2(.04 * t, 0.)) - .5;
-  vec2 roll = noise4(1.12 * (q + eddies.xy * .054) + offset + vec2(-.061 * t, -.14 * t)).xy - .5;
-  vec2 flow = eddies.xy * .92 + roll * .69 + eddies.zw * .28;
-  if (detail > 0) flow += .22 * (noise4(q * 3.2 + vec2(.17*t,.33*t) + offset).xy - .5);
+  vec2 q = p - vec2(0., t * .56);
+  q.x += .029 * sin(13. * p.y - t * 5.3 + offset.y * 13.) * (.45 + p.y);
+  vec2 eddies = whirl(.52 * q + offset + vec2(.047 * t, 0.));
+  vec2 roll = whirl(1.31 * (q + eddies * .026) + offset + vec2(-.061 * t, -.14 * t));
+  vec2 flow = eddies * 1.03 + roll * .76;
+  if (detail > 0) flow += .33 * whirl(q * 3.25 + vec2(.17*t,.33*t) + offset);
   float h = smoothstep(.13, .67, p.y);
   // Inward entrainment increases with height. Hot gas accelerates upwards.
-  return vec2(flow.x * (.55 + .85 * h) - p.x * (.26 + h * .64),
-              .33 + .26 * air + .19 * power + flow.y * 1.25 + .12 * h);
+  return vec2(flow.x * (.65 + .71 * h) - p.x * (.16 + h * .52),
+              .33 + .26 * air + .19 * power + flow.y * .83 + .12 * h);
 }
 
 float feed(vec2 p, vec4 s, float width, float seed) {
   vec2 d = p - s.xy;
   vec2 r = vec2(d.x, d.y - d.x * s.z);
   vec4 gas = noise4(vec2(.87 * p.x + seed, t * .092 + seed));
-  float jet = .48 + .64 * gas.x + .34 * (gas.z - .5);
-  float ridge = 1. - smoothstep(.08, 1., sq(r.x / width) + sq((r.y + .023 * (gas.y - .5)) / .046));
+  float jet = .53 + .51 * gas.x + .24 * (gas.z - .5);
+  float ridge = 1. - smoothstep(.08, 1., sq(r.x / width) + sq((r.y + .055 * (gas.y - .5)) / .028));
   return ridge * jet * s.w;
 }
 
@@ -66,15 +74,17 @@ void main() {
   vec4 eddies = noise4(1.45 * p + vec2(.03, -.91) * t);
   // Linear heat loss plus rapid cooling where fuel has mixed with air.
   float fade = 1.34 / (.46 + .75 * power);
-  body -= dt * (fade * vec3(.77, 1.2, 1.86) + (eddies.xyz - .5) * 1.1
+  body -= dt * (fade * vec3(.87, 1.16, 1.54) + (eddies.xyz - .5) * 1.1
     + .8 * (1. - smoothstep(vec3(.0), vec3(.2), body)));
   vec3 fuel = vec3(0.);
   fuel.x = max(feed(p, source[0], .34, .03), feed(p, source[1], .31, .57));
   fuel.y = max(feed(p, source[2], .33, .17), feed(p, source[3], .32, .34));
   fuel.z = max(feed(p, source[4], .31, .06), feed(p, source[5], .29, .21));
   fuel.z = max(fuel.z, feed(p, source[6], .28, .83));
-  vec3 jets = noise4(vec2(p.x * 1.64, t * .16 - p.y * .23)).xyz;
-  fuel *= (.76 + .35 * power) * smoothstep(vec3(.25), vec3(.66), jets);
+  vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
+  vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;
+  jets = jets * .55 + veins * .45;
+  fuel *= vec3(1.04, .92, .83) * (.71 + .42 * power) * smoothstep(vec3(.26), vec3(.73), jets);
   body = max(body, fuel);
   // Smoke is a longer lived tracer that gathers above cooling flames.
   float smoke = rear.a - dt * .44;
@@ -103,4 +113,17 @@ export function windTexture() {
     }
   }
   return data
+}
+
+export function curlTexture(data) {
+  const out = new Uint8Array(data.length)
+  const at = (x,y) => data[(((y & 255) << 8) + (x & 255)) * 4]
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const k = (y * 256 + x) * 4
+      out[k] = Math.min(255,Math.max(0,128 + 1.51 * (at(x,y+4) - at(x,y-4))))
+      out[k+1] = Math.min(255,Math.max(0,128 - 1.51 * (at(x+4,y) - at(x-4,y))))
+    }
+  }
+  return out
 }

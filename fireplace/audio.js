@@ -330,6 +330,10 @@ export class HearthAudio {
 
   async unlock() {
     if (this.active) return true
+    // On some consoles a gamepad can navigate the page while the browser
+    // keeps resume() pending. Don't queue a promise for every stick repeat.
+    if (this.starting && navigator.userActivation?.isActive === false) return false
+    this.starting = true
     try {
       if (!this.ctx) {
         const Context = window.AudioContext || window.webkitAudioContext
@@ -346,6 +350,8 @@ export class HearthAudio {
       return this.active
     } catch {
       return false
+    } finally {
+      this.starting = false
     }
   }
 
@@ -362,7 +368,7 @@ export class HearthAudio {
     if (!this.active || !this.state || !this.settings) return
     const {fire, coals, air, boost, fade = 1, paused} = this.state
     const {volume, ambience, ambientVolume, muted} = this.settings
-    this.next = this.ctx.currentTime + 0.05
+    this.next = muted || paused ? Infinity : this.ctx.currentTime + 0.05
     this.muted = muted
     this.paused = paused
     this.send({

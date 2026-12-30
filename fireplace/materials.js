@@ -14,7 +14,7 @@ void main() {
   float plume = dot(hot, vec3(.86,.6,.43));
   float lamp = mix(light.x, light.z, st.x) + light.y * .28;
   float nearFire = 1. / (1. + 3.9 * sq(p.x) + 10. * sq(p.y - .37));
-  float bounce = lamp * (.33 + nearFire * 1.26) + plume;
+  float bounce = lamp * (.27 + nearFire * 1.08) + plume;
   vec3 color = base * (vec3(.061,.059,.07) + bounce * vec3(1.27,.84,.53));
   color *= 1. - .36 * smoothstep(.56, .9, length(p - vec2(0.,.42)));
   // A pile of hot fragments, with a varying silhouette and independent
@@ -26,12 +26,14 @@ void main() {
   edge += .135 * (rough.z - .5) + .14 * (rough.x - .5) - coal.r * .095;
   float mask = 1. - smoothstep(.8,1.03,edge);
   float pulse = noise4(1.23 * p + vec2(.032, -.041) * t).y - .5;
-  float heat = coals * (.85 + .46 * pulse + .35 * nearFire + .22 * (rough.y - .5));
+  float heat = coals * (.68 + .42 * pulse + .62 * nearFire + .31 * (rough.y - .5));
   float carbon = dot(coal, vec3(.18,.48,.34));
   vec3 cold = vec3(.42,.38,.37) * carbon * (.18 + lamp);
   vec3 ember = coal * vec3(1.26,1.04,.79) * heat;
   ember += vec3(.28,.11,.016) * smoothstep(.52, 1.03, coal.r) * heat * heat;
-  color = mix(color, max(cold, ember), mask);
+  float mound = smoothstep(.6,1.,edge);
+  float shade = smoothstep(.0,.145,p.y) * .31 + .68 - .64 * mound;
+  color = mix(color * (1. - .43 * mask), max(cold, ember) * shade, mask);
   result = vec4(color,0.);
 }`
 
@@ -111,8 +113,8 @@ void main() {
   vec3 normal = normalize(mix(normalize(radial), n, .29));
   float lower = sat(.5 - .59 * normal.y);
   float rim = pow(1. - abs(normal.z), 2.);
-  float checking = (1. - smoothstep(.05,.26,ridges));
-  float age = wood.x * 1.17 + .27 * (grain.x-.5) + .16 * (fleck.g-.5) + .17 * lower;
+  float checking = 1. - smoothstep(.025, .19, ridges + .125 * (fleck.z - .46));
+  float age = wood.x * 1.09 + .27 * (grain.x-.5) + .16 * (fleck.g-.5) + .17 * lower;
   float charred = smoothstep(.31,.71,age);
   float flake = smoothstep(.46, .82, ridges) * (.35 + .65 * grain.b);
   float incidence = max(0., dot(normal, normalize(vec3(-world.x,.52-world.y,-world.z))));
@@ -126,8 +128,8 @@ void main() {
   hot += .12 * (noise4(st.xy * .8 + vec2(t*.035, wood.w)).z - .5);
   float temp = wood.y * charred * (.62 + .32 * coals);
   float glow = smoothstep(.32, 1.12, hot) * temp;
-  float cracks = checking * glow * (1. + .4 * grain.z);
+  float cracks = checking * glow * (.37 + .74 * grain.z + .32 * fleck.x);
   color += vec3(1.52,.48,.062) * cracks * vec3(1.,cracks,cracks*cracks);
-  color += vec3(1.,.22,.036) * glow * glow * (.13 + .69 * flake + .6 * rim);
+  color += vec3(1.,.22,.036) * glow * glow * (.075 + .83 * flake + .55 * rim);
   result = vec4(color, tail.w / 3.);
 }`
