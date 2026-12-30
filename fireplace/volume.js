@@ -130,6 +130,15 @@ vec4 evolve(float plane,int row) {
   float fuel = 0.;
   float solid = 0.;
   if (all(greaterThan(p.xy,bounds.xy)) && all(lessThan(p.xy,bounds.zw))) {
+    // Near the back, much of the flame is screened by the pile.
+    // Balance the three depths here so partially hidden tongues
+    // can still light the brickwork. Each slice shares one weight.
+    float mouth = smoothstep(.12,.38,p.z);
+    float sheltered = 1. + (blocks ? .37 : .275)*mouth;
+    if (!blocks) {
+      sheltered += .48*(1.-smoothstep(-.26,-.02,p.z))
+        + .048*(1.-smoothstep(.03,.22,abs(p.z)));
+    }
     int list = listAt[row].x;
     for (int j=0;j<14;j++) {
       if (j == 7) list = listAt[row].y;
@@ -198,7 +207,6 @@ vec4 evolve(float plane,int row) {
       float jet = smoothstep(.51,.8,.52*pores.x+.29*pores.z+.19*g.y);
       float hot = outlet.r;
       float side = smoothstep(-.45,.30,radial.y/max(.01,head.w));
-      float sheltered = 1. + (blocks ? .37 : .42)*smoothstep(.12,.38,p.z);
       float outflow = source[i].w*hot*shape*(.62+.545*side)*sheltered;
       float streak = noise4(vec2(p.x*1.03+float(i)*.21,t*.15+p.z*.48)).x;
       // Even between bursts, a hot face keeps releasing volatiles.
@@ -234,7 +242,7 @@ vec4 evolve(float plane,int row) {
   float rate = (8.4+3.3*air+2.2*g.y)*(1.-.61*rich);
   // Gas near the open face of the hearth mixes more quickly with
   // air than a pocket confined between logs near the back wall.
-  rate *= 1. + 1.28*smoothstep(.53,.92,q.z);
+  rate *= 1. + 1.28*smoothstep(.53,.92,q.z) + .22*(1.-smoothstep(.18,.44,q.z));
   float capacity = rate*dt;
   float burn = gas.g*capacity/(1.+.5*capacity);
   float cooling = (.776 + .54 * g.x) / (.48 + .65*power);

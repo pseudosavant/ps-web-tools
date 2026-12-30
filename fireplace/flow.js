@@ -56,6 +56,13 @@ uniform float dt;
 uniform highp sampler3D gases;
 uniform vec4 logs[28];
 
+// Heat release is concentrated where freshly released wood gas has
+// mixed with the updraft. Reduce the source in very rich pockets.
+float expansion(vec4 v) {
+  float mixed = smoothstep(.012,.135,v.g)*(1.-smoothstep(.15,.39,v.g));
+  return mixed*smoothstep(.075,.48,v.r);
+}
+
 void main() {
   ivec3 cell = volumeCell();
   vec3 q = (vec3(cell)+.5)/cells;
@@ -113,7 +120,10 @@ void main() {
   v = (v+dt*force)*exp(-dt*3.6);
   v *= smoothstep(.02,.13,q.y)*(1.-smoothstep(.63,.8,abs(p.x)));
   v.z *= 1.-smoothstep(.34,.5,abs(p.z));
-  result = neutral + vec4(clamp(.5*v,vec3(-.49),vec3(.49)),0.);
+  // Seed the pressure solve with a small expansion near the reacting
+  // gas at the back of the grate, where the draft is confined.
+  float pulse = .27*expansion(gas)*(1.-smoothstep(.23,.6,q.z));
+  result = neutral + vec4(clamp(.5*v,vec3(-.49),vec3(.49)),pulse);
 }`
 
 export const project = common + `
