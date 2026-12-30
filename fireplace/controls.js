@@ -1,4 +1,4 @@
-import { defaults, framePercent } from './settings.js'
+import { defaults, dimensions, framePercent } from './settings.js'
 
 const paths = {
   log: 'M10 4 4 10.5C.4 14 5.5 23 10 20l10-9c.7-.7 1-1.6 1-2.5M4 10.5c4-3 10 5 6 9.5m-4-6c1.1-.9 3 2 2 2.9M10 12l3-3m4-7v6m-3-3h6',
@@ -130,7 +130,7 @@ function markup(canExpand) {
             </div>
             <div>
               ${slider('scale', 'Pixel count', 25, 100)}
-              <p id="scale-help">25% renders at 1080p on a 4K display.</p>
+              <p id="scale-help"></p>
             </div>
             <div>
               ${toggle('diagnostics', 'Performance overlay')}
@@ -139,10 +139,6 @@ function markup(canExpand) {
             <div data-row>
               <button data-cmd="measure" aria-describedby="test-info">Test frame rate</button>
               <p id="test-info"></p>
-            </div>
-            <div data-row>
-              <button data-cmd="compute">Check WebGPU</button>
-              <p id="compute-info" role="status">Test compute support on this device. The renderer stays the same.</p>
             </div>
           </div>
           <div class="guide" hidden>
@@ -385,6 +381,10 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
       setText(find('#test-info'),status.measurement || '')
     }
     if (shade.hidden) return
+    if (page === 'graphics') {
+      const [w,h] = dimensions(innerWidth,innerHeight,devicePixelRatio || 1,settings.scale)
+      setText(find('#scale-help'), settings.auto ? `Up to ${w} × ${h} in this browser.` : `Fixed at ${w} × ${h} in this browser.`)
+    }
     audioInfo.hidden = soundSupported && (settings.muted || !!sound)
     const timeLeft = !Number.isFinite(remaining) ? '' : remaining > 0
       ? `About ${duration(remaining, settings.speed === '10')} left.` : 'The fire is out.'
@@ -473,24 +473,6 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     else hide()
   }
 
-  async function compute() {
-    const control = find('[data-cmd=compute]')
-    const output = find('#compute-info')
-    if (control.hasAttribute('aria-busy')) return
-    control.setAttribute('aria-busy', 'true')
-    setText(output,'Running a small compute shader…')
-    try {
-      const { checkCompute } = await import('./capabilities.js')
-      const result = await checkCompute()
-      setText(output,result.message)
-    } catch {
-      setText(output,'Could not run the WebGPU check.')
-    } finally {
-      control.removeAttribute('aria-busy')
-      if (document.activeElement === control) control.parentElement.scrollIntoView({block:'nearest'})
-    }
-  }
-
   function command(name) {
     switch (name) {
       case 'settings': return shade.hidden ? openPanel() : closePanel()
@@ -501,7 +483,6 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
         if (settings.muted || status.sound) change('muted', !settings.muted)
         else action('unlock')
         return
-      case 'compute': return compute()
       case 'diagnostics': return change('diagnostics', !settings.diagnostics)
       case 'mantel':
       case 'hearth':
