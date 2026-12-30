@@ -107,22 +107,22 @@ uniform vec4 plate;
 
 // Fine folds can face the camera or turn away over the thickness of one
 // band. Derive both extremes from the two ends of the exposure path.
-mat3 folds(vec3 tracer, vec3 smoothTracer, vec3 base, float variation) {
-  vec3 energy = max(vec3(0.),tracer - .027);
+vec3 folds(float tracer, float smoothTracer, float base, float variation) {
+  float energy = max(0.,tracer - .027);
   if (detail > 0) {
-    vec3 edge = smoothstep(vec3(.012),vec3(.115),abs(tracer - smoothTracer));
+    float edge = smoothstep(.012,.115,abs(tracer - smoothTracer));
     energy *= variation * (.9 + .27 * edge);
   }
-  vec3 wrinkle = energy - base;
+  float wrinkle = energy - base;
   // Keep weak, diffuse tracer wisps translucent. Recover the bright
   // sheet when enough fuel collects in one fold of the plume.
-  vec3 sheet = smoothstep(vec3(.222),vec3(.373),energy + .39*wrinkle);
-  vec3 shell = sheet*(1.-smoothstep(vec3(.23),vec3(.66),energy));
+  float sheet = smoothstep(.222,.373,energy + .39*wrinkle);
+  float shell = sheet*(1.-smoothstep(.23,.66,energy));
   // Give a folded edge a narrow incandescent rim. Keep its peak
   // separate from the broad, hot center so they can overlap.
-  vec3 rim = 4.*sheet*(1.-sheet);
-  vec3 veil = .78*shell+.31*rim;
-  return mat3(1.06*wrinkle+.207*sheet+.58*veil,sheet,veil);
+  float rim = 4.*sheet*(1.-sheet);
+  float veil = .78*shell+.31*rim;
+  return vec3(1.06*wrinkle+.207*sheet+.58*veil,sheet,veil);
 }
 
 void main() {
@@ -171,7 +171,7 @@ void main() {
     vec3 exposed = smoothstep(vec3(stopAt-.1),vec3(stopAt+.08),vec3(.24,.52,.78));
     halo = dot(spillLight,.16+.84*exposed)*clearance*smoothstep(.0,.1,p.y);
     float sn = sin(16.*stride), cs = cos(16.*stride);
-    mat2 turn = mat2(cs,-sn,sn,cs);
+    float turn = 2.*cs;
     vec2 origin = q + ripple*.38 + bend*1.25;
     vec2 drift = ripple*.54 - bend*1.2;
     // Test the center of each bent segment against a filtered mask.
@@ -182,44 +182,64 @@ void main() {
     live *= step(vec3(stopAt),vec3(1./3.,2./3.,1.));
     if (any(greaterThan(live,vec3(0.)))) {
       vec3 body = textureLod(field,q+ripple,3.3).rgb;
-      mat3 low,high;
+      vec3 edgeA,edgeB,foldTracer;
+      float variation = 1.;
+      float wisp;
       if (detail > 0) {
         vec2 path = .7*vec2(.004*(turbulenceMap.y-.5) + bend.x*.5 + .0024,.0035 + .003*air);
         float focus = detail > 1 ? .91 : .44;
-        vec3 mid = textureLod(field,q + ripple,focus).rgb;
-        vec3 a = textureLod(field,q + ripple + path,focus).rgb;
-        vec3 b = textureLod(field,q + ripple - path,focus).rgb;
-        vec3 fold = textureLod(field,q + ripple,2.35).rgb;
-        float variation = .84 + .32*turbulenceMap.x;
-        low = folds(mix(mid,a,.72),fold,body,variation);
-        high = folds(mix(mid,b,.72),fold,body,variation);
+        vec4 mid = textureLod(field,q + ripple,focus);
+        wisp = mid.a;
+        edgeA = mix(mid.rgb,textureLod(field,q + ripple + path,focus).rgb,.72);
+        edgeB = mix(mid.rgb,textureLod(field,q + ripple - path,focus).rgb,.72);
+        foldTracer = textureLod(field,q + ripple,2.35).rgb;
+        variation = .84 + .32*turbulenceMap.x;
       } else {
-        low = folds(textureLod(field,q,0.).rgb,body,body,1.);
-        high = low;
+        vec4 mid = textureLod(field,q,0.);
+        wisp = mix(spill.a,mid.a,.67);
+        edgeA = mid.rgb;
+        edgeB = edgeA;
+        foldTracer = body;
       }
+      // Light reaching the smoke comes from the nearby sheet and
+      // a wider area just below it. Keep the three depths separate.
+      vec3 below = textureLod(field,q-vec2(0.,.107),lod+.72).rgb;
+      vec3 scatterLight = .29*spill.rgb+.57*below;
+      vec3 incoming = smoothstep(vec3(.028),vec3(.29),scatterLight+.23*dot(scatterLight,vec3(1.)));
+      // Fine strands of cooling soot catch the light as they rise.
+      float strands = .19+.47*smoothstep(.025,.26,wisp)
+        + 1.48*smoothstep(.007,.11,wisp-spill.a);
+      // Keep zero for an empty layer. Fold the incident light into the
+      // occupied channels before marching, once per ray.
+      vec3 smokeLight = sign(live)*(.014+.63*incoming);
       // Carry each channel's near and far profile through the layer.
       float lookBlue = look == 2 ? 12. : .61;
       for(int band=2; band>=0; band--) {
-        if (live[band]==0.) continue;
+        if (smokeLight[band]==0.) continue;
         float phase = 5.*p.y-8.*stride+float(band+1)*(16./3.);
-        vec2 twist = vec2(cos(phase),sin(phase));
-        vec3 start = transpose(low)[band];
-        vec3 end = transpose(high)[band];
+        // The ray only needs the sine as its path turns. Advance it
+        // from the previous two angles with the sine addition identity.
+        float twist = sin(phase);
+        float last = cs*twist+sn*cos(phase);
+        vec3 start = folds(edgeA[band],foldTracer[band],body[band],variation);
+        vec3 end = detail > 0 ? folds(edgeB[band],foldTracer[band],body[band],variation) : start;
         vec3 color = vec3(0.);
         float moment = 0.;
         int steps = min(n,(band+1)*n-covered);
         for(int i=0; i<steps; i++) {
           float z = (float((band+1)*n-i)-.5)*stride;
           vec2 address = origin + drift*z
-            + .009*(turbulenceMap.xy-.5)*twist.y;
-          twist = turn*twist;
+            + .009*(turbulenceMap.xy-.5)*twist;
+          float next = turn*twist-last;
+          last = twist;
+          twist = next;
           vec4 cell = textureLod(gases,vec3(address,z),0.);
           if (cell.b <= .021 && cell.a <= .14) continue;
           vec3 fold = mix(start,end,3.*z-float(band));
           float visible = sat((z-stopAt)/stride+.5);
           // Fresh vapour carries little hot soot. The brighter sheets
           // form as air mixes into the gas and the carbon incandesces.
-          float haze = max(0.,cell.a-.14)*(1.-smoothstep(.09,.29,cell.r));
+          float haze = max(0.,cell.a-.14)*(1.-smoothstep(.165,.48,cell.r))*strands;
           float carbon = max(.0,cell.b-.021)*(1.-smoothstep(.105,.41,cell.g));
           float hot = .8*cell.r+.255*cell.b-.5*cell.g-.05+fold.x*smoothstep(.026,.35,cell.b);
           // Compress the hottest folds before converting to color so
@@ -248,7 +268,7 @@ void main() {
           float white = sat((temperature-1850.)*.0028);
           vec3 luminous = glow*spectrum*vec3(1.,.302+.117*white,.076+.091*white);
           luminous += vec3(.26,4.27,9.24)*root*lookBlue;
-          luminous += vec3(.163,.098,.067)*haze;
+          luminous += vec3(1.,.535,.27)*(smokeLight[band]*haze);
           luminous *= span*stepVisibility;
           float mass = dot(luminous,vec3(.6,.3,.1));
           moment += z*mass;

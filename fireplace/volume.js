@@ -271,7 +271,9 @@ vec4 evolve(float plane,int row) {
   float grow = dt*21.*activeGas;
   float fade = dt*(1.4+air)*(1.-activeGas);
   float soot = max(0.,gas.b+(grow*(target-gas.b)-fade*(gas.b+.22))/(1.+.5*(grow+fade)));
-  float smoke = max(gas.a-dt*.42,soot*(.39+.42*g.z));
+  // Fine soot lingers and travels with the gas beyond the luminous
+  // tip. The ray pass lets this smoke appear as the gas cools.
+  float smoke = max(gas.a-dt*.28,soot*(.53+.42*g.z));
   float border = smoothstep(.0,.075,q.y)*smoothstep(.0,.07,min(q.z,1.-q.z));
   vec4 result = vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
   // Round fractional changes across cells and steps. Otherwise a

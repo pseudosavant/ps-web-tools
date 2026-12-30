@@ -37,9 +37,11 @@ Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps
 
 On every preset the WebGL 2 renderer transports heat, wood gas, soot and smoke through a three-dimensional grid. Fresh gas starts cooler than the flame. Its concentration helps estimate where it mixes with air. The reaction releases heat and produces soot, which gradually burns away as the fuel runs out. Balanced and Quality compensate for detail lost when gas moves between grid cells.
 
-Each viewing ray starts at the front of the fire and stops at the first solid surface. At each step, hot soot adds warm light and smoke absorbs some of the light from farther back. A faint blue component follows fresh gas near the reaction zone. These are visual approximations. The model does not calculate oxygen transport or physical temperatures.
+Each viewing ray starts at the front of the fire and stops at the first solid surface. Hot soot emits warm light. As the gas cools, thin wisps of smoke catch light from the flame below and dim the brickwork behind them. A faint blue component follows fresh gas near the reaction zone. These are visual approximations. The model does not calculate oxygen transport or physical temperatures.
 
-Each log tracks heat, charring and ash around its surface. Hot patches release gas. In turn the moving gas heats the wood, deepens scorch marks and lifts ash. As the core weakens the log breaks open. Both pieces settle independently. The airflow, shadows and sparks follow those moving surfaces. Coals under the grate retain heat, accumulate ash and brighten where a log lands.
+Each log tracks heat, charring and ash around its surface. Hot patches release gas. In turn the moving gas heats the wood, deepens scorch marks and lifts ash. As the core weakens the log breaks open. Both pieces settle independently. The airflow, shadows and sparks follow those moving surfaces.
+
+The coals respond to the flames directly above them and farther back in the firebox. A bright patch fades slowly as the core cools. Ash gathers on the surface until a burst of air or a falling log exposes fresh embers. [Watch the bed below the grate](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=227&frameY=21).
 
 The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. Original generated still textures supply surface detail. The renderer tracks the changing position and energy of three regions of the fire to light the room and cast moving shadows. Flames, sparks, heat haze and stereo sound are synthesized during playback.
 
@@ -63,7 +65,7 @@ For Xbox Edge, start at 100% with Balanced. The browser may supply a 1920 × 108
 
 ## Toy bricks
 
-Choose **Settings → View → Blocks** or [open the interlocking-brick fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy). The mantel, firebox, grate, logs and coals are built from individual pieces. Translucent round studs glow under the grate and reflect in the glossy floor. The logs on the fire and the shorter spares use the same diameter of round brick. The same volumetric flames flow around them as in the other scenes. When a log breaks at a joint, each half settles against the remaining wood or the grate. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
+Choose **Settings → View → Blocks** or [open the interlocking-brick fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy). The mantel, firebox, grate, logs and coals are built from individual pieces. Translucent round studs brighten with the flames and reflect in the glossy floor. The logs on the fire and the shorter spares use the same diameter of round brick. The same volumetric flames flow around them as in the other scenes. When a log breaks at a joint, each half settles against the remaining wood or the grate. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
 
 ## Local checks
 
