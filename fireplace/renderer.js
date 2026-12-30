@@ -1,0 +1,366 @@
+import { vertex, shared, advect, windTexture } from './flames.js'
+import { solidVertex, solid, room } from './materials.js'
+import { composite, sparksVertex, sparks } from './composite.js'
+import { buildGeometry, pile } from './geometry.js'
+
+const fields = {
+  performance: [384, 240, 0],
+  balanced: [576, 360, 1],
+  quality: [832, 520, 2]
+}
+const looks = ['natural', 'cinema', 'vivid', 'ink']
+const sources = [.97, 1.05, .87, .83, .67, .63, .58]
+const slots = { field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5, solids: 6 }
+
+function program(gl, vs, fs) {
+  const handle = gl.createProgram()
+  const shaders = [vs, fs].map((src, i) => {
+    const shader = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER)
+    gl.shaderSource(shader, '#version 300 es\n' + shared + src)
+    gl.compileShader(shader)
+    gl.attachShader(handle, shader)
+    return shader
+  })
+  gl.linkProgram(handle)
+  if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) {
+    throw Error(shaders.map(s => gl.getShaderInfoLog(s)).join('\n') + gl.getProgramInfoLog(handle))
+  }
+  for (const shader of shaders) gl.deleteShader(shader)
+  gl.useProgram(handle)
+  const uniforms = { handle }
+  const count = gl.getProgramParameter(handle, gl.ACTIVE_UNIFORMS)
+  for (let i = 0; i < count; i++) {
+    const name = gl.getActiveUniform(handle,i).name.replace('[0]', '')
+    const location = gl.getUniformLocation(handle, name)
+    uniforms[name] = location
+    if (name in slots) gl.uniform1i(location, slots[name])
+  }
+  return uniforms
+}
+
+function texture(gl, wrap = false, mip = true) {
+  const tex = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, tex)
+  const mode = wrap ? gl.REPEAT : gl.CLAMP_TO_EDGE
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, mode)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, mode)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
+  return tex
+}
+
+function target(gl, width, height, depth) {
+  const tex = texture(gl, false, !depth)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+  const fb = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+  let rb
+  if (depth) {
+    rb = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb)
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, width, height)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb)
+  } else {
+    gl.generateMipmap(gl.TEXTURE_2D)
+  }
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    throw Error('Could not allocate a render target')
+  }
+  return {
+    tex, fb, width, height,
+    release() {
+      gl.deleteTexture(tex)
+      if (rb) gl.deleteRenderbuffer(rb)
+      gl.deleteFramebuffer(fb)
+    }
+  }
+}
+
+function buffers(gl, vertices, indices, usage, split) {
+  const vao = gl.createVertexArray()
+  gl.bindVertexArray(vao)
+  const data = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, data)
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, usage)
+  gl.enableVertexAttribArray(0)
+  gl.enableVertexAttribArray(1)
+  gl.vertexAttribPointer(0, split, gl.FLOAT, false, 24, 0)
+  gl.vertexAttribPointer(1, 6 - split, gl.FLOAT, false, 24, 4 * split)
+  if (indices) {
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
+  }
+  gl.bindVertexArray(null)
+  return { vao, data }
+}
+
+function image(name) {
+  const img = new Image()
+  img.src = new URL('./textures/' + name + '.webp', import.meta.url)
+  return img.decode().then(() => img)
+}
+
+export class Renderer {
+  constructor(gl, settings, report) {
+    this.gl = gl
+    this.settings = settings
+    this.report = report
+    this.time = Math.random() * 100
+    this.lens = new Float32Array(4)
+    this.env = new Float32Array(4)
+    this.light = new Float32Array(3)
+    this.source = new Float32Array(4 * pile.length)
+    this.endpoints = pile.map(() => new Float32Array(8))
+    this.particles = []
+    this.vertices = new Float32Array(192 * 6)
+    this.nextSpark = 0
+    this.warm = true
+  }
+
+  async init() {
+    const gl = this.gl
+    this.scene = this.settings.scene
+    const bitmaps = Promise.all(['char','wood','coals',this.scene].map(image))
+    this.plume = program(gl, vertex, advect)
+    this.room = program(gl, vertex, room)
+    this.solid = program(gl, solidVertex, solid)
+    this.composite = program(gl, vertex, composite)
+    this.sparks = program(gl, sparksVertex, sparks)
+    const { vertices, indices, parts } = buildGeometry()
+    this.parts = parts
+    this.models = buffers(gl, vertices, indices, gl.STATIC_DRAW, 3)
+    this.points = buffers(gl, this.vertices.byteLength, null, gl.DYNAMIC_DRAW, 4)
+    gl.activeTexture(gl.TEXTURE1)
+    texture(gl, true, false)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,windTexture())
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
+    const loaded = await bitmaps
+    loaded.forEach((img,i) => {
+      gl.activeTexture(gl.TEXTURE2 + i)
+      const handle = texture(gl)
+      if (i === 3) this.surround = handle
+      this.upload(img)
+    })
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
+  upload(img) {
+    const gl = this.gl
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img)
+    gl.generateMipmap(gl.TEXTURE_2D)
+  }
+
+  changeScene() {
+    const name = this.scene = this.settings.scene
+    const gl = this.gl
+    image(name).then(img => {
+      if (this.scene !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
+      gl.activeTexture(gl.TEXTURE5)
+      gl.bindTexture(gl.TEXTURE_2D, this.surround)
+      this.upload(img)
+      gl.activeTexture(gl.TEXTURE0)
+      this.dirty = true
+    }).catch(() => this.report('Unable to load this hearth'))
+  }
+
+  resize() {
+    const { gl, settings } = this
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight
+    if (w !== this.surface?.width || h !== this.surface.height) {
+      this.surface?.release()
+      this.surface = target(gl,w,h,true)
+    }
+    if (this.quality !== settings.quality) {
+      this.quality = settings.quality
+      const [width,height,detail] = fields[this.quality]
+      this.detail = detail
+      this.current?.release()
+      this.next?.release()
+      this.current = target(gl,width,height,false)
+      this.next = target(gl,width,height,false)
+      this.warm = true
+    }
+    const height = Math.min(1, 16 * h / (9*w)) * 100 / settings.zoom
+    const width = height * w / h
+    this.lens[0] = width
+    this.lens[1] = height
+    this.lens[2] = -.5 * width
+    this.lens[3] = (.5 - height * .5) * .74
+  }
+
+  position(state) {
+    const { source, endpoints } = this
+    const logs = state.logs
+    // Lower the top layer as its supports burn away.
+    const base = Math.max(logs[0].visibility, logs[1].visibility, logs[2].visibility)
+    const upper = Math.max(logs[3].visibility, logs[4].visibility)
+    for (let i = 0; i < pile.length; i++) {
+      const { drop, settle, visibility, heat, fuel, seed } = logs[i]
+      const [x0,y0,z0,x1,y1,z1,r,layer] = pile[i]
+      const out = endpoints[i]
+      const support = i < 3 ? 1 : i < 5 ? base : .55 * base + .45 * upper
+      const rest = (1 - .66 * settle) * support
+      const wobble = (seed - .5) * .043
+      const radius = r * (.67 + .33 * Math.sqrt(fuel)) * Math.sqrt(visibility)
+      const fall = drop * (.84 + .04 * i)
+      const lower = .185 + radius * .78
+      out[0] = x0 + wobble + .08 * settle
+      out[1] = lower + (y0 - lower) * rest + fall * 1.09
+      out[2] = z0
+      out[3] = radius
+      out[4] = x1 + wobble - .075 * settle
+      out[5] = lower + (y1 - lower) * rest + fall * .92 + wobble
+      out[6] = z1
+      out[7] = layer
+      const k = i * 4, lens = 1 / (1 - (z0 + z1) / 6.2)
+      source[k] = (out[0] + out[4]) * .5 * lens
+      source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * .54
+      source[k + 2] = (out[5] - out[1]) / (out[4] - out[0])
+      source[k + 3] = heat * sources[i] * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
+    }
+  }
+
+  use(pass) {
+    const gl = this.gl
+    gl.useProgram(pass.handle)
+    if (pass.env) gl.uniform4fv(pass.env, this.env)
+    if (pass.lens) gl.uniform4fv(pass.lens, this.lens)
+    if (pass.light) gl.uniform3fv(pass.light, this.light)
+    if (pass.detail) gl.uniform1i(pass.detail, this.detail)
+  }
+
+  simulate(dt) {
+    const { gl, plume } = this
+    this.use(plume)
+    gl.uniform4fv(plume.source, this.source)
+    gl.viewport(0,0,this.next.width,this.next.height)
+    const steps = this.warm ? 23 : Math.ceil(dt * 36)
+    gl.uniform1f(plume.dt, this.warm ? .034 : dt / Math.max(1, steps))
+    for (let i = 0; i < steps; i++) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER,this.next.fb)
+      gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+      const next = this.next
+      this.next = this.current
+      this.current = next
+    }
+    gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
+    if (steps) gl.generateMipmap(gl.TEXTURE_2D)
+    this.warm = false
+  }
+
+  event(type, strength, pan, index = 2) {
+    if (type === 'restart') {
+      this.particles.length = 0
+      this.warm = true
+      return
+    }
+    const count = type === 'pop' ? Math.floor(strength * 3) : Math.floor(42 * strength)
+    for (let i = 0; i < count; i++) this.spark(index, pan, strength)
+  }
+
+  spark(index, pan, strength) {
+    if (this.particles.length >= 192) return
+    const x = .34 * (Math.random() - .5) + pan * .34
+    const k = index * 4
+    const y = this.source[k+1] + (x - this.source[k]) * this.source[k+2] + .055
+    const life = .45 + Math.random() * 1.6
+    this.particles.push({
+      x, y, life, max: life, phase: Math.random() * 13, size: .003 + Math.random() * .005,
+      vx: (Math.random() - .5) * strength * .62, vy: .18 + Math.random() * (.29 + strength * .74)
+    })
+  }
+
+  drawSparks(dt, state) {
+    const { gl, particles, vertices } = this
+    this.nextSpark -= dt * state.fire
+    if (this.nextSpark < 0 && state.fire > .05) {
+      const i = Math.floor(Math.random() * 5)
+      if (state.logs[i].heat > .2) this.spark(i, this.source[4*i] * 1.5, .28)
+      this.nextSpark = .045 - Math.log(1 - Math.random()) * .24
+    }
+    let n = 0
+    for (let j = particles.length - 1; j >= 0; j--) {
+      const e = particles[j]
+      e.life -= dt
+      if (e.life <= 0 || e.y > 1.03) { particles.splice(j,1); continue }
+      e.vx += dt * (.47 * Math.sin(this.time * 9 + e.phase + e.y * 13) - .8 * e.x - 1.8 * e.vx)
+      e.vy += dt * (.75 - 2.9 * e.vy)
+      e.x += e.vx * dt
+      e.y += e.vy * dt
+      const ratio = e.life / e.max
+      vertices[n++] = e.x
+      vertices[n++] = e.y
+      vertices[n++] = e.size * (.35 + 3.4 * e.vy)
+      vertices[n++] = state.fade * Math.min(1, ratio * 2.1) * (1.28 + .43 * Math.sin(e.life * 27))
+      vertices[n++] = e.vx / e.vy
+      vertices[n++] = 1.23 + e.vy * 4.2
+    }
+    if (!n) return
+    this.use(this.sparks)
+    gl.uniform1f(this.sparks.pixels,gl.drawingBufferHeight)
+    gl.bindVertexArray(this.points.vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER,this.points.data)
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,vertices,0,n)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE)
+    gl.drawArrays(gl.POINTS,0,n/6)
+    gl.disable(gl.BLEND)
+    gl.bindVertexArray(null)
+  }
+
+  render(dt, state) {
+    const { gl, settings, light, env, solid } = this
+    if (gl.isContextLost()) return
+    this.dirty = false
+    if (settings.scene !== this.scene) this.changeScene()
+    this.resize()
+    this.time += dt
+    const now = this.time
+    env[0] = now
+    env[1] = state.fire
+    env[2] = state.coals
+    env[3] = state.air
+    for (let i = 0; i < 3; i++) {
+      const f = now + i * 6.47
+      const flutter = Math.sin(f*7.6 + Math.sin(2.03*f)*2) * .074 +
+        Math.sin(f*12.47 + i) * .061 + Math.sin(f*4.3) * .083 + Math.sin(f*24.3) * .04
+      light[i] = (.61 + flutter) * state.fire + .29 * state.coals
+    }
+    this.position(state)
+    this.simulate(dt)
+    gl.viewport(0,0,this.surface.width,this.surface.height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    this.use(this.room)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.enable(gl.DEPTH_TEST)
+    gl.bindVertexArray(this.models.vao)
+    this.use(solid)
+    for (let i = 0; i < this.parts.length; i++) {
+      const part = this.parts[i]
+      if (i < pile.length) {
+        const log = state.logs[i]
+        if (log.visibility < .001) continue
+        gl.uniform4fv(solid.head,this.endpoints[i],0,4)
+        gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
+        gl.uniform4f(solid.wood,log.char,log.heat,log.settle,log.seed)
+      } else {
+        gl.uniform4f(solid.tail,0,0,0,3)
+      }
+      gl.drawElements(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,part.offset)
+    }
+    gl.disable(gl.DEPTH_TEST)
+    gl.bindVertexArray(null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+    gl.activeTexture(gl.TEXTURE6)
+    gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
+    gl.activeTexture(gl.TEXTURE0)
+    this.use(this.composite)
+    gl.uniform1f(this.composite.exposure,settings.brightness * .01 * state.fade)
+    gl.uniform1i(this.composite.look,looks.indexOf(settings.look))
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    this.drawSparks(dt,state)
+  }
+}

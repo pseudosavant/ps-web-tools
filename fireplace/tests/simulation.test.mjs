@@ -1,0 +1,180 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Fire } from '../simulation.js'
+
+const realistic = { mode: 'realistic' }
+const wind = { mode: 'wind', duration: 5 }
+
+function fireplace(emit) {
+  let seed = 87259
+  return new Fire(emit, () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
+    return seed / 4294967296
+  })
+}
+
+function checkBounds(fire) {
+  assert.ok(fire.fire >= 0 && fire.fire <= 1.5)
+  for (const key of ['air', 'coals', 'boost']) assert.ok(fire[key] >= 0 && fire[key] <= 1, key)
+  assert.equal(fire.logs.length, 7)
+  for (const log of fire.logs) {
+    for (const key of ['fuel', 'char', 'heat', 'drop', 'settle', 'visibility', 'seed']) {
+      assert.ok(log[key] >= 0 && log[key] <= 1, key)
+    }
+  }
+}
+
+test('starts lit and leaves two free slots, then lands each extra log just once', () => {
+  const events = []
+  const f = fireplace((...args) => events.push(args))
+  checkBounds(f)
+  assert.equal(f.remaining, Infinity)
+  assert.ok(f.fire > 0.8 && f.coals > 0.6)
+  assert.deepEqual(f.logs.map(log => log.visibility), [1, 1, 1, 1, 1, 0, 0])
+  assert.ok(f.addLog())
+  assert.equal(f.logs[5].drop, 1)
+  assert.equal(f.logs[5].char, 0)
+  assert.equal(f.logs[5].heat, 0)
+  assert.ok(f.addLog())
+  assert.equal(f.addLog(), false)
+  assert.equal(f.update(0.3), f)
+  assert.ok(f.logs[5].drop > 0 && f.logs[5].drop < 1)
+  f.update(0.3)
+  assert.equal(f.logs[5].drop, 0)
+  f.update(60)
+  assert.ok(f.logs[5].char > 0 && f.logs[5].heat > 0.5)
+  assert.deepEqual(events.filter(e => e[0] === 'log').map(e => e[3]), [5, 6])
+})
+
+test('endless replenishes without going dark or dropping fresh wood onscreen over 12 hours', () => {
+  const f = fireplace()
+  const slots = [...f.logs]
+  const seeds = slots.map(log => log.seed)
+  const replacements = slots.map(() => 0)
+  for (let i = 0; i < 12 * 3600; i++) {
+    f.update(1)
+    assert.equal(f.remaining, Infinity)
+    assert.ok(f.fire > 0.5 && f.coals > 0.5)
+    if (i % 10 === 0) checkBounds(f)
+    f.logs.forEach((log, index) => {
+      assert.equal(log, slots[index])
+      if (seeds[index] === log.seed) return
+      replacements[index]++
+      seeds[index] = log.seed
+      assert.equal(log.drop, 0)
+      assert.ok(log.visibility < 0.01)
+    })
+  }
+  assert.ok(replacements.slice(0, 5).every(count => count >= 10))
+  assert.deepEqual(replacements.slice(5), [0, 0])
+})
+
+test('realistic consumes fuel, settles, cools, goes out and can be rekindled', () => {
+  const f = fireplace().update(0, realistic)
+  assert.ok(f.remaining > 45 * 60 && f.remaining < 60 * 60)
+  const { fuel, char, settle } = f.logs[2]
+  f.update(f.remaining - 240, realistic)
+  assert.ok(f.logs[2].fuel < fuel && f.logs[2].char > char && f.logs[2].settle > settle)
+  assert.ok(f.logs.every(log => log.fuel === 0))
+  assert.ok(f.fire < 0.001 && f.coals > 0.2)
+  f.stoke()
+  f.update(1, realistic)
+  assert.ok(f.fire > 0.01)
+  f.update(240, realistic)
+  assert.equal(f.coals, 0)
+  assert.equal(f.fire, 0)
+  assert.equal(f.remaining, 0)
+  assert.ok(f.logs.every(log => !log.heat && !log.visibility))
+  f.stoke()
+  assert.equal(f.boost, 0)
+  assert.ok(f.addLog())
+  f.update(40, realistic)
+  assert.ok(f.fire > 0.2 && f.remaining > 2500)
+})
+
+test('wind-down keeps its deadline through new fuel, draft and stoking', () => {
+  for (const fps of [24, 60, 144]) {
+    const f = fireplace()
+    const settings = { ...wind, intensity: 100, airflow: 100 }
+    for (let i = 0; i < 300 * fps; i++) {
+      if (i === 36 * fps) f.addLog()
+      if (i === 45 * fps) f.stoke()
+      if (i === 85 * fps) settings.intensity = settings.airflow = 0
+      if (i === 270 * fps) {
+        assert.ok(f.fire < 0.001 && f.coals > 0.05)
+        assert.ok(Math.abs(f.remaining - 30) < 1e-6)
+      }
+      f.update(1 / fps, settings)
+    }
+    checkBounds(f)
+    assert.equal(f.remaining, 0)
+    assert.equal(f.fire + f.coals, 0)
+    f.update(60, settings)
+    assert.equal(f.remaining, 0)
+    assert.ok(f.addLog())
+    assert.equal(f.remaining, 300)
+    f.update(40, settings)
+    assert.ok(f.fire > 0)
+  }
+})
+
+test('mode changes preserve the fire and explicit duration changes restart the timer', () => {
+  const f = fireplace().update(60)
+  const fuel = f.logs[2].fuel
+  f.update(0, wind)
+  assert.equal(f.remaining, 300)
+  assert.equal(f.logs[2].fuel, fuel)
+  f.update(10, wind)
+  assert.equal(f.remaining, 290)
+  f.update(10, { ...wind, duration: 2 })
+  assert.equal(f.remaining, 110)
+  f.update(1, realistic)
+  assert.ok(f.remaining > 1800)
+  f.update(1)
+  assert.equal(f.remaining, Infinity)
+  f.update(300, wind)
+  assert.equal(f.remaining, 0)
+  f.update(50)
+  assert.ok(f.fire > 0.7)
+})
+
+test('airflow, intensity and stoking affect combustion', () => {
+  const low = fireplace().update(5, { ...realistic, intensity: 0, airflow: 0 })
+  const high = fireplace().update(5, { ...realistic, intensity: 100, airflow: 100 })
+  const f = fireplace().update(5, realistic)
+  assert.ok(low.fire < f.fire && f.fire < high.fire)
+  assert.ok(low.air < f.air && f.air < high.air)
+  assert.ok(low.remaining > f.remaining && f.remaining > high.remaining)
+  const before = f.fire
+  f.stoke()
+  assert.equal(f.boost, 1)
+  f.update(1, realistic)
+  assert.ok(f.fire > before + 0.1)
+  f.update(60, realistic)
+  assert.equal(f.boost, 0)
+  checkBounds(f)
+})
+
+test('reports bounded, spatially varied events, without replaying a backlog after a stall', () => {
+  const events = []
+  const f = fireplace((...args) => events.push(args))
+  f.stoke()
+  f.addLog()
+  for (let frame = 0; frame < 300 * 60; frame++) f.update(1 / 60, wind)
+  f.restart()
+  assert.equal(f.remaining, 300)
+  const types = new Set(events.map(event => event[0]))
+  assert.deepEqual(types, new Set(['log', 'stoke', 'collapse', 'pop', 'restart']))
+  assert.ok(events.length > 30 && events.length < 400)
+  const pans = []
+  for (const [type, strength, pan, slot] of events) {
+    assert.ok(strength >= 0 && strength <= 1)
+    assert.ok(pan >= -1 && pan <= 1)
+    assert.ok(Number.isInteger(slot) && slot >= 0 && slot < f.logs.length)
+    if (type === 'pop') pans.push(pan)
+  }
+  assert.ok(Math.min(...pans) < -0.3 && Math.max(...pans) > 0.3)
+  events.length = 0
+  f.update(1200)
+  assert.ok(events.length <= 2)
+})

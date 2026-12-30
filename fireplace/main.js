@@ -1,0 +1,250 @@
+import { Fire } from './simulation.js'
+import { Renderer } from './renderer.js'
+import { createControls } from './controls.js'
+import { HearthAudio } from './audio.js'
+import { defaults, readSettings, sceneURL, saveSettings, dimensions, Resolution } from './settings.js'
+
+const version = document.querySelector('meta[name="fireplace-version"]').content
+const settings = readSettings()
+const resolution = new Resolution(settings)
+const sound = new HearthAudio()
+const fire = new Fire((...event) => {
+  renderer?.event(...event)
+  sound.event(...event)
+})
+fire.paused = false
+fire.fade = 1
+fire.update(0,settings)
+
+let canvas = document.getElementById('hearth')
+let gl, renderer, ui, lock
+let dirty = true, lost = false, asleep = false
+let last, frames = 0, fps = 0, elapsed = 0, statusTime = 0, noticeTimer
+let bedtime = settings.timer ? Date.now() + 60000 * settings.timer : 0
+
+function report(message, time = 2400) {
+  const notice = document.getElementById('notice')
+  clearTimeout(noticeTimer)
+  notice.textContent = message
+  notice.classList.add('visible')
+  if (time) noticeTimer = setTimeout(() => notice.classList.remove('visible'), time)
+}
+
+function resize() {
+  const [width,height] = dimensions(innerWidth,innerHeight,devicePixelRatio || 1,resolution.scale,gl ? 8192 : 1280)
+  if (canvas.width !== width) canvas.width = width
+  if (canvas.height !== height) canvas.height = height
+  dirty = true
+}
+
+function fullscreen() {
+  return !!(document.fullscreenElement || document.webkitFullscreenElement)
+}
+
+async function toggleFullscreen() {
+  const root = document.documentElement
+  try {
+    if (fullscreen()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document)
+    else await (root.requestFullscreen || root.webkitRequestFullscreen).call(root)
+  } catch {
+    report('Full screen unavailable. Try the browser’s full screen control.')
+  }
+}
+
+async function keepAwake() {
+  if (!navigator.wakeLock || document.hidden || asleep || fire.paused || lock) return
+  try {
+    const next = await navigator.wakeLock.request('screen')
+    if (asleep || fire.paused || document.hidden || lock) {
+      await next.release()
+      return
+    }
+    lock = next
+    next.addEventListener('release', () => { if (lock === next) lock = null })
+  } catch { /* The device may be in a power saving mode. */ }
+}
+
+function allowSleep() {
+  lock?.release().catch(() => {})
+  lock = null
+}
+
+function updateUI() {
+  ui?.update({
+    fps: fire.paused ? 0 : fps, width: canvas.width, height: canvas.height,
+    scale: 100 * canvas.width * canvas.height / (innerWidth * innerHeight * devicePixelRatio ** 2),
+    renderer: (gl ? 'WebGL 2 · ' + settings.quality : 'Canvas 2D') + ' · v' + version,
+    remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: fullscreen(),
+    sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
+  })
+}
+
+async function share() {
+  const link = sceneURL(settings)
+  try {
+    await navigator.clipboard.writeText(link)
+    report('Fireplace link copied')
+  } catch {
+    window.prompt('Copy this fireplace link',link)
+  }
+}
+
+function action(name,key) {
+  if (name === 'unlock') {
+    if (!settings.muted) sound.unlock().then(updateUI)
+    return
+  }
+  switch (name) {
+    case 'wake':
+      asleep = false
+      settings.timer = bedtime = 0
+      fire.fade = 1
+      sound.resume()
+      last = undefined
+      break
+    case 'change':
+    case 'reset':
+      if (name === 'reset') Object.assign(settings,defaults)
+      if (name === 'reset' || key === 'timer') {
+        bedtime = settings.timer ? Date.now() + settings.timer * 60000 : 0
+      }
+      if (name === 'reset' || ['auto','scale','quality'].includes(key)) {
+        resolution.reset()
+        resize()
+      }
+      if (!settings.muted && !sound.active) sound.unlock().then(updateUI)
+      fire.update(0, settings)
+      saveSettings(settings)
+      break
+    case 'log':
+      if (!fire.addLog()) report('The grate is full')
+      else fire.paused = false
+      break
+    case 'stoke':
+      if (fire.remaining === 0) report('Add a log to rekindle the fire')
+      else {
+        fire.paused = false
+        fire.stoke()
+      }
+      break
+    case 'restart':
+      fire.paused = false
+      fire.restart()
+      report('Fresh fire')
+      break
+    case 'pause':
+      fire.paused = !fire.paused
+      if (fire.paused) allowSleep()
+      break
+    case 'fullscreen': toggleFullscreen(); break
+    case 'share': share(); break
+  }
+  dirty = true
+  sound.update(fire,settings)
+  updateUI()
+  keepAwake()
+}
+
+function tick(now) {
+  requestAnimationFrame(tick)
+  if (document.hidden || lost || asleep) return
+  const delta = last == null ? 0 : Math.max(0,(now - last) * .001)
+  last = now
+  const dt = fire.paused ? 0 : Math.min(.1,delta)
+  const fade = bedtime ? Math.min(1,Math.max(0,(bedtime - Date.now()) / 15000)) : 1
+  if (fade !== fire.fade) dirty = true
+  fire.fade = fade
+  if (!fire.paused) fire.update(dt,settings)
+  if (!fire.paused || dirty || renderer.dirty) {
+    renderer.render(dt,fire)
+    dirty = false
+  }
+  sound.update(fire,settings)
+  if (!fade) {
+    asleep = true
+    allowSleep()
+    sound.suspend()
+    updateUI()
+    return
+  }
+  if (!fire.paused && delta > 0) {
+    elapsed += delta
+    frames++
+    if (elapsed >= 1) {
+      fps = frames / elapsed
+      elapsed = frames = 0
+      if (gl && resolution.sample(fps)) resize()
+    }
+  }
+  if (now - statusTime >= 300) {
+    updateUI()
+    statusTime = now
+  }
+}
+
+async function startGL() {
+  const next = new Renderer(gl,settings,report)
+  await next.init()
+  renderer = next
+  resize()
+  renderer.render(0,fire)
+}
+
+async function start() {
+  gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false})
+  if (gl) {
+    try {
+      await startGL()
+    } catch (error) {
+      console.error(error)
+      const replacement = canvas.cloneNode()
+      canvas.replaceWith(replacement)
+      canvas = replacement
+      gl = null
+    }
+  }
+  if (!gl) {
+    const { Fallback } = await import('./fallback.js')
+    renderer = new Fallback(canvas,settings)
+    resize()
+  }
+  ui = createControls(settings, action)
+  canvas.addEventListener('webglcontextlost',event => {
+    event.preventDefault()
+    lost = true
+    report('Restoring the fireplace…',0)
+  })
+  canvas.addEventListener('webglcontextrestored',async () => {
+    try {
+      await startGL()
+      last = undefined
+      lost = false
+      document.getElementById('notice').classList.remove('visible')
+    } catch {
+      report('Graphics unavailable. Reload the page to retry.',0)
+    }
+  })
+  document.addEventListener('visibilitychange',() => {
+    last = undefined
+    elapsed = frames = 0
+    if (document.hidden) {
+      allowSleep()
+      sound.suspend()
+    } else if (!asleep) {
+      sound.resume()
+      keepAwake()
+      resize()
+    }
+  })
+  window.addEventListener('resize',resize)
+  document.addEventListener('fullscreenchange',updateUI)
+  document.addEventListener('webkitfullscreenchange',updateUI)
+  keepAwake()
+  updateUI()
+  requestAnimationFrame(tick)
+}
+
+start().catch(error => {
+  console.error(error)
+  report('The fireplace could not load. Refresh the page to try again.',0)
+})

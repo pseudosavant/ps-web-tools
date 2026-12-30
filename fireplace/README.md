@@ -1,0 +1,32 @@
+# Fireplace
+
+[Open the fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/). The page is public and unlisted. It runs from static files with no build or third-party service.
+
+Move the pointer, tap, or press A on a connected gamepad to show the controls. Choose Full screen to fill the display. Sound begins with the first interaction allowed by the browser. The controls fade when idle. Press **?** for shortcuts.
+
+| Action | Keyboard | Standard gamepad |
+| --- | --- | --- |
+| Full screen | F | View |
+| Settings | , | Menu |
+| Navigate | Arrows | D-pad or left stick |
+| Activate | Enter | A |
+| Back | Escape | B |
+| Add wood | L | X |
+| Stoke | S | Y |
+| Pause | Space | Select Pause |
+| Sound | M | Select the speaker |
+| Performance overlay | D | Settings, Graphics |
+
+**Endless** replaces spent wood automatically. **Realistic** consumes the wood on the grate. More air and higher intensity burn it faster. **Wind down** stretches the burn to fit a chosen duration, including the final glow. The sleep timer fades the screen and audio independently. Tap or press a key to wake.
+
+Settings stay on this device. Use **Copy link** to save a preset or send it to a TV. The sleep timer is only remembered in an explicit link.
+
+## Graphics
+
+The WebGL 2 renderer advects three layers of hot gas at a resolution set by the graphics preset. It draws split wood meshes and a forged grate, then composites fire, smoke, heat haze and sparks. The backgrounds and material maps are original generated still textures. The flames and stereo sound are synthesized during playback. A simpler Canvas 2D renderer runs when WebGL 2 is unavailable.
+
+The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. The performance overlay reports the actual drawing buffer, frame rate and build version. The console's browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
+
+## Local checks
+
+Serve this folder over HTTP, for example with `python -m http.server 8080 --bind 127.0.0.1` from here. Open [localhost](http://127.0.0.1:8080/). Run `node --test tests/*.test.mjs` with a current Node release to exercise the simulation.

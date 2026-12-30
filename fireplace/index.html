@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090503">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Tend a real-time wood fire. Choose a hearth, stoke the flames, or let the last coals fade.">
+  <title>Fireplace</title>
+  <link rel="icon" href="flame.svg" type="image/svg+xml">
+  <meta name="fireplace-version" content="0.1.0">
+  <link rel="stylesheet" href="style.css?v=0.1.0">
+  <script type="importmap">
+    {
+      "imports": {
+        "./renderer.js": "./renderer.js?v=0.1.0",
+        "./controls.js": "./controls.js?v=0.1.0",
+        "./audio.js": "./audio.js?v=0.1.0",
+        "./settings.js": "./settings.js?v=0.1.0",
+        "./simulation.js": "./simulation.js?v=0.1.0",
+        "./geometry.js": "./geometry.js?v=0.1.0",
+        "./flames.js": "./flames.js?v=0.1.0",
+        "./materials.js": "./materials.js?v=0.1.0",
+        "./composite.js": "./composite.js?v=0.1.0",
+        "./fallback.js": "./fallback.js?v=0.1.0"
+      }
+    }
+  </script>
+  <link rel="modulepreload" href="renderer.js?v=0.1.0">
+  <style>
+    body { margin: 0; background: #090503; color: #fff2df; font: 16px system-ui, sans-serif }
+    #hearth { position: fixed; inset: 0; width: 100%; height: 100%; display: block }
+    #notice {
+      position: fixed; z-index: 10; top: calc(6vh + env(safe-area-inset-top)); left: 50%;
+      transform: translateX(-50%); padding: 12px 19px; width: max-content; max-width: 80%;
+      color: #fff2df; background: #180f0aea; border-radius: 18px; border: 1px solid #ffdaaa35;
+      pointer-events: none; font: 500 clamp(14px,1.2vw,22px) system-ui,sans-serif;
+      opacity: 0; transition: opacity .25s; text-align: center;
+    }
+    #notice.visible { opacity: 1 }
+  </style>
+</head>
+<body>
+  <canvas id="hearth" aria-label="A wood fire in a fireplace"></canvas>
+  <div id="ui"></div>
+  <div id="notice" role="status"></div>
+  <noscript>Enable JavaScript to run the fireplace.</noscript>
+  <script type="module" src="main.js?v=0.1.0"></script>
+</body>
+</html>
