@@ -66,7 +66,9 @@ vec4 evolve(float plane) {
       int i = part%7;
       vec3 axis = logs[part*2+1].xyz - head.xyz;
       vec3 r = p - head.xyz;
-      float u = sat(dot(r,axis) / dot(axis,axis));
+      float axis2 = dot(axis,axis);
+      float axial = dot(r,axis)/axis2;
+      float u = sat(axial);
       vec3 radial = r - u*axis;
       float dist = length(radial) - head.w;
       if (dist > ${wake}) continue;
@@ -74,10 +76,13 @@ vec4 evolve(float plane) {
       // the underside and bring it back together in the wake. Keep the
       // component parallel to the grain, including on a sloping log.
       vec3 normal = radial / max(.0001,dist+head.w);
-      vec3 crossflow = velocity - axis * dot(axis,velocity) / dot(axis,axis);
+      vec3 crossflow = velocity - axis * (dot(axis,velocity)/axis2);
       float influence = sq(head.w / max(head.w,head.w+dist))
         * (1. - smoothstep(.041,${wake},dist));
       diversion += influence * (crossflow - 2. * normal * dot(normal,crossflow));
+      // A capsule gives a smooth wake. Clip it to the cut planes for
+      // combustion so the invisible rounded ends cannot seal a split.
+      dist = max(dist,(abs(axial-.5)-.5)*sqrt(axis2));
       if (dist > .052) continue;
       solid = max(solid,1. - smoothstep(-.042,-.004,dist));
       if (source[i].w <= .01) continue;
@@ -97,7 +102,8 @@ vec4 evolve(float plane) {
       float sheltered = 1. + .37*smoothstep(.12,.38,p.z);
       float outflow = source[i].w*hot*shape*(.62+.545*side)*sheltered;
       float streak = noise4(vec2(p.x*1.03+float(i)*.21,t*.15+p.z*.48)).x;
-      float seam = smoothstep(.25,.67,streak) * (.18+.88*jet);
+      // Even between bursts, a hot face keeps releasing volatiles.
+      float seam = (.12+.88*smoothstep(.23,.675,streak)) * (.29+.76*jet);
       float facing = smoothstep(.21,.91,radial.z / head.w);
       seam += .63 * facing * smoothstep(.36,.65,pores.y) * smoothstep(.28,.83,streak);
       if (blocks) seam += .24 * (1.-smoothstep(-.19,.06,p.z));

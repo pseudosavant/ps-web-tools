@@ -45,7 +45,7 @@ The front-facing room uses a mesh for the firebox, projecting mantel, supports, 
 | Balanced | 576 × 360 | 160 × 112 × 24 | 64 × 40 × 12 with four pressure iterations |
 | Quality | 832 × 520 | 208 × 144 × 32 | 96 × 60 × 20 with eight pressure iterations |
 
-The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. Three finer tracers follow different depths in this flow. Each ray samples up to 12, 18 or 24 points in the gas volume depending on the preset.
+The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. Three finer tracers start where fresh wood gas enters the volume at different depths. A single pass finds this gas and marks empty space the renderer can skip. Each ray samples up to 12, 18 or 24 points depending on the preset.
 
 The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
 

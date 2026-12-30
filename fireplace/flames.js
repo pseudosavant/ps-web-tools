@@ -42,9 +42,7 @@ in vec2 uv;
 out vec4 result;
 uniform float dt;
 uniform float swirl;
-uniform bool blocks;
-uniform sampler2D thermal;
-uniform vec4 source[7]; // center x, y, slope, strength
+uniform sampler2D freshGas;
 
 // The curl of a scalar field turns in on itself without compressing
 // the plume into solid blocks or pulling it apart at the lattice lines.
@@ -69,24 +67,6 @@ vec2 wind(vec2 p, vec2 offset) {
               max(.18, .36 + .26 * air + .21 * power + flow.y * .72 + .15 * h));
 }
 
-float feed(vec2 p, vec4 s, float width, float seed, int index) {
-  vec2 d = p - s.xy;
-  vec2 r = vec2(d.x, d.y - d.x * s.z);
-  if (abs(r.y) > .068 || abs(r.x) > width || s.w < .001) return 0.;
-  vec4 gas = noise4(vec2(.87 * p.x + seed, t * .092 + seed));
-  float jet = .53 + .51 * gas.x + .24 * (gas.z - .5);
-  float ridge = 1. - smoothstep(.08, 1., sq(r.x / width) + sq((r.y + .068 * (gas.y - .5)) / .028));
-  // Vapour comes off the hotter parts of each split. The source follows
-  // its local heat and exposure as a neighbouring billet collapses.
-  if (index >= 0) {
-    float u = sat(.5 + .5 * r.x / width);
-    float v = .67 + .18 * (gas.g - .5);
-    vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+.5+15.*v)/112.),0.);
-    jet *= .56 + .39 * skin.r + .23 * skin.a + .15 * (skin.r - skin.b);
-  }
-  return ridge * jet * s.w;
-}
-
 void main() {
   vec2 p = vec2((uv.x - .5) * 1.6, uv.y);
   vec2 v1 = wind(p, vec2(.2, .6));
@@ -104,28 +84,13 @@ void main() {
   float fade = 1.25 / (.46 + .75 * power);
   body -= dt * (fade * vec3(.91, 1.12, 1.24) + (eddies.xyz - .5) * 1.1
     + .8 * (1. - smoothstep(vec3(.0), vec3(.2), body)));
-  vec3 fuel = vec3(0.);
-  fuel.x = max(feed(p, source[0], .34, .03,0), feed(p, source[1], .31, .57,1));
-  fuel.y = max(feed(p, source[2], .33, .17,2), feed(p, source[3], .32, .34,3));
-  fuel.z = max(feed(p, source[4], .28, .06,4), feed(p, source[5], .29, .21,5));
-  fuel.z = max(fuel.z, feed(p, source[6], .28, .83,6));
-  // The nearer end of either lower split also releases gas into the
-  // draft on the camera side of the stack.
-  fuel.z = max(fuel.z,.91*max(feed(p,source[2],.226,.93,2),feed(p,source[3],.302,.83,3)));
-  // Hot gases from the other billets still reach the chimney when one
-  // side of the rear layer has burned out.
-  float gap = 1. - smoothstep(.05,.85,min(source[0].w,source[1].w));
-  if (gap > 0.) {
-    float live = max(max(source[2].w,source[3].w),max(source[4].w,max(source[5].w,source[6].w)));
-    float center = gap * min(1.04,max(.92 * max(source[0].w,source[1].w),1.16 * live));
-    fuel.x = max(fuel.x,feed(p,vec4(.0,.306,.015,center),.235,.42,-1));
-  }
+  // Match the gas jets on both sides of every fracture. A cool gap
+  // between two separated pieces can no longer ignite a tracer.
+  vec3 fuel = textureLod(freshGas,uv,0.).rgb;
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
   vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;
   jets = jets * .55 + veins * .45;
-  // Keep the broad rear flames visible above the round crosspiece.
-  if (blocks) jets.rg += vec2(.119,.07);
-  fuel *= vec3(.97, .94, 1.08) * (.75 + .42 * power) * smoothstep(vec3(.27), vec3(.705), jets);
+  fuel *= vec3(1.22,.91,.83) * (.19+.85*smoothstep(vec3(.27),vec3(.705),jets));
   body = max(body, fuel);
   // Smoke is a longer lived tracer that gathers above cooling flames.
   float smoke = rear.a - dt * .44;

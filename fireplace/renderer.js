@@ -25,7 +25,7 @@ const slots = {
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
-  displayColor: 25
+  displayColor: 25, freshGas: 26
 }
 
 function program(gl, vs, fs) {
@@ -136,6 +136,26 @@ function multisampleSurface(gl, width, height, samples) {
     return null
   }
   return {width,height,fb,resolve:surface.fb,tex:surface.tex,release}
+}
+
+// The activity mask needs mips for conservative ray rejection. The fuel
+// map is sampled only at its original resolution by the fine tracers.
+function gasProjection(gl, width, height) {
+  gl.activeTexture(gl.TEXTURE23)
+  const mask = target(gl,width,height,false)
+  gl.activeTexture(gl.TEXTURE26)
+  const fuel = texture(gl,false,false)
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,fuel,0)
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1])
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    throw Error('Could not allocate gas projection')
+  }
+  gl.activeTexture(gl.TEXTURE0)
+  return {fb:mask.fb,width,height,release() {
+    gl.deleteTexture(fuel)
+    mask.release()
+  }}
 }
 
 function lighting(gl, width, height) {
@@ -417,9 +437,7 @@ export class Renderer {
       this.fresh = gasVolume(gl,detail)
       gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
       this.activity?.release()
-      gl.activeTexture(gl.TEXTURE23)
-      this.activity = target(gl,this.gas.width/2,this.gas.height/2,false)
-      gl.activeTexture(gl.TEXTURE0)
+      this.activity = gasProjection(gl,this.gas.width/2,this.gas.height/2)
       this.warm = true
     }
     this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
@@ -434,8 +452,7 @@ export class Renderer {
     const { source, endpoints, sections } = this
     const logs = state.logs
     const blocks = this.scene === 'toy'
-    // Align the detail tracers with the hot surface of each log. Keep
-    // the broad toy flames behind the raised bridge of round pieces.
+    // Project the spark launch points along the visible side of a log.
     const lift = blocks ? .79 : .38
     sections.supports = blocks ? this.toy.supports : this.woodSupports
     let count = 0
@@ -592,13 +609,21 @@ export class Renderer {
 
   simulate(dt) {
     const { gl, plume } = this
-    if (dt && !this.warm) {
+    if (!this.warm) {
+      // A paused resize may have used texture unit zero for the new surface.
       gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
+      if (!dt) return
       this.currents(dt)
     }
     this.transport(dt)
+    gl.viewport(0,0,this.activity.width,this.activity.height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.activity.fb)
+    this.use(this.occupied)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.activeTexture(gl.TEXTURE23)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.activeTexture(gl.TEXTURE0)
     this.use(plume)
-    gl.uniform4fv(plume.source, this.source)
     gl.viewport(0,0,this.next.width,this.next.height)
     const steps = this.warm ? 23 : Math.ceil(dt * 36)
     const step = this.warm ? .034 : dt / Math.max(1, steps)
@@ -680,13 +705,6 @@ export class Renderer {
     this.emitSparks()
     this.heatWood(dt,state)
     this.simulate(dt)
-    gl.viewport(0,0,this.activity.width,this.activity.height)
-    gl.bindFramebuffer(gl.FRAMEBUFFER,this.activity.fb)
-    this.use(this.occupied)
-    gl.drawArrays(gl.TRIANGLES,0,3)
-    gl.activeTexture(gl.TEXTURE23)
-    gl.generateMipmap(gl.TEXTURE_2D)
-    gl.activeTexture(gl.TEXTURE0)
     gl.viewport(0,0,3,1)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.emitters.fb)
     this.use(this.measure)

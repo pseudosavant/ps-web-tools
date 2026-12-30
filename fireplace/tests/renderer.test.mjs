@@ -365,3 +365,43 @@ test('switching anti-aliasing releases attachments and reuses the fire simulatio
   r.surface.release()
   assert.equal(buffers.size,0)
 })
+
+test('a paused resize rebinds the tracer texture without stepping the gas', () => {
+  const bindings = []
+  const gl = {TEXTURE_2D:3553,bindTexture: (...args) => bindings.push(args)}
+  const r = new Renderer(gl,defaults)
+  r.current = {tex:{}}
+  r.warm = false
+  r.simulate(0)
+  assert.deepEqual(bindings,[[gl.TEXTURE_2D,r.current.tex]])
+})
+
+test('changing simulation detail releases both gas projection textures', () => {
+  const textures = new Set(), attachments = []
+  const gl = new Proxy({
+    FRAMEBUFFER_COMPLETE:1, COLOR_ATTACHMENT0:10, COLOR_ATTACHMENT1:11,
+    drawingBufferWidth:1280, drawingBufferHeight:720,
+    checkFramebufferStatus: () => 1,
+    createTexture() {
+      const tex = {}
+      textures.add(tex)
+      return tex
+    },
+    deleteTexture(tex) { assert.ok(textures.delete(tex)) },
+    framebufferTexture2D(_,slot,type,tex) { attachments.push([slot,tex]) }
+  },{get(object,name) { return object[name] ?? (() => {}) }})
+  const settings = {...defaults,aa:'off'}
+  const r = new Renderer(gl,settings)
+  r.resize()
+  const count = textures.size
+  for (const quality of ['performance','quality','balanced']) {
+    const maps = attachments.slice(-2)
+    assert.deepEqual(maps.map(([slot])=>slot),[10,11])
+    settings.quality = quality
+    r.resize()
+    assert.ok(maps.every(([,map]) => !textures.has(map)))
+    assert.equal(textures.size,count)
+    assert.equal(r.activity.width*2,r.gas.width)
+    assert.equal(r.activity.height*2,r.gas.height)
+  }
+})

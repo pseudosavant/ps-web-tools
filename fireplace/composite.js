@@ -3,19 +3,27 @@
 // for a single hot corner and include an extra slice on either side.
 export const occupied = `
 in vec2 uv;
-out vec4 result;
+layout(location=0) out vec4 result;
+layout(location=1) out vec4 fuel;
 uniform highp sampler3D gases;
 void main() {
   int layers = textureSize(gases,0).z;
   vec3 found = vec3(0.);
+  vec3 peak = vec3(0.);
   for (int i=0;i<layers;i++) {
     float z = (float(i)+.5)/float(layers);
     vec4 v = textureLod(gases,vec3(uv,z),0.);
     float lit = max(v.b,.25*v.a);
     vec3 distanceToBand = abs(vec3(1.,3.,5.)/6.-z);
+    // Sample freshly released wood gas while these cells are in hand.
+    // Overlap the three layers by a narrow margin across each boundary.
+    float fresh = min(v.r,2.38*v.g);
+    vec3 weight = 1.-smoothstep(vec3(1./6.),vec3(1./6.+.05),distanceToBand);
+    peak = max(peak,fresh*weight);
     found = max(found,step(.003,lit)*step(distanceToBand,vec3(1./6.+1./float(layers))));
   }
   result = vec4(found,1.);
+  fuel = vec4(peak,1.);
 }`
 
 // Accumulate the volume into three depth ranges. Store their individual
@@ -55,11 +63,11 @@ void main() {
     if (detail > 1) ripple += (noise4(p*8. - vec2(-.14,t*4.)).xy - .5) * .003;
   }
   vec3 bloom = max(vec3(0.),mix(spill.rgb, broad, .55) - .018);
-  float halo = dot(bloom,vec3(.71,.64,.59));
-  halo += dot(max(vec3(0.),textureLod(field,q,lod-1.8).rgb - .17),vec3(.18));
+  vec3 spillLight = bloom*vec3(.71,.64,.59);
+  spillLight += max(vec3(0.),textureLod(field,q,lod-1.8).rgb - .17)*.18;
+  float halo = 0.;
   float lintel = opening - arch * sq(p.x / plate.w);
   float clearance = 1. - smoothstep(lintel - .096,lintel,p.y);
-  halo *= clearance * smoothstep(.0,.1,p.y);
   shimmer *= clearance;
   vec3 center = vec3(.27,.58,.842);
   mat3 radiance = mat3(0.);
@@ -73,6 +81,8 @@ void main() {
     // End each ray at the first piece of wood or iron. The depth test
     // at output resolution still protects the silhouette on enlargement.
     float stopAt = textureLod(solids,scene,0.).a * 1.4 - .15;
+    vec3 exposed = smoothstep(vec3(stopAt-.1),vec3(stopAt+.08),vec3(.24,.52,.78));
+    halo = dot(spillLight,.16+.84*exposed)*clearance*smoothstep(.0,.1,p.y);
     float sn = sin(16.*stride), cs = cos(16.*stride);
     mat2 turn = mat2(cs,-sn,sn,cs);
     vec2 origin = q + ripple*.38 + bend*1.25;
@@ -123,17 +133,17 @@ void main() {
           // form as air mixes into the gas and the carbon incandesces.
           float haze = max(0.,cell.a-.14)*(1.-smoothstep(.09,.29,cell.r));
           float carbon = max(.0,cell.b-.021)*(1.-smoothstep(.105,.41,cell.g));
-          float hot = sat(.85*cell.r+.23*cell.b-.69*cell.g-.087+lift[band]);
+          float hot = sat(.85*cell.r+.23*cell.b-.69*cell.g-.087+lift[band]*smoothstep(.03,.35,cell.b));
           float heat2 = hot*hot;
           float root = smoothstep(.014,.12,cell.g)*(1.-smoothstep(.147,.36,cell.g))
-            * smoothstep(.063,.235,cell.b)*sat(1.-2.*cell.b)*(.008+1.45*sheet[band]);
+            * smoothstep(.063,.235,cell.b)*sat(1.-2.*cell.b)*(.012+.92*sheet[band]);
           // Integrate from the viewer into the hearth. The midpoint
           // approximation to Beer extinction is (1 - tau/2)/(1 + tau/2).
           // Even a full cell at maximum density has tau below 1.
           float span = stride*clearance*visible;
           float tau = span*(5.5*carbon+3.6*haze);
           float stepVisibility = transmission/(1.+.5*tau);
-          float glow = 37.*carbon*heat2*heat2*(.154+.856*sheet[band]);
+          float glow = 37.*carbon*heat2*heat2*(.21+.71*sheet[band]);
           float tint = sq(sat(.63*hot+.52*cell.r-.29*cell.g));
           vec3 luminous = glow*vec3(1.,.037+.57*tint*tint,.002+.235*tint*tint*tint);
           luminous += vec3(.06,.67,2.43)*root*lookBlue;

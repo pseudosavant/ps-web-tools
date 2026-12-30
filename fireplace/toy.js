@@ -646,7 +646,7 @@ export class ToyHearth {
     this.pass = program(gl,vertex,fragment)
     this.pile = blockPile
     this.supports = new BlockSupports()
-    this.sources = [2.42,2.42,1.44,1.44,1.63,1.44,1.44]
+    this.sources = [1.95,1.95,1.31,1.31,1.48,1.31,1.31]
     this.gl = gl
     const pieces = model()
     // Draw projecting pieces first so depth rejects hidden wall and floor pixels.
