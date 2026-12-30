@@ -527,6 +527,7 @@ export class Renderer {
       out[6] = z1 - dz
       out[7] = (seed - .5) * .82 + .23 * settle
       const tilt = (y1-y0) * (1 - .66 * settle) + wobble
+      if (!blocks) sections.supports.setWood(this.profiles,sections.axes,i,logs[i].char)
       sections.supports.fit(out,sections.beneath,count,tilt)
       out[1] += fall * 1.09
       out[5] += fall * .92

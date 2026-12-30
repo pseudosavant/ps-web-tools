@@ -12,11 +12,19 @@ vec3 plates(vec2 p,float width) {
   // and pick up in different places on the other side of the split.
   vec4 band = noise4(vec2(.357,floor(p.y)*.106));
   p.x = p.x*(.64+.77*band.g) + band.x*13.;
+  float row = floor(p.y);
+  float v = fract(p.y)-.5;
+  vec4 pieceNoise = noise4(vec2(p.x*.091,row*.173));
+  p.x += (.61*pieceNoise.r-.30)*v + .44*(pieceNoise.g-.5);
   vec4 id = noise4(floor(p)*vec2(.103,.131));
   vec2 edge = .5 - abs(fract(p)-.5);
-  vec2 cut = 1.-smoothstep(vec2(.003),width*(vec2(.47,.58)+id.zy),edge);
-  float open = max(cut.x*smoothstep(.07,.46,id.g),cut.y*(.59+.41*band.a));
-  float crown = smoothstep(0.,.26,min(edge.x,edge.y));
+  float corner = .061+.114*id.a;
+  vec2 lip = max(vec2(0.),corner-edge);
+  float dist = min(min(edge.x,edge.y),corner-length(lip));
+  vec2 cut = 1.-smoothstep(vec2(.002),width*(vec2(.5,.63)+id.zy),edge);
+  float open = max(cut.x*smoothstep(.115,.50,id.g),cut.y*(.47+.53*band.a));
+  open = max(open,(1.-smoothstep(.0,.55*width,dist))*(.41+.39*id.g));
+  float crown = smoothstep(-.02,.30,dist);
   return vec3(open,id.x,crown);
 }
 
@@ -25,8 +33,9 @@ void main() {
   vec4 longGrain = noise4(uv*vec2(.53,.83));
   vec4 knots = noise4(uv*vec2(1.3,1.68));
   vec2 warp = 1.48*(longGrain.xy-.5) + .405*(knots.xy-.5)
-    + .106*(knots.zw-.5) + .105*(relief-.34);
-  vec2 p = uv*vec2(23.,25.) + warp;
+    + .182*(knots.zw-.5) + .117*(relief-.34)
+    + .051*(noise4(uv*vec2(3.81,4.45)).zw-.5);
+  vec2 p = uv*vec2(21.,27.) + warp;
   p += vec2(.83,.58)*(noise4(p*vec2(.079,.055)).xy-.5);
   vec3 large = plates(p,.107);
   vec3 fine = plates(p*vec2(2.47,2.1)+.42*(longGrain.zw-.5),.096);
@@ -37,8 +46,16 @@ void main() {
   result = vec4(seams,relief,bleached,height);
 }`
 
+// The palest scale is the first to loosen. Its threshold is attached
+// to the wood so only accumulated char can trigger a loss of material.
+const flaking = `
+float flakeLoss(float weak,float carbon) {
+  return smoothstep(.805,.977,carbon + .54*(weak-.56));
+}
+`
+
 // Both the vertex displacement and the gas outlets sample the same bark.
-export const barkCoordinates = `
+export const barkCoordinates = flaking + `
 vec2 timberUV(vec2 local,float seed) {
   vec2 p = local * vec2(.58 + seed*.22,.64) + vec2(seed*.17,.03+.32*fract(seed*4.7));
   if (seed > .54) p.y = 1.-p.y;
@@ -58,13 +75,14 @@ float barkRadius(vec4 plate,float edge,float carbon,float broken,float joint) {
   float relief = (plate.g - .39)*edge;
   float spall = edge*sat(1.12*plate.r+.69*plate.b-.32*plate.a);
   float shrink = (.078+.075*spall+joint*.129*broken)*carbon*carbon;
+  shrink += .095*edge*flakeLoss(plate.b,carbon);
   return 1.024 + (.168+.17*broken)*relief*carbon - shrink;
 }
 `
 
 // Dimensions are in hearth heights. Keep the material anchored to the log
 // as it rolls, so the same split can heat up, open and cool again.
-export const woodSurface = `
+export const woodSurface = flaking + `
 const float shellRelief = 1.;
 const float splitWidth = .67;
 const float emberGain = .82;
@@ -175,6 +193,10 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   ash = mix(ash, .83, broken*frost*smoothstep(.06,.65,base.y)*(.41+.46*grain.b));
   ash += (1.-ash)*weathering * smoothstep(.29,.66,plate.b+.24*(grain.a-.5))
     * (.46+.54*plate.a)*(.64+.36*fleck.y);
+  float loss = flakeLoss(plate.b,skin.g)*shell*(1.-cap);
+  float torn = 4.*loss*(1.-loss);
+  ash *= 1.-.76*torn;
+  ash += (1.-ash)*loss*loss*.28*frost;
   ash *= 1.-.86*seam;
   ash *= 1.-.92*fracture;
 
@@ -186,6 +208,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     vec3 rx = cross(dy,base), ry = cross(base,dx);
     float relief = .006 * bank + .004 * plateHeight + .0012 * scale - .002 * groove
       + .00145 * chips - .00081 * pits + .0027*weathering*(plate.a - seam);
+    relief += .0025*torn - .0045*loss;
     float fibre = .0034*raw.g + rind*(.0024*husk-.0013*plate.r);
     float height = mix(fibre,relief*shellRelief,charred) - .003 * split;
     float det = dot(dx,rx);
@@ -247,6 +270,10 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float scaleHeat = weathering*plate.a*(1.-seam)*(1.-.72*ash);
   core += .49*heat*scaleHeat*smoothstep(.39,.795,.41*plate.b+.48*lower+.29*skin.a);
   core *= 1.-cover*(.13+.36*split);
+  // The exposed carbon lights briefly as the edge lifts, then
+  // darkens in the hollow left under the flake.
+  core += .82*heat*(1.-ash)*(.56+.44*exposed)
+    * (.67*torn+.47*loss*groove)*(.35+.65*skin.a);
   float amber = smoothstep(.13,.91,core);
   heat *= 1.-.79*cover;
   vec3 ember = core * vec3(1.18,.16 + .38 * amber,.023 + .091 * amber);

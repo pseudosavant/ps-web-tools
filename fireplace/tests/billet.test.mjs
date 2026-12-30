@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildGeometry, fractureU, pile, skinProfiles } from '../geometry.js'
+import { buildGeometry, fractureU, pile, Sections, skinProfiles } from '../geometry.js'
 
 const { vertices, indices, parts } = buildGeometry()
 const logs = parts.slice(0, pile.length)
@@ -24,6 +24,30 @@ test('gas outlets follow the side mesh through a full turn with no seam', () => 
       assert.equal(strip[2*(j*width+width/2)+1],0)
     }
   }
+})
+
+test('the same cross section supports a rolled log, then each half after it breaks', () => {
+  const profiles = skinProfiles(vertices,parts,48,16*pile.length)
+  const stack = new Sections()
+  const { axes, supports, beneath } = stack
+  const beam = new Float32Array([-.32,0,0,.10,.32,0,0,.21])
+  supports.setWood(profiles,axes,0,.23)
+  supports.fit(beam,beneath,0,0)
+  const fresh = beam[1]
+  const rise = supports.rises[0]
+  assert.ok(fresh > .262 && fresh < .31)
+  assert.ok(Math.abs(fresh-.191-rise) > .002)
+  beam[7] += Math.PI
+  supports.fit(beam,beneath,0,0)
+  assert.ok(Math.abs(beam[1]-.191-.966*rise) < .001)
+  const turned = beam[1]
+  supports.setWood(profiles,axes,0,1)
+  supports.fit(beam,beneath,0,0)
+  assert.ok(turned - beam[1] > .01)
+  assert.equal(stack.place(0,beam,0,0,.7,true),2)
+  assert.equal(axes[pile.length],beneath[1])
+  assert.ok(supports.rises[1] > .05)
+  assert.notEqual(supports.rises[0],supports.rises[1])
 })
 
 test('the bark and both saw cuts form a closed surface with matching displacement UVs', () => {

@@ -10,39 +10,94 @@ export const pile = [
   [-.16, .635, .306, .44, .460, .284, .068, 2]
 ]
 
-// A height profile across the billet finds both the grate and the highest
-// wood beneath it. Approximate each split section by its inscribed cylinder.
-// The slope is allowed to change as the supporting pieces shrink and break.
+const railPitch = .158
+const up = Float32Array.from({length:15}, (_,j) => Math.sin(2*Math.PI*j/15))
+const side = Float32Array.from({length:15}, (_,j) => Math.cos(2*Math.PI*j/15))
+
+// Find the highest support under each point along the axis. Both the
+// height and tilt change as the fuel shrinks and individual pieces break.
 export class Supports {
   constructor() {
     this.heights = new Float32Array(21)
     this.base = .191
+    this.rises = new Float32Array(pile.length*2)
+    this.floor = new Float32Array(this.heights.length)
     this.cuts = fractureU
     this.rigid = false
+  }
+
+  setWood(profiles,axes,piece,char) {
+    this.profiles = profiles
+    this.axes = axes
+    this.piece = piece
+    // Approximate mean loss of material from the barkRadius shader.
+    const worn = Math.max(0,Math.min(1,(char-.72)/.28))
+    this.cover = 1.024 - .099*char*char - .068*worn*worn*(3-2*worn)
+  }
+
+  // Use the same cross section as the gas outlets. Project it onto
+  // the vertical after the piece rolls. The two split faces give
+  // different heights above and below the axis.
+  bearing(a,count) {
+    const id = this.piece
+    const second = a === this.axes[id+pile.length]
+    const cut = this.cuts[id]
+    const mid = second ? (.5+.5*cut) : a === this.axes[id] ? .5*cut : .5
+    const x = Math.round(47*mid)
+    const sin = Math.sin(a[7]), cos = Math.cos(a[7])
+    let rise = 0, fall = 0
+    for (let j = 0; j < up.length; j++) {
+      const k = 2*((id*16+j)*48+x)
+      const r = (this.profiles[k-4]+2*this.profiles[k]+this.profiles[k+4])/(4*204)
+      const y = r*(cos*up[j]+sin*side[j])
+      rise = Math.max(rise,y)
+      fall = Math.max(fall,-y)
+    }
+    const radius = a[3]*this.cover
+    this.rises[count + Number(second)] = radius*rise
+    return radius*fall
   }
 
   profile(a, beneath, count) {
     const h = this.heights
     const steps = h.length - 1
-    const floor = this.base + a[3] * .87
-    h.fill(floor)
+    const foot = this.profiles ? this.bearing(a,count) : a[3] * .87
+    // Let short pieces settle between the iron rails. The rear
+    // crossbar and the coal bed limit the distance they can drop.
+    const floor = this.base + foot * .966
+    for (let j = 0; j <= steps; j++) {
+      const u = j / steps
+      const x = a[0] + (a[4]-a[0])*u
+      const z = a[2] + (a[6]-a[2])*u
+      const rail = Math.min(3, Math.max(-3, Math.round(x/railPitch))) * railPitch
+      const d = Math.max(0, Math.abs(x-rail) - .011)
+      const cross = Math.max(0, Math.abs(z+.26) - .013)
+      const r = foot + .009
+      const dip = Math.min(.039,.47*d*d/r,.008+.47*cross*cross/r)
+      h[j] = this.floor[j] = floor - dip
+    }
     for (let i = 0; i < count; i++) {
       const b = beneath[i]
       const dx = b[4] - b[0], dz = b[6] - b[2]
       const length2 = dx * dx + dz * dz
-      const radius = .91 * (a[3] + b[3])
+      const radius = this.profiles ? .94 * (foot + this.rises[i]) : .91 * (a[3] + b[3])
       for (let j = 0; j <= steps; j++) {
         const u = j / steps
         const x = a[0] - b[0] + (a[4] - a[0]) * u
         const z = a[2] - b[2] + (a[6] - a[2]) * u
-        const v = Math.max(0, Math.min(1, (x * dx + z * dz) / length2))
+        // A sawn end supports less overhang than a rounded capsule.
+        const along = x * dx + z * dz
+        const v = Math.max(0, Math.min(1, along / length2))
+        const overhang = along - v * length2
         const clearance = radius * radius - (x - v * dx) ** 2 - (z - v * dz) ** 2
+          - .57*overhang*overhang/length2
         if (clearance <= 0) continue
         const y = b[1] + (b[5] - b[1]) * v + Math.sqrt(clearance)
         // Ease the final contact instead of popping when the last sliver of
         // a charred support disintegrates.
         const load = Math.min(1, clearance * 480, b[3] * 35)
-        h[j] = Math.max(h[j],floor + (y - floor) * load)
+        const support = this.floor[j]
+        h[j] = Math.max(h[j],support + (y - support) * load)
       }
     }
 
@@ -343,7 +398,7 @@ function grate(vertices, indices) {
 
 export function grateBars(bar) {
   for (let i = -3; i <= 3; i++) {
-    const x = i * .158
+    const x = i * railPitch
     const y = Math.abs(i) === 3 ? .334 : .292 + .004*Math.sin(3.7*i+.35)
     bar([x, .18, -.31], [x, .18, .375], .0105)
     bar([x, .166, .375], [x * 1.054, y, .418], .0115)
