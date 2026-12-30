@@ -65,8 +65,8 @@ vec2 wind(vec2 p, vec2 offset) {
   if (detail > 1) flow += .115 * whirl(6.3 * q + vec2(-.024*t,-.83*t) + offset);
   float h = smoothstep(.13, .67, p.y);
   // Inward entrainment increases with height. Hot gas accelerates upwards.
-  return vec2(flow.x * (.64 + .27 * h) - p.x * (.16 + h * .52),
-              max(.18, .33 + .26 * air + .19 * power + flow.y * .76 + .12 * h));
+  return vec2(flow.x * (.59 + .24 * h) - p.x * (.16 + h * .52),
+              max(.18, .36 + .26 * air + .21 * power + flow.y * .72 + .15 * h));
 }
 
 float feed(vec2 p, vec4 s, float width, float seed, int index) {
@@ -92,11 +92,9 @@ void main() {
   vec2 v1 = wind(p, vec2(.2, .6));
   vec2 v2 = wind(p, vec2(.73, .18));
   vec2 v3 = wind(p, vec2(.42, .02));
-  if (detail > 0) {
-    v1 = v1 * vec2(.88,.86) + currentAt(vec3(uv,.27)).xy*vec2(.94,.46);
-    v2 = v2 * vec2(.89,.85) + currentAt(vec3(uv,.52)).xy*vec2(.89,.45);
-    v3 = v3 * vec2(.91,.85) + currentAt(vec3(uv,.78)).xy*vec2(.91,.42);
-  }
+  v1 = v1 * vec2(.88,.86) + currentAt(vec3(uv,.27)).xy*vec2(.94,.46);
+  v2 = v2 * vec2(.89,.85) + currentAt(vec3(uv,.52)).xy*vec2(.89,.45);
+  v3 = v3 * vec2(.91,.85) + currentAt(vec3(uv,.78)).xy*vec2(.91,.42);
   vec4 rear = textureLod(field, toUV(p - dt * v1), 0.);
   vec4 middle = textureLod(field, toUV(p - dt * v2), 0.);
   vec4 front = textureLod(field, toUV(p - dt * v3), 0.);
@@ -111,11 +109,9 @@ void main() {
   fuel.y = max(feed(p, source[2], .33, .17,2), feed(p, source[3], .32, .34,3));
   fuel.z = max(feed(p, source[4], .28, .06,4), feed(p, source[5], .29, .21,5));
   fuel.z = max(fuel.z, feed(p, source[6], .28, .83,6));
-  if (detail > 0) {
-    // The nearer end of either lower split also releases gas into the
-    // draft on the camera side of the stack.
-    fuel.z = max(fuel.z,.91*max(feed(p,source[2],.226,.93,2),feed(p,source[3],.302,.83,3)));
-  }
+  // The nearer end of either lower split also releases gas into the
+  // draft on the camera side of the stack.
+  fuel.z = max(fuel.z,.91*max(feed(p,source[2],.226,.93,2),feed(p,source[3],.302,.83,3)));
   // Hot gases from the other billets still reach the chimney when one
   // side of the rear layer has burned out.
   float gap = 1. - smoothstep(.05,.85,min(source[0].w,source[1].w));

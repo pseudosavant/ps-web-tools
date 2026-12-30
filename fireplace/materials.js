@@ -184,7 +184,7 @@ void main() {
     world = mix(head.xyz, tail.xyz, pos.x) + delta * head.w * (1.024 + .16 * relief * carbon.g - shrink);
     vec3 normal = normalize(radial);
     occlusion = contact(world,normal);
-    if (detail > 0) fireSide = nearby(world,normal,axis);
+    fireSide = detail > 0 ? nearby(world,normal,axis) : vec2(radiated(world + .044*normal));
   }
   float w = 1. - world.z / 3.1;
   vec2 p = (world.xy - vec2(0.,.5)) + vec2(0.,.5) * w;

@@ -2,7 +2,7 @@
 // in an atlas to run each 3D pressure sweep in one draw. The first three
 // channels hold velocity relative to the chimney draft. The fourth holds
 // pressure during projection and curl magnitude between time steps.
-export const grids = [[8,5,1],[64,40,12],[96,60,20]]
+export const grids = [[48,30,8],[64,40,12],[96,60,20]]
 
 export const windGrid = `
 uniform highp sampler2D flowField;

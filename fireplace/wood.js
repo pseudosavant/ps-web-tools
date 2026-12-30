@@ -93,7 +93,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   vec3 albedo = mix(timberColor,vec3(soot),charred);
   albedo = mix(albedo,vec3(.78,.74,.72) * (.61 + .47 * chips),ash);
   float lux = lamp * (.13 + .84 * incidence + .28 * rake + .66 * rim)
-    + (detail > 0 ? .17 * lit + 1.23 * fireSide.x : .48 * lit) + .21 * skin.a;
+    + .17 * lit + 1.23 * fireSide.x + .21 * skin.a;
   vec3 color = albedo * (vec3(.11,.106,.118) + lux * vec3(1.,.62,.39)
     + uplight * vec3(1.,.39,.132));
   color += vec3(.35,.18,.08) * (lamp + fireSide.x) * rim * rim * (.32 + lifted);

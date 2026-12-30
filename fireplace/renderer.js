@@ -315,7 +315,7 @@ export class Renderer {
     // Shade at least one sample per simulation cell. In a wide view, cap
     // the oversampling at the next rung above 125% of projected height.
     const full = fields[this.quality][1] * 2
-    this.coverage = Math.max(.5, Math.min(this.detail ? .75 : 1, Math.ceil(10*h/(this.lens[1]*full))/8))
+    this.coverage = Math.max(.5, Math.min(.75, Math.ceil(10*h/(this.lens[1]*full))/8))
   }
 
   position(state) {
@@ -391,7 +391,7 @@ export class Renderer {
 
   currents(dt) {
     const { gl, accelerate, project } = this
-    const sweeps = this.detail === 1 ? 4 : 8
+    const sweeps = 2 << this.detail
     gl.activeTexture(gl.TEXTURE17)
     gl.viewport(0,0,this.flow.width,this.flow.height)
     for (let i = -1; i <= sweeps; i++) {
@@ -444,11 +444,11 @@ export class Renderer {
 
   simulate(dt) {
     const { gl, plume } = this
-    if (this.detail && dt && !this.warm) {
+    if (dt && !this.warm) {
       gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
       this.currents(dt)
     }
-    if (this.detail) this.transport(dt)
+    this.transport(dt)
     this.use(plume)
     gl.uniform4fv(plume.source, this.source)
     gl.viewport(0,0,this.next.width,this.next.height)

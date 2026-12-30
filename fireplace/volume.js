@@ -33,7 +33,7 @@ vec4 evolve(float plane) {
   vec2 w = textureLod(vortices,vec2(p.z,s.y) * vec2(.91,.67) + p.x * vec2(.56,.14) - vec2(.23,.04*t),0.).rg-.5;
   vec4 g = noise4(s * vec2(1.9,.98) + p.z * vec2(-1.3,.66) + v*.032);
   vec2 curl = textureLod(vortices,s*vec2(1.47,1.1)+v*.073-p.z*.38+vec2(.054*t,.08*t),0.).rg-.5;
-  vec3 velocity = vec3(v.x*1.17+.15*(g.x-.5),.42+.28*air+.10*power+.62*v.y+.27*w.y,w.x*.47+.15*(g.z-.5));
+  vec3 velocity = vec3(v.x*1.08+.15*(g.x-.5),.465+.29*air+.125*power+.57*v.y+.27*w.y,w.x*.47+.15*(g.z-.5));
   velocity.xy += curl*vec2(.82,.54);
   velocity += currentAt(q) * vec3(.84,.46,.69);
   velocity.xz -= p.xz * (.13 + p.y*.48);
@@ -90,7 +90,7 @@ vec4 evolve(float plane) {
   float heat = gas.r;
   float vapour = gas.g;
   float burn = min(vapour,dt * (1.6+air+g.y));
-  float cooling = (.84 + .56 * g.x) / (.48 + .65*power);
+  float cooling = (.73 + .54 * g.x) / (.48 + .65*power);
   heat = max(0.,heat + burn * .30 - dt * (cooling + .51*(1.-smoothstep(.0,.2,heat))));
   vapour = max(.0,vapour - burn);
   float smoke = max(0.,gas.a - dt*.42);
@@ -110,7 +110,7 @@ void main() {
 }`
 
 export function gasVolume(gl,detail) {
-  const [width,height,depth] = [[4,4,4],[160,112,24],[208,144,32]][detail]
+  const [width,height,depth] = [[96,64,16],[160,112,24],[208,144,32]][detail]
   const tex = gl.createTexture()
   gl.bindTexture(gl.TEXTURE_3D,tex)
   gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA8,width,height,depth)

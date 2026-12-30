@@ -31,15 +31,15 @@ Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps
 
 ## Graphics
 
-On Balanced and Quality, the WebGL 2 renderer transports heat, wood gas, glowing soot and smoke through a three-dimensional grid. It traces the light through the grid and checks its depth against the wood and iron. Each log tracks temperature, charring and ash around its surface. Hot patches release gas as the wood settles. The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. Original generated still textures supply surface detail. The renderer tracks the changing position and energy of three regions of the fire to light the room and cast moving shadows. Flames, sparks, heat haze and stereo sound are synthesized during playback.
+On every preset the WebGL 2 renderer transports heat, wood gas, glowing soot and smoke through a three-dimensional grid. It traces the light through the grid and checks its depth against the wood and iron. Each log tracks temperature, charring and ash around its surface. Hot patches release gas as the wood settles. The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. Original generated still textures supply surface detail. The renderer tracks the changing position and energy of three regions of the fire to light the room and cast moving shadows. Flames, sparks, heat haze and stereo sound are synthesized during playback.
 
-| Preset | Flame grid | Airflow |
-| --- | --- | --- |
-| Performance | 384 × 240 | Turbulent draft |
-| Balanced | 576 × 360 | A 64 × 40 × 12 velocity grid and four pressure iterations |
-| Quality | 832 × 520 | A 96 × 60 × 20 velocity grid and eight pressure iterations |
+| Preset | Fine tracers | Gas volume | Airflow |
+| --- | --- | --- | --- |
+| Performance | 384 × 240 | 96 × 64 × 16 | 48 × 30 × 8 with two pressure iterations |
+| Balanced | 576 × 360 | 160 × 112 × 24 | 64 × 40 × 12 with four pressure iterations |
+| Quality | 832 × 520 | 208 × 144 × 32 | 96 × 60 × 20 with eight pressure iterations |
 
-The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. The gas travels on a separate grid with 160 × 112 × 24 cells on Balanced and 208 × 144 × 32 cells on Quality. Three higher resolution tracers follow different depths in this flow. Performance uses the tracers without the volume simulation.
+The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. Three finer tracers follow different depths in this flow. Each ray samples up to 12, 18 or 24 points in the gas volume depending on the preset.
 
 The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
 
