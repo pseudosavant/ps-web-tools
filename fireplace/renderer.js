@@ -302,6 +302,12 @@ export class Renderer {
     this.sparks = program(gl, sparksVertex, sparks)
     const { vertices, indices, parts } = buildGeometry()
     this.parts = parts
+    // Cut angles stay fixed in wood coordinates through every refill.
+    const planes = new Float32Array(parts.slice(0,pile.length).flatMap(part => part.planes))
+    gl.useProgram(this.volume.handle)
+    gl.uniform4fv(this.volume.planes,planes)
+    gl.useProgram(this.scorch.handle)
+    gl.uniform4fv(this.scorch.planes,planes)
     this.models = buffers(gl, vertices, indices, gl.STATIC_DRAW, 3)
     this.points = particleBuffer(gl,this.vertices.byteLength)
     const noise = windTexture()

@@ -221,6 +221,8 @@ function billet(index, vertices, indices, part) {
     return grain(j, k) * (1 - f) + grain(j, k + 1) * f
   }
   const rake = [.046 * (grain(2, 40) - .5), .049 * (grain(3, 41) - .5)]
+  // Displacement along the grain per unit of local y and z at each end.
+  part.planes = [rake[0],left,rake[1],-right]
   const cant = (end, y, z) => rake[end] * y + (end ? -right : left) * z
   const checks = [14 + Math.floor(12 * grain(0, 42)), 29 + Math.floor(13 * grain(1, 42))]
   const extent = [.15 + .18 * grain(4, 43), .1 + .16 * grain(5, 43)]

@@ -217,6 +217,7 @@ uniform sampler2D baseline;
 uniform sampler2D thermal;
 uniform highp sampler3D gases;
 uniform vec4 logs[28];
+uniform vec4 planes[7];
 uniform float cuts[7];
 uniform int resetMask;
 uniform float dt;
@@ -283,6 +284,16 @@ void main() {
   vec3 n = sin(angle)*up - cos(angle)*front;
   float axial = second ? (u-cut)/(1.-cut) : u/cut;
   float radius = blocks ? 1. : 1.25*shape.r*barkRadius(plate,edge,previous.g,fracture.x,fracture.y);
+  if (!blocks) {
+    vec4 cutsAt = planes[logIndex];
+    vec2 local = (1.25*shape.r)*vec2(sin(v*6.2831853),-cos(v*6.2831853));
+    float cant = dot(mix(cutsAt.xy,cutsAt.zw,u),local);
+    float fraction = second ? 1.-cut : cut;
+    axial += cant/fraction;
+    float lever = second ? (1.-u)/fraction : u/fraction;
+    float cantOpen = .14*head.w*fracture.x*lever*local.y;
+    axial += (second ? cantOpen : -cantOpen)/length(tail.xyz-head.xyz);
+  }
   vec3 p = mix(head.xyz,tail.xyz,axial) + n*(head.w*radius);
   vec3 side = .028*cross(axis,n);
   float heat = .42*received(p+.018*n) + .2*received(p+.075*n);

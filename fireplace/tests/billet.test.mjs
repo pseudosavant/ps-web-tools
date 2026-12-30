@@ -50,6 +50,24 @@ test('the same cross section supports a rolled log, then each half after it brea
   assert.notEqual(supports.rises[0],supports.rises[1])
 })
 
+test('angled saw planes recover the same grain coordinate on the split faces', () => {
+  for (const [id, { offset, intact, planes }] of logs.entries()) {
+    const [ly,lz,ry,rz] = planes
+    let checked = 0
+    for (const index of indices.subarray(offset/2,offset/2+intact)) {
+      const k = 6*index
+      const [x,y,z,u] = vertices.subarray(k,k+4)
+      // The mesh also has chipped rims and a jagged fracture.
+      if (u < .064 || u > .936 || Math.abs(u-fractureU[id]) < .001) continue
+      const a = ly*y+lz*z
+      const b = ry*y+rz*z
+      assert.ok(Math.abs((x-a)/(1+b-a) - u) < 1e-6)
+      checked++
+    }
+    assert.ok(checked > 1000)
+  }
+})
+
 test('the bark and both saw cuts form a closed surface with matching displacement UVs', () => {
   for (const { offset, count } of logs) {
     const points = new Map(), welded = new Map(), edges = new Map()

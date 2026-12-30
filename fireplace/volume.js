@@ -81,6 +81,7 @@ layout(location=3) out vec4 d;
 uniform highp sampler3D gases;
 uniform sampler2D outlets;
 uniform vec4 logs[28];
+uniform vec4 planes[7];
 uniform float cuts[7];
 uniform vec4 source[7];
 uniform float dt;
@@ -140,17 +141,45 @@ vec4 evolve(float plane) {
       if (dist > wakeReach) continue;
       vec3 normal;
       diversion += bendAround(velocity,axis,axis2,radial,dist,head.w,normal);
-      // A capsule gives a smooth wake. Clip it to the cut planes for
-      // combustion so the invisible rounded ends cannot seal a split.
-      float cutPlane = (abs(axial-.5)-.5)*sqrt(axis2);
-      if (max(dist,cutPlane) > .052+.19*head.w) continue;
-      // Undo the billet's slope and roll so a jet tracks the same hot
-      // split when the wood settles or tips off its support.
+      // Reverse the slope and roll into the same section as the mesh.
+      // A capsule keeps the wake smooth. Each cut clips the fuel.
+      float span = sqrt(axis2);
+      float cutPlane = (abs(axial-.5)-.5)*span;
+      if (dist > .052+.19*head.w || cutPlane > .103) continue;
       vec3 toward = normalize(cross(axis,vec3(0.,1.,0.)));
-      vec3 up = cross(toward,normalize(axis));
+      vec3 up = cross(toward,axis/span);
+      vec2 yz = vec2(dot(radial,up),dot(radial,toward));
       float roll = logs[part*2+1].w;
-      u = part < 7 ? u*cuts[i] : mix(cuts[i],1.,u);
-      float theta = fract((atan(dot(radial,up),-dot(radial,toward)+.0001)-roll)*.15915494);
+      float theta = fract((atan(yz.x,-yz.y+.0001)-roll)*.15915494);
+      float begin = part < 7 ? 0. : cuts[i];
+      float end = part < 7 ? cuts[i] : 1.;
+      u = mix(begin,end,u);
+      if (!blocks) {
+        // The saw faces are tilted in wood coordinates. Bound the
+        // radial distance so the tilt stops growing outside the bark.
+        float s = sin(roll), c = cos(roll);
+        float rho = length(yz);
+        vec2 local = mat2(c,-s,s,c)*yz/max(.87*head.w,rho);
+        vec4 saw = planes[i];
+        float left = dot(local,saw.xy);
+        float right = dot(local,saw.zw);
+        float along = mix(begin,end,axial);
+        if (cuts[i]<1.) {
+          // As the core breaks, its two exposed faces tilt apart and
+          // are slightly hollow. This mirrors the joint in solidVertex.
+          float opening = smoothstep(.245,.57,source[i].z);
+          float taper = .14*head.w/span*local.y*opening + .011*(1.-min(1.,rho/head.w));
+          if (part<7) right -= taper;
+          else left += taper;
+        }
+        // Invert along = u + mix(left,right,u) before sampling the grain.
+        float skew = 1.+right-left;
+        float cut = max(begin*skew+left-along,along-end*skew-left);
+        cutPlane = cut*span/(end-begin);
+        u = clamp((along-left)/skew,begin,end);
+        dist = rho - head.w;
+      }
+      if (cutPlane > .052) continue;
       vec4 outlet = textureLod(outlets,vec2((.5+47.*u)/48.,(16.*float(i)+.5+15.*theta)/112.),0.);
       if (!blocks) dist += head.w*(1.-1.25*outlet.g);
       dist = max(dist,cutPlane);
