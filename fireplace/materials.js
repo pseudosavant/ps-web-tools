@@ -6,6 +6,7 @@ in vec2 uv;
 out vec4 result;
 uniform sampler2D surround;
 uniform sampler2D clinker;
+uniform sampler2D irradianceMap;
 void main() {
   vec2 p = view(uv);
   vec2 st = vec2(p.x * .5625 + .5, p.y);
@@ -14,7 +15,8 @@ void main() {
   float plume = dot(hot, vec3(.86,.6,.43));
   float lamp = mix(light.x, light.z, st.x) + light.y * .28;
   float nearFire = 1. / (1. + 3.9 * sq(p.x) + 10. * sq(p.y - .37));
-  float bounce = lamp * (.27 + nearFire * 1.08) + plume;
+  float lux = texture(irradianceMap,st).r;
+  float bounce = lamp * (.21 + nearFire * .51) + lux * 1.08 + plume * .69;
   vec3 color = base * (vec3(.061,.059,.07) + bounce * vec3(1.27,.84,.53));
   color *= 1. - .36 * smoothstep(.56, .9, length(p - vec2(0.,.42)));
   // The side walls recede into the firebox and catch raking light.
@@ -53,14 +55,36 @@ uniform vec4 head;
 uniform vec4 tail;
 uniform vec4 wood;
 uniform sampler2D charcoal;
+uniform vec4 logs[14];
+uniform int piece;
 out vec3 world;
 out vec3 st;
 out vec3 radial;
+out float occlusion;
+
+// Estimate the projected solid angle of the other logs at each vertex.
+// Keeps the underside of a new billet and its contacts in shadow as it falls.
+float contact(vec3 p,vec3 normal) {
+  float cover = 0.;
+  for (int i = 0; i < 7; i++) {
+    if (i == piece) continue;
+    vec3 toA = logs[i*2].xyz - p;
+    vec3 axis = logs[i*2+1].xyz - logs[i*2].xyz;
+    float r = logs[i*2].w;
+    vec3 d = toA + axis * sat(-dot(toA,axis) / dot(axis,axis));
+    float attenuation = r / max(.0001, length(d));
+    float cosine = sat(dot(d,normal) / max(.0001,length(d)));
+    cover += min(1.,attenuation * attenuation) * (.25 + .75 * cosine);
+  }
+  return 1. / (1. + cover * 1.83);
+}
+
 void main() {
   if (tail.w > 2.5) {
     world = pos;
     st = tex;
     radial = vec3(0.);
+    occlusion = 1.;
   } else {
     vec3 axis = normalize(tail.xyz - head.xyz);
     vec3 toward = normalize(cross(axis, vec3(0.,1.,0.)));
@@ -76,6 +100,7 @@ void main() {
     if (abs(tex.z) > .5) st.xy = tex.xy;
     float relief = textureLod(charcoal, st.xy, 2.).g - .39;
     world = mix(head.xyz, tail.xyz, pos.x) + delta * head.w * (1. + .11 * relief * wood.x);
+    occlusion = contact(world,normalize(radial));
   }
   float w = 1. - world.z / 3.1;
   vec2 p = (world.xy - vec2(0.,.5)) + vec2(0.,.5) * w;
@@ -87,6 +112,7 @@ export const solid = `
 in vec3 world;
 in vec3 st;
 in vec3 radial;
+in float occlusion;
 out vec4 result;
 uniform vec4 head;
 uniform vec4 tail;
@@ -161,6 +187,7 @@ void main() {
   float irradiance = lamp * (.38 + incidence * .95) + uplight + .75 * lit + rim * 1.12 * lamp;
   vec3 color = albedo * (vec3(.09,.085,.09) + irradiance * vec3(1.,.59,.34));
   color += rim * rim * fireColor * (lit * .38 + lamp * .11) * (.5 + fleck.z);
+  color *= .13 + .87 * occlusion;
   color *= 1. - .54 * abs(st.z);
   // Fissures are hottest at the edges and underside of a log. The charcoal
   // covering it remains opaque except where the shell has actually split.

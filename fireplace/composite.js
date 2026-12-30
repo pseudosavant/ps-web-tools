@@ -8,18 +8,19 @@ layout(location=2) out vec4 front;
 uniform int look;
 uniform float opening;
 
-vec3 emission(float heat, float base) {
+vec3 emission(float heat, float base, float root) {
   // Translucent amber soot at the outer boundary, then a luminous mantle
   // and a much cooler blue root where the volatiles first meet oxygen.
   float shell = smoothstep(.018,.24,heat);
-  float bright = smoothstep(.15,.55,heat);
-  float yellow = smoothstep(.05,.38,heat);
-  vec3 color = vec3(1.27, .25 + .56 * yellow, .052 + .44 * bright);
-  color += vec3(.14,.37,.43) * smoothstep(.27,.64,heat);
-  float core = smoothstep(.38,.71,heat);
-  color *= 1. - .51 * core;
-  float blue = smoothstep(.31,.63,heat) * base;
-  return mix(color, vec3(.054,.204,.45), blue) * shell * (.48 + .63 * bright);
+  float bright = smoothstep(.15,.51,heat);
+  float yellow = smoothstep(.06,.38,heat);
+  vec3 color = vec3(1.31, .221 + .58 * yellow, .037 + .45 * bright);
+  color += vec3(.16,.38,.45) * smoothstep(.24,.62,heat);
+  float core = smoothstep(.44,.82,heat);
+  color *= 1. - .41 * core;
+  float blue = smoothstep(.21,.58,heat) * base * (.31 + .91 * root);
+  return mix(color, vec3(.084,.23,.52), min(1.,blue))
+    * shell * (.46 + .68 * bright) * (1. - .78 * root);
 }
 
 void main() {
@@ -52,6 +53,10 @@ void main() {
   float halo = dot(bloom,vec3(.66,.62,.59));
   halo += dot(max(vec3(0.),textureLod(field,q,lod-1.8).rgb - .17),vec3(.18));
   float base = (1. - smoothstep(.15,.37,p.y)) * (.85 + .24 * air);
+  // Recently released gas is translucent. Delay incandescence until it
+  // has had a little time to heat up and mix with the air above the wood.
+  vec3 below = textureLod(field,q-vec2(0.,.042),1.).rgb;
+  vec3 young = (1. - smoothstep(vec3(.015),vec3(.35),below)) * (1. - smoothstep(.28,.53,p.y));
   float soot = smoothstep(.045,.39,plume.a) * smoothstep(.24,.82,p.y);
   float lintel = opening > 0. ? opening : .988 - .16 * p.x * p.x;
   // The convection column disappears up the flue behind the lintel.
@@ -61,9 +66,9 @@ void main() {
   halo *= clearance;
   shimmer *= clearance;
   vec3 blue = look == 2 ? vec3(.04,.13,.42) * smoothstep(.26,.58,energy.b) : vec3(0.);
-  rear = vec4((emission(energy.r,base) + vec3(.15,.109,.081)*soot) * .6, shimmer.x + .502);
-  middle = vec4(emission(energy.g,base) * .6, shimmer.y + .502);
-  front = vec4((emission(energy.b,max(base,.44)) + blue) * .6, halo);
+  rear = vec4((emission(energy.r,base,.5*young.r) + vec3(.15,.109,.081)*soot) * .6, shimmer.x + .502);
+  middle = vec4(emission(energy.g,base,young.g) * .6, shimmer.y + .502);
+  front = vec4((emission(energy.b,max(base,.41),young.b) + blue) * .6, halo);
 }`
 
 export const composite = `

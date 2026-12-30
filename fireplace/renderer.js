@@ -2,6 +2,7 @@ import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { solidVertex, solid, room } from './materials.js'
 import { radiance, composite, sparksVertex, sparks } from './composite.js'
 import { buildGeometry, pile } from './geometry.js'
+import { illumination } from './illumination.js'
 
 const fields = {
   performance: [384, 240, 0],
@@ -14,7 +15,7 @@ const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
 const support = log => log.visibility * (1 - log.drop)
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
-  solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10
+  solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11
 }
 
 function program(gl, vs, fs) {
@@ -139,7 +140,8 @@ export class Renderer {
     this.env = new Float32Array(4)
     this.light = new Float32Array(3)
     this.source = new Float32Array(4 * pile.length)
-    this.endpoints = pile.map(() => new Float32Array(8))
+    this.beams = new Float32Array(pile.length * 8)
+    this.endpoints = pile.map((_, i) => this.beams.subarray(i*8,i*8+8))
     this.particles = []
     this.vertices = new Float32Array(192 * 6)
     this.nextSpark = 0
@@ -152,6 +154,7 @@ export class Renderer {
     const bitmaps = Promise.all(['char','wood','coals',this.scene].map(image))
     this.plume = program(gl, vertex, advect)
     this.room = program(gl, vertex, room)
+    this.illumination = program(gl, vertex, illumination)
     this.solid = program(gl, solidVertex, solid)
     this.radiance = program(gl, vertex, radiance)
     this.composite = program(gl, vertex, composite)
@@ -175,6 +178,9 @@ export class Renderer {
       if (i === 3) this.surround = handle
       this.upload(img)
     })
+    gl.activeTexture(gl.TEXTURE11)
+    this.shadow = target(gl,256,144,false)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
     gl.activeTexture(gl.TEXTURE0)
   }
 
@@ -368,6 +374,11 @@ export class Renderer {
     }
     this.position(state)
     this.simulate(dt)
+    gl.viewport(0,0,this.shadow.width,this.shadow.height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.shadow.fb)
+    this.use(this.illumination)
+    gl.uniform4fv(this.illumination.logs,this.beams)
+    gl.drawArrays(gl.TRIANGLES,0,3)
     const look = looks.indexOf(settings.look)
     gl.viewport(0,0,this.layers.width,this.layers.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
@@ -383,12 +394,14 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST)
     gl.bindVertexArray(this.models.vao)
     this.use(solid)
+    gl.uniform4fv(solid.logs,this.beams)
     // Draw nearer billets first to reject the occluded fragments early.
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const part = this.parts[i]
       if (i < pile.length) {
         const log = state.logs[i]
         if (log.visibility < .001) continue
+        gl.uniform1i(solid.piece,i)
         gl.uniform4fv(solid.head,this.endpoints[i],0,4)
         gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
         gl.uniform4f(solid.wood,log.char,log.heat,log.settle,log.seed)
