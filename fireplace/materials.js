@@ -115,6 +115,26 @@ out vec3 st;
 uniform sampler2D thermal;
 out vec3 radial;
 out float occlusion;
+out vec2 fireSide;
+out vec4 nearest;
+uniform highp sampler3D gases;
+
+float radiated(vec3 p) {
+  vec2 xy = (p.xy - vec2(0.,.5)) / (1.-p.z/3.1) + vec2(0.,.5);
+  vec4 cell = textureLod(gases,vec3(toUV(xy),p.z+.5),0.);
+  return max(0.,dot(cell.rb,vec2(.35,.84)) - .34*cell.g);
+}
+
+// Integrate the gas just outside the surface. A tongue moving behind
+// the wood lights its back rim without brightening the whole front.
+vec2 nearby(vec3 p,vec3 n,vec3 axis) {
+  vec3 above = p + .045*n;
+  vec3 lateral = cross(n,axis)*.057;
+  float flux = .41*radiated(above) + .19*radiated(p + .104*n);
+  flux += .2*(radiated(above + lateral) + radiated(above - lateral));
+  float wash = radiated(p + .018*n);
+  return vec2(flux,wash);
+}
 
 // Estimate the projected solid angle of the other logs at each vertex.
 // Keeps the underside of a new billet and its contacts in shadow as it falls.
@@ -134,6 +154,7 @@ float contact(vec3 p,vec3 normal) {
 }
 
 void main() {
+  fireSide = vec2(0.);
   if (tail.w > 2.5) {
     world = pos;
     local = vec2(0.);
@@ -161,10 +182,13 @@ void main() {
     // Char depth is irreversible. A cooling split cannot regain lost wood.
     float shrink = .09 * carbon.g * carbon.g;
     world = mix(head.xyz, tail.xyz, pos.x) + delta * head.w * (1.024 + .16 * relief * carbon.g - shrink);
-    occlusion = contact(world,normalize(radial));
+    vec3 normal = normalize(radial);
+    occlusion = contact(world,normal);
+    if (detail > 0) fireSide = nearby(world,normal,axis);
   }
   float w = 1. - world.z / 3.1;
   vec2 p = (world.xy - vec2(0.,.5)) + vec2(0.,.5) * w;
+  nearest = mix(firelight(1),firelight(p.x < 0. ? 0 : 2),sat(abs(p.x/w)*3.33));
   vec2 clip = 2. * (p - lens.zw * w) / lens.xy - w;
   gl_Position = vec4(clip, -world.z, w);
 }`
@@ -177,6 +201,8 @@ uniform sampler2D thermal;
 uniform int piece;
 in vec3 radial;
 in float occlusion;
+in vec2 fireSide;
+in vec4 nearest;
 out vec4 result;
 uniform vec4 head;
 uniform vec4 tail;
@@ -197,7 +223,6 @@ void main() {
   float lit = dot(plume, vec3(.92,.82,.66));
   // Interpolate the local lobe of the flame along the pile. Its changing
   // position casts a moving highlight across the metal and bark.
-  vec4 nearest = mix(firelight(1),firelight(p.x < 0. ? 0 : 2),sat(abs(p.x)*3.33));
   vec3 toGas = nearest.xyz - world;
   vec3 direction = toGas * inversesqrt(max(.0001,dot(toGas,toGas)));
   float lamp = .65 * mix(light.x,light.z,p.x + .5) + .36 * nearest.w;

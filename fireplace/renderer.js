@@ -338,6 +338,29 @@ export class Renderer {
     }
   }
 
+  lightRoom() {
+    const { gl, plate, lens, walls, bounced } = this
+    const { width, height } = bounced
+    // Only the visible part of the mantel and room needs new shadows.
+    // Include the footprint of the widest indirect-light mip filter.
+    const x = width * (plate[0] + lens[2] * .5625 * plate[2])
+    const y = height * (plate[1] + lens[3] * plate[2])
+    const w = width * lens[0] * .5625 * plate[2]
+    const h = height * lens[1] * plate[2]
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(Math.floor(x)-24,Math.floor(y)-24,Math.ceil(w)+49,Math.ceil(h)+49)
+    gl.viewport(0,0,width,height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,bounced.fb)
+    this.use(this.bounce)
+    gl.bindVertexArray(walls.vao)
+    gl.drawElements(gl.TRIANGLES,walls.count,gl.UNSIGNED_SHORT,0)
+    gl.bindVertexArray(null)
+    gl.disable(gl.SCISSOR_TEST)
+    gl.activeTexture(gl.TEXTURE15)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
   use(pass) {
     const gl = this.gl
     gl.useProgram(pass.handle)
@@ -479,21 +502,8 @@ export class Renderer {
     this.use(this.illumination)
     gl.uniform4fv(this.illumination.logs,this.beams)
     gl.drawArrays(gl.TRIANGLES,0,3)
-    gl.viewport(0,0,this.bounced.width,this.bounced.height)
-    gl.bindFramebuffer(gl.FRAMEBUFFER,this.bounced.fb)
-    this.use(this.bounce)
-    gl.bindVertexArray(this.walls.vao)
-    gl.drawElements(gl.TRIANGLES,this.walls.count,gl.UNSIGNED_SHORT,0)
-    gl.bindVertexArray(null)
-    gl.activeTexture(gl.TEXTURE15)
-    gl.generateMipmap(gl.TEXTURE_2D)
-    gl.activeTexture(gl.TEXTURE0)
+    this.lightRoom()
     const look = looks.indexOf(settings.look)
-    gl.viewport(0,0,this.layers.width*this.coverage,this.layers.height*this.coverage)
-    gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
-    this.use(this.radiance)
-    gl.uniform1i(this.radiance.look,look)
-    gl.drawArrays(gl.TRIANGLES,0,3)
     gl.viewport(0,0,this.surface.width,this.surface.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)
     gl.clear(gl.DEPTH_BUFFER_BIT)
@@ -528,6 +538,11 @@ export class Renderer {
     gl.disable(gl.DEPTH_TEST)
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
+    gl.viewport(0,0,this.layers.width*this.coverage,this.layers.height*this.coverage)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
+    this.use(this.radiance)
+    gl.uniform1i(this.radiance.look,look)
+    gl.drawArrays(gl.TRIANGLES,0,3)
     if (this.detail) {
       gl.viewport(0,0,this.glare.width,this.glare.height)
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.glare.fb)
@@ -535,8 +550,8 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLES,0,3)
       gl.activeTexture(gl.TEXTURE18)
       gl.generateMipmap(gl.TEXTURE_2D)
-      gl.viewport(0,0,this.surface.width,this.surface.height)
     }
+    gl.viewport(0,0,this.surface.width,this.surface.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,null)
     gl.activeTexture(gl.TEXTURE0)
     this.use(this.composite)

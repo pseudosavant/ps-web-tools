@@ -92,29 +92,29 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   vec3 timberColor = raw * vec3(.63,.55,.47) * (1. - .54 * smoothstep(.06,.44,age));
   vec3 albedo = mix(timberColor,vec3(soot),charred);
   albedo = mix(albedo,vec3(.78,.74,.72) * (.61 + .47 * chips),ash);
-  float lux = lamp * (.18 + .94 * incidence + .39 * rake + .65 * rim)
-    + .48 * lit + .27 * skin.a;
+  float lux = lamp * (.13 + .84 * incidence + .28 * rake + .66 * rim)
+    + (detail > 0 ? .17 * lit + 1.23 * fireSide.x : .48 * lit) + .21 * skin.a;
   vec3 color = albedo * (vec3(.11,.106,.118) + lux * vec3(1.,.62,.39)
     + uplight * vec3(1.,.39,.132));
-  color += vec3(.35,.18,.08) * lamp * rim * rim * (.32 + lifted);
+  color += vec3(.35,.18,.08) * (lamp + fireSide.x) * rim * rim * (.32 + lifted);
   color *= (1. - .87 * gap) * (1. - .46 * groove * charred) * (1. - .64 * pits * charred);
   color *= (.14 + .86 * occlusion) * (1. - .54 * cap);
 
   // A narrow hot core, redder exposed edges and a low diffuse glow just
   // inside the split. Ash insulates the remaining plate from the embers.
-  float oxygen = .44 * grain.y + .32 * fleck.x + .36 * lower + .21 * skin.a
-    + .22 * lit + .13 * rim;
+  float oxygen = .48 * grain.y + .32 * fleck.x + .36 * lower + .21 * skin.a
+    + .1 * lit + .13 * rim + .31 * fireSide.y;
   float temp = smoothstep(.31,.91,skin.r) * smoothstep(.12,.52,age);
   float heat = temp * (.19 + .93 * smoothstep(.23,.94,oxygen)) * (1. - .45 * ash);
-  float deep = gap * gap * (1. - smoothstep(.1,.56,chips));
-  deep *= .16 + .78 * smoothstep(.24,.63,.54*grain.z + .54*fleck.y);
+  float deep = gap * gap * (1. - .77*smoothstep(.1,.56,chips));
+  deep *= .32 + 1.06 * smoothstep(.24,.63,.54*grain.z + .54*fleck.y);
   // Where the flaked coating and deep checks intersect, a few pinholes
   // expose the incandescent core.
   deep += 1.29 * gap * pits * smoothstep(.49,.76,.58*grain.z + .42*fleck.a);
-  float core = deep * heat * (.46 + .54 * shell);
+  float core = deep * heat * (.46 + .54 * shell) * (1.29 + .49*fireSide.y);
   float amber = smoothstep(.12,.87,core);
   vec3 ember = core * vec3(1.18,.16 + .38 * amber,.023 + .091 * amber);
-  ember += vec3(.53,.138,.03) * heat * heat * (.16 * groove + .7 * lifted + .42 * rim);
+  ember += vec3(.53,.113,.023) * heat * heat * (.16 * groove + .44 * lifted + .63 * rim);
   ember += vec3(.33,.12,.036) * heat * frost * (.21 + .81 * edge);
   ember += vec3(.31,.093,.019) * lower * lower * (rim + .24) * coals * (.49 + .7 * fleck.y) * temp;
   return color + ember * emberGain;
