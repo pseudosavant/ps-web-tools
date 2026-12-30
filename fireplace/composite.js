@@ -58,6 +58,20 @@ uniform float opening;
 uniform float arch;
 uniform vec4 plate;
 
+// Fine folds can face the camera or turn away over the thickness of one
+// band. Derive both extremes from the two ends of the exposure path.
+mat3 folds(vec3 tracer, vec3 smoothTracer, vec3 base, float variation) {
+  vec3 energy = max(vec3(0.),tracer - .027);
+  if (detail > 0) {
+    vec3 edge = smoothstep(vec3(.012),vec3(.115),abs(tracer - smoothTracer));
+    energy *= variation * (.9 + .27 * edge);
+  }
+  vec3 wrinkle = energy - base;
+  vec3 sheet = smoothstep(vec3(.047),vec3(.44),energy + .966*wrinkle);
+  vec3 shell = sheet*(1.-smoothstep(vec3(.23),vec3(.66),energy));
+  return mat3(1.42*wrinkle+.218*sheet+.586*shell,sheet,shell);
+}
+
 void main() {
   vec2 q = uv;
   vec2 p = vec2((q.x - .5) * 1.6,q.y);
@@ -106,39 +120,36 @@ void main() {
     vec3 live = vec3(textureLod(activity,origin+drift/6.,2.).r,
                      textureLod(activity,origin+.5*drift,2.).g,
                      textureLod(activity,origin+drift*(5./6.),2.).b);
-    if (stopAt < 1. && any(greaterThan(live,vec3(0.)))) {
-      vec4 plume;
-      if (detail > 0) {
-        // Approximate a short camera exposure along the rising column. Limit
-        // blur to the flame field so the outline of the charcoal stays crisp.
-        vec2 path = vec2(.004 * (turbulenceMap.y-.5),.0035 + .003 * air);
-        float focus = detail > 1 ? .91 : .44;
-        plume = textureLod(field,q + ripple,focus) * .50;
-        plume += textureLod(field,q + ripple + path,focus) * .25;
-        plume += textureLod(field,q + ripple - path,focus) * .25;
-      } else plume = textureLod(field,q,0.);
-      vec3 energy = max(vec3(0.),plume.rgb - .027);
-      if (detail > 0) {
-        vec3 fold = textureLod(field,q + ripple,2.35).rgb;
-        vec3 sheet = smoothstep(vec3(.012),vec3(.115),abs(plume.rgb - fold));
-        energy *= (.84 + .32 * turbulenceMap.x) * (.9 + .27 * sheet);
-      }
+    // Reject covered bands before evaluating the finer tracer.
+    live *= step(vec3(stopAt),vec3(1./3.,2./3.,1.));
+    if (any(greaterThan(live,vec3(0.)))) {
       vec3 body = textureLod(field,q+ripple,3.3).rgb;
-      vec3 wrinkle = energy - body;
-      vec3 sheet = smoothstep(vec3(.026),vec3(.425),energy + .58*wrinkle);
-      // A bright reaction surface wraps the still-rich interior. Let
-      // its near and far sides overlap with different optical depths.
-      vec3 shell = sheet*(1.-smoothstep(vec3(.27),vec3(.69),energy));
-      vec3 lift = 1.06*wrinkle+.29*sheet+.412*shell;
+      mat3 low,high;
+      if (detail > 0) {
+        vec2 path = vec2(.004*(turbulenceMap.y-.5) + bend.x*.5 + .0024,.0035 + .003*air);
+        float focus = detail > 1 ? .91 : .44;
+        vec3 mid = textureLod(field,q + ripple,focus).rgb;
+        vec3 a = textureLod(field,q + ripple + path,focus).rgb;
+        vec3 b = textureLod(field,q + ripple - path,focus).rgb;
+        vec3 fold = textureLod(field,q + ripple,2.35).rgb;
+        float variation = .84 + .32*turbulenceMap.x;
+        low = folds(mix(mid,a,.72),fold,body,variation);
+        high = folds(mix(mid,b,.72),fold,body,variation);
+      } else {
+        low = folds(textureLod(field,q,0.).rgb,body,body,1.);
+        high = low;
+      }
+      // Carry each channel's near and far profile through the layer.
       float lookBlue = look == 2 ? 10. : 1.;
       for(int band=2; band>=0; band--) {
-        if (live[band]==0. || stopAt > float(band+1)/3.) continue;
+        if (live[band]==0.) continue;
         float phase = 5.*p.y-8.*stride+float(band+1)*(16./3.);
         vec2 twist = vec2(cos(phase),sin(phase));
+        vec3 start = transpose(low)[band];
+        vec3 end = transpose(high)[band];
         vec3 color = vec3(0.);
         float moment = 0.;
-        for(int i=0; i<8; i++) {
-          if (i>=n) break;
+        for(int i=0; i<n; i++) {
           float z = (float((band+1)*n-i)-.5)*stride;
           if (z+.5*stride<=stopAt) break;
           vec2 address = origin + drift*z
@@ -146,24 +157,29 @@ void main() {
           twist = turn*twist;
           vec4 cell = textureLod(gases,vec3(address,z),0.);
           if (cell.b <= .021 && cell.a <= .14) continue;
+          vec3 fold = mix(start,end,3.*z-float(band));
           float visible = sat((z-stopAt)/stride+.5);
           // Fresh vapour carries little hot soot. The brighter sheets
           // form as air mixes into the gas and the carbon incandesces.
           float haze = max(0.,cell.a-.14)*(1.-smoothstep(.09,.29,cell.r));
           float carbon = max(.0,cell.b-.021)*(1.-smoothstep(.105,.41,cell.g));
-          float hot = sat(.85*cell.r+.23*cell.b-.69*cell.g-.087+lift[band]*smoothstep(.03,.35,cell.b));
-          float heat2 = hot*hot;
+          float hot = .8*cell.r+.255*cell.b-.5*cell.g-.037+fold.x*smoothstep(.026,.331,cell.b);
+          hot = max(0.,hot-.5*max(0.,hot-.915));
+          // Approximate hot soot with Wien's law at 620, 550 and 460 nm.
+          // Temperature is a visual proxy. Normalize each channel at
+          // 1920 K before applying exposure and white balance below.
+          float temperature = 1085.+683.*hot+165.*cell.r;
+          vec3 spectrum = exp2(vec3(33480.,37740.,45125.)*(1./1920.-1./temperature));
           float root = smoothstep(.014,.12,cell.g)*(1.-smoothstep(.147,.36,cell.g))
-            * smoothstep(.063,.235,cell.b)*sat(1.-2.*cell.b)*(.009+.88*sheet[band]);
+            * smoothstep(.063,.235,cell.b)*sat(1.-2.*cell.b)*(.009+.88*fold.y);
           // Integrate from the viewer into the hearth. The midpoint
           // approximation to Beer extinction is (1 - tau/2)/(1 + tau/2).
           // Even a full cell at maximum density has tau below 1.
           float span = stride*clearance*visible;
           float tau = span*(5.5*carbon+3.6*haze);
           float stepVisibility = transmission/(1.+.5*tau);
-          float glow = 37.*carbon*heat2*heat2*(.205+.35*sheet[band]+.647*shell[band]);
-          float tint = sq(sat(.63*hot+.52*cell.r-.29*cell.g));
-          vec3 luminous = glow*vec3(1.,.037+.57*tint*tint,.002+.235*tint*tint*tint);
+          float glow = 37.*carbon*(.178+.36*fold.y+1.19*fold.z);
+          vec3 luminous = glow*spectrum*vec3(1.,.436,.179);
           luminous += vec3(.054,.82,2.04)*root*lookBlue;
           luminous += vec3(.163,.098,.067)*haze;
           luminous *= span*stepVisibility;
