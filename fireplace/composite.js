@@ -115,9 +115,13 @@ mat3 folds(vec3 tracer, vec3 smoothTracer, vec3 base, float variation) {
   vec3 wrinkle = energy - base;
   // Keep weak, diffuse tracer wisps translucent. Recover the bright
   // sheet when enough fuel collects in one fold of the plume.
-  vec3 sheet = smoothstep(vec3(.157),vec3(.448),energy + .39*wrinkle);
+  vec3 sheet = smoothstep(vec3(.222),vec3(.373),energy + .39*wrinkle);
   vec3 shell = sheet*(1.-smoothstep(vec3(.23),vec3(.66),energy));
-  return mat3(1.06*wrinkle+.237*sheet+.64*shell,sheet,shell);
+  // Give a folded edge a narrow incandescent rim. Keep its peak
+  // separate from the broad, hot center so they can overlap.
+  vec3 rim = 4.*sheet*(1.-sheet);
+  vec3 veil = .78*shell+.31*rim;
+  return mat3(1.06*wrinkle+.207*sheet+.58*veil,sheet,veil);
 }
 
 void main() {
@@ -219,7 +223,7 @@ void main() {
           float hot = .8*cell.r+.255*cell.b-.5*cell.g-.05+fold.x*smoothstep(.026,.35,cell.b);
           // Compress the hottest folds before converting to color so
           // that neighboring sheets keep structure during a flare.
-          hot = max(0.,hot-.61*max(0.,hot-.922));
+          hot = max(0.,hot-.68*max(0.,hot-.91));
           // Approximate hot soot with Wien's law at 620, 550 and 460 nm.
           // Temperature is a visual proxy. Normalize each channel at
           // 1920 K before applying exposure and white balance below.
