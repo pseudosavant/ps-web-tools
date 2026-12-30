@@ -37,15 +37,15 @@ uniform vec4 plate;
 vec3 emission(float heat, float base, float root, float depth, float temperature) {
   // Translucent amber soot at the outer boundary, then a luminous mantle
   // and a much cooler blue root where the volatiles first meet oxygen.
-  float shell = smoothstep(.029,.247,heat);
-  float incandescence = .53*heat + .29*temperature + .23*depth;
+  float shell = smoothstep(.051,.247,heat);
+  float incandescence = .43*heat + .26*temperature + .187*depth;
   float bright = smoothstep(.13,.70,incandescence);
   float yellow = smoothstep(.04,.46,incandescence);
-  vec3 color = vec3(1.32,.205 + .61*yellow,.046 + .39*bright);
+  vec3 color = vec3(1.26,.187 + .64*yellow,.046 + .439*bright);
   color += vec3(.16,.24,.32)*bright;
-  float core = smoothstep(.44,1.14,heat);
-  color *= (1. - .47*core) * (.71 + .41*smoothstep(.04,.60,depth));
-  float blue = smoothstep(.12,.55,heat) * base * (.14 + .94 * root);
+  float core = smoothstep(.379,.912,heat);
+  color *= (1. - .55*core) * (.71 + .41*smoothstep(.04,.60,depth));
+  float blue = smoothstep(.095,.48,heat) * base * (.17 + 1.10 * root);
   if (look == 2) {
     float jet = smoothstep(.12,.5,heat) * smoothstep(.18,.82,base + .62 * root);
     color = mix(color,vec3(.019,.396,1.14),jet);
@@ -94,7 +94,7 @@ void main() {
   // Recently released gas is translucent. Delay incandescence until it
   // has had a little time to heat up and mix with the air above the wood.
   vec3 young = vec3(0.);
-  float soot = smoothstep(.045,.39,plume.a) * smoothstep(.24,.82,p.y);
+  float soot = smoothstep(.065,.47,plume.a) * smoothstep(.24,.82,p.y);
   float lintel = opening - arch * sq(p.x / plate.w);
   // The convection column disappears up the flue behind the lintel.
   float clearance = 1. - smoothstep(lintel - .096,lintel,p.y);
@@ -175,24 +175,28 @@ void main() {
     vec3 fresh = gas / (total+.002);
     vec3 optical = mix(concentration,peak,.45);
     vec3 boundary = mantle * (3.8/float(n));
-    vec3 thin = smoothstep(vec3(.032),vec3(.174),optical);
+    vec3 thin = smoothstep(vec3(.042),vec3(.183),optical);
     // The finer advected field stretches the reaction sheet into folds.
     // Let a flame window show the wood through the orange mantle.
     vec3 local = textureLod(field,q+ripple,3.3).rgb;
     vec3 folds = energy - local;
-    vec3 tongues = max(vec3(0.),energy*.77 + folds*.65);
+    vec3 tongues = max(vec3(0.),energy*.67 + folds*.92);
     // Hot, diluted gas outside the reaction zone contributes soft light
     // rather than a solid orange cloud. Keep the thin folds incandescent.
-    vec3 burning = smoothstep(vec3(.008),vec3(.21),local+.53*energy);
-    vec3 reaction = optical*.27 + .165*boundary;
+    vec3 burning = smoothstep(vec3(.048),vec3(.233),local+.59*energy);
+    // Thin, hot fronts can be luminous even where the finer tracer
+    // passes behind a log. Suppress this term in dense, fuel-rich gas.
+    vec3 hotSheet = smoothstep(vec3(.17),vec3(.52),peak) * (1.-smoothstep(vec3(.29),vec3(.74),concentration));
+    burning = max(burning,.37*hotSheet);
+    vec3 reaction = optical*.228 + .165*boundary + (.017+.049*clamp(1.45*boundary,0.,1.))*hotSheet;
     energy = (reaction*(.29+.71*burning) + tongues*thin) * clearance;
-    energy *= vec3(.92,1.03,1.24);
+    energy *= vec3(.94,1.,1.17);
     peak *= 1. - .34*smoothstep(.45,.95,p.y);
-    young = smoothstep(vec3(.026),vec3(.26),fresh);
+    young = smoothstep(vec3(.017),vec3(.257),fresh);
     soot = .35*soot + .34*clearance*dot(veil,vec3(1./float(n)));
     // Extinction along the line of sight. Luminous soot and the cooling
     // smoke in a near fold veil the wood and the flames behind it.
-    vec3 thickness = (.78*concentration*(1.-.72*young) + .87*veil/float(n)) * clearance;
+    vec3 thickness = (.78*concentration*(1.-.82*young) + .87*veil/float(n)) * clearance;
     vec3 through = exp(-thickness);
     attenuation = vec3(through.g * through.b,through.b,1.);
     transmission = through.r * attenuation.r;

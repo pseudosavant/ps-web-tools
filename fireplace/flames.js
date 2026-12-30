@@ -101,7 +101,7 @@ void main() {
   vec4 eddies = noise4(1.45 * p + vec2(.03, -.91) * t);
   // Linear heat loss plus rapid cooling where fuel has mixed with air.
   float fade = 1.25 / (.46 + .75 * power);
-  body -= dt * (fade * vec3(.91, 1.12, 1.46) + (eddies.xyz - .5) * 1.1
+  body -= dt * (fade * vec3(.91, 1.12, 1.24) + (eddies.xyz - .5) * 1.1
     + .8 * (1. - smoothstep(vec3(.0), vec3(.2), body)));
   vec3 fuel = vec3(0.);
   fuel.x = max(feed(p, source[0], .34, .03,0), feed(p, source[1], .31, .57,1));

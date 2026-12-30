@@ -94,9 +94,9 @@ vec4 evolve(float plane) {
       float hot = sat(.25+.72*skin.r+.44*skin.a-.3*skin.b);
       float side = smoothstep(-.45,.30,radial.y/max(.01,head.w));
       float sheltered = 1. + .37*smoothstep(.12,.38,p.z);
-      float outflow = source[i].w*hot*shape*(.66+.48*side)*sheltered;
+      float outflow = source[i].w*hot*shape*(.62+.545*side)*sheltered;
       float streak = noise4(vec2(p.x*1.03+float(i)*.21,t*.15+p.z*.48)).x;
-      float seam = smoothstep(.25,.64,streak) * (.18+.88*jet);
+      float seam = smoothstep(.25,.67,streak) * (.18+.88*jet);
       float facing = smoothstep(.21,.91,radial.z / head.w);
       seam += .63 * facing * smoothstep(.36,.65,pores.y) * smoothstep(.28,.83,streak);
       fuel = max(fuel, outflow * seam);
@@ -110,7 +110,7 @@ vec4 evolve(float plane) {
   float heat = gas.r;
   float vapour = gas.g;
   float burn = min(vapour,dt * (1.6+air+g.y));
-  float cooling = (.73 + .54 * g.x) / (.48 + .65*power);
+  float cooling = (.776 + .54 * g.x) / (.48 + .65*power);
   heat = max(0.,heat + burn * .30 - dt * (cooling + .51*(1.-smoothstep(.0,.2,heat))));
   vapour = max(.0,vapour - burn);
   float smoke = max(0.,gas.a - dt*.42);

@@ -16,7 +16,7 @@ const fields = {
   quality: [832, 520, 2]
 }
 const looks = ['natural', 'cinema', 'vivid', 'ink']
-const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
+const sources = [1.28, 1.26, .99, 1.02, .995, .77, .76]
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
@@ -348,6 +348,9 @@ export class Renderer {
     const { source, endpoints, sections } = this
     const logs = state.logs
     const blocks = this.scene === 'toy'
+    // Align the detail tracers with the hot surface of each log. Keep
+    // the broad toy flames behind the raised bridge of round pieces.
+    const lift = blocks ? 1.1 : .38
     sections.supports.base = blocks ? .145 : .191
     let count = 0
     if (this.sequence !== state.sequence) {
@@ -374,7 +377,7 @@ export class Renderer {
       count = sections.place(i,out,tilt,count,settle,visibility > 0 && !drop)
       const k = i * 4, lens = 1 / (1 - (z0 + z1) / 6.2)
       source[k] = (out[0] + out[4]) * .5 * lens
-      source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * (i < 2 ? .14 : 1.1)
+      source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * (i < 2 ? .14 : lift)
       source[k + 2] = (out[5] - out[1]) / (out[4] - out[0])
       source[k + 3] = heat * (blocks ? (i<2 ? 2.04 : 1.37) : sources[i]) * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
     }
