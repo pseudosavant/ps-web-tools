@@ -23,7 +23,7 @@ When the last sparks die, the renderer leaves the cold hearth on screen and rele
 
 ## Framing and bookmarks
 
-Pinch, scroll or use **+** and **−** to zoom. Drag the fire to position it. For a controller, open **Settings → View** and use the D-pad to adjust the framing sliders. Each slider appears when there is room to move in that direction. **Reset framing** returns to the original view and keeps the other settings.
+Start with the full mantel. In **Settings → View**, choose **Hearth** to move closer or **Fire** to fill the picture with the firebox. Pinch, scroll or use **+** and **−** to zoom from 100% to 450%. Drag the fire to position it. For a controller, open **Settings → View** and use the D-pad to adjust the framing sliders. Each slider appears when there is room to move in that direction. **Reset framing** returns to the original view and keeps the other settings.
 
 Bookmark the address bar at any time or use **Copy link** to send the same configuration to a TV. The URL updates as you adjust the controls. A bookmark restores the settings independently of device preferences and starts a fresh fire. A saved timer restarts with its full duration. Full screen and playback position are temporary.
 
@@ -31,7 +31,7 @@ Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps
 
 ## Graphics
 
-The WebGL 2 renderer advects three layers of hot gas at a resolution set by the graphics preset. It draws split wood meshes and a forged grate, then composites fire, smoke, heat haze and sparks. The backgrounds and material maps are original generated still textures. The flames and stereo sound are synthesized during playback. A simpler Canvas 2D renderer runs when WebGL 2 is unavailable.
+The WebGL 2 renderer advects three layers of hot gas at a resolution set by the graphics preset. It draws split wood meshes and a forged grate, then composites fire, smoke, heat haze and sparks. The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. The surface detail comes from original generated still textures. Three samples of the flame column drive shifting shadows and reflections across the room. The flames and stereo sound are synthesized during playback. A simpler Canvas 2D renderer runs when WebGL 2 is unavailable.
 
 The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
 

@@ -3,6 +3,7 @@ import { solidVertex, solid, room } from './materials.js'
 import { radiance, composite, sparksVertex, sparks } from './composite.js'
 import { buildGeometry, pile, Supports } from './geometry.js'
 import { illumination } from './illumination.js'
+import { architecture, architectureVertex, bounce, frame, rooms } from './architecture.js'
 
 const fields = {
   performance: [384, 240, 0],
@@ -10,11 +11,11 @@ const fields = {
   quality: [832, 520, 2]
 }
 const looks = ['natural', 'cinema', 'vivid', 'ink']
-const lintels = {brick: 0, stone: .883, steel: .976, stove: .972}
 const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
-  solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11
+  solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
+  exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15
 }
 
 function program(gl, vs, fs) {
@@ -136,6 +137,7 @@ export class Renderer {
     this.sceneFailed = sceneFailed
     this.time = 1 + Math.random() * 100
     this.lens = new Float32Array(4)
+    this.plate = new Float32Array(4)
     this.env = new Float32Array(4)
     this.light = new Float32Array(3)
     this.source = new Float32Array(4 * pile.length)
@@ -153,9 +155,10 @@ export class Renderer {
   async init() {
     const gl = this.gl
     this.requested = this.scene = this.settings.scene
-    const bitmaps = Promise.all(['char','wood','coals',this.scene].map(image))
+    const bitmaps = Promise.all(['char','wood','coals',this.scene,this.scene+'-wide'].map(image))
     this.plume = program(gl, vertex, advect)
     this.room = program(gl, vertex, room)
+    this.bounce = program(gl, architectureVertex, bounce)
     this.illumination = program(gl, vertex, illumination)
     this.solid = program(gl, solidVertex, solid)
     this.radiance = program(gl, vertex, radiance)
@@ -175,14 +178,38 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
     const loaded = await bitmaps
     loaded.forEach((img,i) => {
-      gl.activeTexture(gl.TEXTURE2 + i)
+      gl.activeTexture(i === 4 ? gl.TEXTURE12 : gl.TEXTURE2 + i)
       const handle = texture(gl)
       if (i === 3) this.surround = handle
+      if (i === 4) this.exterior = handle
       this.upload(img)
     })
+    this.buildRoom()
+    gl.activeTexture(gl.TEXTURE15)
+    this.bounced = target(gl,768,432,false)
     gl.activeTexture(gl.TEXTURE11)
     this.shadow = target(gl,256,144,false)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
+  buildRoom() {
+    const gl = this.gl
+    const mesh = architecture(this.scene)
+    if (!this.walls) {
+      this.walls = buffers(gl,mesh.vertices,mesh.indices,gl.STATIC_DRAW,3)
+      this.walls.count = mesh.indices.length
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER,this.walls.data)
+      gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STATIC_DRAW)
+    }
+    gl.activeTexture(gl.TEXTURE14)
+    this.depthMap ??= texture(gl,false,false)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,mesh.width,mesh.height,0,gl.RED,gl.UNSIGNED_BYTE,mesh.heights)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT,4)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
     gl.activeTexture(gl.TEXTURE0)
   }
 
@@ -196,13 +223,16 @@ export class Renderer {
     const name = this.requested = this.settings.scene
     if (name === this.scene) return
     const gl = this.gl
-    return image(name).then(img => {
+    return Promise.all([image(name),image(name+'-wide')]).then(([img,wide]) => {
       if (this.settings.scene !== name || this.requested !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
       gl.activeTexture(gl.TEXTURE5)
       gl.bindTexture(gl.TEXTURE_2D, this.surround)
       this.upload(img)
-      gl.activeTexture(gl.TEXTURE0)
+      gl.activeTexture(gl.TEXTURE12)
+      gl.bindTexture(gl.TEXTURE_2D,this.exterior)
+      this.upload(wide)
       this.scene = name
+      this.buildRoom()
       this.dirty = true
     }).catch(() => {
       if (this.requested !== name || gl.isContextLost()) return
@@ -230,14 +260,7 @@ export class Renderer {
       this.layers = lighting(gl,width*2,height*2)
       this.warm = true
     }
-    const height = Math.min(1, 16 * h / (9*w)) * 100 / settings.zoom
-    const width = height * w / h
-    this.lens[0] = width
-    this.lens[1] = height
-    // Store the crop as a fraction of the room available for panning.
-    // The same framing remains valid when a TV and a phone differ in aspect.
-    this.lens[2] = -8/9 + (16/9 - width) * settings.frameX / 100
-    this.lens[3] = (1 - height) * settings.frameY / 100
+    this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
   }
 
   position(state) {
@@ -279,6 +302,10 @@ export class Renderer {
     if (pass.env) gl.uniform4fv(pass.env, this.env)
     if (pass.lens) gl.uniform4fv(pass.lens, this.lens)
     if (pass.light) gl.uniform3fv(pass.light, this.light)
+    if (pass.plate) gl.uniform4fv(pass.plate,this.plate)
+    if (pass.opening) gl.uniform1f(pass.opening,this.opening)
+    if (pass.lining) gl.uniform1f(pass.lining,rooms[this.scene].lining)
+    if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
     if (pass.detail) gl.uniform1i(pass.detail, this.detail)
   }
 
@@ -350,7 +377,7 @@ export class Renderer {
       vertices[n++] = e.x
       vertices[n++] = e.y
       vertices[n++] = e.size * (.35 + 3.4 * e.vy)
-      const opening = lintels[this.scene] || .988 - .16 * e.x * e.x
+      const opening = this.opening - (this.scene === 'brick' ? .13 * e.x * e.x : 0)
       const mask = Math.max(0,Math.min(1,ratio * 2.1,(opening - e.y) * 12))
       vertices[n++] = state.fade * mask * (1.28 + .43 * Math.sin(e.life * 27))
       vertices[n++] = e.vx / e.vy
@@ -397,12 +424,20 @@ export class Renderer {
     this.use(this.illumination)
     gl.uniform4fv(this.illumination.logs,this.beams)
     gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.viewport(0,0,this.bounced.width,this.bounced.height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.bounced.fb)
+    this.use(this.bounce)
+    gl.bindVertexArray(this.walls.vao)
+    gl.drawElements(gl.TRIANGLES,this.walls.count,gl.UNSIGNED_SHORT,0)
+    gl.bindVertexArray(null)
+    gl.activeTexture(gl.TEXTURE15)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.activeTexture(gl.TEXTURE0)
     const look = looks.indexOf(settings.look)
     gl.viewport(0,0,this.layers.width,this.layers.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
     this.use(this.radiance)
     gl.uniform1i(this.radiance.look,look)
-    gl.uniform1f(this.radiance.opening,lintels[this.scene])
     gl.drawArrays(gl.TRIANGLES,0,3)
     gl.viewport(0,0,this.surface.width,this.surface.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)

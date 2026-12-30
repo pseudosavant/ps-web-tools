@@ -272,7 +272,8 @@ body.hide-pointer { cursor: none }
   margin-top: .52em;
 }
 
-#ui [role=radio] {
+#ui .framing { margin-top: 0 }
+#ui .framing button, #ui [role=radio] {
   flex: 1 0 auto;
   min-height: 2.7em;
   min-width: 0;
@@ -303,10 +304,10 @@ body.hide-pointer { cursor: none }
   background: radial-gradient(ellipse at 50% 70%, #ff9a3b69, #d349120f 60%), var(--hearth) center / cover;
 }
 
-#ui [data-key=scene][value=brick] { --hearth: url(textures/brick.webp) }
-#ui [data-key=scene][value=stone] { --hearth: url(textures/stone.webp) }
-#ui [data-key=scene][value=steel] { --hearth: url(textures/steel.webp) }
-#ui [data-key=scene][value=stove] { --hearth: url(textures/stove.webp) }
+#ui [data-key=scene][value=brick] { --hearth: url(textures/brick-wide.webp) }
+#ui [data-key=scene][value=stone] { --hearth: url(textures/stone-wide.webp) }
+#ui [data-key=scene][value=steel] { --hearth: url(textures/steel-wide.webp) }
+#ui [data-key=scene][value=stove] { --hearth: url(textures/stove-wide.webp) }
 
 #ui .toggle {
   min-width: 100%;

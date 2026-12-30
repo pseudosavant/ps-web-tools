@@ -1,4 +1,4 @@
-const storageKey = 'fireplace.v1'
+const storageKey = 'fireplace.room'
 // Published bookmarks use these values for any fields left out of preset 1.
 // Keep this baseline stable if the default scene changes in a later version.
 const preset1 = Object.freeze({
@@ -12,7 +12,7 @@ export const defaults = preset1
 
 const ranges = {
   duration: [5, 180], intensity: [0, 100], airflow: [0, 100],
-  zoom: [100, 200], frameX: [0, 100], frameY: [0, 100], brightness: [50, 150], volume: [0, 100],
+  zoom: [100, 450], frameX: [0, 100], frameY: [0, 100], brightness: [50, 150], volume: [0, 100],
   ambientVolume: [0, 100], scale: [25, 100], timer: [0, 240]
 }
 const choices = {

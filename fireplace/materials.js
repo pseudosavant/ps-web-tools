@@ -7,9 +7,57 @@ out vec4 result;
 uniform sampler2D surround;
 uniform sampler2D clinker;
 uniform sampler2D irradianceMap;
+uniform sampler2D exterior;
+uniform sampler2D roomLight;
+uniform vec4 plate;
+uniform float opening;
+uniform float lining;
+uniform float arch;
+
+vec3 roomColor(vec2 p) {
+  vec2 st = plate.xy + p * vec2(.5625,1.) * plate.z;
+  vec3 diffuse = texture(exterior,st).rgb;
+  vec4 lighting = textureLod(roomLight,st,0.);
+  vec3 soft = textureLod(roomLight,st,3.1).rgb;
+  lighting.rgb = mix(lighting.rgb,soft,vec3(.79,.34,.52));
+  // Microrelief on mortar joints, stone and polished iron. Keep the bevels
+  // sharp even though the room's indirect light is solved on a coarser grid.
+  vec2 texel = vec2(1./1672.,1./941.);
+  vec2 slope = vec2(texture(exterior,st + texel * vec2(1.,0.)).g,
+                    texture(exterior,st + texel * vec2(0.,1.)).g) - diffuse.g;
+  float relief = dot(slope,normalize(vec2(-p.x+.1,.14-p.y))) * 1.5;
+  float key = smoothstep(.06,.34,diffuse.r);
+  float side = .5 + .5 * clamp(p.x,-1.,1.);
+  float ambient = mix(light.x,light.z,side) * .215;
+  float shade = clamp(1.+relief,.65,1.32);
+  vec3 indirect = vec3(.142,.147,.186) + ambient * vec3(1.,.78,.66)
+    + lighting.b * vec3(1.52,1.09,.83);
+  vec3 lit = diffuse * (indirect + shade * vec3(1.45,.94,.54) * lighting.r);
+  lit += vec3(.93,.57,.26) * lighting.g * (.25 + .75 * key);
+  float spec = smoothstep(.45,.93,diffuse.g) * light.y;
+  lit += vec3(.46,.29,.14) * spec * (.65 + 1.2 * lighting.b);
+  // A blurred, inverted reflection over the projecting hearthstone.
+  if (lighting.a > .01 && abs(p.x) < .94) {
+    vec2 reflected = vec2(p.x*(1.14 + .45*p.y),.23 - 3.55*p.y);
+    reflected += slope*.17;
+    vec3 flame = textureLod(field,toUV(reflected),detail == 0 ? 4. : 5.).rgb;
+    float glass = dot(flame,vec3(.54,.41,.46)) + coals * .13;
+    float edge = 1. - smoothstep(.28,.88,abs(p.x));
+    lit += lighting.a * edge * glass * vec3(1.,.42,.13) * (.57 + diffuse.r);
+  }
+  return lit * (1. - .34 * smoothstep(.28,.73,length(st - .5)));
+}
 void main() {
   vec2 p = view(uv);
-  vec2 st = vec2(p.x * .5625 + .5, p.y);
+  float lintel = opening - arch * sq(p.x / plate.w);
+  float edgeDist = min(min(p.y,lintel - p.y),plate.w - abs(p.x));
+  float interior = smoothstep(.0,.052,edgeDist);
+  vec3 room = interior < 1. ? roomColor(p) : vec3(0.);
+  if (interior <= 0.) {
+    result = vec4(room,0.);
+    return;
+  }
+  vec2 st = vec2(p.x * .482 / plate.w + .5, p.y * lining / opening);
   vec3 base = texture(surround, st).rgb;
   vec3 hot = textureLod(field, toUV(p), 5.).rgb;
   float plume = dot(hot, vec3(.86,.6,.43));
@@ -23,7 +71,7 @@ void main() {
   float sides = smoothstep(.57,.82,abs(p.x)) * (1. - smoothstep(.72,.91,abs(p.x)));
   color += base * sides * vec3(.92,.51,.21) * lamp * (1. - smoothstep(.22,.68,p.y));
   if (p.y > .274 || abs(p.x) > .782) {
-    result = vec4(color,0.);
+    result = vec4(mix(room,color,interior),0.);
     return;
   }
   // A pile of hot fragments, with a varying silhouette and independent
@@ -47,7 +95,7 @@ void main() {
   color = mix(color * (1. - .43 * mask), max(cold, ember) * shade, mask);
   float foot = length((vec2(abs(p.x),p.y) - vec2(.57,.026)) * vec2(11.,43.));
   color *= 1. - .79 * (1. - smoothstep(0.,1.,foot));
-  result = vec4(color,0.);
+  result = vec4(mix(room,color,interior),0.);
 }`
 
 export const solidVertex = `
@@ -119,6 +167,9 @@ out vec4 result;
 uniform vec4 head;
 uniform vec4 tail;
 uniform vec4 wood; // char, temperature, settling, seed
+uniform float opening;
+uniform float arch;
+uniform vec4 plate;
 uniform sampler2D charcoal;
 uniform sampler2D timber;
 uniform sampler2D clinker;
@@ -126,6 +177,7 @@ uniform sampler2D clinker;
 void main() {
   vec3 n = normalize(cross(dFdx(world), dFdy(world)));
   vec2 p = (world.xy - vec2(0.,.5)) / (1. - world.z / 3.1) + vec2(0.,.5);
+  if (p.y > opening - arch * sq(p.x / plate.w)) discard;
   vec3 plume = textureLod(field, toUV(p), 4.).rgb;
   float lit = dot(plume, vec3(.92,.82,.66));
   float lamp = mix(light.x,light.z,p.x + .5);

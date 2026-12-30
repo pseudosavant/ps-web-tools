@@ -98,7 +98,10 @@ function markup() {
           <div id="panel-view" role="tabpanel" aria-labelledby="tab-view">
             ${choices('scene', 'Fireplace', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove'})}
             ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink'})}
-            ${slider('zoom', 'Zoom', 100, 200)}
+            ${slider('zoom', 'Zoom', 100, 450)}
+            <div class="choices framing" data-row role="group" aria-label="Framing presets">
+              <button data-cmd="mantel">Mantel</button><button data-cmd="hearth">Hearth</button><button data-cmd="closeup">Fire</button>
+            </div>
             ${slider('frameX', 'Horizontal framing')}
             ${slider('frameY', 'Vertical framing')}
             <div data-row id="reset-frame">${button('frame', 'Reset framing', 'restart')}</div>
@@ -388,11 +391,16 @@ export function createControls(settings, action) {
         else action('unlock')
         return
       case 'diagnostics': return change('diagnostics', !settings.diagnostics)
+      case 'mantel':
+      case 'hearth':
+      case 'closeup':
       case 'frame':
         for (const key of ['zoom','frameX','frameY']) settings[key] = defaults[key]
+        if (name === 'hearth') settings.zoom = 162
+        if (name === 'closeup') settings.zoom = 245
         action('change','zoom',true)
         renderValues()
-        focus(find('[data-key=zoom]'))
+        if (name === 'frame') focus(find('[data-key=zoom]'))
         return
       case 'reset':
         action('reset')
@@ -491,7 +499,7 @@ export function createControls(settings, action) {
     } else if (key === 'escape') back()
     else if (key === '+' || key === '=' || key === '-') {
       rangeKey = event.code || event.key
-      adjust('zoom', Math.max(100, Math.min(200, settings.zoom + (key === '-' ? -5 : 5))))
+      adjust('zoom', Math.max(100, Math.min(450, settings.zoom + (key === '-' ? -5 : 5))))
     } else if (Object.hasOwn(shortcuts, key)) {
       if (!event.repeat) command(shortcuts[key])
     } else return
@@ -548,7 +556,7 @@ export function createControls(settings, action) {
       pointers.set(event.pointerId, event)
       if (pointers.size === 1) pan(event)
       if (pointers.size === 2 && pinch?.distance > 0) {
-        adjust('zoom', Math.max(100, Math.min(200, Math.round(pinch.zoom * distance() / pinch.distance))))
+        adjust('zoom', Math.max(100, Math.min(450, Math.round(pinch.zoom * distance() / pinch.distance))))
       }
     } else if (event.pointerType !== 'touch') reveal()
   })
@@ -578,7 +586,7 @@ export function createControls(settings, action) {
   window.addEventListener('wheel', event => {
     if (event.target.id === 'hearth' && !event.ctrlKey && !status.asleep) {
       reveal()
-      change('zoom', Math.max(100, Math.min(200, settings.zoom - Math.sign(event.deltaY) * 5)), false)
+      change('zoom', Math.max(100, Math.min(450, settings.zoom - Math.sign(event.deltaY) * 5)), false)
     }
   }, {passive: true})
 

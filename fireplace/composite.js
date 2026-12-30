@@ -7,6 +7,8 @@ layout(location=1) out vec4 middle;
 layout(location=2) out vec4 front;
 uniform int look;
 uniform float opening;
+uniform float arch;
+uniform vec4 plate;
 
 vec3 emission(float heat, float base, float root) {
   // Translucent amber soot at the outer boundary, then a luminous mantle
@@ -66,12 +68,12 @@ void main() {
   vec3 below = textureLod(field,q-vec2(0.,.042),1.).rgb;
   vec3 young = (1. - smoothstep(vec3(.015),vec3(.35),below)) * (1. - smoothstep(.28,.53,p.y));
   float soot = smoothstep(.045,.39,plume.a) * smoothstep(.24,.82,p.y);
-  float lintel = opening > 0. ? opening : .988 - .16 * p.x * p.x;
+  float lintel = opening - arch * sq(p.x / plate.w);
   // The convection column disappears up the flue behind the lintel.
   float clearance = 1. - smoothstep(lintel - .096,lintel,p.y);
   energy *= clearance;
   soot *= clearance;
-  halo *= clearance;
+  halo *= clearance * smoothstep(.0,.1,p.y);
   shimmer *= clearance;
   float lower = look == 2 ? .45 : .39;
   rear = vec4((emission(energy.r,base,.5*young.r) + vec3(.15,.109,.081)*soot) * .6, shimmer.x + .502);
@@ -91,6 +93,13 @@ uniform int look;
 
 void main() {
   vec2 q = toUV(view(uv));
+  if (look == 0 && (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.)) {
+    vec3 wall = texture(solids,uv).rgb;
+    vec3 over = max(vec3(0.),wall - .73);
+    wall = min(wall,vec3(.73)) + over / (1. + over * 3.7);
+    result = vec4(wall * exposure,1.);
+    return;
+  }
   vec4 rear = texture(farLight,q);
   vec4 middle = texture(midLight,q);
   vec4 front = texture(nearLight,q);

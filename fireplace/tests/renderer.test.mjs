@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildGeometry, pile, Supports } from '../geometry.js'
+import { architecture, rooms } from '../architecture.js'
 import { Renderer } from '../renderer.js'
 import { Fire } from '../simulation.js'
 import { dimensions, defaults } from '../settings.js'
@@ -25,23 +26,27 @@ test('stale and failed image loads preserve the last displayed hearth and allow 
   r.scene = r.requested = 'brick'
   let uploads = 0
   r.upload = () => { uploads++ }
+  r.buildRoom = () => {}
   settings.scene = 'steel'
   const old = r.changeScene()
   settings.scene = 'stone'
   const next = r.changeScene()
   loads['steel.webp'].resolve()
+  loads['steel-wide.webp'].resolve()
   await old
   assert.equal(uploads,0)
-  loads['stone.webp'].reject()
+  loads['stone.webp'].resolve()
+  loads['stone-wide.webp'].reject()
   await next
   assert.deepEqual(errors,['stone'])
   assert.equal(r.scene,'brick')
   assert.equal(r.requested,'brick')
   const retry = r.changeScene()
   loads['stone.webp'].resolve()
+  loads['stone-wide.webp'].resolve()
   await retry
   assert.equal(r.scene,'stone')
-  assert.equal(uploads,1)
+  assert.equal(uploads,2)
 })
 
 test('all log, iron and coal triangles fit the unsigned short element buffer', () => {
@@ -117,13 +122,26 @@ test('a new log lands on top without moving the rest of the pile', () => {
   assert.ok(Math.abs(r.endpoints[4][5] - before[5]) < .002)
 })
 
-test('the lens stays in the firebox from portrait through ultrawide', () => {
+test('the calibrated room meshes include a recessed firebox and projecting hearth', () => {
+  for (const name of Object.keys(rooms)) {
+    const {vertices,indices,heights,width,height} = architecture(name)
+    assert.equal(vertices.length,width * height * 6)
+    assert.equal(heights.length,width * height)
+    assert.ok(vertices.every(Number.isFinite))
+    assert.ok(indices.every(i => i < width * height))
+    assert.ok(heights.some(z => z < 10))
+    assert.ok(heights.some(z => z > 150))
+  }
+})
+
+test('the camera stays inside the room from portrait through ultrawide', () => {
   const gl = {}
   const settings = { ...defaults }
   const r = new Renderer(gl,settings)
   r.quality = settings.quality
   for (const [w,h] of [[390,844],[1024,768],[3840,2160],[3440,1440]]) {
-    for (const zoom of [100,135,200]) {
+    for (const scene of Object.keys(rooms)) for (const zoom of [100,162,245,450]) {
+      settings.scene = scene
       const [width,height] = dimensions(w,h,1,100)
       r.surface = {width,height}
       gl.drawingBufferWidth = width
@@ -133,11 +151,13 @@ test('the lens stays in the firebox from portrait through ultrawide', () => {
         Object.assign(settings,{frameX,frameY})
         r.resize()
         const [x,y,left,bottom] = r.lens
-        assert.ok(x + left <= 8/9 + .0001 && left >= -8/9 - .0001)
-        assert.ok(bottom >= 0 && bottom + y <= 1.0001)
+        const [cx,cy,unit] = r.plate
+        const u = cx + left * .5625 * unit, v = cy + bottom * unit
+        assert.ok(u + x * .5625 * unit <= 1.0001 && u >= -.0001)
+        assert.ok(v >= -.0001 && v + y * unit <= 1.0001)
         assert.ok(Math.abs(x / y - width / height) < .0001)
-        if (frameX === 0) assert.ok(Math.abs(left + 8/9) < .0001)
-        if (frameY === 100) assert.ok(Math.abs(bottom + y - 1) < .0001)
+        if (frameX === 0) assert.ok(Math.abs(u) < .0001)
+        if (frameY === 100) assert.ok(Math.abs(v + y * unit - 1) < .0001)
       }
     }
   }

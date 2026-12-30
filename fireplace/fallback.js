@@ -1,3 +1,5 @@
+import { rooms } from './architecture.js'
+
 // In software mode only the moving sheet of fire needs per-pixel work.
 // Keep the masonry, fuel and ash at the resolution of the main canvas.
 const W = 240, H = 144
@@ -67,7 +69,7 @@ export class Fallback {
         if (this.scene) delete this.textures[name]
         this.sceneFailed(this,name)
       }
-      image.src = new URL('./textures/' + name + '.webp', import.meta.url)
+      image.src = new URL('./textures/' + name + (rooms[name] ? '-wide' : '') + '.webp', import.meta.url)
     }
     return this.textures[name].naturalWidth ? this.textures[name] : null
   }
@@ -176,8 +178,12 @@ export class Fallback {
     if (state.fade === 0) return
     if (this.load(scene)) this.scene = scene
     const back = this.textures[this.scene], coals = this.load('coals')
-    ctx.globalAlpha = 0.14 + light * 0.64
+    ctx.globalAlpha = 0.14 + light * 0.48
     if (back) ctx.drawImage(back, 0, 0, 960, 540)
+    const box = rooms[this.scene || scene]
+    const base = box.unit * 540/941
+    ctx.translate(box.cx * 960/1672 - base * 8/9, (box.floor - box.unit) * 540/941)
+    ctx.scale(base / 540,base / 540)
     ctx.globalAlpha = light
     const glow = ctx.createRadialGradient(480, 377, 5, 480, 377, 425)
     glow.addColorStop(0, '#ff8719')
@@ -185,6 +191,11 @@ export class Fallback {
     glow.addColorStop(1, '#a0000000')
     ctx.fillStyle = glow
     ctx.fillRect(0, 0, 960, 540)
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(480 - 540 * box.radius/box.unit,540 - 540 * (box.floor-box.top)/box.unit,
+      1080 * box.radius / box.unit,540 * (box.floor - box.top)/box.unit)
+    ctx.clip()
     if (coals) {
       ctx.globalAlpha = state.coals
       this.ash ??= ash(coals)
@@ -256,9 +267,11 @@ export class Fallback {
     mask.addColorStop(1, '#030000cc')
     ctx.fillStyle = mask
     ctx.fillRect(0, 0, 960, 540)
+    ctx.restore()
+    ctx.setTransform(1,0,0,1,0,0)
     ctx.globalAlpha = 1 - (state.fade ?? 1) * (0.3 + 0.7 * clamp(light * 2.5))
     ctx.fillStyle = '#000'
-    ctx.fillRect(0, 0, 960, 540)
+    ctx.fillRect(0, 0, width, height)
     ctx.globalAlpha = 1
   }
 }
