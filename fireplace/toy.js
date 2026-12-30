@@ -307,10 +307,10 @@ uniform sampler2D thermal;
 out vec3 world;
 out vec3 face;
 out vec3 local;
-flat out vec3 halfSize;
-flat out vec4 dye;
-flat out vec4 style;
-flat out vec4 flame;
+out vec3 halfSize;
+out vec4 dye;
+out vec4 partStyle;
+out vec4 flame;
 out float shelter;
 // Shade each curved piece by the solid angle of neighboring logs.
 float shadow(vec3 p,vec3 n,int index) {
@@ -348,7 +348,7 @@ void main() {
   }
   world = .074 * p;
   dye = tint;
-  style = vec4(mount.x,mount.y,mount.w,center.w);
+  partStyle = vec4(mount.x,mount.y,mount.w,center.w);
   float x = .074*center.x;
   if (center.w > .5) {
     int index = int(center.w)-1;
@@ -377,7 +377,7 @@ void main() {
     x = mix(head.x,tail.x,(u-(second ? cut : 0.))/span);
     vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+8.)/112.),0.);
     dye.rgb *= 1. - .21*skin.g;
-    style.y *= .91+.15*skin.r;
+    partStyle.y *= .91+.15*skin.r;
   } else {
     dye.a *= coals * (.94+.11*sin(3.7*t+4.2*center.x+9.4*center.z));
   }
@@ -400,10 +400,11 @@ const fragment = `
 in vec3 world;
 in vec3 face;
 in vec3 local;
-flat in vec3 halfSize;
-flat in vec4 dye;
-flat in vec4 style;
-flat in vec4 flame;
+in vec3 halfSize;
+in vec4 dye;
+in vec4 partStyle;
+vec4 style;
+in vec4 flame;
 in float shelter;
 uniform sampler2D irradianceMap;
 uniform sampler2D toyContact;
@@ -430,6 +431,9 @@ float contact() {
 }
 
 void main() {
+  // The material is constant across a piece. Round the IDs after
+  // interpolation to keep exact comparisons without flat varyings.
+  style = vec4(floor(partStyle.x+.5),partStyle.y,floor(partStyle.zw+.5));
   vec3 n = normalize(face);
   vec3 eye = normalize(vec3(0.,reflected ? -.5 : .5,3.1) - world);
   vec3 mirror = reflect(-eye,n);
@@ -580,7 +584,12 @@ export class ToyHearth {
     this.sources = [2.42,2.42,1.44,1.44,1.63,1.44,1.44]
     this.gl = gl
     const pieces = model()
-    this.parts = pieces.map((list,i)=>upload(gl,i,list))
+    // Draw projecting pieces first so depth rejects hidden wall and floor pixels.
+    const boxes = []
+    for (let i=0; i<pieces[0].length; i+=16) boxes.push(pieces[0].slice(i,i+16))
+    pieces[0] = boxes.sort((a,b)=>(b[2]+b[6])-(a[2]+a[6])).flat()
+    const parts = pieces.map((list,i)=>upload(gl,i,list))
+    this.parts = [parts[1],parts[2],parts[3],parts[0],parts[4]]
     this.contact = gl.createTexture()
     gl.activeTexture(gl.TEXTURE21)
     gl.bindTexture(gl.TEXTURE_2D,this.contact)
