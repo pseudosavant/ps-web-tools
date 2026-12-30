@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { blockPile, model, shape } from '../toy.js'
 import { fractureU } from '../geometry.js'
+import { Renderer } from '../renderer.js'
+import { Fire } from '../simulation.js'
 import { defaults, readSettings, sceneURL } from '../settings.js'
 
 test('the block scene has its own bookmark and preserves independent fire controls', () => {
@@ -52,6 +54,25 @@ test('every round log has a joint where its two sections separate', () => {
     assert.equal(pieces.length,6)
     assert.ok(pieces.some(([,end])=>Math.abs(end-cut)<.001))
     assert.ok(pieces.some(([start])=>Math.abs(start-cut)<.001))
+  }
+})
+
+test('the crosspiece rests at an angle and separates when the supports burn down', () => {
+  for (const seed of [.03,.52,.87]) {
+    const settings = {...defaults,scene:'toy',mode:'realistic',speed:'10'}
+    const r = new Renderer(null,settings)
+    r.scene = settings.scene
+    r.toy = {pile:blockPile,sources:Array(7).fill(1)}
+    const f = new Fire(undefined,()=>seed)
+    r.position(f)
+    const axis = r.sections.axes[4]
+    assert.ok(axis[5] > axis[1])
+    const original = axis[5]
+    f.update(160,settings)
+    r.position(f)
+    assert.ok(axis[5] < original)
+    assert.ok(r.sections.cuts[4] < 1)
+    assert.ok(r.sections.axes[11][3] > 0)
   }
 })
 

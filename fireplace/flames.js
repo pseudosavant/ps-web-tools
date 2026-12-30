@@ -42,6 +42,7 @@ in vec2 uv;
 out vec4 result;
 uniform float dt;
 uniform float swirl;
+uniform bool blocks;
 uniform sampler2D thermal;
 uniform vec4 source[7]; // center x, y, slope, strength
 
@@ -122,6 +123,8 @@ void main() {
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
   vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;
   jets = jets * .55 + veins * .45;
+  // Keep the broad rear flames visible above the round crosspiece.
+  if (blocks) jets.rg += vec2(.119,.07);
   fuel *= vec3(.97, .94, 1.08) * (.75 + .42 * power) * smoothstep(vec3(.27), vec3(.705), jets);
   body = max(body, fuel);
   // Smoke is a longer lived tracer that gathers above cooling flames.

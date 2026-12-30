@@ -373,7 +373,7 @@ export class Renderer {
     const blocks = this.scene === 'toy'
     // Align the detail tracers with the hot surface of each log. Keep
     // the broad toy flames behind the raised bridge of round pieces.
-    const lift = blocks ? 1.1 : .38
+    const lift = blocks ? .79 : .38
     sections.supports.base = blocks ? .145 : .191
     let count = 0
     if (this.sequence !== state.sequence) {
@@ -402,7 +402,7 @@ export class Renderer {
       source[k] = (out[0] + out[4]) * .5 * lens
       source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * (i < 2 ? .14 : lift)
       source[k + 2] = (out[5] - out[1]) / (out[4] - out[0])
-      source[k + 3] = heat * (blocks ? (i<2 ? 2.04 : 1.37) : sources[i]) * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
+      source[k + 3] = heat * (blocks ? this.toy.sources[i] : sources[i]) * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
     }
   }
 
@@ -439,6 +439,7 @@ export class Renderer {
     if (pass.opening) gl.uniform1f(pass.opening,this.opening)
     if (pass.lining) gl.uniform1f(pass.lining,rooms[this.scene].lining)
     if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
+    if (pass.blocks) gl.uniform1i(pass.blocks,this.scene === 'toy')
     if (pass.detail) gl.uniform1i(pass.detail, this.detail)
     if (pass.cells) gl.uniform3fv(pass.cells,grids[this.detail])
     if (pass.cuts) gl.uniform1fv(pass.cuts,this.sections.cuts)

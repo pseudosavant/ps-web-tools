@@ -32,6 +32,7 @@ uniform vec4 logs[28];
 uniform float cuts[7];
 uniform vec4 source[7];
 uniform float dt;
+uniform bool blocks;
 uniform ivec2 batch; // first slice and active section mask
 uniform float dz;
 
@@ -99,6 +100,7 @@ vec4 evolve(float plane) {
       float seam = smoothstep(.25,.67,streak) * (.18+.88*jet);
       float facing = smoothstep(.21,.91,radial.z / head.w);
       seam += .63 * facing * smoothstep(.36,.65,pores.y) * smoothstep(.28,.83,streak);
+      if (blocks) seam += .24 * (1.-smoothstep(-.19,.06,p.z));
       fuel = max(fuel, outflow * seam);
     }
   }

@@ -7,7 +7,7 @@ export const blockPile = [
   [ .03,.25,-.31, .50,.25,-.315,.089],
   [-.55,.267,.36,-.087,.29,-.13,.132],
   [ .14,.31,-.13, .574,.258,.36,.148],
-  [-.422,.435,-.158, .292,.63,.301,.134],
+  [-.422,.435,-.31, .322,.63,.121,.134],
   [-.46,.37,-.21, .21,.44,-.13,.094],
   [-.19,.57,.275, .46,.43,.18,.092]
 ]
@@ -105,7 +105,7 @@ export function model() {
   const red = 0xcb090a, wine = 0x88120d, ochre = 0xff5908, clay = 0xc53e10
   const reds = [red,red,wine,ochre,clay,0xb4140c]
   const firebox = [0x511c10,0x3f1510,0x381711,0x531d17]
-  const iron = 0x141114, mocha = 0x491704, wood = 0x862e0e
+  const iron = 0x141114, mocha = 0x5b1c0b, wood = 0x862e0e
   function add(kind,x,y,z,w,h,d,r,color,axis,heat,turn=0) {
     pieces[kind].push(x,y,z,log, w,h,d,r,
       (color >> 16)/255, (color >> 8 & 255)/255, (color & 255)/255, heat,
@@ -170,21 +170,21 @@ export function model() {
   const tx = 11.8, tz = 9.3
   round(tx,.88,tz,1.38,.56,iron)
   round(tx,1.43,tz,.4,.64,iron)
-  round(tx,4.05,tz,.19,5.1,iron)
-  round(tx,6.3,tz,.27,2.55,iron,3)
+  round(tx,4.22,tz,.19,5.45,iron)
+  round(tx,6.65,tz,.27,2.55,iron,3)
   for (const side of [-1,1]) {
-    const x = tx+.93*side
-    round(x,5.41,tz+.29,.15,3.81,iron)
-    round(x,6.3,tz+.23,.34,.23,iron,3)
+    const x = tx+1.01*side
+    round(x,5.64,tz+.29,.15,4.24,iron)
+    round(x,6.65,tz+.23,.34,.23,iron,3)
     round(x,3.73,tz+.29,.29,.38,iron)
-    add(3,x,7.32,tz+.29,.43,.43,.43,0,iron,1,0)
+    add(3,x,7.75,tz+.29,.43,.43,.43,0,iron,1,0)
   }
-  const shovel = tx-.93
+  const shovel = tx-1.01
   box(shovel,1.73,tz+.33,1.21,1.84,.27,iron)
   box(shovel,1.73,tz+.93,1.21,.16,.62,iron)
   for (const side of [-1,1]) box(shovel+.53*side,1.86,tz+.79,.15,1.59,.5,iron)
-  box(tx+.93,3.04,tz+.66,1.48,.49,.74,iron)
-  for (let i=-4; i<=4; i++) round(tx+.93+i*.145,2.33,tz+.42,.064,1.51,iron)
+  box(tx+1.01,3.04,tz+.66,1.48,.49,.74,iron)
+  for (let i=-4; i<=4; i++) round(tx+1.01+i*.145,2.33,tz+.42,.064,1.51,iron)
   // Three spare logs built from short round bricks.
   for (const [x,y] of [[-12.99,1.45],[-11.18,1.45],[-12.085,2.96]]) {
     const angle = .772
@@ -311,6 +311,22 @@ flat out vec3 halfSize;
 flat out vec4 dye;
 flat out vec4 style;
 flat out vec4 flame;
+out float shelter;
+// Shade each curved piece by the solid angle of neighboring logs.
+float shadow(vec3 p,vec3 n,int index) {
+  float shade = 0.;
+  for (int i=0; i<14; i++) {
+    vec4 a = logs[2*i];
+    if (a.w<.001 || i%7==index) continue;
+    vec3 r = a.xyz - p;
+    vec3 b = logs[2*i+1].xyz - a.xyz;
+    vec3 d = r + b*sat(-dot(r,b)/dot(b,b));
+    float inv = inversesqrt(.0001+dot(d,d));
+    float near = sat(1.19*a.w*inv);
+    shade += near*near*(.21 + .91*sat(dot(n,d)*inv));
+  }
+  return 1./(1.+1.05*shade);
+}
 
 vec3 orient(vec3 p) {
   if (mount.x == 3. || mount.x == 7.) p.xy = vec2(p.y,-p.x);
@@ -320,6 +336,7 @@ vec3 orient(vec3 p) {
 }
 
 void main() {
+  shelter = 1.;
   halfSize = size.xyz;
   local = corner * (size.xyz - size.w) + normal * size.w;
   vec3 p = center.xyz + orient(local);
@@ -356,6 +373,7 @@ void main() {
     world = head.xyz + basis * (p * scale);
     world.y = min(world.y,1.032);
     face = normalize(basis * (face/scale));
+    if (detail > 0) shelter = shadow(world,face,index);
     x = mix(head.x,tail.x,(u-(second ? cut : 0.))/span);
     vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+8.)/112.),0.);
     dye.rgb *= 1. - .21*skin.g;
@@ -386,6 +404,7 @@ flat in vec3 halfSize;
 flat in vec4 dye;
 flat in vec4 style;
 flat in vec4 flame;
+in float shelter;
 uniform sampler2D irradianceMap;
 uniform sampler2D toyContact;
 uniform sampler2D floorMirror;
@@ -395,9 +414,9 @@ out vec4 result;
 float contact() {
   if (style.z == 1. && style.x == 7.) {
     float seam = halfSize.y-abs(local.y);
-    return .66+.34*smoothstep(.0,.12,seam+max(.0,halfSize.x-length(local.xz)));
+    return .58+.42*smoothstep(.0,.12,seam+max(.0,halfSize.x-length(local.xz)));
   }
-  if (style.z > .5) return .76+.24*smoothstep(-halfSize.y,halfSize.y,local.y);
+  if (style.z > .5) return .71+.29*smoothstep(-halfSize.y,halfSize.y,local.y);
   vec3 d = halfSize - abs(local);
   float edge = max(min(d.x,d.y),min(d.z,max(d.x,d.y)));
   float ao = .64+.36*smoothstep(.0,.15,edge);
@@ -424,7 +443,7 @@ void main() {
   float z = world.z;
   float opening = 1. - smoothstep(.67,.84,max(x,1.47*abs(y-.48)));
   float firebox = opening * (1. - smoothstep(.52,.61,z));
-  float dark = .115+.86*smoothstep(-.62,.56,z);
+  float dark = .093+.91*smoothstep(-.62,.56,z);
   float ao = style.y*contact();
   if (style.w < .5) {
     vec3 stud = world/.074;
@@ -454,8 +473,8 @@ void main() {
     float rings = smoothstep(-.42,.22,-cos(27.2*radial));
     vec3 printColor = mix(vec3(.44,.208,.062),vec3(.94,.653,.308),rings);
     albedo = mix(albedo,printColor,cap*(1.-smoothstep(.83,.86,radial)));
-    ambient += .037 + .41*cap;
-    albedo *= mix(vec3(.79,.68,.61),vec3(1.,1.,1.),cap);
+    ambient += .08 + .465*cap;
+    albedo *= mix(vec3(.72,.64,.56),vec3(1.,1.,1.),cap);
   }
   vec3 base = albedo * (ambient * vec3(1.,1.02,1.09) + key);
   // Two softbox reflections define the gloss of the molded plastic.
@@ -466,9 +485,9 @@ void main() {
   float panel = smoothstep(.14,.25,mirror.y-.14*mirror.x)
     * (1.-smoothstep(.25,.54,mirror.y-.14*mirror.x)) * (1.-smoothstep(-.32,.16,mirror.x));
   float strip = smoothstep(.32,.39,mirror.y)*(1.-smoothstep(.435,.51,mirror.y));
-  float spec = (.08*stripe+.38*left+.12*rim+.06*panel+.68*strip)*dark;
+  float spec = (.09*stripe+.43*left+.14*rim+.072*panel+.87*strip)*dark;
   if (style.x == 7.) spec *= .37+.63*smoothstep(-.9,.1,mirror.z);
-  vec3 shine = vec3(1.,.79,.64)*spec*min(1.,.43+1.5*ambient);
+  vec3 shine = vec3(1.,.90,.86)*spec*min(1.,.43+1.5*ambient);
   shine += vec3(.18,.058,.009)*flux*pow(sat(dot(mirror,incident)),24.);
   if (mirror.z < -.13 && z > .01) {
     vec2 hit = world.xy - mirror.xy*z/mirror.z;
@@ -482,7 +501,7 @@ void main() {
   vec3 color = (base+shine)*ao;
   // The grate and shelf reflect thin strips of the brighter room.
   float glint = smoothstep(.62,.78,abs(mirror.x))*(1.-smoothstep(.78,.89,abs(mirror.x)));
-  if (dye.r < .15 && style.z != 3.) color += (.19*glint+.17*stripe+.12*rim)*vec3(.98,.99,1.)*ao;
+  if (dye.r < .15 && style.z != 3.) color += (.19*glint+.17*stripe+.18*rim)*vec3(.98,.99,1.)*ao;
   if (style.z == 3.) color = base + vec3(1.,.98,.94)*(.73*left+.16*stripe+.23*rim);
   color *= vec3(.92,.81,.72);
   if (style.x == 7.) {
@@ -495,22 +514,22 @@ void main() {
     float bevel = 1.-smoothstep(.0,.058,min(d.x,d.y));
     float softbox = .16+.71*smoothstep(.0,.11,local.y);
     float edge = smoothstep(.0,.024,d.y) * (1.-smoothstep(.032,.072,d.y));
-    color += vec3(1.,.77,.58)*(.63*edge*softbox+.038*bevel)*max(.0,n.z)*dark;
+    color += vec3(1.,.77,.58)*(.72*edge*softbox+.045*bevel)*max(.0,n.z)*dark;
     float side = (1.-smoothstep(.0,.019,abs(x-.666))) * smoothstep(.50,.56,z) * (1.-smoothstep(.56,.59,z)) * (1.-smoothstep(.61,.76,y));
     color += vec3(1.,.29,.049)*flux*side*(.06+.46*bevel);
     color *= 1.-.29*smoothstep(.67,1.22,y)*(1.-smoothstep(.17,.55,abs(x-.92)));
     color += vec3(1.,.66,.55)*smoothstep(.25,.73,abs(n.x))*max(n.z,0.)*.32;
-    color += vec3(.25,.054,.014)*smoothstep(1.13,1.28,x)*(1.-smoothstep(-.64,-.33,z));
+    color += vec3(.16,.038,.014)*smoothstep(1.13,1.28,x)*(1.-smoothstep(-.64,-.33,z));
   }
   if (style.z == 4.) {
     // The thick lip catches more of the light inside a clear round plate.
     float height = local.y/halfSize.y;
     float r = length(local.xz)/halfSize.x;
-    float band = smoothstep(.57,.88,abs(height));
+    float band = smoothstep(.54,.92,abs(height));
     float lensing = .36 + .45*band + .51*rim + .16*smoothstep(.66,.97,r);
-    vec3 lit = vec3(1.75,.012+.94*dye.g,.001);
-    color = base*.41 + shine*1.16 + lit*dye.a*lensing;
-    color += vec3(1.,.38,.018)*dye.a*pow(sat(dot(n,normalize(vec3(.48,.065,1.)))),56.);
+    vec3 lit = vec3(1.9,.018+.91*dye.g,.002);
+    color = base*.38 + shine*1.48 + lit*dye.a*lensing;
+    color += vec3(1.,.38,.018)*dye.a*pow(sat(dot(n,normalize(vec3(.42,.033,1.)))),56.);
     color += vec3(1.,.68,.22)*dye.a*(.39*band*rim+.42*strip+.23*pow(r,10.)*band);
   }
   if (style.x == 6. && n.y > .15) {
@@ -524,7 +543,7 @@ void main() {
     color = .47*color + gloss*image*vec3(1.,.75,.58)*ao;
     color += vec3(1.,.48,.09)*image.r*image.g*.79;
   }
-  result = vec4(color,sat((z+.65)/1.4));
+  result = vec4(color*shelter,sat((z+.65)/1.4));
 }`
 
 function upload(gl,round,instances) {
@@ -558,6 +577,7 @@ export class ToyHearth {
   constructor(gl,program,target) {
     this.pass = program(gl,vertex,fragment)
     this.pile = blockPile
+    this.sources = [2.42,2.42,1.44,1.44,1.63,1.44,1.44]
     this.gl = gl
     const pieces = model()
     this.parts = pieces.map((list,i)=>upload(gl,i,list))
