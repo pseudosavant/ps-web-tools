@@ -152,10 +152,13 @@ vec4 evolve(float plane) {
       else {
         // Pyrolysis gas vents through the same heated fissures as the
         // luminous bark. Let bursts vary without sliding the cracks.
-        float open = smoothstep(.15,.74,outlet.a);
         float pulse = smoothstep(.21,.69,.63*streak+.37*pores.y);
-        float vent = outlet.b*open*pulse;
-        seam = seam*(1.-.29*open)+.68*vent*(.27+1.66*facing);
+        float vent = outlet.b*pulse;
+        // Sustain the sheet between pulses, then let the strongest
+        // jets come from cracks as the surface carbonizes.
+        float sheet = (.36+.22*facing)*(.58+.42*hot);
+        sheet *= (1.-.51*smoothstep(.96,1.47,power))*(1.-.38*smoothstep(.38,1.22,seam));
+        seam = mix(seam+sheet,.61*seam,outlet.a)+.89*vent*(.27+1.66*facing);
         diversion += normal*(.3*outflow*vent);
       }
       fuel = max(fuel, outflow * seam);

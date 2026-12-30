@@ -236,7 +236,10 @@ vec4 releaseAt(vec4 skin, vec2 shape, vec4 plate, float edge, vec2 fracture) {
   float hot = sat(.25+.72*skin.r+.44*skin.a-.3*skin.b);
   float radius = barkRadius(plate,edge,skin.g,fracture.x,fracture.y);
   float vent = smoothstep(.115,.37,plate.r)*edge;
-  return vec4(hot,shape.r*radius,max(shape.g,vent),skin.g);
+  // A fresh face releases gas over a broad area. As it chars, the
+  // supply concentrates in the open checks between shrinking plates.
+  float charred = smoothstep(.48,.91,skin.g);
+  return vec4(hot,shape.r*radius,max(shape.g,vent)*charred,charred);
 }
 
 float received(vec3 p) {
