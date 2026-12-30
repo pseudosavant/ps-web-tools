@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildGeometry, pile, Sections, Supports } from '../geometry.js'
 import { architecture, rooms } from '../architecture.js'
-import { Renderer } from '../renderer.js'
+import { Renderer, rayWindow } from '../renderer.js'
 import { sliceMask } from '../volume.js'
 import { Fire } from '../simulation.js'
 import { dimensions, defaults } from '../settings.js'
@@ -252,6 +252,28 @@ test('lighting allocations fit the maximum viewport and preserve the sampling gr
       assert.equal(r.layers.height*r.coverage,h*scale)
     }
   }
+})
+
+test('a cropped ray pass preserves filter taps, including the clamped boundary', () => {
+  const glare = {width:384,height:240}
+  const out = new Int32Array(4)
+  for (const x of [-1.9,-.63,.05,.45,1.2]) {
+    for (const y of [-.5,.17,.8,1.1]) {
+      const lens = [.36,.54,x,y]
+      rayWindow(out,lens,864,540,glare)
+      for (let i=0;i<2;i++) {
+        const size = i ? 540 : 864
+        const start = i ? y : .5+x*.625
+        const end = start + (i ? .54 : .36*.625)
+        const lo = Math.max(0,Math.min(size-1,Math.floor(start*size)-54))
+        const hi = Math.min(size,Math.max(1,Math.ceil(end*size)+54))
+        assert.ok(out[i]>=0 && out[i]<=lo)
+        assert.ok(out[i]+out[i+2]>=hi && out[i]+out[i+2]<=size)
+      }
+    }
+  }
+  rayWindow(out,[1.6,1,-.8,0],864,540,glare)
+  assert.deepEqual([...out],[0,0,864,540])
 })
 
 test('the camera stays inside the room from portrait through ultrawide', () => {

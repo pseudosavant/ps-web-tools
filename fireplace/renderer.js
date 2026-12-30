@@ -17,6 +17,9 @@ const fields = {
 }
 const looks = ['natural', 'cinema', 'vivid', 'ink']
 const sources = [1.28, 1.26, .99, 1.02, .995, .77, .76]
+// The two depths are fixed as the wood shrinks, rolls and settles.
+// Sort once by the midpoint of the intact log.
+const woodOrder = pile.map((_,i)=>i).sort((a,b)=>pile[b][2]+pile[b][5]-pile[a][2]-pile[a][5])
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
@@ -137,6 +140,23 @@ function image(name) {
   return img.decode().then(() => img)
 }
 
+// Only trace rays that can reach the camera. Include the full footprint
+// of the fourth glare mip and bilinear filtering at the layer boundary.
+// When the view misses the volume, still refresh its nearest edge texel.
+export function rayWindow(out, lens, width, height, glare) {
+  for (let i=0; i<2; i++) {
+    const size = i ? height : width
+    const scale = i ? 1 : .625
+    const start = lens[i+2]*scale + (i ? 0 : .5)
+    const end = start + lens[i]*scale
+    const margin = 2 + (glare ? Math.ceil(24*size/(i ? glare.height : glare.width)) : 0)
+    const low = Math.max(0,Math.floor(Math.min(1,start)*size)-margin)
+    const high = Math.min(size,Math.ceil(Math.max(0,end)*size)+margin)
+    out[i] = low
+    out[i+2] = high-low
+  }
+}
+
 export class Renderer {
   constructor(gl, settings, sceneFailed) {
     this.gl = gl
@@ -144,6 +164,8 @@ export class Renderer {
     this.sceneFailed = sceneFailed
     this.time = 1 + Math.random() * 100
     this.lens = new Float32Array(4)
+    this.rays = new Int32Array(4)
+    this.masks = new Uint16Array(8)
     this.plate = new Float32Array(4)
     this.env = new Float32Array(4)
     this.light = new Float32Array(3)
@@ -162,6 +184,7 @@ export class Renderer {
 
   async init() {
     const gl = this.gl
+    this.depthAttachment = [gl.DEPTH_ATTACHMENT]
     this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
     this.requested = this.scene = this.settings.scene
     const blocks = this.scene === 'toy'
@@ -458,13 +481,17 @@ export class Renderer {
     const steps = this.warm ? 14 : Math.ceil(dt*22)
     const step = this.warm ? .047 : dt / Math.max(1,steps)
     gl.uniform1f(volume.dt,step)
+    // The wood cannot move between substeps of a single display frame.
+    for (let i=0;i<this.fresh.targets.length;i++) {
+      this.masks[i] = sliceMask(this.sections.data,i*4,this.gas.depth)
+    }
     for (let j=0;j<steps;j++) {
       this.env[0] = (this.time - (steps-1-j)*step) % 5000
       gl.uniform4fv(volume.env,this.env)
       gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
       for (let i=0;i<this.fresh.targets.length;i++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER,this.fresh.targets[i])
-        gl.uniform2i(volume.batch,i*4,sliceMask(this.sections.data,i*4,this.gas.depth))
+        gl.uniform2i(volume.batch,i*4,this.masks[i])
         gl.drawArrays(gl.TRIANGLES,0,3)
       }
       const tmp = this.gas
@@ -539,24 +566,23 @@ export class Renderer {
     gl.bindVertexArray(this.models.vao)
     this.use(solid)
     gl.uniform4fv(solid.logs,this.sections.data)
-    // Draw nearer billets first to reject the occluded fragments early.
-    for (let i = this.parts.length - 1; i >= 0; i--) {
+    // Draw the grate and visible wood before shading the bed beneath it.
+    const bars = this.parts[pile.length], bed = this.parts[pile.length+1]
+    gl.uniform4f(solid.tail,0,0,0,3)
+    gl.drawElements(gl.TRIANGLES,bars.count,gl.UNSIGNED_SHORT,bars.offset)
+    gl.enable(gl.CULL_FACE)
+    for (const i of woodOrder) {
       const part = this.parts[i]
-      if (i < pile.length) {
-        // Each split is a closed mesh with outward winding. The reverse
-        // faces of the iron and the open clinker mesh are still visible.
-        if (i === pile.length - 1) gl.enable(gl.CULL_FACE)
-        const log = state.logs[i]
-        if (log.visibility < .001) continue
-        gl.uniform1i(solid.piece,i)
-        gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
-        gl.uniform4f(solid.wood,fractureU[i],log.heat,log.settle,log.seed)
-      } else {
-        gl.uniform4f(solid.tail,0,0,0,i === pile.length ? 3 : 4)
-      }
+      const log = state.logs[i]
+      if (log.visibility < .001) continue
+      gl.uniform1i(solid.piece,i)
+      gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
+      gl.uniform4f(solid.wood,fractureU[i],log.heat,log.settle,log.seed)
       gl.drawElements(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,part.offset)
     }
     gl.disable(gl.CULL_FACE)
+    gl.uniform4f(solid.tail,0,0,0,4)
+    gl.drawElements(gl.TRIANGLES,bed.count,gl.UNSIGNED_SHORT,bed.offset)
     gl.bindVertexArray(null)
     // A pair of strips shares the exact same arch edge at both depths.
     this.use(this.room)
@@ -611,13 +637,24 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)
     if (this.scene === 'toy') this.toy.draw(this)
     else this.drawWood(state)
+    // Surface alpha already contains optical depth for the later passes.
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER,this.depthAttachment)
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
-    gl.viewport(0,0,this.layers.width*this.coverage,this.layers.height*this.coverage)
+    const width = this.layers.width*this.coverage, height = this.layers.height*this.coverage
+    gl.viewport(0,0,width,height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
+    const rays = this.rays
+    rayWindow(rays,this.lens,width,height,this.detail ? this.glare : null)
+    const cropped = rays[2]*rays[3] < width*height*.94
+    if (cropped) {
+      gl.enable(gl.SCISSOR_TEST)
+      gl.scissor(rays[0],rays[1],rays[2],rays[3])
+    }
     this.use(this.radiance)
     gl.uniform1i(this.radiance.look,look)
     gl.drawArrays(gl.TRIANGLES,0,3)
+    if (cropped) gl.disable(gl.SCISSOR_TEST)
     if (this.detail) {
       gl.viewport(0,0,this.glare.width,this.glare.height)
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.glare.fb)
