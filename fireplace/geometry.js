@@ -358,7 +358,11 @@ export function grateBars(bar) {
 
 export function bedHeight(x,z) {
   const r2 = (x/.609)**2 + ((z-.028)/.405)**2
-  return .081 + .068*Math.max(0,1-r2)
+  // Bank the rear coals against the grate. Keep the leading slope
+  // shallow and taper both sides continuously down to the stone.
+  if (r2 >= 1) return .081
+  const rear = Math.min(1,Math.max(0,(.06-z)*5.9))
+  return .081 + .068*(1-r2+rear*(r2-r2**5))
 }
 
 // Narrow strips of the bed limit the search to nearby chips at startup.
@@ -384,7 +388,7 @@ function ashCover(chips,x,z) {
 // The mound under the grate buries the bases of the loose fragments.
 // Give it a ragged edge and real depth to intercept flames near the floor.
 function mound(vertices,indices,random,chips) {
-  const rings = 52, sides = 204
+  const rings = 44, sides = 174
   const center = vertices.length/6
   vertices.push(0,bedHeight(0,.028),.028,ashCover(chips,0,.028),.5,0)
   for (let i=1; i<=rings; i++) {
@@ -418,17 +422,23 @@ function fragments(vertices, indices) {
     seed = (Math.imul(1664525,seed) + 1013904223) >>> 0
     return seed / 4294967296
   }
-  for (let i = 0; i < 410; i++) {
+  // Most fragments lie on the viewer's side. A row of hotter
+  // fragments fills the gaps under the bars at the back.
+  const order = []
+  const front = 410, backCount = 96
+  for (let i = 0; i < front + backCount; i++) {
+    const back = i >= front
     const a = random() * 2 * Math.PI
     const r = Math.sqrt(random())
-    const x = .552 * Math.cos(a) * r, z = .091 + .325 * Math.sin(a) * r
+    const x = .552 * Math.cos(a) * r
+    const z = back ? -.079 - .248 * Math.abs(Math.sin(a)) * r : .091 + .325 * Math.sin(a) * r
     const y = bedHeight(x,z)
-    const size = .006 + .024 * random() ** 2.4
+    const size = back ? .013 + .019*random() : .006 + .024 * random() ** 2.4
     // The iron bars limit the height of the largest chips.
     const crown = Math.min(.166-y,size*(.72 + .29*Math.sin(21*x+13*z)**2))
     const shape = .91 + 1.63 * random()
     const spin = 2 * Math.PI * random()
-    const heat = .45 + random() * .65 - .44 * r * r
+    const heat = (back ? .835 : .45) + random() * .65 - .44 * r * r
     const s = Math.sin(spin), c = Math.cos(spin)
     const v = vertices.length / 6
     const long = size*shape*1.2+.007, short = size*1.25+.007
@@ -444,12 +454,23 @@ function fragments(vertices, indices) {
         const level = (row-1)*.65 + random() * .37 - .12
         vertices.push(x + c*dx - s*dz, Math.max(.080,y + (level < 0 ? size : crown)*level),
           z + s*dx + c*dz, heat, slope*Math.cos(t+spin), slope*Math.sin(t+spin))
+      }
+    }
+    vertices.push(x+.24*c*size, y + crown, z+.24*s*size, heat, 0, 0)
+    order.push({v,z})
+  }
+
+  // Submit the closest fragments first so the depth buffer rejects
+  // covered chips before shading them. Draw the mound underneath last.
+  order.sort((a,b) => b.z-a.z)
+  for (const {v} of order) {
+    for (let row=0; row<3; row++) {
+      for (let j=0; j<7; j++) {
         const k = v + row*7 + j, next = v + row*7 + (j + 1) % 7
         if (row === 2) indices.push(k,v+21,next)
         else indices.push(k, k+7, next, k+7, next+7, next)
       }
     }
-    vertices.push(x+.24*c*size, y + crown, z+.24*s*size, heat, 0, 0)
   }
   mound(vertices,indices,random,chips)
 }

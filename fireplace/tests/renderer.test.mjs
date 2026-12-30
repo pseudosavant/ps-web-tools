@@ -87,6 +87,21 @@ test('loose coals have outward-facing caps and fit between the hearth and grate'
   assert.ok(crowns > 0)
 })
 
+test('the rear bank of coals reaches each opening in the grate', () => {
+  const {vertices,indices,parts} = buildGeometry()
+  const {offset,count} = parts.at(-1)
+  const seen = new Set()
+  for (let k = offset/2; k < offset/2+count; k++) {
+    const p = indices[k]*6
+    if (vertices[p+3] < 0 || vertices[p+4] || vertices[p+5]) continue
+    const x = vertices[p], y = vertices[p+1], z = vertices[p+2]
+    if (z > -.1 || .5+(y-.5)/(1-z/3.1) < .17) continue
+    const gap = Math.floor(x/.158)
+    if (Math.abs(x-Math.round(x/.158)*.158) > .012) seen.add(gap)
+  }
+  for (let i=-3; i<3; i++) assert.ok(seen.has(i))
+})
+
 test('fresh fuel, spent slots and moving supports do not create orphaned flames', () => {
   const r = new Renderer(null,defaults)
   const f = new Fire(undefined, () => .5)

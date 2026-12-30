@@ -41,7 +41,6 @@ in vec2 uv;
 flat in vec3 light;
 out vec4 result;
 uniform sampler2D surround;
-uniform sampler2D clinker;
 uniform sampler2D irradianceMap;
 uniform sampler2D exterior;
 uniform sampler2D roomLight;
@@ -122,30 +121,8 @@ void main() {
   // The side walls recede into the firebox and catch raking light.
   float sides = smoothstep(.57,.82,abs(p.x)) * (1. - smoothstep(.72,.91,abs(p.x)));
   color += base * sides * vec3(.92,.51,.21) * lamp * (1. - smoothstep(.22,.68,p.y));
-  if (p.y > .274 || abs(p.x) > .782) {
-    result = vec4(mix(room,color,interior),0.);
-    return;
-  }
-  // A pile of hot fragments, with a varying silhouette and independent
-  // variations in heat. The silver ash stays neutral as the bed cools.
-  vec2 bed = vec2(p.x / 1.38 + .5, (p.y - .004) * 3.74);
-  vec3 coal = texture(clinker, bed).rgb;
-  vec4 rough = noise4(p * 1.7);
-  float edge = length((bed - vec2(.5,.45)) * vec2(2.05,1.95));
-  edge += .135 * (rough.z - .5) + .14 * (rough.x - .5) - coal.r * .095;
-  float mask = 1. - smoothstep(.8,1.03,edge);
-  float pulse = noise4(1.23 * p + vec2(.032, -.041) * t).y - .5;
-  float heat = coals * (.68 + .42 * pulse + .62 * nearFire + .31 * (rough.y - .5));
-  float carbon = dot(coal, vec3(.18,.48,.34));
-  vec3 cold = vec3(.42,.38,.37) * carbon * (.18 + lamp);
-  vec3 ember = coal * vec3(1.26,1.04,.79) * heat;
-  ember += vec3(.28,.11,.016) * smoothstep(.52, 1.03, coal.r) * heat * heat;
-  float mound = smoothstep(.6,1.,edge);
-  float shade = smoothstep(.0,.145,p.y) * .35 + .72 - .64 * mound;
-  float scatter = smoothstep(.3,.86,coal.r) * heat * heat;
-  ember += vec3(.24,.174,.043) * scatter + vec3(.24,.063,.009) * heat;
-  color = mix(color * (1. - .43 * mask), max(cold, ember) * shade, mask);
-  color *= mix(ground,1.,mask);
+  // The entire bed now has depth, including the bank behind the bars.
+  color *= ground;
   result = vec4(mix(room,color,interior),0.);
 }`
 
@@ -344,14 +321,15 @@ void main() {
     vec4 plate = textureGrad(charcoal,fract(crustUV),dFdx(face),dFdy(face));
     float recess = 1.-.86*dust*top;
     float rim = smoothstep(.76,1.,length((world.xz-vec2(0.,.028))/vec2(.609,.405)));
-    heat *= 1.-.58*rim;
+    float rear = 1.-smoothstep(-.21,.08,world.z);
+    heat *= 1.-(.58-.39*rear)*rim;
     float crack = sat(.96*plate.r+.26*(1.-plate.a))*smoothstep(.13,.75,ash.b);
     color *= .27 + 1.51*plate.g + .89*plate.b;
     float scar = (.61+.45*plate.g+.37*plate.b+.64*crack)*heat;
     scar += (.235+.53*crack)*embers*(1.-.73*rim);
     vec3 glow = vec3(1.28,.37,.064)*vec3(1.,scar,scar*scar);
     color += glow*scar*scar*recess;
-    color *= (.46 + .54*smoothstep(.0,.62,st.y)) * mix(1.,.74,rim);
+    color *= (.46 + .54*smoothstep(.0,.62,st.y)) * mix(1.,.74,rim) + rear*.26;
     result = vec4(color,(world.z+.65)/1.4);
     return;
   }
