@@ -1,3 +1,23 @@
+// Mark gas that could contribute light or smoke to each third of a ray.
+// A sample midway between four cells gives their mean. Scale the test
+// for a single hot corner and include an extra slice on either side.
+export const occupied = `
+in vec2 uv;
+out vec4 result;
+uniform highp sampler3D gases;
+void main() {
+  int layers = textureSize(gases,0).z;
+  vec3 found = vec3(0.);
+  for (int i=0;i<layers;i++) {
+    float z = (float(i)+.5)/float(layers);
+    vec4 v = textureLod(gases,vec3(uv,z),0.);
+    float lit = max(dot(v.rb,vec2(.68,.32)),.24*v.a);
+    vec3 distanceToBand = abs(vec3(1.,3.,5.)/6.-z);
+    found = max(found,step(.005,lit)*step(distanceToBand,vec3(1./6.+1./float(layers))));
+  }
+  result = vec4(found,1.);
+}`
+
 // Accumulate the volume into three depth ranges. Store their individual
 // centers of light for the full resolution visibility test against wood.
 export const radiance = `
@@ -8,6 +28,7 @@ layout(location=2) out vec4 front;
 layout(location=3) out vec4 optics;
 uniform highp sampler3D gases;
 uniform sampler2D solids;
+uniform sampler2D activity;
 uniform int look;
 uniform float opening;
 uniform float arch;
@@ -103,18 +124,32 @@ void main() {
     float stopAt = textureLod(solids,scene,0.).a * 1.4 - .15;
     float sn = sin(16.*stride), cs = cos(16.*stride);
     mat2 turn = mat2(cs,sn,-sn,cs);
+    vec2 origin = q + ripple*.38 + bend*1.25;
+    vec2 drift = ripple*.54 - bend*1.2;
+    // The footprint covers the full deflection in either direction.
+    vec3 live = vec3(textureLod(activity,origin+drift/6.,2.).r,
+                     textureLod(activity,origin+.5*drift,2.).g,
+                     textureLod(activity,origin+drift*(5./6.),2.).b);
+    if (!any(greaterThan(live,vec3(0.)))) {
+      // The finer smoke tracer can outlive the luminous part of a plume.
+      rear = vec4(vec3(.15,.109,.081)*(.35*.6*soot),center.r);
+      middle = vec4(0.,0.,0.,center.g);
+      front = vec4(0.,0.,0.,center.b);
+      optics = vec4(shimmer+.502,halo,1.);
+      return;
+    }
     for(int band = 0; band<3; band++) {
-      if (stopAt > float(band+1)/3.) continue;
+      if (live[band] == 0. || stopAt > float(band+1)/3.) continue;
       float phase = 5.*p.y+8.*stride+float(band)*(16./3.);
       vec2 twist = vec2(cos(phase),sin(phase));
       float sum = 0., path = 0., fuel = 0., smoke = 0., reaction = 0., hottest = 0.;
       for(int i=0; i<8; i++) {
         if (i>=n) break;
         float z = (float(band*n+i)+.5)*stride;
-        vec2 distortion = ripple*(.38+.54*z) + bend * (1.25-1.2*z)
+        vec2 address = origin + drift*z
           + .009*(turbulenceMap.xy-.5)*twist.y;
         twist = turn*twist;
-        vec4 cell = textureLod(gases,vec3(q+distortion,z),0.);
+        vec4 cell = textureLod(gases,vec3(address,z),0.);
         float visible = sat((z-stopAt)/stride+.5);
         float heat = max(0.,.68*cell.r+.32*cell.b-.035) * visible;
         // The brightest reaction occurs on the mixing boundary. A deep

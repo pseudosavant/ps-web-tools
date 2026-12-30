@@ -1,8 +1,8 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project, grids } from './flow.js'
 import { gasVolume, volume } from './volume.js'
-import { solidVertex, solid, room } from './materials.js'
-import { radiance, highlights, composite } from './composite.js'
+import { solidVertex, solid, roomVertex, room } from './materials.js'
+import { occupied, radiance, highlights, composite } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, fractureU, pile, Sections } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
@@ -20,7 +20,7 @@ const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
-  scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22
+  scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23
 }
 
 function program(gl, vs, fs) {
@@ -171,12 +171,13 @@ export class Renderer {
     this.scorch = program(gl,vertex,scorch)
     this.accelerate = program(gl,vertex,accelerate)
     this.project = program(gl,vertex,project)
-    this.room = program(gl, vertex, room)
+    this.room = program(gl, roomVertex, room)
     this.bounce = program(gl, architectureVertex, bounce)
     this.measure = program(gl, vertex, measure)
     this.illumination = program(gl, vertex, illumination)
     this.solid = program(gl, solidVertex, solid)
     this.radiance = program(gl, vertex, radiance)
+    this.occupied = program(gl,vertex,occupied)
     this.highlights = program(gl, vertex, highlights)
     this.composite = program(gl, vertex, composite)
     this.sparks = program(gl, sparksVertex, sparks)
@@ -311,6 +312,9 @@ export class Renderer {
       this.gas = gasVolume(gl,detail)
       this.fresh = gasVolume(gl,detail)
       gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
+      this.activity?.release()
+      gl.activeTexture(gl.TEXTURE23)
+      this.activity = target(gl,this.gas.width/2,this.gas.height/2,false)
       gl.activeTexture(gl.TEXTURE0)
       this.warm = true
     }
@@ -530,10 +534,9 @@ export class Renderer {
     }
     gl.disable(gl.CULL_FACE)
     gl.bindVertexArray(null)
-    // Put the room at the far plane, so early depth rejection skips the
-    // masonry and coal shader under opaque iron, charcoal and wood.
+    // A pair of strips shares the exact same arch edge at both depths.
     this.use(this.room)
-    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,130,2)
     gl.disable(gl.DEPTH_TEST)
   }
 
@@ -562,6 +565,15 @@ export class Renderer {
     this.emitSparks()
     this.heatWood(dt,state)
     this.simulate(dt)
+    if (this.scene !== 'toy') {
+      gl.viewport(0,0,this.activity.width,this.activity.height)
+      gl.bindFramebuffer(gl.FRAMEBUFFER,this.activity.fb)
+      this.use(this.occupied)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+      gl.activeTexture(gl.TEXTURE23)
+      gl.generateMipmap(gl.TEXTURE_2D)
+      gl.activeTexture(gl.TEXTURE0)
+    }
     gl.viewport(0,0,3,1)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.emitters.fb)
     this.use(this.measure)

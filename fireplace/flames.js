@@ -6,8 +6,7 @@ export const vertex = `
 out vec2 uv;
 void main() {
   uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-  // Only the room uses depth testing on this full-screen triangle.
-  gl_Position = vec4(uv * 2. - 1., .999, 1.);
+  gl_Position = vec4(uv * 2. - 1., 0., 1.);
 }`
 
 export const shared = `

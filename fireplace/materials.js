@@ -1,5 +1,23 @@
 import { woodSurface } from './wood.js'
 
+// Two screen-spanning strips meet along the lintel. Below it the room
+// sits behind the wood. Above it the arch covers even a falling log.
+// Both draws can reject hidden fragments before shading the wood or wall.
+export const roomVertex = `
+out vec2 uv;
+uniform vec4 plate;
+uniform float opening;
+uniform float arch;
+void main() {
+  bool above = gl_InstanceID == 1;
+  float x = float(gl_VertexID/2)/64.;
+  float p = x*lens.x + lens.z;
+  float top = sat((opening - arch*sq(p/plate.w) - lens.w)/lens.y);
+  float y = gl_VertexID%2 == 0 ? (above ? top : 0.) : (above ? 1. : top);
+  uv = vec2(x,y);
+  gl_Position = vec4(2.*uv-1.,above ? -.999 : .999,1.);
+}`
+
 // The opaque pass writes lit surface color and the actual surface depth.
 // Sampling the live temperature map lights the walls and billet edges without
 // baking the brightness of any scene into the fire itself.
@@ -221,9 +239,6 @@ in vec4 nearest;
 out vec4 result;
 uniform vec4 tail;
 uniform vec4 wood; // fracture coordinate, temperature, settling, seed
-uniform float opening;
-uniform float arch;
-uniform vec4 plate;
 uniform sampler2D charcoal;
 uniform sampler2D timber;
 uniform sampler2D clinker;
@@ -232,7 +247,6 @@ ${woodSurface}
 void main() {
   vec3 n = normalize(cross(dFdx(world), dFdy(world)));
   vec2 p = (world.xy - vec2(0.,.5)) / (1. - world.z / 3.1) + vec2(0.,.5);
-  if (p.y > opening - arch * sq(p.x / plate.w)) discard;
   vec3 plume = textureLod(field, toUV(p), 4.).rgb;
   float lit = dot(plume, vec3(.92,.82,.66));
   // Interpolate the local lobe of the flame along the pile. Its changing
