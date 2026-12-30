@@ -1,15 +1,20 @@
+import { windGrid } from './flow.js'
+
 // Mark gas that could contribute light or smoke to each third of a ray.
 // A sample midway between four cells gives their mean. Scale the test
 // for a single hot corner and include an extra slice on either side.
-export const occupied = `
+export const occupied = windGrid + `
 in vec2 uv;
 layout(location=0) out vec4 result;
 layout(location=1) out vec4 fuel;
+layout(location=2) out vec4 drift;
 uniform highp sampler3D gases;
 void main() {
   int layers = textureSize(gases,0).z;
   vec3 found = vec3(0.);
   vec3 peak = vec3(0.);
+  vec3 depth = vec3(.27,.52,.78)*.033;
+  vec3 mass = vec3(.033);
   for (int i=0;i<layers;i++) {
     float z = (float(i)+.5)/float(layers);
     vec4 v = textureLod(gases,vec3(uv,z),0.);
@@ -20,10 +25,20 @@ void main() {
     float fresh = min(1.4*v.r,2.38*v.g);
     vec3 weight = 1.-smoothstep(vec3(1./6.),vec3(1./6.+.05),distanceToBand);
     peak = max(peak,fresh*weight);
+    vec3 heat = weight*(v.r+.24*v.b);
+    depth += z*heat;
+    mass += heat;
     found = max(found,step(.003,lit)*step(distanceToBand,vec3(1./6.+1./float(layers))));
   }
-  result = vec4(found,1.);
-  fuel = vec4(peak,1.);
+  // Sample the 3D current at each plume's thermal centroid. Store
+  // the near velocity in the two remaining alpha channels.
+  depth /= mass;
+  vec2 rear = currentAt(vec3(uv,depth.r)).xy;
+  vec2 middle = currentAt(vec3(uv,depth.g)).xy;
+  vec2 front = currentAt(vec3(uv,depth.b)).xy;
+  result = vec4(found,neutral+.5*front.x);
+  fuel = vec4(peak,neutral+.5*front.y);
+  drift = neutral+.5*vec4(rear,middle);
 }`
 
 // Accumulate the volume into three depth ranges. Store their individual

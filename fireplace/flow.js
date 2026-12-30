@@ -67,7 +67,22 @@ void main() {
   vec3 sheet = textureLod(field,q.xy,3.).rgb;
   float local = dot(sheet,max(vec3(0.),1.-3.4*abs(vec3(.27,.52,.78)-q.z)));
   float hot = smoothstep(.013,.58,gas.r+.28*gas.b+.39*local);
-  vec3 force = vec3(-.41*p.x,4.6,-.48*p.z)*hot - vec3(0.,.44,0.);
+  vec3 force = vec3(-.41*p.x,3.96,-.48*p.z)*hot - vec3(0.,.44,0.);
+
+  // A rising packet pulls in air below its widest point and pushes
+  // outward at its head. Use a discrete double curl of the heat field
+  // to add a local roll without pushing the whole column sideways.
+  if (detail > 0 && (gas.r > .008 || local > .017)) {
+    vec2 dr = vec2(.030,.039);
+    vec3 L = vec3(dr.x,0.,0.), H = vec3(0.,dr.y,0.), D = vec3(0.,0.,.064);
+    float bendX = textureLod(gases,q+L+H,0.).r - textureLod(gases,q+L-H,0.).r
+                - textureLod(gases,q-L+H,0.).r + textureLod(gases,q-L-H,0.).r;
+    float bendZ = textureLod(gases,q+D+H,0.).r - textureLod(gases,q+D-H,0.).r
+                - textureLod(gases,q-D+H,0.).r + textureLod(gases,q-D-H,0.).r;
+    float plumeX = 2.*gas.r-textureLod(gases,q+L,0.).r-textureLod(gases,q-L,0.).r;
+    float plumeZ = 2.*gas.r-textureLod(gases,q+D,0.).r-textureLod(gases,q-D,0.).r;
+    force += vec3(1.07*bendX,2.43*plumeX+1.38*plumeZ,.805*bendZ);
+  }
 
   // Vorticity confinement returns some of the small rolls lost to
   // interpolation. Scale Z differences for the longer cells in depth.

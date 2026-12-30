@@ -25,7 +25,7 @@ const slots = {
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
-  displayColor: 25, freshGas: 26
+  displayColor: 25, freshGas: 26, projectedWind: 27
 }
 
 function program(gl, vs, fs) {
@@ -147,12 +147,17 @@ function gasProjection(gl, width, height) {
   const fuel = texture(gl,false,false)
   gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height)
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,fuel,0)
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1])
+  gl.activeTexture(gl.TEXTURE27)
+  const wind = texture(gl,false,false)
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT2,gl.TEXTURE_2D,wind,0)
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2])
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
     throw Error('Could not allocate gas projection')
   }
   gl.activeTexture(gl.TEXTURE0)
   return {fb:mask.fb,width,height,release() {
+    gl.deleteTexture(wind)
     gl.deleteTexture(fuel)
     mask.release()
   }}

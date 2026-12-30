@@ -1,7 +1,5 @@
-import { windGrid } from './flow.js'
-
 // A high-resolution tracer for fine folds behind, between and in front
-// of the logs. Each tracer follows a different slice of the shared wind.
+// of the logs. Each tracer follows the wind at its local center of heat.
 export const vertex = `
 out vec2 uv;
 void main() {
@@ -37,12 +35,14 @@ vec4 firelight(int zone) {
 }
 `
 
-export const advect = windGrid + `
+export const advect = `
 in vec2 uv;
 out vec4 result;
 uniform float dt;
 uniform float swirl;
 uniform sampler2D freshGas;
+uniform sampler2D activity;
+uniform sampler2D projectedWind;
 
 // The curl of a scalar field turns in on itself without compressing
 // the plume into solid blocks or pulling it apart at the lattice lines.
@@ -72,9 +72,12 @@ void main() {
   vec2 v1 = wind(p, vec2(.2, .6));
   vec2 v2 = wind(p, vec2(.73, .18));
   vec2 v3 = wind(p, vec2(.42, .02));
-  v1 = v1 * vec2(.88,.86) + currentAt(vec3(uv,.27)).xy*vec2(.94,.46);
-  v2 = v2 * vec2(.89,.85) + currentAt(vec3(uv,.52)).xy*vec2(.89,.45);
-  v3 = v3 * vec2(.91,.85) + currentAt(vec3(uv,.78)).xy*vec2(.91,.42);
+  vec4 source = textureLod(freshGas,uv,0.);
+  vec4 velocity = 2.*(textureLod(projectedWind,uv,0.)-128./255.);
+  vec2 nearFlow = 2.*(vec2(textureLod(activity,uv,0.).a,source.a)-128./255.);
+  v1 = v1 * vec2(.83,.81) + velocity.xy*vec2(1.22,.49);
+  v2 = v2 * vec2(.83,.80) + velocity.zw*vec2(1.18,.48);
+  v3 = v3 * vec2(.85,.81) + nearFlow*vec2(1.2,.47);
   vec4 rear = textureLod(field, toUV(p - dt * v1), 0.);
   vec4 middle = textureLod(field, toUV(p - dt * v2), 0.);
   vec4 front = textureLod(field, toUV(p - dt * v3), 0.);
@@ -86,7 +89,7 @@ void main() {
     + .8 * (1. - smoothstep(vec3(.0), vec3(.2), body)));
   // Match the gas jets on both sides of every fracture. A cool gap
   // between two separated pieces can no longer ignite a tracer.
-  vec3 fuel = textureLod(freshGas,uv,0.).rgb;
+  vec3 fuel = source.rgb;
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
   vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;
   jets = jets * .55 + veins * .45;
