@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildGeometry, pile, Sections, Supports } from '../geometry.js'
+import { buildGeometry, fractureU, pile, Sections, Supports } from '../geometry.js'
 import { architecture, rooms } from '../architecture.js'
-import { Renderer, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
+import { Renderer, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
 import { sliceBatch } from '../volume.js'
 import { Fire } from '../simulation.js'
 import { curlTexture } from '../flames.js'
@@ -375,6 +375,59 @@ test('the camera stays inside the room from portrait through ultrawide', () => {
         if (frameY === 100) assert.ok(Math.abs(v + y * unit - 1) < .0001)
       }
     }
+  }
+})
+
+test('the MSAA window clips to the viewport and leaves close views intact', () => {
+  const box = new Int32Array(4)
+  const crop = lens => hearthWindow(box,lens,1920,1080)
+  assert.equal(crop([3.2,2,-1.6,-.5]),true)
+  assert.deepEqual([...box.slice(0,2)],[478,268])
+  assert.ok(box[2] >= 1442 && box[2] <= 1443 && box[3] === 812)
+  assert.equal(crop([1.6,1,-.8,0]),false)
+  assert.deepEqual([...box],[0,0,1920,1080])
+  assert.equal(crop([.5,1,-1,-.5]),true)
+  assert.ok(box[0] >= 765 && box[0] <= 766)
+  assert.deepEqual([...box.slice(1)],[538,1920,1080])
+  assert.equal(crop([1,1,1,1.1]),true)
+  assert.deepEqual([...box],[0,0,0,0])
+})
+
+test('the grate, coal bed and largest split billets fit the multisampled area', () => {
+  const {vertices,indices,parts} = buildGeometry()
+  for (const [i,part] of parts.entries()) {
+    for (let k=part.offset/2; k<part.offset/2+part.count; k++) {
+      const p = indices[k]*6
+      const x = vertices[p], y = vertices[p+1], z = vertices[p+2]
+      if (i < pile.length) {
+        const cut = Math.fround(fractureU[i])
+        const u = vertices[p+3] > cut ? (x-cut)/(1-cut) : x/cut
+        assert.ok(u >= -.112 && u <= 1.112)
+        assert.ok(Math.hypot(y,z) < 1.151)
+      } else {
+        const w = 1-z/3.1
+        const edge = Math.max(0,Math.min(1,5*(vertices[p+5]-.8)))
+        const lift = vertices[p+3] < -.5 ? .016*(1-edge*edge*(3-2*edge)) : 0
+        assert.ok(Math.abs(x/w) < .8)
+        assert.ok(.5+(y-.5-.58*lift)/w > 0)
+        assert.ok(.5+(y-.5+.42*lift)/w < 1)
+      }
+    }
+  }
+  // Include both signs of roll, bark relief and the two axial offsets.
+  const reach = Math.hypot(1.151*1.153,.13+.14*1.151)
+  for (const [x,y,z,a,b,c,r] of pile) {
+    const radius = 1.08*r
+    const w = 1-(Math.max(z,c)+.112*Math.abs(c-z)+reach*radius)/3.1
+    const maxX = Math.max(Math.abs(x),Math.abs(a))+.0215+.112*(a-x)+reach*radius
+    assert.ok(maxX/w < .8)
+    const slope = Math.max(.04,1.1*(Math.abs(b-y)+.0215+.034))
+    const minY = .191+(.87-reach)*radius-.112*slope
+    assert.ok(.5+(minY-.5)/w > 0)
+  }
+  for (const room of Object.values(rooms)) {
+    if (room === rooms.toy) continue
+    assert.ok((room.floor-room.top)/room.unit <= 1)
   }
 })
 

@@ -229,6 +229,22 @@ export function rayWindow(out, lens, width, height, glare) {
   }
 }
 
+// All visible wood, iron and coals project into the gas volume's
+// footprint. Above the opening the lintel even covers a falling log.
+// Pad for sample locations and snap the four borders to whole pixels.
+export function hearthWindow(box,lens,width,height) {
+  const x = width/lens[0], y = height/lens[1]
+  const left = Math.min(width,Math.max(0,Math.floor((-.8-lens[2])*x)-2))
+  const bottom = Math.min(height,Math.max(0,Math.floor(-lens[3]*y)-2))
+  const right = Math.max(0,Math.min(width,Math.ceil((.8-lens[2])*x)+2))
+  const top = Math.max(0,Math.min(height,Math.ceil((1-lens[3])*y)+2))
+  box[0] = left
+  box[1] = bottom
+  box[2] = right
+  box[3] = top
+  return (right-left)*(top-bottom) < .74*width*height
+}
+
 export class Renderer {
   constructor(gl, settings, sceneFailed) {
     this.gl = gl
@@ -709,9 +725,14 @@ export class Renderer {
   emitSparks() { emitSparks(this) }
   drawSparks(dt,state) { drawSparks(this,dt,state) }
 
-  drawWood(state) {
-    const { gl, solid } = this
+  drawWood(state,crop) {
+    const { gl, solid, rays } = this
+    // A full depth clear before scissoring keeps the fast clear path.
     gl.clear(gl.DEPTH_BUFFER_BIT)
+    if (crop) {
+      gl.enable(gl.SCISSOR_TEST)
+      gl.scissor(rays[0],rays[1],rays[2]-rays[0],rays[3]-rays[1])
+    }
     gl.enable(gl.DEPTH_TEST)
     gl.bindVertexArray(this.models.vao)
     this.use(solid)
@@ -739,6 +760,32 @@ export class Renderer {
     this.use(this.room)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,130,2)
     gl.disable(gl.DEPTH_TEST)
+  }
+
+  drawSurfaces(state) {
+    const {gl, surface, lens, rays} = this
+    const {width:w,height:h,resolve} = surface
+    // Only triangle silhouettes need multiple coverage samples. Blocks
+    // has geometry over the whole image, including the mantel and tiles.
+    const crop = resolve && this.scene !== 'toy' && hearthWindow(rays,lens,w,h)
+    gl.viewport(0,0,w,h)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,surface.fb)
+    if (this.scene === 'toy') this.toy.draw(this)
+    else this.drawWood(state,crop)
+    if (crop) gl.disable(gl.SCISSOR_TEST)
+    // Surface alpha already contains optical depth for the later passes.
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER,this.depthAttachment)
+    if (resolve) {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolve)
+      gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,this.colorAttachment)
+      if (crop) {
+        // drawWood leaves the room program bound. Fill the four margins
+        // directly in the single-sample image after the hardware resolve.
+        gl.uniform4f(this.room.inset,rays[0]/w,rays[1]/h,rays[2]/w,rays[3]/h)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,130,4,4)
+      }
+    }
   }
 
   render(dt, state) {
@@ -775,18 +822,7 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES,0,3)
     if (this.scene !== 'toy') this.lightRoom()
     const look = looks.indexOf(settings.look)
-    gl.viewport(0,0,this.surface.width,this.surface.height)
-    gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)
-    if (this.scene === 'toy') this.toy.draw(this)
-    else this.drawWood(state)
-    // Surface alpha already contains optical depth for the later passes.
-    gl.invalidateFramebuffer(gl.FRAMEBUFFER,this.depthAttachment)
-    if (this.surface.resolve) {
-      const {width:w,height:h,resolve} = this.surface
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolve)
-      gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
-      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,this.colorAttachment)
-    }
+    this.drawSurfaces(state)
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
     const width = this.layers.width*this.coverage, height = this.layers.height*this.coverage

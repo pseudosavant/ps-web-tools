@@ -9,13 +9,25 @@ flat out vec3 light;
 uniform vec4 plate;
 uniform float opening;
 uniform float arch;
+uniform vec4 inset;
 void main() {
   bool above = gl_InstanceID == 1;
-  float x = float(gl_VertexID/2)/64.;
-  float p = x*lens.x + lens.z;
-  float top = sat((opening - arch*sq(p/plate.w) - lens.w)/lens.y);
-  float y = gl_VertexID%2 == 0 ? (above ? top : 0.) : (above ? 1. : top);
-  uv = vec2(x,y);
+  if (gl_VertexID < 130) {
+    float x = float(gl_VertexID/2)/64.;
+    float p = x*lens.x + lens.z;
+    float top = sat((opening - arch*sq(p/plate.w) - lens.w)/lens.y);
+    float y = gl_VertexID%2 == 0 ? (above ? top : 0.) : (above ? 1. : top);
+    uv = vec2(x,y);
+  } else {
+    // Two full-height sides and the spans below and above the inset.
+    vec4 strip = vec4(0.,0.,1.,1.);
+    if (gl_InstanceID == 0) strip.z = inset.x;
+    if (gl_InstanceID == 1) strip.x = inset.z;
+    if (gl_InstanceID == 2) strip = vec4(inset.x,0.,inset.zy);
+    if (gl_InstanceID == 3) strip = vec4(inset.xw,inset.z,1.);
+    int i = gl_VertexID-130;
+    uv = mix(strip.xy,strip.zw,vec2(i/2,i%2));
+  }
   light = .49*vec3(firelight(0).w,firelight(1).w,firelight(2).w)
     + .18*power + .091*coals;
   gl_Position = vec4(2.*uv-1.,above ? -.999 : .999,1.);
