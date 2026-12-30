@@ -5,6 +5,7 @@ import { architecture, rooms } from '../architecture.js'
 import { Renderer, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
 import { sliceBatch } from '../volume.js'
 import { Fire } from '../simulation.js'
+import { curlTexture } from '../flames.js'
 import { dimensions, defaults } from '../settings.js'
 
 test('stale and failed image loads preserve the last displayed hearth and allow retry', async t => {
@@ -238,6 +239,20 @@ test('the calibrated room meshes include a recessed firebox and projecting heart
     }
     assert.equal(k,indices.length)
     assert.ok(k < (width-1)*(height-1)*3)
+  }
+})
+
+test('the two-channel curl map keeps both periodic wind derivatives', () => {
+  const noise = Uint8Array.from({length: 256 * 256 * 4}, (_,i) =>
+    ((i >>> 10) * 13 + (i >>> 2) * 7 + (i & 3) * 19) & 255)
+  const wind = curlTexture(noise)
+  assert.equal(wind.length,256 * 256 * 2)
+  const sample = (x,y) => noise[4 * ((y & 255) * 256 + (x & 255))]
+  const encode = delta => Math.min(255,Math.max(0,128 + 1.51 * delta)) | 0
+  for (const y of [0,2,134,254,255]) for (const x of [0,1,79,253,255]) {
+    const k = 2 * (y * 256 + x)
+    assert.equal(wind[k],encode(sample(x,y+4)-sample(x,y-4)))
+    assert.equal(wind[k+1],encode(sample(x-4,y)-sample(x+4,y)))
   }
 })
 

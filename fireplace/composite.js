@@ -18,7 +18,9 @@ void main() {
   for (int i=0;i<layers;i++) {
     float z = (float(i)+.5)/float(layers);
     vec4 v = textureLod(gases,vec3(uv,z),0.);
-    float lit = max(v.b,.25*v.a);
+    // A single smoke voxel at the .14 cutoff still clears .003
+    // after averaging a 2 by 2 block and scaling by a tenth.
+    float lit = max(v.b,.10*v.a);
     vec3 distanceToBand = abs(vec3(1.,3.,5.)/6.-z);
     // Sample freshly released wood gas while these cells are in hand.
     // Overlap the three layers by a narrow margin across each boundary.
@@ -102,7 +104,9 @@ void main() {
   mat3 radiance = mat3(0.);
   float transmission = 1.;
   if (clearance > 0. && abs(p.x) < .742 && p.y > .05) {
-    int n = 4 + 2*detail;
+    // Nine ray samples per eight volume slices. Avoid matching the
+    // texture frequency, which biases the bright cores of narrow jets.
+    int n = 6 + 3*detail;
     float stride = 1. / (3.*float(n));
     vec2 billow = noise4(vec2(1.2*p.x,.75*p.y-.56*t) + .04*(turbulenceMap.xy-.5)).xy-.5;
     vec2 bend = (billow * .041 + ripple) * smoothstep(.18,.58,p.y);
@@ -116,10 +120,10 @@ void main() {
     mat2 turn = mat2(cs,-sn,sn,cs);
     vec2 origin = q + ripple*.38 + bend*1.25;
     vec2 drift = ripple*.54 - bend*1.2;
-    // The footprint covers the full deflection in either direction.
-    vec3 live = vec3(textureLod(activity,origin+drift/6.,2.).r,
-                     textureLod(activity,origin+.5*drift,2.).g,
-                     textureLod(activity,origin+drift*(5./6.),2.).b);
+    // Test the center of each bent segment against a filtered mask.
+    vec3 live = vec3(textureLod(activity,origin+drift/6.,1.).r,
+                     textureLod(activity,origin+.5*drift,1.).g,
+                     textureLod(activity,origin+drift*(5./6.),1.).b);
     // Reject covered bands before evaluating the finer tracer.
     live *= step(vec3(stopAt),vec3(1./3.,2./3.,1.));
     if (any(greaterThan(live,vec3(0.)))) {

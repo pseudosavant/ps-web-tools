@@ -66,8 +66,10 @@ function texture(gl, wrap = false, mip = true) {
   return tex
 }
 
-function target(gl, width, height, depth, flatFormat) {
+function target(gl, width, height, depth, flatFormat, maxLevel) {
   const tex = texture(gl, false, !depth && !flatFormat)
+  // Stop each dynamic pyramid at the coarsest level read by a shader.
+  if (maxLevel != null) gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,maxLevel)
   if (flatFormat) gl.texStorage2D(gl.TEXTURE_2D,1,flatFormat,width,height)
   else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
   const fb = gl.createFramebuffer()
@@ -143,7 +145,7 @@ function multisampleSurface(gl, width, height, samples) {
 // map is sampled only at its original resolution by the fine tracers.
 function gasProjection(gl, width, height) {
   gl.activeTexture(gl.TEXTURE23)
-  const mask = target(gl,width,height,false)
+  const mask = target(gl,width,height,false,null,1)
   gl.activeTexture(gl.TEXTURE26)
   const fuel = texture(gl,false,false)
   gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height)
@@ -288,7 +290,7 @@ export class Renderer {
     const noise = windTexture()
     gl.activeTexture(gl.TEXTURE7)
     texture(gl, true, false)
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,curlTexture(noise))
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,256,256,0,gl.RG,gl.UNSIGNED_BYTE,curlTexture(noise))
     gl.activeTexture(gl.TEXTURE1)
     texture(gl, true, false)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,noise)
@@ -339,13 +341,13 @@ export class Renderer {
       this.toy = new ToyHearth(gl,program,target)
     } else this.buildRoom()
     gl.activeTexture(gl.TEXTURE15)
-    this.bounced = target(gl,768,432,false)
+    this.bounced = target(gl,768,432,false,null,4)
     gl.activeTexture(gl.TEXTURE16)
     this.emitters = target(gl,3,1,false,gl.RGBA8)
     gl.activeTexture(gl.TEXTURE11)
     this.shadow = target(gl,256,144,false,gl.RGBA8)
     gl.activeTexture(gl.TEXTURE18)
-    this.glare = target(gl,384,240,false)
+    this.glare = target(gl,384,240,false,null,4)
     gl.activeTexture(gl.TEXTURE0)
   }
 
@@ -450,8 +452,8 @@ export class Renderer {
       this.current?.release()
       this.next?.release()
       this.layers?.release()
-      this.current = target(gl,width,height,false)
-      this.next = target(gl,width,height,false)
+      this.current = target(gl,width,height,false,null,5+detail)
+      this.next = target(gl,width,height,false,null,5+detail)
       this.layers = lighting(gl,width*1.5,height*1.5)
       this.flow?.release()
       this.scratch?.release()

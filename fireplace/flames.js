@@ -124,11 +124,11 @@ export function windTexture() {
 }
 
 export function curlTexture(data) {
-  const out = new Uint8Array(data.length)
+  const out = new Uint8Array(data.length / 2)
   const at = (x,y) => data[(((y & 255) << 8) + (x & 255)) * 4]
   for (let y = 0; y < 256; y++) {
     for (let x = 0; x < 256; x++) {
-      const k = (y * 256 + x) * 4
+      const k = (y * 256 + x) * 2
       out[k] = Math.min(255,Math.max(0,128 + 1.51 * (at(x,y+4) - at(x,y-4))))
       out[k+1] = Math.min(255,Math.max(0,128 - 1.51 * (at(x+4,y) - at(x-4,y))))
     }
