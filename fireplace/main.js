@@ -2,12 +2,13 @@ import { Fire } from './simulation.js'
 import { Renderer } from './renderer.js'
 import { createControls } from './controls.js'
 import { HearthAudio } from './audio.js'
-import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, Resolution } from './settings.js'
+import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, Resolution, FrameMeter } from './settings.js'
 
 const version = document.querySelector('meta[name="fireplace-version"]').content
 const settings = readSettings()
 bookmark(settings)
 const resolution = new Resolution(settings)
+const meter = new FrameMeter()
 const sound = new HearthAudio()
 const fire = new Fire((...event) => {
   renderer?.event(...event)
@@ -21,7 +22,7 @@ let canvas = document.getElementById('hearth')
 let gl, renderer, ui, lock, recovery
 let generation = 0
 let dirty = true, lost = false, asleep = false
-let last, frames = 0, fps = 0, elapsed = 0, statusTime = 0, noticeTimer
+let last, statusTime = 0, noticeTimer
 let bedtime = settings.timer ? Date.now() + 60000 * settings.timer : 0
 
 function report(message, time = 2400) {
@@ -77,7 +78,7 @@ function updateUI() {
   const width = gl?.drawingBufferWidth ?? canvas.width
   const height = gl?.drawingBufferHeight ?? canvas.height
   ui?.update({
-    fps: fire.paused || lost ? 0 : fps, width, height,
+    fps: fire.paused || lost ? 0 : meter.fps, p95: meter.p95, width, height,
     scale: 100 * width * height / (innerWidth * innerHeight * devicePixelRatio ** 2),
     renderer: (gl ? 'WebGL 2 · ' + settings.quality : 'Canvas 2D') + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: fullscreen(),
@@ -133,6 +134,7 @@ function action(name,key,flush = false) {
         bedtime = settings.timer ? Date.now() + settings.timer * 60000 : 0
       }
       if (name === 'reset' || ['auto','scale','quality'].includes(key)) {
+        meter.reset()
         resolution.reset()
         resize()
       }
@@ -159,6 +161,7 @@ function action(name,key,flush = false) {
       break
     case 'pause':
       fire.paused = !fire.paused
+      meter.reset()
       if (fire.paused) allowSleep()
       break
     case 'fullscreen': toggleFullscreen(); break
@@ -205,15 +208,7 @@ function tick(now) {
     }
   }
   sound.update(fire,settings)
-  if (!fire.paused && delta > 0) {
-    elapsed += delta
-    frames++
-    if (elapsed >= 1) {
-      fps = frames / elapsed
-      elapsed = frames = 0
-      if (gl && resolution.sample(fps)) resize()
-    }
-  }
+  if (!fire.paused && delta > 0 && meter.sample(delta) && gl && resolution.sample(meter.fps)) resize()
   if (now - statusTime >= 300) {
     updateUI()
     statusTime = now
@@ -233,7 +228,7 @@ async function startGL(attempt) {
 
 function resumePlayback() {
   last = undefined
-  elapsed = frames = 0
+  meter.reset()
   checkSleep()
   if (!document.hidden && !lost && !asleep) {
     sound.resume()

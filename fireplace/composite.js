@@ -12,15 +12,21 @@ vec3 emission(float heat, float base, float root) {
   // Translucent amber soot at the outer boundary, then a luminous mantle
   // and a much cooler blue root where the volatiles first meet oxygen.
   float shell = smoothstep(.018,.24,heat);
-  float bright = smoothstep(.15,.51,heat);
-  float yellow = smoothstep(.06,.38,heat);
-  vec3 color = vec3(1.31, .221 + .58 * yellow, .037 + .45 * bright);
-  color += vec3(.16,.38,.45) * smoothstep(.24,.62,heat);
-  float core = smoothstep(.44,.82,heat);
-  color *= 1. - .41 * core;
-  float blue = smoothstep(.21,.58,heat) * base * (.31 + .91 * root);
-  return mix(color, vec3(.084,.23,.52), min(1.,blue))
-    * shell * (.46 + .68 * bright) * (1. - .78 * root);
+  float bright = smoothstep(.13,.53,heat);
+  float yellow = smoothstep(.06,.41,heat);
+  vec3 color = vec3(1.27, .223 + .52 * yellow, .042 + .32 * bright);
+  color += vec3(.14,.33,.36) * smoothstep(.26,.57,heat);
+  // The hot reaction sheet wraps around a more transparent interior.
+  // Leave a window through the middle of the largest tongues of gas.
+  float core = smoothstep(.37,.77,heat);
+  color *= 1. - .56 * core;
+  float blue = smoothstep(.21,.58,heat) * base * (.34 + .95 * root);
+  if (look == 2) {
+    float jet = smoothstep(.12,.5,heat) * smoothstep(.18,.82,base + .62 * root);
+    color = mix(color,vec3(.019,.396,1.14),jet);
+  }
+  return mix(color, vec3(.06,.31,.63), sat(blue))
+    * shell * (.48 + .65 * bright) * (1. - (look == 2 ? .48 : .74) * root);
 }
 
 void main() {
@@ -41,13 +47,15 @@ void main() {
     vec2 ripple = (turbulenceMap.xy - .5) * .017;
     ripple += (turbulenceMap.zw - .5) * .003;
     if (detail > 1) ripple += (noise4(p*8. - vec2(-.14,t*4.)).xy - .5) * .003;
-    plume = textureLod(field,q + ripple,0.);
+    // Finite exposure softens the hottest moving gas. The sharper
+    // foreground geometry is composited separately.
+    plume = textureLod(field,q + ripple,detail > 1 ? .79 : .31);
   } else plume = textureLod(field,q,0.);
   vec3 energy = max(vec3(0.),plume.rgb - .027);
   if (detail > 0) {
     vec3 fold = textureLod(field,q + (turbulenceMap.xy-.5)*.023 + vec2(.006,-.012),2.).rgb;
-    vec3 lead = clamp((plume.rgb - fold)*.31,vec3(-.075),vec3(.075));
-    energy = max(vec3(0.), energy * (.87 + .22 * turbulenceMap.x) + lead);
+    vec3 lead = clamp((plume.rgb - fold)*.25,vec3(-.075),vec3(.075));
+    energy = max(vec3(0.), energy * (.81 + .34 * turbulenceMap.x) + lead);
   }
   vec3 bloom = max(vec3(0.),mix(spill.rgb, broad, .55) - .018);
   float halo = dot(bloom,vec3(.66,.62,.59));
@@ -65,10 +73,10 @@ void main() {
   soot *= clearance;
   halo *= clearance;
   shimmer *= clearance;
-  vec3 blue = look == 2 ? vec3(.04,.13,.42) * smoothstep(.26,.58,energy.b) : vec3(0.);
+  float lower = look == 2 ? .45 : .39;
   rear = vec4((emission(energy.r,base,.5*young.r) + vec3(.15,.109,.081)*soot) * .6, shimmer.x + .502);
   middle = vec4(emission(energy.g,base,young.g) * .6, shimmer.y + .502);
-  front = vec4((emission(energy.b,max(base,.41),young.b) + blue) * .6, halo);
+  front = vec4(emission(energy.b,max(base,lower),young.b) * .6, halo);
 }`
 
 export const composite = `
@@ -105,7 +113,9 @@ void main() {
     color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.07,.92,.8);
     color += vec3(.013,.022,.031) * (1. - smoothstep(.04,.47,color.r));
   } else if (look == 2) {
-    color *= vec3(1.1,1.04,1.23);
+    // Preserve the cool roots even over incandescent charcoal.
+    float cobalt = smoothstep(-.03,.475,fire.b - fire.r);
+    color *= mix(vec3(1.03,1.,1.16),vec3(.27,.95,1.26),cobalt);
   } else if (look == 3) {
     float key = floor(sat(dot(color, vec3(.32,.54,.14))) * 8.) * .125;
     color = mix(vec3(.062,.024,.056), vec3(.87,.18,.062), smoothstep(.0,.5,key));

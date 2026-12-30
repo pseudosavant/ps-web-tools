@@ -255,7 +255,7 @@ export function createControls(settings, action) {
   }
 
   function renderStatus() {
-    const {fps, width, height, scale, renderer, full, paused, sound, remaining, sleep, asleep} = status
+    const {fps, p95, width, height, scale, renderer, full, paused, sound, remaining, sleep, asleep} = status
     const audible = sound && !settings.muted
     setButton(audio, audible ? 'sound' : 'muted', !soundSupported ? 'Sound unavailable'
       : audible ? 'Mute' : settings.muted ? 'Unmute' : 'Enable sound')
@@ -264,7 +264,8 @@ export function createControls(settings, action) {
     stats.hidden = !settings.diagnostics || !!asleep
     if (!stats.hidden || (!shade.hidden && page === 'graphics')) {
       const perf = `${(fps || 0).toFixed(1)} fps  ·  ${width} × ${height}  ·  ${Math.round(scale)}%`
-      setText(stats, `${perf}\n${renderer}`)
+      const timing = fps && p95 ? `\np95 frame time · ${p95.toFixed(1)} ms` : ''
+      setText(stats, `${perf}${timing}\n${renderer}`)
       setText(find('#monitor'), perf)
     }
     if (shade.hidden) return

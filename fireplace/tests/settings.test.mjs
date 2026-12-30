@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { defaults, dimensions, readSettings, sceneURL, Resolution } from '../settings.js'
+import { defaults, dimensions, readSettings, sceneURL, Resolution, FrameMeter } from '../settings.js'
 
 const address = 'https://example.org/tools/fireplace/?unrelated=1#old'
 const custom = {
@@ -48,4 +48,43 @@ test('pixel count, DPR and independent adaptive limits', () => {
   controller.settings.auto = false
   for (let i = 0; i < 12; i++) controller.sample(12)
   assert.equal(controller.scale,75)
+})
+
+test('adaptive sizing tolerates a single hitch and backs off after a failed increase', () => {
+  const r = new Resolution({...defaults})
+  const run = (seconds,fps) => {
+    for (let i=0; i<seconds; i++) r.sample(fps)
+  }
+  run(4,60)
+  run(1,42)
+  run(3,60)
+  assert.equal(r.scale,100)
+  run(1,30)
+  const stable = r.scale
+  assert.ok(stable <= 53)
+  run(10,60)
+  assert.ok(r.scale > stable)
+  run(3,43)
+  assert.equal(r.scale,stable)
+  run(40,60)
+  assert.equal(r.scale,stable)
+  run(6,60)
+  assert.ok(r.scale > stable)
+  r.reset()
+  assert.equal(r.scale,100)
+  run(5,51)
+  assert.ok(r.scale < 100)
+})
+
+test('the frame time percentile reveals stutter and resets across a pause', () => {
+  const meter = new FrameMeter()
+  for (let i = 0; i < 54; i++) assert.equal(meter.sample(1/60),false)
+  for (let i = 0; i < 3; i++) meter.sample(.034)
+  assert.equal(Math.round(meter.fps),57)
+  assert.equal(meter.p95,34)
+  meter.reset()
+  assert.equal(meter.fps,0)
+  for (let i = 0; i < 60; i++) meter.sample(1/60)
+  assert.equal(Math.round(meter.fps),60)
+  assert.equal(meter.p95.toFixed(1),'16.7')
 })

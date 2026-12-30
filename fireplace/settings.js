@@ -95,11 +95,14 @@ export class Resolution {
 
   reset() {
     this.scale = this.settings.scale
-    this.good = 0
+    this.good = this.slow = this.trial = 0
+    this.wait = 9
     this.cooldown = 1
   }
 
-  // Hysteresis and a longer promotion interval prevent oscillation at a preset boundary.
+  // Sample once per second. React to large drops immediately and give
+  // smaller dips time to resolve. A failed probe returns to the last
+  // stable size, then waits longer before spending more pixels again.
   sample(fps) {
     if (!this.settings.auto) return false
     if (this.cooldown > 0) {
@@ -107,14 +110,46 @@ export class Resolution {
       return false
     }
     const previous = this.scale
+    if (this.trial && --this.trial === 0) this.wait = 9
     this.good = fps >= 57 ? this.good + 1 : 0
-    if (fps < 48) this.scale = Math.max(25, Math.floor(previous * Math.max(0.52, fps / 58)))
-    if (this.good >= 9) {
+    this.slow = fps < 53 ? this.slow + 1 : 0
+    if (fps < 40 || (fps < 48 && this.slow >= 2) || this.slow >= 4) {
+      if (this.trial) this.wait = Math.min(180, Math.max(45, this.wait * 2))
+      const lower = this.trial && fps >= 40 ? this.stable : Math.floor(previous * Math.max(.52, fps / 59))
+      this.scale = Math.max(25, lower)
+      this.trial = this.slow = 0
+    } else if (this.good >= this.wait && previous < this.settings.scale) {
+      this.stable = previous
+      this.trial = 30
       this.scale = Math.min(this.settings.scale, Math.ceil(previous * 1.12))
       this.good = 0
     }
     if (previous === this.scale) return false
     this.cooldown = 1
+    return true
+  }
+}
+
+// Match the reported frame rate and 95th percentile to the same sample.
+// A high average can otherwise hide a noticeably uneven cadence on a TV.
+export class FrameMeter {
+  constructor() {
+    this.intervals = new Float32Array(512)
+    this.reset()
+  }
+
+  reset() {
+    this.fps = this.p95 = this.elapsed = this.count = 0
+  }
+
+  sample(delta) {
+    this.intervals[this.count++] = delta * 1000
+    this.elapsed += delta
+    if (this.elapsed < 1 && this.count < this.intervals.length) return false
+    this.fps = this.count / this.elapsed
+    const sorted = this.intervals.subarray(0, this.count).sort()
+    this.p95 = sorted[Math.ceil(.95 * this.count) - 1]
+    this.elapsed = this.count = 0
     return true
   }
 }

@@ -41,7 +41,9 @@ void main() {
   vec3 ember = coal * vec3(1.26,1.04,.79) * heat;
   ember += vec3(.28,.11,.016) * smoothstep(.52, 1.03, coal.r) * heat * heat;
   float mound = smoothstep(.6,1.,edge);
-  float shade = smoothstep(.0,.145,p.y) * .31 + .68 - .64 * mound;
+  float shade = smoothstep(.0,.145,p.y) * .35 + .72 - .64 * mound;
+  float scatter = smoothstep(.3,.86,coal.r) * heat * heat;
+  ember += vec3(.24,.174,.043) * scatter + vec3(.24,.063,.009) * heat;
   color = mix(color * (1. - .43 * mask), max(cold, ember) * shade, mask);
   float foot = length((vec2(abs(p.x),p.y) - vec2(.57,.026)) * vec2(11.,43.));
   color *= 1. - .79 * (1. - smoothstep(0.,1.,foot));
@@ -141,7 +143,8 @@ void main() {
     vec3 shard = texture(clinker,bed + vec2(.07 * st.x, .28 + .046 * st.y)).rgb;
     color += shard * vec3(1.05,.89,.75) * (.23 * coals + heat);
     color += vec3(.75,.33,.1) * heat * heat * vec3(1., heat, heat * heat);
-    color *= .51 + .49 * smoothstep(0.,.28,st.y);
+    color += vec3(.33,.161,.033) * heat * smoothstep(.38,.95,ash.g + .42 * heat);
+  color *= .6 + .4 * smoothstep(0.,.28,st.y);
     result = vec4(color,.3333);
     return;
   }
@@ -183,7 +186,7 @@ void main() {
   float flake = smoothstep(.46, .82, ridges) * (.35 + .65 * grain.b);
   float incidence = max(0., dot(normal, normalize(vec3(-world.x,.52-world.y,-world.z))));
   float uplight = lower * lower * coals * 1.2;
-  vec3 albedo = mix(raw * .49, vec3(.024 + .41 * ridges * ridges + .2 * flake), charred);
+  vec3 albedo = mix(raw * .49, vec3(.026 + .54 * ridges * ridges + .28 * flake), charred);
   float irradiance = lamp * (.38 + incidence * .95) + uplight + .75 * lit + rim * 1.12 * lamp;
   vec3 color = albedo * (vec3(.09,.085,.09) + irradiance * vec3(1.,.59,.34));
   color += rim * rim * fireColor * (lit * .38 + lamp * .11) * (.5 + fleck.z);
@@ -198,7 +201,8 @@ void main() {
   float cracks = checking * glow * (.28 + .88 * grain.z + .44 * fleck.x);
   cracks *= 1. - .69 * abs(st.z);
   color += vec3(1.64,.69,.094) * cracks * vec3(1.,cracks,cracks*cracks);
-  color += vec3(.31,.056,.008) * glow * (1. - smoothstep(.08,.39,channel)) * grain.x;
+  color += vec3(.51,.092,.012) * glow * (1. - smoothstep(.08,.39,channel)) * grain.x;
   color += vec3(1.,.22,.036) * glow * glow * (.075 + .83 * flake + .55 * rim);
+  color += vec3(.42,.14,.021) * lower * lower * (rim + .26) * coals * (.6 + .5 * fleck.y);
   result = vec4(color, tail.w / 3.);
 }`

@@ -47,11 +47,14 @@ vec2 wind(vec2 p, vec2 offset) {
   q.x += .029 * sin(13. * p.y - swirl + offset.y * 13.) * (.45 + p.y);
   vec2 eddies = whirl(.52 * q + offset + vec2(.047 * t, 0.));
   vec2 roll = whirl(1.31 * (q + eddies * .026) + offset + vec2(-.061 * t, -.14 * t));
-  vec2 flow = eddies * 1.03 + roll * .76;
-  if (detail > 0) flow += .33 * whirl(q * 3.25 + vec2(.17*t,.33*t) + offset);
+  // Lift the small eddies with the column so the edges fold without
+  // boiling in place. A second, finer wake breaks up long straight jets.
+  vec2 flow = eddies * 1.02 + roll * .81;
+  if (detail > 0) flow += .43 * whirl((q + roll * .051) * 3.25 + vec2(.17*t,-.45*t) + offset);
+  if (detail > 1) flow += .115 * whirl(6.3 * q + vec2(-.024*t,-.83*t) + offset);
   float h = smoothstep(.13, .67, p.y);
   // Inward entrainment increases with height. Hot gas accelerates upwards.
-  return vec2(flow.x * (.65 + .71 * h) - p.x * (.16 + h * .52),
+  return vec2(flow.x * (.79 + .51 * h) - p.x * (.16 + h * .52),
               .33 + .26 * air + .19 * power + flow.y * .83 + .12 * h);
 }
 
@@ -60,7 +63,7 @@ float feed(vec2 p, vec4 s, float width, float seed) {
   vec2 r = vec2(d.x, d.y - d.x * s.z);
   vec4 gas = noise4(vec2(.87 * p.x + seed, t * .092 + seed));
   float jet = .53 + .51 * gas.x + .24 * (gas.z - .5);
-  float ridge = 1. - smoothstep(.08, 1., sq(r.x / width) + sq((r.y + .055 * (gas.y - .5)) / .028));
+  float ridge = 1. - smoothstep(.08, 1., sq(r.x / width) + sq((r.y + .068 * (gas.y - .5)) / .028));
   return ridge * jet * s.w;
 }
 
@@ -75,8 +78,8 @@ void main() {
   vec3 body = vec3(rear.r, middle.g, front.b);
   vec4 eddies = noise4(1.45 * p + vec2(.03, -.91) * t);
   // Linear heat loss plus rapid cooling where fuel has mixed with air.
-  float fade = 1.34 / (.46 + .75 * power);
-  body -= dt * (fade * vec3(.87, 1.16, 1.54) + (eddies.xyz - .5) * 1.1
+  float fade = 1.25 / (.46 + .75 * power);
+  body -= dt * (fade * vec3(.91, 1.12, 1.46) + (eddies.xyz - .5) * 1.1
     + .8 * (1. - smoothstep(vec3(.0), vec3(.2), body)));
   vec3 fuel = vec3(0.);
   fuel.x = max(feed(p, source[0], .34, .03), feed(p, source[1], .31, .57));
@@ -94,7 +97,7 @@ void main() {
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
   vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;
   jets = jets * .55 + veins * .45;
-  fuel *= vec3(1.04, .92, .83) * (.71 + .42 * power) * smoothstep(vec3(.26), vec3(.73), jets);
+  fuel *= vec3(1.04, .96, .88) * (.75 + .42 * power) * smoothstep(vec3(.235), vec3(.715), jets);
   body = max(body, fuel);
   // Smoke is a longer lived tracer that gathers above cooling flames.
   float smoke = rear.a - dt * .44;
