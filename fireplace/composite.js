@@ -161,7 +161,7 @@ void main() {
         high = low;
       }
       // Carry each channel's near and far profile through the layer.
-      float lookBlue = look == 2 ? 12. : 1.;
+      float lookBlue = look == 2 ? 12. : .61;;
       for(int band=2; band>=0; band--) {
         if (live[band]==0.) continue;
         float phase = 5.*p.y-8.*stride+float(band+1)*(16./3.);
@@ -204,7 +204,10 @@ void main() {
           float tau = span*(6.12*carbon+3.8*haze);
           float stepVisibility = transmission/(1.+.5*tau);
           float glow = 37.*carbon*(.147+.26*fold.y+1.51*fold.z);
-          vec3 luminous = glow*spectrum*vec3(1.,.412,.173);
+          // Retain amber in translucent folds without tinting the
+          // near-white highlights at the hottest part of a sheet.
+          float white = sat((temperature-1850.)*.0028);
+          vec3 luminous = glow*spectrum*vec3(1.,.302+.117*white,.076+.091*white);
           luminous += vec3(.26,4.27,9.24)*root*lookBlue;
           luminous += vec3(.163,.098,.067)*haze;
           luminous *= span*stepVisibility;
@@ -296,7 +299,9 @@ void main() {
   // Sum overlapping radiance in approximate linear light. Preserve thin
   // golden layers over charred wood instead of clipping every intersection.
   vec3 flux = energyAt(rear,middle,front,surface.a);
-  float halo = haze.z * (1. - .65 * surface.a);
+  // A resolved solid hides most of the diffuse glow behind it.
+  // Fade with coverage so thin iron bars keep antialiased edges.
+  float halo = haze.z * (1. - .65 * surface.a) * (1.-.66*smoothstep(.01,.29,surface.a));
   vec3 color = sqrt(haze.w * surface.rgb * surface.rgb + flux);
   if (detail > 0) {
     vec3 soft = textureLod(scatter,q,2.).rgb;

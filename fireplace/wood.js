@@ -211,6 +211,12 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   color *= (1. - .87 * gap) * (1. - .46 * groove * charred) * (1. - .64 * pits * charred);
   color *= (.14 + .86 * occlusion) * (1. - (.22+.32*charred) * cap);
 
+  // The outer side of the billet faces away from the hottest gas.
+  // Keep the char opaque here, apart from the glowing cracks.
+  float wash = sat(.63*incidence+.83*fireSide.x+.45*uplight+.08*lit);
+  float cover = charred*sat(.37+1.13*base.z)*(1.-.71*wash);
+  color *= 1.-(.83-.4*ash)*cover;
+
   // A narrow hot core, redder exposed edges and a low diffuse glow just
   // inside the split. Ash insulates the remaining plate from the embers.
   float oxygen = .48 * grain.y + .32 * fleck.x + .36 * lower + .21 * skin.a
@@ -236,7 +242,13 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   // Keep the deepest slits dark until heat reaches the exposed grain.
   core *= 1.-.62*saw;
   core += split*edgeHeat*temp*(.14+.46*heat);
+  // Exposed charcoal can glow across the raised scales. Ash dulls
+  // the surface while an open seam still reveals the hot interior.
+  float scaleHeat = weathering*plate.a*(1.-seam)*(1.-.72*ash);
+  core += .49*heat*scaleHeat*smoothstep(.39,.795,.41*plate.b+.48*lower+.29*skin.a);
+  core *= 1.-cover*(.13+.36*split);
   float amber = smoothstep(.13,.91,core);
+  heat *= 1.-.79*cover;
   vec3 ember = core * vec3(1.18,.16 + .38 * amber,.023 + .091 * amber);
   ember += vec3(.53,.113,.023) * heat * heat * (.16 * groove + .44 * lifted + .63 * rim);
   ember += vec3(.33,.12,.036) * heat * frost * (.21 + .81 * edge);

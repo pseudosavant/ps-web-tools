@@ -39,7 +39,7 @@ On every preset the WebGL 2 renderer transports heat, wood gas, soot and smoke t
 
 Each viewing ray starts at the front of the fire and stops at the first solid surface. At each step, hot soot adds warm light and smoke absorbs some of the light from farther back. A faint blue component follows fresh gas near the reaction zone. These are visual approximations. The model does not calculate oxygen transport or physical temperatures.
 
-Each log tracks heat, charring and ash around its surface. Hot patches release gas. In turn the moving gas heats the wood, deepens scorch marks and lifts ash. As the core weakens the log breaks open. Both pieces settle independently. The airflow, shadows and sparks follow those moving surfaces.
+Each log tracks heat, charring and ash around its surface. Hot patches release gas. In turn the moving gas heats the wood, deepens scorch marks and lifts ash. As the core weakens the log breaks open. Both pieces settle independently. The airflow, shadows and sparks follow those moving surfaces. Coals under the grate retain heat, accumulate ash and brighten where a log lands.
 
 The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. Original generated still textures supply surface detail. The renderer tracks the changing position and energy of three regions of the fire to light the room and cast moving shadows. Flames, sparks, heat haze and stereo sound are synthesized during playback.
 
@@ -49,11 +49,11 @@ The front-facing room uses a mesh for the firebox, projecting mantel, supports, 
 | Balanced | 576 × 360 | 160 × 112 × 24 | 64 × 40 × 12 with four pressure iterations |
 | Quality | 832 × 520 | 208 × 144 × 32 | 96 × 60 × 20 with eight pressure iterations |
 
-The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. Three finer tracers start where fresh wood gas enters the volume at different depths. A single pass finds this gas and marks empty space the renderer can skip. Each ray samples up to 12, 18 or 24 points depending on the preset.
+The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. Three finer tracers start where fresh wood gas enters the volume at different depths. Each follows the projected flow at the local center of heat. Stronger vortices add smaller folds. The same pass marks empty space the renderer can skip. Each ray samples up to 18, 27 or 36 points depending on the preset.
 
 The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
 
-**Settings → Graphics → Anti-aliasing** smooths the outlines of the wood, grate and surround. Auto uses up to 4× MSAA for Balanced and Quality at 1080p when the device supports it. Performance and larger render sizes use FXAA, which requires less memory. The label beneath the buttons shows the active method. Choose Off for a comparison. A bookmark saves your selection. Auto adapts to the device opening the link.
+**Settings → Graphics → Anti-aliasing** smooths the outlines of the wood, grate and surround. Auto uses up to 4× MSAA for Balanced and Quality at 1080p when the device supports it. In wide views, the renderer keeps multisampling around the wood, grate and coals. Blocks uses it across the whole scene. Performance and larger render sizes use FXAA, which requires less memory. The label beneath the buttons shows the active method. Choose Off for a comparison. A bookmark saves your selection. Auto adapts to the device opening the link.
 
 The performance overlay reports the actual drawing buffer, frame rate, p95 frame time and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
 
