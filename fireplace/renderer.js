@@ -1,4 +1,5 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
+import { accelerate, project } from './flow.js'
 import { solidVertex, solid, room } from './materials.js'
 import { radiance, composite, sparksVertex, sparks } from './composite.js'
 import { buildGeometry, pile, Supports } from './geometry.js'
@@ -16,7 +17,7 @@ const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
-  exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16
+  exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17
 }
 
 function program(gl, vs, fs) {
@@ -56,9 +57,10 @@ function texture(gl, wrap = false, mip = true) {
   return tex
 }
 
-function target(gl, width, height, depth) {
-  const tex = texture(gl, false, !depth)
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+function target(gl, width, height, depth, flatFormat) {
+  const tex = texture(gl, false, !depth && !flatFormat)
+  if (flatFormat) gl.texStorage2D(gl.TEXTURE_2D,1,flatFormat,width,height)
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
   const fb = gl.createFramebuffer()
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
@@ -68,7 +70,7 @@ function target(gl, width, height, depth) {
     gl.bindRenderbuffer(gl.RENDERBUFFER, rb)
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, width, height)
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb)
-  } else {
+  } else if (!flatFormat) {
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.generateMipmap(gl.TEXTURE_2D)
   }
@@ -157,9 +159,12 @@ export class Renderer {
 
   async init() {
     const gl = this.gl
+    this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
     this.requested = this.scene = this.settings.scene
     const bitmaps = Promise.all(['char','wood','coals',this.scene,this.scene+'-wide'].map(image))
     this.plume = program(gl, vertex, advect)
+    this.accelerate = program(gl,vertex,accelerate)
+    this.project = program(gl,vertex,project)
     this.room = program(gl, vertex, room)
     this.bounce = program(gl, architectureVertex, bounce)
     this.measure = program(gl, vertex, measure)
@@ -195,11 +200,9 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false)
     gl.activeTexture(gl.TEXTURE16)
-    this.emitters = target(gl,3,1,false)
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+    this.emitters = target(gl,3,1,false,gl.RGBA8)
     gl.activeTexture(gl.TEXTURE11)
-    this.shadow = target(gl,256,144,false)
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+    this.shadow = target(gl,256,144,false,gl.RGBA8)
     gl.activeTexture(gl.TEXTURE0)
   }
 
@@ -271,6 +274,15 @@ export class Renderer {
       this.current = target(gl,width,height,false)
       this.next = target(gl,width,height,false)
       this.layers = lighting(gl,width*2,height*2)
+      this.flow?.release()
+      this.scratch?.release()
+      gl.activeTexture(gl.TEXTURE17)
+      const w = [8,128,192][detail], h = w * 5 / 8
+      const format = this.halfFloat && detail ? gl.RGBA16F : gl.RGBA8
+      this.scratch = target(gl,w,h,false,format)
+      this.flow = target(gl,w,h,false,format)
+      gl.clearBufferfv(gl.COLOR,0,new Float32Array(4).fill(128/255))
+      gl.activeTexture(gl.TEXTURE0)
       this.warm = true
     }
     this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
@@ -322,8 +334,37 @@ export class Renderer {
     if (pass.detail) gl.uniform1i(pass.detail, this.detail)
   }
 
+  currents(dt) {
+    const { gl, accelerate, project } = this
+    const sweeps = this.detail === 1 ? 4 : 8
+    gl.activeTexture(gl.TEXTURE17)
+    gl.viewport(0,0,this.flow.width,this.flow.height)
+    for (let i = -1; i <= sweeps; i++) {
+      if (i === -1) {
+        this.use(accelerate)
+        gl.uniform1f(accelerate.dt,Math.min(.04,dt))
+        gl.uniform4fv(accelerate.logs,this.beams)
+      } else {
+        if (i === 0) this.use(project)
+        gl.uniform1i(project.stage,i === 0 ? 0 : i === sweeps ? 2 : 1)
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER,this.scratch.fb)
+      gl.bindTexture(gl.TEXTURE_2D,this.flow.tex)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+      const tmp = this.flow
+      this.flow = this.scratch
+      this.scratch = tmp
+    }
+    gl.bindTexture(gl.TEXTURE_2D,this.flow.tex)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
   simulate(dt) {
     const { gl, plume } = this
+    if (this.detail && dt && !this.warm) {
+      gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
+      this.currents(dt)
+    }
     this.use(plume)
     gl.uniform4fv(plume.source, this.source)
     gl.viewport(0,0,this.next.width,this.next.height)

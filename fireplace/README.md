@@ -27,11 +27,19 @@ Start with the full mantel. In **Settings → View**, choose **Hearth** to move 
 
 Bookmark the address bar at any time or use **Copy link** to send the same configuration to a TV. The URL updates as you adjust the controls. A bookmark restores the settings independently of device preferences and starts a fresh fire. A saved timer restarts with its full duration. Full screen and playback position are temporary.
 
-Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=stone&zoom=125&frameY=58&ambience=rain). The `preset=1` parameter supplies a fixed baseline, so only changes need to appear in the URL. Opening the plain address uses your last local settings without a sleep timer. The same framing values work on different displays. The visible area depends on the aspect ratio.
+Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=stone&zoom=195&frameY=34&ambience=rain). The `preset=1` parameter supplies a baseline, so only changes need to appear in the URL. Opening the plain address uses your last local settings without a sleep timer. The same framing values work on different displays. The visible area depends on the aspect ratio.
 
 ## Graphics
 
-The WebGL 2 renderer advects three layers of hot gas at a resolution set by the graphics preset. It draws split wood meshes and a forged grate, then composites fire, smoke, heat haze and sparks. The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. The surface detail comes from original generated still textures. Three samples of the flame column drive shifting shadows and reflections across the room. The flames and stereo sound are synthesized during playback. A simpler Canvas 2D renderer runs when WebGL 2 is unavailable.
+The WebGL 2 renderer moves three layers of hot gas through the firebox. Each log tracks temperature, charring and ash around its surface. Hot patches release gas as the wood settles. The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. Original generated still textures supply surface detail. The renderer tracks the changing position and energy of three regions of the fire to light the room and cast moving shadows. Flames, sparks, heat haze and stereo sound are synthesized during playback. A simpler Canvas 2D renderer runs when WebGL 2 is unavailable.
+
+| Preset | Flame grid | Airflow |
+| --- | --- | --- |
+| Performance | 384 × 240 | Turbulent draft |
+| Balanced | 576 × 360 | Draft plus a 128 × 80 velocity grid and four pressure iterations |
+| Quality | 832 × 520 | Draft plus a 192 × 120 velocity grid and eight pressure iterations |
+
+The velocity grid models buoyancy and air moving around the wood. All three layers share this two-dimensional current. Each layer also has its own smaller eddies.
 
 The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
 
