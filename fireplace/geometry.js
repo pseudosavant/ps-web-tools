@@ -245,30 +245,50 @@ function grate(vertices, indices) {
   // Wrapping the corners gives the forged bars a narrow firelit bevel.
   const profile = [[-1,-.63],[-.63,-1],[.63,-1],[1,-.63],[1,.63],[.63,1],[-.63,1],[-1,.63]]
   function bar(begin, end, r, thickness = r) {
-    const axis = unit(end.map((n, i) => n - begin[i]))
+    const line = end.map((n,i) => n - begin[i])
+    const length = Math.hypot(...line)
+    const axis = unit(line)
     const up = Math.abs(axis[1]) > .9 ? [1,0,0] : [0,1,0]
     const side = unit(cross(axis, up))
     const top = cross(side, axis)
     const base = vertices.length / 6
-    for (const p of [begin, end]) {
+    const edge = Math.min(.16,.27*r/length)
+    const rows = Math.ceil(length/.029) + 4
+    for (let j=0; j<=rows; j++) {
+      const bevel = Math.min(j,rows-j)
+      const size = bevel === 0 ? .67 : bevel === 1 ? .91 : 1
+      const k = bevel < 2 ? (j < 2 ? j*edge*.5 : 1 - bevel*edge*.5)
+        : edge + (1-2*edge)*(j-2)/(rows-4)
+      const p = begin.map((n,i) => n+k*line[i])
+      // Small changes in section and rake catch light on the hammer marks.
+      const scale = size*(1 + .029*Math.sin(198*k*length + base))
       for (const [u, v] of profile) {
-        const xyz = p.map((n, i) => n + r * top[i] * u + thickness * side[i] * v)
-        vertices.push(...xyz, 0, 0, 0)
+        const angle = .043*Math.sin(j*.66+base+v)
+        const xyz = p.map((n,i) => n + scale*(r*top[i]*(u+angle*v) + thickness*side[i]*(v-u*angle)))
+        vertices.push(...xyz, size, scale, k)
       }
-    }
-    for (let i = 0; i < 8; i++) {
-      const a = base + i, b = base + (i + 1) % 8
-      indices.push(a,b,b+8, b+8,a+8,a)
-      if (i > 0 && i < 7) indices.push(base,a,b, base+8,b+8,a+8)
+      const row = base+j*8
+      for (let i = 0; i < 8; i++) {
+        const a = row + i, b = row + (i + 1) % 8
+        if (j) indices.push(a-8,b-8,b, b,a,a-8)
+        if (i > 0 && i < 7) {
+          if (!j) indices.push(row,a,b)
+          else if (j === rows) indices.push(row,b,a)
+        }
+      }
     }
   }
   grateBars(bar)
+  for (let i=-3; i<=3; i++) {
+    const x = i*.1585
+    bar([x,.172,.405],[x,.172,.413],.0065)
+  }
 }
 
 export function grateBars(bar) {
   for (let i = -3; i <= 3; i++) {
     const x = i * .158
-    const y = Math.abs(i) === 3 ? .334 : .292
+    const y = Math.abs(i) === 3 ? .334 : .292 + .004*Math.sin(3.7*i+.35)
     bar([x, .18, -.31], [x, .18, .375], .0105)
     bar([x, .166, .375], [x * 1.054, y, .418], .0115)
     if (Math.abs(i) === 3) {
@@ -280,7 +300,33 @@ export function grateBars(bar) {
   bar([-.49, .17, -.26], [.49, .17, -.26], .013)
 }
 
-// Shards of clinker break up the ground plane. The elliptical distribution
+export function bedHeight(x,z) {
+  const r2 = (x/.609)**2 + ((z-.028)/.405)**2
+  return .081 + .068*Math.max(0,1-r2)
+}
+
+// The mound under the grate buries the bases of the loose fragments.
+// Give it a ragged edge and real depth to intercept flames near the floor.
+function mound(vertices,indices,random) {
+  const rings = 52, sides = 204
+  const center = vertices.length/6
+  vertices.push(0,bedHeight(0,.028),.028,-1,.5,0)
+  for (let i=1; i<=rings; i++) {
+    const r = i/rings
+    for (let j=0; j<sides; j++) {
+      const a = j*2*Math.PI/sides
+      const edge = 1 + .019*Math.sin(11*a) + .012*Math.sin(27*a) + .009*Math.sin(41*a)
+      const x = .609*r*Math.cos(a)*edge
+      const z = .028+.405*r*Math.sin(a)*edge
+      const v = vertices.length/6, next = j === sides-1 ? v-sides+1 : v+1
+      vertices.push(x,bedHeight(x,z)+.006*(random()-.5),z,-1,random(),r)
+      if (i === 1) indices.push(center,next,v)
+      else indices.push(v-sides,next,v, v-sides,next-sides,next)
+    }
+  }
+}
+
+// Shards of clinker break up the bed. The elliptical distribution
 // has a glowing, high center and trails off into scattered ash at the sides.
 function fragments(vertices, indices) {
   let seed = 736
@@ -292,27 +338,29 @@ function fragments(vertices, indices) {
     const a = random() * 2 * Math.PI
     const r = Math.sqrt(random())
     const x = .552 * Math.cos(a) * r, z = .091 + .325 * Math.sin(a) * r
-    const y = .106 + .052 * (1 - r * r) - .052 * Math.max(0, z)
-    const size = .005 + .022 * random() ** 2
+    const y = bedHeight(x,z)
+    const size = .005 + .020 * random() ** 2
     const shape = .85 + 1.32 * random()
     const spin = 2 * Math.PI * random()
     const heat = .45 + random() * .65 - .44 * r * r
     const s = Math.sin(spin), c = Math.cos(spin)
     const v = vertices.length / 6
-    for (let row = 0; row < 2; row++) {
+    for (let row = 0; row < 3; row++) {
       for (let j = 0; j < 7; j++) {
-        const t = j * (Math.PI * 2 / 7) + .51 * row
-        const radius = size * (.68 + .47 * random()) * (1 - .38 * row)
+        const t = j * (Math.PI * 2 / 7) + .22 * row
+        const radius = size * (.67 + .55 * random()) * (row === 2 ? .54 : row ? .93 : 1)
         const dx = Math.cos(t) * radius * shape, dz = Math.sin(t) * radius
-        vertices.push(x + c*dx - s*dz, y + size * (row * .74 + random() * .52 - .63),
-          z + s*dx + c*dz, heat, row, random())
-        const k = v + j, next = v + (j + 1) % 7
-        if (row) indices.push(k+7,next+7,v+14)
+        const slope = row === 0 ? 1 : row === 1 ? .89 : .44
+        vertices.push(x + c*dx - s*dz, y + size * (row * .55 + random() * .34 - .75) - .003,
+          z + s*dx + c*dz, heat, slope*Math.cos(t+spin), slope*Math.sin(t+spin))
+        const k = v + row*7 + j, next = v + row*7 + (j + 1) % 7
+        if (row === 2) indices.push(k,next,v+21)
         else indices.push(k, k+7, next, k+7, next+7, next)
       }
     }
-    vertices.push(x, y + size * .84, z, heat, 1, random())
+    vertices.push(x, y + size * .75 - .003, z, heat, 0, 0)
   }
+  mound(vertices,indices,random)
 }
 
 export function buildGeometry() {

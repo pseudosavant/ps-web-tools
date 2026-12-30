@@ -2,6 +2,7 @@ import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project, grids } from './flow.js'
 import { gasVolume, volume } from './volume.js'
 import { solidVertex, solid, roomVertex, room } from './materials.js'
+import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, fractureU, pile, Sections } from './geometry.js'
@@ -202,6 +203,7 @@ export class Renderer {
       if (i === 3) this.surround = handle
       if (i === 4) this.exterior = handle
       if (img) this.upload(img)
+      if (i === 0) this.makeCharcoal(handle,img)
     })
     gl.activeTexture(gl.TEXTURE22)
     texture(gl,false,false)
@@ -223,6 +225,22 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE18)
     this.glare = target(gl,384,240,false)
     gl.activeTexture(gl.TEXTURE0)
+  }
+
+  makeCharcoal(source,img) {
+    const gl = this.gl
+    const pass = program(gl,vertex,coating)
+    gl.activeTexture(gl.TEXTURE0)
+    const atlas = target(gl,img.naturalWidth,img.naturalHeight,false)
+    gl.viewport(0,0,atlas.width,atlas.height)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+    gl.deleteFramebuffer(atlas.fb)
+    gl.deleteProgram(pass.handle)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D,atlas.tex)
+    gl.deleteTexture(source)
   }
 
   buildRoom() {

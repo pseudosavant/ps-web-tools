@@ -1,4 +1,4 @@
-import { fractureU, grateBars } from './geometry.js'
+import { bedHeight, fractureU, grateBars } from './geometry.js'
 
 // One oriented quad per ember. The three attributes hold its projected
 // position, the path across the exposure, and the cooling light it emits.
@@ -190,6 +190,7 @@ function drift(e, dt, now, lift, logs, bars) {
   e.vz += dt * az
   impact(e,logs,bars,dt,x,y,z)
   const next = 1 - e.z / 3.1
+  if (heavy && bars) e.bed = .5 + (bedHeight(e.x,e.z) + e.size - .5)/next
   e.x /= next
   e.y = .5 + (e.y-.5)/next
   if (heavy && e.y <= e.bed) {

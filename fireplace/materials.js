@@ -124,6 +124,7 @@ layout(location=1) in vec3 tex;
 uniform vec4 tail;
 uniform vec4 wood;
 uniform sampler2D charcoal;
+uniform sampler2D clinker;
 uniform vec4 logs[28];
 uniform float cuts[7];
 uniform int piece;
@@ -179,6 +180,13 @@ void main() {
     st = tex;
     radial = vec3(0.);
     occlusion = 1.;
+    if (tex.x < -.5) {
+      float shade = textureLod(clinker,vec2(pos.x/1.29+.5,.55-pos.z),3.).g;
+      world.y += .016*(.42-shade)*(1.-smoothstep(.8,1.,tex.z));
+    } else if (tail.w > 3.5) {
+      radial = vec3(tex.y,sqrt(max(0.,1.-dot(tex.yz,tex.yz))),tex.z);
+      st.y = radial.y;
+    }
   } else {
     float cut = cuts[piece];
     bool second = tex.x > cut;
@@ -259,17 +267,34 @@ void main() {
     vec4 ash = noise4(p * vec2(6.,13.));
     float grain = noise4(p * 23.).b;
     float pulse = noise4(p * 1.84 + vec2(.031,-.019)*t).r;
-    float heat = sat(st.x + .34 * pulse + .16 * ash.y - .18 * st.y - .21 * grain) * coals;
-    float dust = smoothstep(.31,.83,st.z + .13 * ash.x) * (.26 + .74 * grain);
-    float top = max(0.,n.y);
-    vec3 color = vec3(.039,.032,.027) + vec3(.82,.61,.51) * top * dust * .59;
-    color *= (.13 + lamp + lit) * (.64 + .45 * ash.w);
+    if (st.x < -.5) {
+      vec2 bed = vec2(world.x/1.29+.5,.55-world.z);
+      vec3 c = texture(clinker,bed).rgb;
+      float front = smoothstep(.68,1.,st.z);
+      float crust = smoothstep(.42,.84,.47*st.y+.53*grain+.19*front-.27*c.g);
+      float glow = coals*(1.04 + .61*(pulse-.5) + .42*(ash.g-.5)) * (1.-.77*front);
+      vec3 color = c * vec3(1.22,.91,.68)*glow;
+      color += vec3(.36,.13,.021)*glow*glow*(.65+c.r);
+      color *= .73 + .4*abs(n.z) + .16*st.y;
+      color = mix(color,vec3(.31,.27,.25)*(.09+lamp+.42*lit),.72*crust);
+      color += .084*c*(.43+lamp);
+      color = mix(color,vec3(.17,.077,.038)*lamp,smoothstep(.94,1.,st.z));
+      result = vec4(color,(world.z+.65)/1.4);
+      return;
+    }
+    vec3 flake = normalize(mix(n,radial,.72));
+    float top = max(0.,flake.y);
+    float dust = smoothstep(.29,.82,.53*ash.x+.47*grain+.19*top-.16*st.x);
+    float heat = sat(st.x + .35*pulse + .16*ash.y - .23*top - .26*grain) * coals;
+    vec3 color = vec3(.047,.035,.032) + vec3(.76,.64,.56) * top * dust * .44;
+    color *= (.18 + .67*lamp + .63*lit) * (.62 + .54*ash.w);
     vec2 bed = vec2(p.x / 1.38 + .5,(p.y - .004) * 3.98);
     vec3 shard = texture(clinker,bed + vec2(.07 * st.x, .28 + .046 * st.y)).rgb;
-    color += shard * vec3(1.05,.89,.75) * (.23 * coals + heat);
-    color += vec3(.75,.33,.1) * heat * heat * vec3(1., heat, heat * heat);
-    color += vec3(.33,.161,.033) * heat * smoothstep(.38,.95,ash.g + .42 * heat);
-    color *= .6 + .4 * smoothstep(0.,.28,st.y);
+    float recess = 1.-.74*dust*top;
+    color += shard * vec3(1.05,.79,.59) * (.17 * coals + heat) * recess;
+    color += vec3(.75,.33,.1) * heat * heat * vec3(1., heat, heat * heat) * recess;
+    color += vec3(.38,.161,.033) * heat * smoothstep(.38,.95,ash.g + .42 * heat);
+    color *= .67 + .33 * smoothstep(0.,.44,st.y);
     result = vec4(color,(world.z+.65)/1.4);
     return;
   }
@@ -281,11 +306,13 @@ void main() {
     float reflectance = .036 + .012 * scale + .38 * max(0.,dot(n,dir)) + .49 * edge;
     float bounce = .17 * max(0.,-n.y) + .24 * max(0.,n.y);
     float dapple = .44 + .38 * scale + .59 * grit.z;
-    float forge = (reflectance + bounce) * (lit * .72 + lamp * .77);
+    float forge = (reflectance + bounce) * (lit * .61 + lamp * .69);
     vec3 eye = normalize(vec3(0.,.5,3.1) - world);
-    float gloss = pow(sat(dot(reflect(-dir,n),eye)),19.) * nearest.w;
-    vec3 iron = dapple * (vec3(.023,.021,.025) + forge * fireColor);
-    iron += vec3(.55,.37,.21) * gloss * (.6 + .81 * grit.x);
+    float gloss = pow(sat(dot(reflect(-dir,n),eye)),17.) * nearest.w;
+    float oxide = texture(charcoal,fract(world.xy*vec2(.76,1.44)+world.z+.5)).g;
+    vec3 iron = dapple * (vec3(.025,.021,.025) + forge * fireColor) * (.58+.91*oxide);
+    iron += vec3(.63,.39,.21) * gloss * (.51 + .76 * grit.x);
+    iron += vec3(.17,.071,.029)*coals*(1.-st.x)*(.33+grit.b);
     iron *= .42 + .58 * smoothstep(.12,.37,world.z);
     result = vec4(iron,(world.z+.65)/1.4);
     return;
