@@ -68,3 +68,35 @@ test('a split leaves two capped pieces without any triangle spanning the gap', (
     assert.equal(caps.size, 2)
   }
 })
+
+test('intact logs skip exactly the buried caps and both checks meet their cut edges', () => {
+  for (const {offset, count, intact, checks} of logs) {
+    const rim = [new Map(),new Map()]
+    assert.ok(intact > 0 && intact < count)
+    assert.equal(intact % 3,0)
+    for (let i=0; i<count; i++) {
+      const k = 6 * indices[offset/2+i]
+      const u = vertices[k+3], v = vertices[k+4], cap = vertices[k+5]
+      assert.equal(Math.abs(cap) === 2, i >= intact)
+      if (u === 0 || u === 1) rim[u].set(v,(rim[u].get(v) || 0) | (cap ? 1 : 2))
+    }
+    for (const end of [0,1]) {
+      assert.equal(rim[end].get(checks[end]),3)
+      assert.ok(checks[end+2] > 0 && checks[end+2] < .35)
+    }
+  }
+})
+
+test('iron bar caps face the same way as their adjoining bevels', () => {
+  const {offset, count} = parts[pile.length]
+  const edges = new Set()
+  for (let i=offset/2; i<offset/2+count; i+=3) {
+    for (let j=0; j<3; j++) {
+      const a = indices[i+j], b = indices[i+(j+1)%3]
+      const edge = a*65536+b
+      assert.ok(!edges.has(edge))
+      if (!edges.delete(b*65536+a)) edges.add(edge)
+    }
+  }
+  assert.equal(edges.size,0)
+})

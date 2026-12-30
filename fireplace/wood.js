@@ -54,6 +54,9 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   if (cap > .5) bark.y = fract(atan(st.x - .5,.5 - st.y + .00001) * .15915494);
   vec2 sampleAt = vec2((.5+47.*sat(bark.x))/48., (float(piece)*16.+.5+15.*bark.y)/112.);
   vec4 skin = textureLod(thermal,sampleAt,0.);
+  // Rounded outer faces keep bark. The two flatter faces expose the
+  // lighter fibres even before the log has been heated.
+  float rind = smoothstep(.82,.99,dot(radial,radial)) * (1.-cap);
   vec3 base = normalize(mix(normalize(radial), geometric, .29));
   float lower = sat(.51 - .62 * base.y);
   float rim = sq(1. - abs(base.z));
@@ -80,7 +83,9 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float pits = 1. - smoothstep(.035,.17,chips);
   float age = skin.g + .35 * (grain.r-.5) + .17 * (fleck.g-.5) + .065 * lower;
   age -= .36 * (1. - shell);
-  float charred = smoothstep(.26,.62,age);
+  rind = smoothstep(.08,.94,rind+.31*(grain.w-.5)+.25*(fleck.x-.5));
+  float charred = smoothstep(.26,.62,age-.021*rind);
+  float husk = sat(.56*scale+.57*chips-.43*plate.r+.43*(grain.z-.5));
   float fracture = broken * (1. - smoothstep(.004,.052,abs(bark.x-wood.x)));
   float weathering = smoothstep(.35,.82,age) * shell * (1.-.81*cap);
   float seam = sat(plate.r*(.47+.88*weathering));
@@ -88,24 +93,27 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float check = 1. - smoothstep(.045,.32,(scale+.014) / (.117+bank));
   check *= smoothstep(.053,.21,bank) * shell * charred;
 
-  // A drying split follows one fibre bundle into the end grain. Heat
-  // advances its tip. Local chips interrupt the lip at much finer scales.
+  // Continue each drying check through the actual notch in the rim.
+  // Shrinkage advances the two tips from opposite ends of the log.
   float split = 0.;
   if (detail > 0) {
-    vec4 fibre = noise4(vec2(.9 * bark.x,wood.w));
-    float fromEnd = wood.w > .5 ? bark.x : 1. - bark.x;
-    float path = .27 + .46 * fract(wood.w * 5.37) + .029 * (fibre.g-.5)
-      + .006 * (fibre.b-.5) + .004 * (fleck.z-.5);
+    float fromEnd = min(bark.x,1.-bark.x);
+    vec2 notch = bark.x < .5 ? cutProfile.xz : cutProfile.yw;
+    vec4 fibre = noise4(vec2(.9*bark.x,wood.w));
+    float path = notch.x + smoothstep(0.,.18,fromEnd) *
+      (.016*(fibre.g-.5) + .005*(fibre.b-.5) + .003*(fleck.z-.5));
     float distanceToSplit = abs(bark.y-path) * mix(1.,radius,cap);
-    float width = (.0065 + .0032 * fibre.a - .004 * raw.g) * splitWidth;
-    width *= smoothstep(-.15,.37,.17 + .85 * skin.g - fromEnd + .12 * (fibre.x-.5));
-    float aa = min(.005,.52*fwidth(distanceToSplit)) + .00036;
-    split = (1. - smoothstep(width-aa,width+aa,distanceToSplit)) * sat(width/aa);
-    split *= 1. - cap * (1. - smoothstep(.11,.51,radius));
+    float reach = notch.y + .149*skin.g + .036*(fibre.x-.5);
+    float width = (.0043 + .0032*fibre.a + .0038*skin.g) * splitWidth;
+    width *= smoothstep(0.,.136,reach-fromEnd);
+    float aa = min(.009,.52*fwidth(distanceToSplit)) + .00036;
+    split = (1.-smoothstep(width-aa,width+aa,distanceToSplit))*sat(width/aa);
+    split *= mix(1.,smoothstep(.16,.44,radius),cap);
   }
   if (cap > .5) {
     vec2 knot = (st.xy-.5) * vec2(1.,1.13) + .11 * (wood.w-.5);
-    float rings = sin(208. * (length(knot) + .019 * grain.x + .006 * fleck.z));
+    float phase = 208. * (length(knot) + .019 * grain.x + .006 * fleck.z);
+    float rings = sin(phase) * (1.-smoothstep(1.4,3.3,fwidth(phase)));
     raw = mix(raw,vec3(.58,.37,.19),.64) * (.9 + .14 * rings);
   }
   float crack = max(check,split);
@@ -130,7 +138,8 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     vec3 rx = cross(dy,base), ry = cross(base,dx);
     float relief = .006 * bank + .004 * plateHeight + .0012 * scale - .002 * groove
       + .00145 * chips - .00081 * pits + .0027*weathering*(plate.a - seam);
-    float height = mix(.0012 * raw.g,relief * shellRelief,charred) - .003 * split;
+    float fibre = .0034*raw.g + rind*(.0024*husk-.0013*plate.r);
+    float height = mix(fibre,relief*shellRelief,charred) - .003 * split;
     float det = dot(dx,rx);
     vec3 slope = (dFdx(height)*rx + dFdy(height)*ry) * sign(det) / max(.00000001,abs(det));
     normal = normalize(base - slope * inversesqrt(1. + .54 * dot(slope,slope)));
@@ -141,7 +150,9 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float uplight = coals * (.39 * lower + .81 * bed * lower);
   float soot = (.023 + .12 * plateHeight + .107 * scale + .12 * lifted + .14 * chips)
     * (1.-.58*weathering*(1.-plate.a));
-  vec3 timberColor = raw * vec3(.63,.55,.47) * (1. - .54 * smoothstep(.06,.44,age));
+  vec3 timberColor = raw * vec3(.87,.81,.73);
+  vec3 barkColor = (.174+.325*husk)*vec3(.91,.78,.68)*(.42+1.41*raw.g);
+  timberColor = mix(timberColor,barkColor,rind)*(1.-.56*smoothstep(.06,.46,age));
   vec3 albedo = mix(timberColor,vec3(soot),charred);
   albedo = mix(albedo,vec3(.81,.77,.73) * (.65 + .5 * chips),ash);
   float lux = lamp * (.13 + .84 * incidence + .28 * rake + .66 * rim)
@@ -150,7 +161,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     + uplight * vec3(1.,.39,.132));
   color += vec3(.35,.18,.08) * (lamp + fireSide.x) * rim * rim * (.32 + lifted);
   color *= (1. - .87 * gap) * (1. - .46 * groove * charred) * (1. - .64 * pits * charred);
-  color *= (.14 + .86 * occlusion) * (1. - .54 * cap);
+  color *= (.14 + .86 * occlusion) * (1. - (.22+.32*charred) * cap);
 
   // A narrow hot core, redder exposed edges and a low diffuse glow just
   // inside the split. Ash insulates the remaining plate from the embers.

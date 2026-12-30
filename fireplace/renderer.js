@@ -669,20 +669,21 @@ export class Renderer {
     gl.uniform4fv(solid.logs,this.sections.data)
     // Draw the grate and visible wood before shading the bed beneath it.
     const bars = this.parts[pile.length], bed = this.parts[pile.length+1]
-    gl.uniform4f(solid.tail,0,0,0,3)
-    gl.drawElements(gl.TRIANGLES,bars.count,gl.UNSIGNED_SHORT,bars.offset)
+    gl.uniform4f(solid.cutProfile,0,0,0,3)
     gl.enable(gl.CULL_FACE)
+    gl.drawElements(gl.TRIANGLES,bars.count,gl.UNSIGNED_SHORT,bars.offset)
     for (const i of woodOrder) {
       const part = this.parts[i]
       const log = state.logs[i]
       if (log.visibility < .001) continue
       gl.uniform1i(solid.piece,i)
-      gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
+      gl.uniform4fv(solid.cutProfile,part.checks)
       gl.uniform4f(solid.wood,fractureU[i],log.heat,log.settle,log.seed)
-      gl.drawElements(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,part.offset)
+      const count = this.sections.cuts[i] === 1 ? part.intact : part.count
+      gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,part.offset)
     }
     gl.disable(gl.CULL_FACE)
-    gl.uniform4f(solid.tail,0,0,0,4)
+    gl.uniform4f(solid.cutProfile,0,0,0,4)
     gl.drawElements(gl.TRIANGLES,bed.count,gl.UNSIGNED_SHORT,bed.offset)
     gl.bindVertexArray(null)
     // A pair of strips shares the exact same arch edge at both depths.

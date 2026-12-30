@@ -121,7 +121,7 @@ void main() {
 export const solidVertex = `
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 tex;
-uniform vec4 tail;
+uniform vec4 cutProfile; // check angles and lengths for wood, w = 3 for iron, 4 for the bed
 uniform vec4 wood;
 uniform sampler2D charcoal;
 uniform sampler2D clinker;
@@ -174,7 +174,7 @@ float contact(vec3 p,vec3 normal) {
 
 void main() {
   fireSide = vec2(0.);
-  if (tail.w > 2.5) {
+  if (cutProfile.w > 2.5) {
     world = pos;
     local = vec2(0.);
     st = tex;
@@ -183,7 +183,7 @@ void main() {
     if (tex.x < -.5) {
       float shade = textureLod(clinker,vec2(pos.x/1.29+.5,.55-pos.z),3.).g;
       world.y += .016*(.42-shade)*(1.-smoothstep(.8,1.,tex.z));
-    } else if (tail.w > 3.5) {
+    } else if (cutProfile.w > 3.5) {
       radial = vec3(tex.y,sqrt(max(0.,1.-dot(tex.yz,tex.yz))),tex.z);
       st.y = radial.y;
     }
@@ -210,14 +210,24 @@ void main() {
     if (fract(wood.w * 6.) > .5) st.x = 1. - st.x;
     vec2 sampleAt = vec2((.5+47.*sat(local.x))/48., (float(piece)*16.+.5+15.*local.y)/112.);
     vec4 carbon = textureLod(thermal,sampleAt,0.);
-    float relief = textureLod(charcoal, st.xy, 2.).g - .39;
-    relief *= smoothstep(0.,.035,min(local.y,1.-local.y));
+    // Sample the same warped plate field as the surface shader.
+    // Apply this before changing to end grain coordinates so the two
+    // copies of each rim vertex always recede by the same distance.
+    vec2 reliefUV = st.xy;
+    if (detail > 0) {
+      reliefUV += vec2(.049,.029)*(noise4(st.xy*vec2(.82,.66)+wood.w).xy-.5);
+      reliefUV += vec2(.006,.004)*(noise4(st.xy*vec2(2.13,2.7)).zw-.5);
+    }
+    vec4 plate = textureLod(charcoal,reliefUV,2.);
+    float edge = smoothstep(0.,.035,min(local.y,1.-local.y));
+    float relief = (plate.g - .39)*edge;
     if (abs(tex.z) > .5) st.xy = .5 + .45 * pos.yz;
-    // Char depth is irreversible. A cooling split cannot regain lost wood.
+    // Lost bark follows irreversible char depth, never instantaneous heat.
     float broken = smoothstep(.245,.57,wood.z);
     float joint = 1. - smoothstep(.0,.114,abs(local.x-wood.x));
-    float shrink = (.088 + joint*.129*broken) * carbon.g * carbon.g;
-    float radius = 1.024 + (.172+.18*broken)*relief*carbon.g - shrink;
+    float spall = edge*sat(1.12*plate.r+.69*plate.b-.32*plate.a);
+    float shrink = (.078 + .075*spall + joint*.129*broken) * carbon.g * carbon.g;
+    float radius = 1.024 + (.168+.17*broken)*relief*carbon.g - shrink;
     float axial = second ? (pos.x-cut)/(1.-cut) : pos.x/cut;
     world = mix(head.xyz, end.xyz, axial) + delta * head.w * radius;
     // The splintered inner faces cant open toward the viewer.
@@ -245,7 +255,7 @@ in float occlusion;
 in vec2 fireSide;
 in vec4 nearest;
 out vec4 result;
-uniform vec4 tail;
+uniform vec4 cutProfile; // check angles and lengths for wood, w = 3 for iron, 4 for the bed
 uniform vec4 wood; // fracture coordinate, temperature, settling, seed
 uniform sampler2D charcoal;
 uniform sampler2D timber;
@@ -263,7 +273,7 @@ void main() {
   vec3 direction = toGas * inversesqrt(max(.0001,dot(toGas,toGas)));
   float lamp = .65 * mix(light.x,light.z,p.x + .5) + .36 * nearest.w;
   vec3 fireColor = vec3(1.,.49,.19);
-  if (tail.w > 3.5) {
+  if (cutProfile.w > 3.5) {
     vec4 ash = noise4(p * vec2(6.,13.));
     float grain = noise4(p * 23.).b;
     float pulse = noise4(p * 1.84 + vec2(.031,-.019)*t).r;
@@ -298,7 +308,7 @@ void main() {
     result = vec4(color,(world.z+.65)/1.4);
     return;
   }
-  if (tail.w > 2.5) {
+  if (cutProfile.w > 2.5) {
     vec3 grit = noise4(p * 13.).xyz;
     float scale = noise4(p * 3.7).z;
     vec3 dir = normalize(vec3(-world.x, .42 - world.y, -.29) + 1.7 * toGas);

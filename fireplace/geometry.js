@@ -139,7 +139,7 @@ export class Sections {
 
 // Build an irregular split log in local space. A continuous seam along the
 // hidden side lets the relief and grain wrap without stretching at the ends.
-function billet(index, vertices, indices) {
+function billet(index, vertices, indices, part) {
   const cut = breakRing(index)
   const start = vertices.length / 6
   // Directions of two cleaved faces and the cant of each saw cut. Positive
@@ -223,6 +223,8 @@ function billet(index, vertices, indices) {
     }
   }
   for (const [row,cap] of [[0,-1],[rings+1,1],[cut,2],[cut+1,-2]]) {
+    // The last two caps stay buried until the billet separates.
+    if (cap === 2) part.intact = indices.length - part.offset/2
     const center = vertices.length / 6
     const ring = start + row * (sides + 1)
     const end = Number(cap > 0), joint = Math.abs(cap) === 2
@@ -250,6 +252,9 @@ function billet(index, vertices, indices) {
       }
     }
   }
+  // Match the painted checks to the centers of the two V-shaped cuts.
+  const rimV = (end, row) => vertices[6 * (start + row * (sides+1) + checks[end]) + 4]
+  part.checks = new Float32Array([rimV(0,0),rimV(1,rings+1),...extent])
 }
 
 function grate(vertices, indices) {
@@ -283,8 +288,8 @@ function grate(vertices, indices) {
         const a = row + i, b = row + (i + 1) % 8
         if (j) indices.push(a-8,b-8,b, b,a,a-8)
         if (i > 0 && i < 7) {
-          if (!j) indices.push(row,a,b)
-          else if (j === rows) indices.push(row,b,a)
+          if (!j) indices.push(row,b,a)
+          else if (j === rows) indices.push(row,a,b)
         }
       }
     }
@@ -329,10 +334,17 @@ function mound(vertices,indices,random) {
       const edge = 1 + .019*Math.sin(11*a) + .012*Math.sin(27*a) + .009*Math.sin(41*a)
       const x = .609*r*Math.cos(a)*edge
       const z = .028+.405*r*Math.sin(a)*edge
-      const v = vertices.length/6, next = j === sides-1 ? v-sides+1 : v+1
       vertices.push(x,bedHeight(x,z)+.006*(random()-.5),z,-1,random(),r)
-      if (i === 1) indices.push(center,next,v)
-      else indices.push(v-sides,next,v, v-sides,next-sides,next)
+    }
+  }
+  for (let j=0; j<sides; j++) indices.push(center,center+1+(j+1)%sides,center+1+j)
+  // Keep neighboring rings close in the vertex cache.
+  for (let startCol=0; startCol<sides; startCol+=6) {
+    for (let i=1; i<rings; i++) {
+      for (let j=startCol; j<Math.min(sides,startCol+6); j++) {
+        const v = center+1+i*sides+j, next = j === sides-1 ? v-sides+1 : v+1
+        indices.push(v-sides,next,v, v-sides,next-sides,next)
+      }
     }
   }
 }
@@ -378,10 +390,12 @@ export function buildGeometry() {
   const vertices = [], indices = [], parts = []
   for (let i = 0; i < pile.length + 2; i++) {
     const first = indices.length
+    const part = {offset:first*2}
     if (i === pile.length + 1) fragments(vertices, indices)
     else if (i === pile.length) grate(vertices, indices)
-    else billet(i, vertices, indices)
-    parts.push({ count: indices.length - first, offset: first * 2 })
+    else billet(i, vertices, indices, part)
+    part.count = indices.length - first
+    parts.push(part)
   }
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), parts }
 }
