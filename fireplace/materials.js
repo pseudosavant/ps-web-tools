@@ -255,6 +255,7 @@ in vec3 world;
 in vec2 local;
 in vec3 st;
 uniform sampler2D thermal;
+uniform sampler2D emberBed;
 uniform int piece;
 in vec3 radial;
 in float occlusion;
@@ -284,13 +285,16 @@ void main() {
     vec2 bed = vec2(world.x/1.29+.5,.55-world.z);
     vec4 ash = noise4(world.xz * vec2(5.,6.));
     float grain = noise4(world.xz * 15.).b;
+    vec4 deposit = textureLod(emberBed,bed,0.);
     float pulse = noise4(world.xz * 1.26 + vec2(.031,-.019)*t).r;
-    float direct = nearest.w / (.61 + 2.7*dot(toGas,toGas));
+    float embers = coals*(.66 + .58*deposit.r + .66*deposit.b);
+    float residue = .49*(deposit.g-.45);
+    float direct = (1.-.56*deposit.a)*nearest.w / (.61 + 2.7*dot(toGas,toGas));
     if (st.x < -.5) {
       vec3 c = texture(clinker,bed).rgb;
       float front = smoothstep(.68,1.,st.z);
-      float crust = smoothstep(.42,.84,.47*st.y+.53*grain+.19*front-.27*c.g);
-      float glow = coals*(1.04 + .61*(pulse-.5) + .42*(ash.g-.5)) * (1.-.77*front);
+      float crust = smoothstep(.42,.84,.47*st.y+.53*grain+.19*front-.27*c.g+residue);
+      float glow = embers*(1.04 + .61*(pulse-.5) + .42*(ash.g-.5)) * (1.-.77*front);
       vec3 color = c * vec3(1.22,.91,.68)*glow;
       color += vec3(.36,.13,.021)*glow*glow*(.65+c.r);
       float diffuse = direct*sat(dot(n,direction));
@@ -305,8 +309,8 @@ void main() {
     }
     vec3 flake = normalize(mix(n,radial,.33));
     float top = max(0.,flake.y);
-    float dust = smoothstep(.29,.82,.53*ash.x+.47*grain+.19*top-.16*st.x);
-    float heat = sat(st.x + .43*pulse + .23*ash.y - .39*top - .32*grain) * coals;
+    float dust = smoothstep(.29,.82,.53*ash.x+.47*grain+.19*top-.16*st.x+residue);
+    float heat = sat(st.x + .43*pulse + .23*ash.y - .39*top - .32*grain) * embers;
     float diffuse = direct*sat(dot(flake,direction));
     vec3 color = vec3(.047,.035,.032) + vec3(.61,.54,.47) * top * dust * .44;
     color *= (.15 + .42*lamp + .41*lit + vec3(1.33,.87,.56)*diffuse) * (.48 + .81*ash.w);
@@ -322,7 +326,7 @@ void main() {
     float crack = sat(.96*plate.r+.26*(1.-plate.a))*smoothstep(.13,.75,ash.b);
     color *= .27 + 1.51*plate.g + .89*plate.b;
     float scar = (.61+.45*plate.g+.37*plate.b+.64*crack)*heat;
-    scar += (.235+.53*crack)*coals*(1.-.73*rim);
+    scar += (.235+.53*crack)*embers*(1.-.73*rim);
     vec3 glow = vec3(1.28,.37,.064)*vec3(1.,scar,scar*scar);
     color += glow*scar*scar*recess;
     color *= (.46 + .54*smoothstep(.0,.62,st.y)) * mix(1.,.74,rim);

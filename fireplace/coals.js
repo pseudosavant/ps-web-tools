@@ -1,0 +1,105 @@
+import { bedHeight } from './geometry.js'
+
+// Use the same top-down coordinates as the ash material. The coals
+// store slow changes in temperature and dust, plus a short-lived flash
+// of freshly exposed carbon after an impact.
+const width = 32, height = 24
+const size = width*height
+const clamp = x => Math.max(0,Math.min(1,x))
+const follow = (dt,duration) => -Math.expm1(-dt/duration)
+const centerX = x => ((x+.5)/width-.5)*1.29
+const centerZ = z => .55-(z+.5)/height
+
+export class CoalBed {
+  constructor() {
+    this.width = width
+    this.height = height
+    this.data = new Uint8Array(size*4)
+    this.heat = new Float32Array(size)
+    this.ash = new Float32Array(size)
+    this.flash = new Float32Array(size)
+    this.flux = new Float32Array(size)
+    this.surface = new Float32Array(size)
+    this.ready = false
+    for (let z=0; z<height; z++) for (let x=0; x<width; x++) {
+      this.surface[z*width+x] = bedHeight(centerX(x),centerZ(z))
+    }
+  }
+
+  // Project the contact point down onto the bed. A fracture drops
+  // embers from the new faces. A landing log sends up a wider puff.
+  scatter(axis,along,strength) {
+    const cx = axis[0]+along*(axis[4]-axis[0])
+    const cz = axis[2]+along*(axis[6]-axis[2])
+    const radius = .072+.154*strength
+    for (let z=0; z<height; z++) {
+      const dz = centerZ(z)-cz
+      if (Math.abs(dz)>radius) continue
+      for (let x=0; x<width; x++) {
+        const dx = centerX(x)-cx
+        const w = 1-(dx*dx+dz*dz)/(radius*radius)
+        if (w <= 0) continue
+        const k = z*width+x
+        this.flash[k] = Math.max(this.flash[k],strength*w*w)
+        this.ash[k] *= 1-strength*w
+      }
+    }
+  }
+
+  // Accumulate radiant heat at the mound from each resting section.
+  // Reuse the wood solver's axes and only visit cells within reach.
+  expose(source) {
+    const {axis,heat,bx,by,bz,square} = source
+    const radius = axis[3]
+    const reach = .32+radius
+    if (Math.min(axis[1],axis[5]) > .15+reach) return
+    const lo = Math.max(0,Math.floor(width*(.5+(Math.min(axis[0],axis[4])-reach)/1.29)))
+    const hi = Math.min(width,Math.ceil(width*(.5+(Math.max(axis[0],axis[4])+reach)/1.29)))
+    const near = Math.max(axis[2],axis[6])+reach
+    const far = Math.min(axis[2],axis[6])-reach
+    const inv = 1/(reach*reach), power = heat*radius*radius
+    const reciprocal = 1/square
+    for (let z=0; z<height; z++) {
+      const pz = centerZ(z)
+      if (pz < far || pz > near) continue
+      const dz = pz-axis[2]
+      for (let x=lo,k=z*width+x; x<hi; x++,k++) {
+        const dx = centerX(x)-axis[0], dy = this.surface[k]-axis[1]
+        const u = clamp((dx*bx + dy*by + dz*bz)*reciprocal)
+        const r2 = (dx-u*bx)**2 + (dy-u*by)**2 + (dz-u*bz)**2
+        this.flux[k] += power*Math.max(0,1-r2*inv)/(.007+r2)
+      }
+    }
+  }
+
+  update(burn,fire,dt) {
+    const {flux,heat,ash,flash,data} = this
+    flux.fill(0)
+    for (let n=0; n<burn.sourceCount; n++) this.expose(burn.sources[n])
+    const warm = follow(burn.burnStep,8)
+    const cool = follow(burn.burnStep,29)
+    const settle = follow(burn.burnStep,68)
+    const clear = follow(dt,.8)*fire.boost
+    const fade = Math.exp(-dt*1.57)
+    for (let k=0; k<size; k++) {
+      const exposed = flux[k]/(.25+flux[k])
+      const target = clamp(.13+.15*fire.fire+.82*exposed+.24*fire.boost)
+      const dust = clamp(.19+.58*(1-target)+.09*fire.coals)
+      if (!this.ready) {
+        heat[k] = target
+        ash[k] = dust
+        flash[k] = 0
+      } else {
+        heat[k] += (target-heat[k])*(target>heat[k] ? warm : cool)
+        ash[k] += (dust-ash[k])*settle
+        ash[k] *= 1-clear*(.16+.48*exposed)
+        flash[k] *= fade
+      }
+      data[k*4] = Math.round(255*heat[k])
+      data[k*4+1] = Math.round(255*ash[k])
+      data[k*4+2] = Math.round(255*flash[k])
+      data[k*4+3] = Math.round(255*exposed)
+    }
+    this.ready = true
+  }
+}

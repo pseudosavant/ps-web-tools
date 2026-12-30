@@ -57,13 +57,13 @@ export class Combustion {
     this.resetMask = 0
   }
 
-  update(dt, fire, endpoints, cuts) {
+  update(dt, fire, endpoints, cuts, force = false) {
     if (!fire.paused && dt > 0 && Number.isFinite(dt)) {
       this.elapsed += dt
       this.fuelElapsed += dt * fire.speed
     }
     const changed = this.sequence !== fire.sequence || this.out !== (fire.remaining === 0)
-    if (!changed && this.elapsed < 0.08) return false
+    if (!force && !changed && this.elapsed < 0.08) return false
     const reset = fire.sequence - this.sequence >= COUNT
     this.sequence = fire.sequence
     this.out = fire.remaining === 0
@@ -226,6 +226,7 @@ uniform vec4 source[7]; // contact, grain seed, settling, fuel
 uniform bool blocks;
 uniform sampler2D charcoal;
 uniform sampler2D profiles;
+uniform sampler2D emberBed;
 layout(location=0) out vec4 result;
 layout(location=1) out vec4 outlet;
 
@@ -283,6 +284,14 @@ void main() {
   vec3 side = .028*cross(axis,n);
   float heat = .42*received(p+.018*n) + .2*received(p+.075*n);
   heat += .19*(received(p+.04*n+side) + received(p+.04*n-side));
+  // The CPU model supplies the mean glow. Resolve a locally exposed
+  // patch of embers on the underside as the wood shifts above it.
+  if (!blocks && p.y < .42) {
+    vec4 bed = textureLod(emberBed,vec2(p.x/1.29+.5,.55-p.z),0.);
+    float facing = sat(.24-.91*n.y)*(1.-smoothstep(.17,.42,p.y));
+    float delta = .45*(bed.r-.54)+.19*(.48-bed.g)+.56*bed.b;
+    heat += coals*delta*facing;
+  }
   float wash = smoothstep(.07,.73,heat);
   // Fast surface heating and slower cooling. Start a new layer of char
   // only after sustained exposure. Hot gas strips away some loose ash.

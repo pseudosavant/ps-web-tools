@@ -7,6 +7,7 @@ import { occupied, radiance, highlights, composite, antialias } from './composit
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, fractureU, pile, Sections, skinProfiles } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
+import { CoalBed } from './coals.js'
 import { illumination, measure } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, rooms } from './architecture.js'
 
@@ -25,7 +26,7 @@ const slots = {
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
-  displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29
+  displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29, emberBed: 30
 }
 
 function program(gl, vs, fs) {
@@ -245,6 +246,7 @@ export class Renderer {
     this.sections = new Sections()
     this.woodSupports = this.sections.supports
     this.burn = new Combustion()
+    this.bed = new CoalBed()
     this.order = pile.map((_,i) => i)
     this.particles = []
     this.bursts = []
@@ -302,6 +304,9 @@ export class Renderer {
       if (img) this.upload(img)
       if (i === 0) this.makeCharcoal(handle,img)
     })
+    gl.activeTexture(gl.TEXTURE30)
+    texture(gl,false,false)
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.bed.width,this.bed.height)
     gl.activeTexture(gl.TEXTURE22)
     texture(gl,false,false)
     gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.burn.width,this.burn.height)
@@ -618,9 +623,23 @@ export class Renderer {
   heatWood(dt,state) {
     const {gl, burn, scorch} = this
     const start = burn.time
-    if (!burn.update(dt,state,this.sections.axes,this.sections.cuts)) return
-    gl.activeTexture(gl.TEXTURE22)
+    const bed = this.bed
+    const blocks = this.scene === 'toy'
+    if (blocks) bed.ready = false
+    else if (bed.ready && this.bursts.length) {
+      for (const {type,index,strength} of this.bursts) {
+        if (type === 'log') bed.scatter(this.endpoints[index],this.source[index*4],strength)
+        if (type === 'collapse') bed.scatter(this.endpoints[index],fractureU[index],strength)
+      }
+    }
+    if (!burn.update(dt,state,this.sections.axes,this.sections.cuts,!blocks && !bed.ready)) return
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
+    if (!blocks) {
+      bed.update(burn,state,burn.time-start)
+      gl.activeTexture(gl.TEXTURE30)
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,bed.width,bed.height,gl.RGBA,gl.UNSIGNED_BYTE,bed.data)
+    }
+    gl.activeTexture(gl.TEXTURE22)
     gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,burn.width,burn.height,gl.RGBA,gl.UNSIGNED_BYTE,burn.data)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
     gl.viewport(0,0,burn.width,burn.height)
@@ -679,7 +698,10 @@ export class Renderer {
     this.warm = false
   }
 
-  event(...args) { queueBurst(this,...args) }
+  event(...args) {
+    if (args[0] === 'restart') this.bed.ready = false
+    queueBurst(this,...args)
+  }
   emitSparks() { emitSparks(this) }
   drawSparks(dt,state) { drawSparks(this,dt,state) }
 
