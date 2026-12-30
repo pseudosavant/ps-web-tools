@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildGeometry, fractureU, pile, Sections, Supports } from '../geometry.js'
 import { architecture, insideOpening, rooms } from '../architecture.js'
-import { Renderer, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
+import { Renderer, packObstacles, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
 import { sliceBatches } from '../volume.js'
 import { Fire } from '../simulation.js'
 import { curlTexture } from '../flames.js'
@@ -269,6 +269,27 @@ test('the two-channel curl map keeps both periodic wind derivatives', () => {
     assert.equal(wind[k],encode(sample(x,y+4)-sample(x,y-4)))
     assert.equal(wind[k+1],encode(sample(x-4,y)-sample(x+4,y)))
   }
+})
+
+test('air and shadows share ordered log axes with a fresh stop after the last visible section', () => {
+  const {data,axes} = new Sections()
+  const packed = new Float32Array(data.length)
+  for (let i = 0; i < axes.length; i++) axes[i].set([i,1,2,.125,i+2,4,-2,.82])
+  packObstacles(packed,data)
+  for (let i = 0; i < axes.length; i++) {
+    assert.deepEqual([...packed.slice(i*8,i*8+8)],[i,1,2,.125,2,3,-4,29])
+  }
+  for (const axis of axes) axis[3] = 0
+  axes[1][3] = .001
+  axes[2][3] = .125
+  axes.at(-1)[3] = .0625
+  packObstacles(packed,data)
+  assert.deepEqual([...packed.slice(0,16)], [2,1,2,.125,2,3,-4,29,13,1,2,.0625,2,3,-4,29])
+  assert.equal(packed[19],0)
+  assert.equal(axes[2][4],4)
+  data.fill(0)
+  packObstacles(packed,data)
+  assert.equal(packed[3],0)
 })
 
 test('each gas slice retains only sections within reach, including broken ends', () => {

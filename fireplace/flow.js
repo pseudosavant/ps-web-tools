@@ -120,10 +120,11 @@ void main() {
     vec3 world = p*vec3(vec2(1.-p.z/3.1),1.) + vec3(0.,.5,0.);
     for (int i=0;i<28;i+=2) {
       vec4 head = logs[i];
+      if (head.w == 0.) break;
       if (head.w < .004) continue;
-      vec3 axis = logs[i+1].xyz-head.xyz;
+      vec3 axis = logs[i+1].xyz;
       vec3 r = world-head.xyz;
-      vec3 d = r - axis*sat(dot(r,axis)/dot(axis,axis));
+      vec3 d = r - axis*sat(dot(r,axis)/logs[i+1].w);
       float wake = 1.-smoothstep(.48,2.56,dot(d,d)/sq(head.w));
       force += wake*(2.22*d/head.w - vec3(0.,1.85,0.));
     }

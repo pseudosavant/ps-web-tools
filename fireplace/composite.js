@@ -19,10 +19,11 @@ vec3 wakeAt(vec3 p,vec3 velocity) {
   vec3 delta = vec3(0.);
   for (int i=0; i<14; i++) {
     vec4 head = logs[i*2];
+    if (head.w==0.) break;
     if (head.w<.006) continue;
-    vec3 axis = logs[i*2+1].xyz-head.xyz;
+    vec3 axis = logs[i*2+1].xyz;
     vec3 r = p-head.xyz;
-    float axis2 = dot(axis,axis);
+    float axis2 = logs[i*2+1].w;
     vec3 radial = r-axis*sat(dot(r,axis)/axis2);
     float dist = length(radial)-head.w;
     if (dist > wakeReach) continue;

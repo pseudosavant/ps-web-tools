@@ -245,6 +245,22 @@ export function hearthWindow(box,lens,width,height) {
   return (right-left)*(top-bottom) < .74*width*height
 }
 
+// The shadow and wind shaders only need the obstacles in order. Pack
+// the origin, radius, axis and squared length once per visible section.
+// A zero radius marks the end unless all fourteen slots are in use.
+export function packObstacles(out, sections) {
+  let n = 0
+  for (let i = 0; i < sections.length; i += 8) {
+    if (sections[i+3] <= Math.fround(.001)) continue
+    for (let k = 0; k < 4; k++) out[n+k] = sections[i+k]
+    for (let k = 0; k < 3; k++) out[n+4+k] = sections[i+4+k] - sections[i+k]
+    const x = out[n+4], y = out[n+5], z = out[n+6]
+    out[n+7] = x*x + y*y + z*z
+    n += 8
+  }
+  if (n < out.length) out[n+3] = 0
+}
+
 export class Renderer {
   constructor(gl, settings, sceneFailed) {
     this.gl = gl
@@ -261,6 +277,7 @@ export class Renderer {
     this.beams = new Float32Array(pile.length * 8)
     this.endpoints = pile.map((_, i) => this.beams.subarray(i*8,i*8+8))
     this.sections = new Sections()
+    this.obstacles = new Float32Array(this.sections.data.length)
     this.woodSupports = this.sections.supports
     this.burn = new Combustion()
     this.bed = new CoalBed()
@@ -596,7 +613,7 @@ export class Renderer {
       if (i === -1) {
         this.use(accelerate)
         gl.uniform1f(accelerate.dt,Math.min(.04,dt))
-        gl.uniform4fv(accelerate.logs,this.sections.data)
+        gl.uniform4fv(accelerate.logs,this.obstacles)
       } else {
         if (i === 0) this.use(project)
         gl.uniform1i(project.finish,i === sweeps)
@@ -698,7 +715,7 @@ export class Renderer {
     gl.viewport(0,0,this.activity.width,this.activity.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.activity.fb)
     this.use(this.occupied)
-    gl.uniform4fv(this.occupied.logs,this.sections.data)
+    gl.uniform4fv(this.occupied.logs,this.obstacles)
     gl.drawArrays(gl.TRIANGLES,0,3)
     gl.activeTexture(gl.TEXTURE23)
     gl.generateMipmap(gl.TEXTURE_2D)
@@ -810,6 +827,7 @@ export class Renderer {
     env[2] = state.coals
     env[3] = state.air
     this.position(state)
+    packObstacles(this.obstacles,this.sections.data)
     this.heatWood(dt,state)
     this.emitSparks()
     this.simulate(dt)
@@ -824,7 +842,7 @@ export class Renderer {
     gl.viewport(0,0,this.shadow.width,this.shadow.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.shadow.fb)
     this.use(this.illumination)
-    gl.uniform4fv(this.illumination.logs,this.sections.data)
+    gl.uniform4fv(this.illumination.logs,this.obstacles)
     gl.drawArrays(gl.TRIANGLES,0,3)
     if (this.scene !== 'toy' && !insideOpening(this.lens,this.plate,this.opening,this.scene)) this.lightRoom()
     const look = looks.indexOf(settings.look)

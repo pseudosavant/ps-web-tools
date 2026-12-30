@@ -67,13 +67,13 @@ float visibility(vec3 from, vec3 to) {
   float shadow = 0.;
   for (int i = 0; i < 28; i+=2) {
     float radius = logs[i].w;
-    if (radius <= .001) continue;
-    vec3 edge = logs[i+1].xyz - logs[i].xyz;
+    if (radius == 0.) break;
+    vec3 edge = logs[i+1].xyz;
     vec3 offset = logs[i].xyz - from;
     // Closest points on a light ray and a finite wood axis.
     float proj = dot(ray,edge);
     float parallel = dot(ray,offset);
-    float determinant = max(.0001,length2 * dot(edge,edge) - proj * proj);
+    float determinant = max(.0001,length2 * logs[i+1].w - proj * proj);
     float u = sat((proj * parallel - length2 * dot(edge,offset)) / determinant);
     float d = (u * proj + parallel) / length2;
     vec3 delta = offset + u * edge - sat(d) * ray;
