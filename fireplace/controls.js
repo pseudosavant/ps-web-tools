@@ -135,6 +135,10 @@ function markup() {
               ${toggle('diagnostics', 'Performance overlay')}
               <p id="monitor"></p>
             </div>
+            <div data-row>
+              <button data-cmd="compute">Check WebGPU</button>
+              <p id="compute-info" role="status">Test compute support on this device. The renderer stays the same.</p>
+            </div>
           </div>
           <div class="guide" hidden>
             <table>
@@ -380,6 +384,24 @@ export function createControls(settings, action) {
     else hide()
   }
 
+  async function compute() {
+    const control = find('[data-cmd=compute]')
+    const output = find('#compute-info')
+    if (control.hasAttribute('aria-busy')) return
+    control.setAttribute('aria-busy', 'true')
+    setText(output,'Running a small compute shader…')
+    try {
+      const { checkCompute } = await import('./capabilities.js')
+      const result = await checkCompute()
+      setText(output,result.message)
+    } catch {
+      setText(output,'Could not run the WebGPU check.')
+    } finally {
+      control.removeAttribute('aria-busy')
+      if (document.activeElement === control) control.parentElement.scrollIntoView({block:'nearest'})
+    }
+  }
+
   function command(name) {
     switch (name) {
       case 'settings': return shade.hidden ? openPanel() : closePanel()
@@ -390,6 +412,7 @@ export function createControls(settings, action) {
         if (settings.muted || status.sound) change('muted', !settings.muted)
         else action('unlock')
         return
+      case 'compute': return compute()
       case 'diagnostics': return change('diagnostics', !settings.diagnostics)
       case 'mantel':
       case 'hearth':
@@ -397,7 +420,10 @@ export function createControls(settings, action) {
       case 'frame':
         for (const key of ['zoom','frameX','frameY']) settings[key] = defaults[key]
         if (name === 'hearth') settings.zoom = 162
-        if (name === 'closeup') settings.zoom = 245
+        if (name === 'closeup') {
+          settings.zoom = 245
+          settings.frameY = {brick:28,stone:32,steel:38,stove:26}[settings.scene]
+        }
         action('change','zoom',true)
         renderValues()
         if (name === 'frame') focus(find('[data-key=zoom]'))

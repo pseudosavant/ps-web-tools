@@ -37,6 +37,8 @@ The resolution slider controls pixel count independently of the preset. On a 384
 
 The performance overlay reports the actual drawing buffer, frame rate, p95 frame time and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
 
+**Settings → Graphics → Check WebGPU** tests this browser locally. It requests an adapter and device, runs a tiny compute shader, verifies the returned value and releases the test device. It leaves the fireplace renderer and bookmark unchanged. A pass confirms compute support on that browser. It does not measure frame rate.
+
 ## Local checks
 
 Serve this folder over HTTP, for example with `python -m http.server 8080 --bind 127.0.0.1` from here. Open [localhost](http://127.0.0.1:8080/). Run `node --test tests/*.test.mjs` with a current Node release to exercise the simulation.

@@ -374,7 +374,7 @@ body.hide-pointer { cursor: none }
   box-shadow: 0 1px 4px #0008;
 }
 
-#ui :is([data-cmd=restart], [data-cmd=frame]) {
+#ui :is([data-cmd=restart], [data-cmd=frame], [data-cmd=compute]) {
   font-size: .93em;
   width: 100%;
   background: rgb(255 222 183 / 6%);
