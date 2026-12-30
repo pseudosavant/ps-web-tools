@@ -56,9 +56,10 @@ export class Supports {
     // Minimize the center height with a small bias toward the original
     // angle of the split. The highest contact gives the direction of torque.
     let lo = Math.min(-swing,tilt*1.1), hi = Math.max(swing,tilt*1.1)
+    let pivot = 0
     for (let n = 0; n < 10; n++) {
       const slope = (lo + hi) * .5
-      let y = -Infinity, pivot = 0
+      let y = -Infinity
       for (let j = 0; j <= steps; j++) {
         const height = h[j] - slope * (j / steps)
         if (height > y) { y = height; pivot = j / steps }
@@ -68,6 +69,7 @@ export class Supports {
       a[1] = y
       a[5] = y + slope
     }
+    this.pivot = pivot
   }
 }
 

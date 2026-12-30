@@ -222,7 +222,7 @@ uniform int resetMask;
 uniform float dt;
 uniform float burnStep;
 uniform float rounding;
-uniform vec2 woodState[7];
+uniform vec4 source[7]; // contact, grain seed, settling, fuel
 uniform bool blocks;
 uniform sampler2D charcoal;
 uniform sampler2D profiles;
@@ -260,8 +260,8 @@ void main() {
   }
   float v = float(pixel.y%16%15)/15.;
   vec2 shape = texelFetch(profiles,pixel,0).rg;
-  float seed = woodState[logIndex].x;
-  vec2 fracture = vec2(smoothstep(.245,.57,woodState[logIndex].y),1.-smoothstep(0.,.114,abs(u-cut)));
+  float seed = source[logIndex].y;
+  vec2 fracture = vec2(smoothstep(.245,.57,source[logIndex].z),1.-smoothstep(0.,.114,abs(u-cut)));
   vec2 location = barkUV(timberUV(vec2(u,v),seed),seed);
   vec4 plate = textureLod(charcoal,location,4.);
   float edge = smoothstep(0.,.035,min(v,1.-v));

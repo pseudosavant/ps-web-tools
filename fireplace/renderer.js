@@ -307,13 +307,12 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE13)
     this.heat = target(gl,this.burn.width,this.burn.height,false,gl.RGBA8)
     this.thermal = target(gl,this.burn.width,this.burn.height,false,gl.RGBA8)
-    this.woodState = new Float32Array(pile.length*2)
     const {width,height} = this.burn
     gl.activeTexture(gl.TEXTURE28)
     texture(gl,false,false)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,width,height,0,gl.RG,gl.UNSIGNED_BYTE,
-      skinProfiles(vertices,parts,width,height))
+    this.profiles = skinProfiles(vertices,parts,width,height)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,width,height,0,gl.RG,gl.UNSIGNED_BYTE,this.profiles)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
     // Both thermal histories write the same outlet map. Only transport reads it.
     gl.activeTexture(gl.TEXTURE29)
@@ -478,8 +477,6 @@ export class Renderer {
     const { source, endpoints, sections } = this
     const logs = state.logs
     const blocks = this.scene === 'toy'
-    // Project the spark launch points along the visible side of a log.
-    const lift = blocks ? .79 : .38
     sections.supports = blocks ? this.toy.supports : this.woodSupports
     let count = 0
     if (this.sequence !== state.sequence) {
@@ -508,11 +505,13 @@ export class Renderer {
       sections.supports.fit(out,sections.beneath,count,tilt)
       out[1] += fall * 1.09
       out[5] += fall * .92
+      // Placing a broken log can fit its halves again. Keep the
+      // original contact for sparks before the next fit changes it.
+      const k = i * 4
+      source[k] = sections.supports.pivot
+      source[k + 1] = seed
+      source[k + 2] = settle
       count = sections.place(i,out,tilt,count,settle,visibility > 0 && !drop)
-      const k = i * 4, lens = 1 / (1 - (z0 + z1) / 6.2)
-      source[k] = (out[0] + out[4]) * .5 * lens
-      source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * (i < 2 ? .14 : lift)
-      source[k + 2] = (out[5] - out[1]) / (out[4] - out[0])
       source[k + 3] = heat * (blocks ? this.toy.sources[i] : sources[i]) * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
     }
   }
@@ -625,11 +624,7 @@ export class Renderer {
     gl.viewport(0,0,burn.width,burn.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.heat.fb)
     this.use(scorch)
-    for (let i=0; i<pile.length; i++) {
-      this.woodState[2*i] = state.logs[i].seed
-      this.woodState[2*i+1] = state.logs[i].settle
-    }
-    gl.uniform2fv(scorch.woodState,this.woodState)
+    gl.uniform4fv(scorch.source,this.source)
     gl.uniform1f(scorch.dt,burn.time-start)
     gl.uniform1f(scorch.burnStep,burn.burnStep)
     gl.uniform1f(scorch.rounding,burn.phase)
@@ -740,8 +735,8 @@ export class Renderer {
       light[i] = (.61 + flutter) * state.fire + .29 * state.coals
     }
     this.position(state)
-    this.emitSparks()
     this.heatWood(dt,state)
+    this.emitSparks()
     this.simulate(dt)
     gl.viewport(0,0,3,1)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.emitters.fb)

@@ -66,53 +66,76 @@ export function hotPatch(burn, index, count, along, reach, random = Math.random)
   return {angle, u}
 }
 
-// Project the launch point on the rolled cylinder in the same coordinate
+// Only a few hot flecks need the CPU copy of the gas profile.
+// Interpolate around the wood and along the fibres at the launch point.
+function launchRadius(r,index,angle,u) {
+  const {width,height,data} = r.burn
+  const rows = height/r.endpoints.length
+  const a = angle / (2*Math.PI)
+  const x = u*(width-1), y = (a-Math.floor(a))*(rows-1)
+  const i = Math.min(width-2,Math.floor(x)), j = Math.floor(y)
+  const k = (index*rows+j)*width+i
+  const p = r.profiles, fx = x-i, fy = y-j
+  const lo = p[2*k]*(1-fx)+p[2*(k+1)]*fx
+  const hi = p[2*(k+width)]*(1-fx)+p[2*(k+width+1)]*fx
+  const char = data[k*4+1]/255
+  return ((1-fy)*lo+fy*hi)/204*(1.024-.09*char*char)+.035
+}
+
+// Project the launch point on the rolled wood in the same coordinate
 // frame as the wood shader. Store camera-plane X/Y and world-space depth.
-function shed(r, index, pan, strength, type, heavy, ash = false) {
+function shed(r, index, pan, strength, type, heavy, ash = false, origin) {
   if (r.particles.length >= limit) return
-  const k = index * 4
-  const spread = type === 'pop' ? .1 : .76
-  let along = type === 'collapse' ? fractureU[index] + .085 * (Math.random() - .5)
-    : .05 + .9 * clamp(.5 + .5 * pan + spread * (Math.random() - .5))
-  const patch = r.burn && type !== 'log' && type !== 'collapse'
-    ? hotPatch(r.burn,index,r.endpoints.length,along,type === 'pop' ? .11 : .29) : null
-  if (patch) along = patch.u
   const cut = r.sections?.cuts[index] ?? 1
+  // Start below the landing log at its contact point. A collapse
+  // instead scatters hot chips from the two freshly broken faces.
+  let along, patch
+  if (type === 'log') {
+    const pivot = r.source[4*index]
+    const lo = clamp(pivot-.115)
+    along = lo+(clamp(pivot+.115)-lo)*Math.random()
+  } else if (type === 'collapse') {
+    const broken = cut < 1 ? cut : (r.sections?.supports?.cuts?.[index] ?? fractureU[index])
+    along = clamp(broken + .085*(Math.random()-.5))
+  } else if (origin) {
+    along = clamp(origin.u+.018*(Math.random()-.5))
+    patch = origin
+  } else {
+    along = .05+.9*clamp(.5+.5*pan+.76*(Math.random()-.5))
+    if (r.burn) {
+      patch = hotPatch(r.burn,index,r.endpoints.length,along,.29)
+      along = patch.u
+    }
+  }
   const u = along > cut ? (along - cut)/(1-cut) : along/cut
   const beam = cut < 1 ? r.sections.axes[along > cut ? index+7 : index] : r.endpoints[index]
   const dx = beam[4]-beam[0], dy = beam[5]-beam[1], dz = beam[6]-beam[2]
-  let x, y, z
-  if (patch) {
-    const horizontal = Math.hypot(dx,dz), length = Math.hypot(horizontal,dy)
-    const angle = patch.angle + beam[7]
-    const up = Math.sin(angle) * beam[3] * 1.04, front = -Math.cos(angle) * beam[3] * 1.04
-    z = beam[2] + u*dz + (dx*front - dz*up*dy/length)/horizontal
-    const w = 1-z/3.1
-    x = (beam[0] + u*dx - (dz*front + dx*up*dy/length)/horizontal)/w
-    y = .5+(beam[1] + u*dy + horizontal*up/length - .5)/w
-  } else {
-    const left = beam[0] / (1 - beam[2] / 3.1)
-    const right = beam[4] / (1 - beam[6] / 3.1)
-    x = left + u * (right - left)
-    z = beam[2] + u * dz + beam[3] * (.77 + Math.random() * .48)
-    y = cut < 1 ? .5 + (beam[1] + u * dy - .5) / (1 - z / 3.1)
-      : r.source[k+1] + (x - r.source[k]) * r.source[k+2] + .055
-  }
-  const fine = !heavy && !ash && Math.random() < .085
+  const horizontal = Math.hypot(dx,dz), length = Math.hypot(horizontal,dy)
+  const angle = patch ? patch.angle + beam[7] : type === 'log'
+    ? 3.72 + .83*Math.random() : 1.73 + 2.12*Math.random()
+  const radius = r.profiles && r.scene !== 'toy' ? launchRadius(r,index,angle-beam[7],along) : 1.04
+  const up = Math.sin(angle)*beam[3]*radius, front = -Math.cos(angle)*beam[3]*radius
+  const z = beam[2] + u*dz + (dx*front - dz*up*dy/length)/horizontal
+  const w = 1-z/3.1
+  const x = (beam[0] + u*dx - (dz*front + dx*up*dy/length)/horizontal)/w
+  const y = .5+(beam[1] + u*dy + horizontal*up/length - .5)/w
+  const fine = !heavy && !ash && Math.random() < .112
+  const kick = type === 'log' ? .26 : origin ? .19 : .056
+  const impulse = kick*strength*(.3+Math.random())
   const life = (ash ? 1.32 : heavy ? .88 : .37) + Math.random() * 1.14
   const launch = Math.random()
   r.particles.push({
     x, y, z, ash,
     life, max: life, phase: Math.random() * 6.283,
     size: ash ? .00145 + Math.random() * .0011 : fine ? .00051 : (heavy ? .00113 : .00061) + Math.random() ** 2 * .0011,
-    shutter: ash ? .007 : fine ? .062 + Math.random() * .048 : .004 + Math.random() ** 2 * .02,
-    heat: ash ? .75 : (.73 + .56 * Math.random()) * (fine ? .52 : 1),
+    shutter: ash ? .007 : fine ? .062 + Math.random() * .048 : .006 + Math.random() ** 2 * .023,
+    heat: ash ? .75 : (.78 + .66 * Math.random()) * (fine ? .66 : 1),
     flash: type === 'pop' ? strength : !ash && (type === 'log' || type === 'collapse') ? .28 + .72 * Math.random() : 0,
     weight: ash ? .78 : heavy ? 1.9 + Math.random() * 2.2 : 0,
     bed: .049 + Math.random() * .064, settled: false,
     vx: (Math.random() - .5) * strength * (heavy ? 1.18 : .82),
-    vy: ash ? .36 + launch * .42 : .13 + launch * (.25 + strength * .79),
-    vz: (Math.random() - .39) * (.17 + .51 * strength)
+    vy: ash ? .36 + launch * .42 : .13 + launch * (.29 + strength * .94),
+    vz: (Math.random() - .46) * (.17 + .51 * strength) - Math.cos(angle)*impulse
   })
 }
 
@@ -120,6 +143,10 @@ export function emitSparks(r) {
   // Defer bursts until the supports and projected sources have settled.
   for (const {type,count,index,pan,strength} of r.bursts) {
     const debris = type === 'collapse' ? .76 : type === 'log' ? .53 : .16
+    // A single snap breaks one patch of carbon. Share its origin
+    // across the spray, then let the individual fragments diverge.
+    const origin = type === 'pop' && r.burn
+      ? hotPatch(r.burn,index,r.endpoints.length,.05+.9*clamp(.5+.5*pan),.17) : null
     let heat = 0
     if (type === 'stoke') {
       for (let k = 3; k < r.source.length; k += 4) heat += r.source[k]
@@ -139,7 +166,7 @@ export function emitSparks(r) {
       }
       // Replace a few embers with cool flakes, within the same draw budget.
       const ash = (type === 'stoke' || type === 'collapse') && i % 18 === 8
-      shed(r,from,pan,strength,type,Math.random() < debris,ash)
+      shed(r,from,pan,strength,type,Math.random() < debris,ash,origin)
     }
   }
   r.bursts.length = 0
@@ -387,6 +414,6 @@ void main() {
   vec3 color = vec3(1.,.13 + .63 * hot * hot, .012 + .29 * hot * hot * hot);
   float halo = exp2(-.33 * radius2 / (1. + 2.3 * energy.z)) * taper;
   vec3 radiance = color * (.77 * core + .59 * head);
-  radiance += vec3(1.,.235,.032) * halo * (.119 + .32 * energy.z);
+  radiance += vec3(1.,.235,.032) * halo * (.142 + .36 * energy.z);
   result = vec4(radiance * energy.x * visibility,0.);
 }`

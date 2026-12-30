@@ -97,11 +97,18 @@ test('impact sparks start at the new log position even across a slow frame', () 
   f.update(.09,defaults)
   r.position(f)
   r.emitSparks()
-  const k = 5 * 4
+  const a = r.endpoints[5], pivot = r.source[5*4]
   assert.ok(r.particles.length >= 35)
+  const axis = [a[4]-a[0],a[5]-a[1],a[6]-a[2]]
+  const length2 = axis.reduce((v,n) => v+n*n,0)
   for (const spark of r.particles.slice(-35)) {
-    const y = r.source[k+1] + (spark.x - r.source[k]) * r.source[k+2]
-    assert.ok(Math.abs(spark.y - y - .055) < .0001)
+    const w = 1-spark.z/3.1
+    const d = [spark.x*w-a[0],.5+(spark.y-.5)*w-a[1],spark.z-a[2]]
+    const u = axis.reduce((v,n,i) => v+n*d[i],0)/length2
+    assert.ok(Math.abs(u-pivot) <= .115001)
+    assert.ok(d[1]-axis[1]*u < 0)
+    const radius = Math.hypot(...d.map((v,i)=>v-axis[i]*u))
+    assert.ok(Math.abs(radius-1.04*a[3]) < 1e-6)
   }
 })
 

@@ -43,6 +43,27 @@ test('pop sparks follow the radius and tilt of the emitting log in 3D', () => {
   }
 })
 
+test('one pop shares a hot patch and follows the actual worn radius', () => {
+  const r = scene()
+  r.burn = {width:48,height:16,data:new Uint8Array(48*16*4).fill(255)}
+  r.profiles = new Uint8Array(48*16*2)
+  for (let k = 0; k < r.profiles.length; k+=2) r.profiles[k] = 153
+  queueBurst(r,'pop',1,0,0)
+  emitSparks(r)
+  assert.equal(r.particles.length,7)
+  const a = r.endpoints[0], axis = a.slice(4,7).map((v,i) => v-a[i])
+  const offsets = r.particles.map(p => {
+    const w = 1-p.z/3.1
+    const d = [p.x*w-a[0],.5+(p.y-.5)*w-a[1],p.z-a[2]]
+    const u = d.reduce((sum,v,i) => sum+v*axis[i],0)/Math.hypot(...axis)**2
+    const outward = d.map((v,i) => v-u*axis[i])
+    const expected = a[3]*(.75*(1.024-.09)+.035)
+    assert.ok(Math.abs(Math.hypot(...outward)-expected) < 1e-6)
+    return u
+  })
+  assert.ok(Math.max(...offsets)-Math.min(...offsets) <= .018001)
+})
+
 test('a rear log releases sparks at its depth, with a brief impact flare', () => {
   const r = scene()
   queueBurst(r,'log',.85,0,0)
