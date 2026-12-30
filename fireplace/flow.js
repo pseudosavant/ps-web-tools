@@ -32,7 +32,10 @@ ivec2 address(ivec3 point) {
 
 ivec3 volumeCell() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  return ivec3(p.x,p.y%int(cells.y),p.y/int(cells.y));
+  // A fragment center sits half a cell away from either slice edge.
+  // One floating-point quotient gives the slice and its local row.
+  int z = int(gl_FragCoord.y/cells.y);
+  return ivec3(p.x,p.y-z*int(cells.y),z);
 }
 
 vec4 sampleCell(ivec3 point) {

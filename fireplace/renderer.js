@@ -9,7 +9,7 @@ import { buildGeometry, fractureU, pile, Sections, skinProfiles } from './geomet
 import { Combustion, scorch } from './combustion.js'
 import { CoalBed } from './coals.js'
 import { illumination, lightField, measure } from './illumination.js'
-import { architecture, architectureVertex, bounce, frame, rooms } from './architecture.js'
+import { architecture, architectureVertex, bounce, frame, insideOpening, rooms } from './architecture.js'
 
 const fields = {
   performance: [384, 240, 0],
@@ -819,7 +819,7 @@ export class Renderer {
     this.use(this.illumination)
     gl.uniform4fv(this.illumination.logs,this.sections.data)
     gl.drawArrays(gl.TRIANGLES,0,3)
-    if (this.scene !== 'toy') this.lightRoom()
+    if (this.scene !== 'toy' && !insideOpening(this.lens,this.plate,this.opening,this.scene)) this.lightRoom()
     const look = looks.indexOf(settings.look)
     this.drawSurfaces(state)
     gl.activeTexture(gl.TEXTURE6)

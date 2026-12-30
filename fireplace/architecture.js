@@ -37,6 +37,15 @@ export function frame(lens, plate, width, height, settings, scene) {
   return (floor - top) / unit
 }
 
+// The blend into the lining ends .052 units inside the opening.
+// The farthest horizontal edge lies under the lowest part of the arch.
+export function insideOpening(lens, plate, opening, scene) {
+  const edge = Math.max(Math.abs(lens[2]),Math.abs(lens[2]+lens[0]))
+  if (edge > plate[3] - .053 || lens[3] < .053) return false
+  const {arch,unit} = rooms[scene]
+  return lens[3] + lens[1] < opening - arch/unit * (edge/plate[3])**2 - .053
+}
+
 const clamp = x => Math.max(0,Math.min(1,x))
 const W = 320, H = 180
 const depth = z => Math.round(clamp((z + .7) / 2.5) * 255)

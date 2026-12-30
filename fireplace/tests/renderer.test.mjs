@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildGeometry, fractureU, pile, Sections, Supports } from '../geometry.js'
-import { architecture, rooms } from '../architecture.js'
+import { architecture, insideOpening, rooms } from '../architecture.js'
 import { Renderer, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
 import { sliceBatch } from '../volume.js'
 import { Fire } from '../simulation.js'
@@ -538,6 +538,19 @@ test('a paused resize rebinds the tracer texture without stepping the gas', () =
   r.warm = false
   r.simulate(0)
   assert.deepEqual(bindings,[[gl.TEXTURE_2D,r.current.tex]])
+})
+
+test('a close crop skips room lighting only past the full width of the arch blend', () => {
+  const plate = [0,0,1,.83]
+  const lens = [.92,.70,-.45,.08]
+  assert.ok(insideOpening(lens,plate,.94,'brick'))
+  // The highest visible corners must clear the curved lintel.
+  assert.equal(insideOpening([.92,.79,-.45,.08],plate,.94,'brick'),false)
+  assert.ok(insideOpening([.92,.79,-.45,.08],plate,.94,'stone'))
+  assert.equal(insideOpening([.92,.70,-.45,.051],plate,.94,'brick'),false)
+  for (const left of [-.78,-.14]) {
+    assert.equal(insideOpening([.92,.70,left,.08],plate,.94,'brick'),false)
+  }
 })
 
 test('changing simulation detail releases all gas projection textures', () => {
