@@ -198,6 +198,10 @@ function grate(vertices, indices) {
       if (i > 0 && i < 7) indices.push(base,a,b, base+8,b+8,a+8)
     }
   }
+  grateBars(bar)
+}
+
+export function grateBars(bar) {
   for (let i = -3; i <= 3; i++) {
     const x = i * .158
     const y = Math.abs(i) === 3 ? .334 : .292

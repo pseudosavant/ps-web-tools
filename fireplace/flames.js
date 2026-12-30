@@ -1,6 +1,7 @@
-// The simulation lives in hearth space, independent of display resolution
-// and zoom. Three scalar fields pass behind, between and in front of the logs.
-// Each uses a different section of a periodic turbulent velocity field.
+import { windGrid } from './flow.js'
+
+// A high-resolution tracer for fine folds behind, between and in front
+// of the logs. Each tracer follows a different slice of the shared wind.
 export const vertex = `
 out vec2 uv;
 void main() {
@@ -37,12 +38,11 @@ vec4 firelight(int zone) {
 }
 `
 
-export const advect = `
+export const advect = windGrid + `
 in vec2 uv;
 out vec4 result;
 uniform float dt;
 uniform float swirl;
-uniform sampler2D flowField;
 uniform sampler2D thermal;
 uniform vec4 source[7]; // center x, y, slope, strength
 
@@ -93,11 +93,9 @@ void main() {
   vec2 v2 = wind(p, vec2(.73, .18));
   vec2 v3 = wind(p, vec2(.42, .02));
   if (detail > 0) {
-    vec2 plume = textureLod(flowField,uv,0.).rg - 128./255.;
-    vec2 lift = vec2(1.83,1.24) * plume;
-    v1 = v1 * vec2(.88,.84) + lift;
-    v2 = v2 * vec2(.89,.83) + lift * .91;
-    v3 = v3 * vec2(.91,.84) + lift * .74;
+    v1 = v1 * vec2(.88,.86) + currentAt(vec3(uv,.27)).xy*vec2(.94,.46);
+    v2 = v2 * vec2(.89,.85) + currentAt(vec3(uv,.52)).xy*vec2(.89,.45);
+    v3 = v3 * vec2(.91,.85) + currentAt(vec3(uv,.78)).xy*vec2(.91,.42);
   }
   vec4 rear = textureLod(field, toUV(p - dt * v1), 0.);
   vec4 middle = textureLod(field, toUV(p - dt * v2), 0.);

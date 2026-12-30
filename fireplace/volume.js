@@ -1,13 +1,14 @@
+import { windGrid } from './flow.js'
+
 // A camera-aligned volume stores the fire in a frustum extending from
 // behind the fuel to the front of the grate. Four slices share each draw.
-export const volume = `
+export const volume = windGrid + `
 in vec2 uv;
 layout(location=0) out vec4 a;
 layout(location=1) out vec4 b;
 layout(location=2) out vec4 c;
 layout(location=3) out vec4 d;
 uniform highp sampler3D gases;
-uniform sampler2D flowField;
 uniform sampler2D vortices;
 uniform sampler2D thermal;
 uniform vec4 logs[14];
@@ -22,7 +23,7 @@ vec3 ray(vec2 p,float z) {
 vec3 grid(vec3 p) {
   return vec3(toUV((p.xy-vec2(0.,.5))/(1.-p.z/3.1)+vec2(0.,.5)),p.z+.5);
 }
-vec4 evolve(float plane,vec2 draft) {
+vec4 evolve(float plane) {
   vec3 q = vec3(uv,(plane+.5)*dz);
   vec3 p = ray(vec2((uv.x-.5)*1.6,uv.y),q.z-.5);
   // Vortices perpendicular to the grate as well as along it. Advect
@@ -34,7 +35,7 @@ vec4 evolve(float plane,vec2 draft) {
   vec2 curl = textureLod(vortices,s*vec2(1.47,1.1)+v*.073-p.z*.38+vec2(.054*t,.08*t),0.).rg-.5;
   vec3 velocity = vec3(v.x*1.17+.15*(g.x-.5),.42+.28*air+.10*power+.62*v.y+.27*w.y,w.x*.47+.15*(g.z-.5));
   velocity.xy += curl*vec2(.82,.54);
-  velocity.xy += draft * vec2(.88,.53);
+  velocity += currentAt(q) * vec3(.84,.46,.69);
   velocity.xz -= p.xz * (.13 + p.y*.48);
   vec3 diversion = vec3(0.);
   float fuel = 0.;
@@ -102,11 +103,10 @@ vec4 evolve(float plane,vec2 draft) {
   return vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
 }
 void main() {
-  vec2 drift = 2.*(textureLod(flowField,uv,0.).xy - 128./255.);
-  a = evolve(slice,drift);
-  b = evolve(slice+1.,drift);
-  c = evolve(slice+2.,drift);
-  d = evolve(slice+3.,drift);
+  a = evolve(slice);
+  b = evolve(slice+1.);
+  c = evolve(slice+2.);
+  d = evolve(slice+3.);
 }`
 
 export function gasVolume(gl,detail) {

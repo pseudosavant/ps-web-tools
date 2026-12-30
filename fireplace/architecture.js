@@ -26,7 +26,7 @@ export function clockHands(minute) {
 }
 
 // Screen in the unit-square room, then a calibrated perspective crop into
-// hearth space. Use the same transforms for the mesh, shaders and fallback.
+// hearth space. Use the same transforms for the mesh and shaders.
 export function frame(lens, plate, width, height, settings, scene) {
   const {cx,floor,unit,radius,top} = rooms[scene]
   const w = Math.max(width,height * 16/9) * settings.zoom / 100

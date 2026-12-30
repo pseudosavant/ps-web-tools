@@ -3,35 +3,8 @@ import assert from 'node:assert/strict'
 import { buildGeometry, pile, Supports } from '../geometry.js'
 import { architecture, rooms } from '../architecture.js'
 import { Renderer } from '../renderer.js'
-import { Fallback } from '../fallback.js'
 import { Fire } from '../simulation.js'
 import { dimensions, defaults } from '../settings.js'
-
-test('the Canvas renderer loads wide rooms and can retry a failed scene', t => {
-  const original = globalThis.Image
-  t.after(() => {
-    if (original) globalThis.Image = original
-    else delete globalThis.Image
-  })
-  globalThis.Image = class { naturalWidth = 0 }
-  const r = Object.create(Fallback.prototype)
-  r.textures = {}
-  r.scene = 'brick'
-  r.settings = { ...defaults, scene: 'steel' }
-  const errors = []
-  r.sceneFailed = (_,name) => errors.push(name)
-  assert.equal(r.load('steel'), null)
-  const stale = r.textures.steel
-  assert.ok(stale.src.pathname.endsWith('/textures/steel-wide.webp'))
-  stale.onerror()
-  assert.deepEqual(errors,['steel'])
-  r.load('steel')
-  assert.notEqual(r.textures.steel,stale)
-  r.textures.steel.naturalWidth = 1672
-  r.textures.steel.onload()
-  assert.equal(r.dirty,true)
-  assert.equal(r.load('steel'),r.textures.steel)
-})
 
 test('stale and failed image loads preserve the last displayed hearth and allow retry', async t => {
   const loads = {}

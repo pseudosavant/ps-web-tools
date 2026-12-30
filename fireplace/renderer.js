@@ -1,5 +1,5 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
-import { accelerate, project } from './flow.js'
+import { accelerate, project, grids } from './flow.js'
 import { gasVolume, volume } from './volume.js'
 import { solidVertex, solid, room } from './materials.js'
 import { radiance, highlights, composite } from './composite.js'
@@ -193,6 +193,8 @@ export class Renderer {
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,noise)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
     const loaded = await bitmaps
+    // A restore during image decoding invalidates every previous binding.
+    if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
     loaded.forEach((img,i) => {
       gl.activeTexture(i === 4 ? gl.TEXTURE12 : gl.TEXTURE2 + i)
       const handle = texture(gl)
@@ -205,6 +207,7 @@ export class Renderer {
     gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.burn.width,this.burn.height)
     if (blocks) {
       const { ToyHearth } = await import('./toy.js')
+      if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
       this.toy = new ToyHearth(gl,program)
     } else this.buildRoom()
     gl.activeTexture(gl.TEXTURE15)
@@ -294,7 +297,7 @@ export class Renderer {
       this.flow?.release()
       this.scratch?.release()
       gl.activeTexture(gl.TEXTURE17)
-      const w = [8,128,192][detail], h = w * 5 / 8
+      const [w,rows,slices] = grids[detail], h = rows*slices
       const format = this.halfFloat && detail ? gl.RGBA16F : gl.RGBA8
       this.scratch = target(gl,w,h,false,format)
       this.flow = target(gl,w,h,false,format)
@@ -382,6 +385,7 @@ export class Renderer {
     if (pass.lining) gl.uniform1f(pass.lining,rooms[this.scene].lining)
     if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
     if (pass.detail) gl.uniform1i(pass.detail, this.detail)
+    if (pass.cells) gl.uniform3fv(pass.cells,grids[this.detail])
     if (pass.coverage) gl.uniform1f(pass.coverage,this.coverage)
   }
 
@@ -397,7 +401,7 @@ export class Renderer {
         gl.uniform4fv(accelerate.logs,this.beams)
       } else {
         if (i === 0) this.use(project)
-        gl.uniform1i(project.stage,i === 0 ? 0 : i === sweeps ? 2 : 1)
+        gl.uniform1i(project.finish,i === sweeps)
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.scratch.fb)
       gl.bindTexture(gl.TEXTURE_2D,this.flow.tex)

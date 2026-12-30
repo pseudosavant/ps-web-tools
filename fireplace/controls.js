@@ -122,7 +122,6 @@ function markup(canExpand) {
           <div id="panel-graphics" role="tabpanel" aria-labelledby="tab-graphics">
             <div>
               ${choices('quality', 'Graphics preset', {performance:'Performance', balanced:'Balanced', quality:'Quality'})}
-              <p id="fallback-info" hidden>Canvas 2D limits image size. Presets and adaptive resolution need WebGL 2.</p>
             </div>
             <div>
               ${toggle('auto', 'Adaptive resolution')}
@@ -354,10 +353,6 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
       storm: 'Rain with occasional distant thunder.'
     }[settings.ambience])
     setText(find('#label-scale'), settings.auto ? 'Maximum pixel count' : 'Pixel count')
-    const fallback = status.renderer?.startsWith('Canvas')
-    find('#fallback-info').hidden = !fallback
-    find('#resolution-help').hidden = fallback
-    find('#scale-help').hidden = fallback
     setText(find('#resolution-help'), settings.auto ? 'Adjusts resolution to keep motion smooth.' : 'Keeps the render resolution fixed.')
     renderStatus()
   }

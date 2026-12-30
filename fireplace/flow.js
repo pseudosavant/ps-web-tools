@@ -1,76 +1,122 @@
-// Solve a common rising current on a coarse grid. Each depth layer still
-// has its own fine vortices. Velocity is relative to the chimney draft.
-// Pack velocity, pressure and divergence into four channels. The same
-// shader also fits RGBA8 when half-float rendering is unavailable.
-const common = `
+// The wind grid is thinner along the line of sight. Stack its XY slices
+// in an atlas to run each 3D pressure sweep in one draw. The first three
+// channels hold velocity relative to the chimney draft. The fourth holds
+// pressure during projection and curl magnitude between time steps.
+export const grids = [[8,5,1],[64,40,12],[96,60,20]]
+
+export const windGrid = `
+uniform highp sampler2D flowField;
+uniform vec3 cells;
+const float neutral = 128./255.;
+
+vec3 currentAt(vec3 q) {
+  vec2 edge = .5/cells.xy;
+  vec2 xy = clamp(q.xy,edge,1.-edge);
+  float z = clamp(cells.z*q.z-.5,0.,cells.z-1.);
+  vec2 uv0 = vec2(xy.x,(xy.y+floor(z))/cells.z);
+  vec2 uv1 = uv0 + vec2(0.,1./cells.z);
+  vec3 one = textureLod(flowField,uv0,0.).rgb;
+  vec3 two = textureLod(flowField,uv1,0.).rgb;
+  return 2.*(mix(one,two,fract(z))-neutral);
+}`
+
+const common = windGrid + `
 in vec2 uv;
 out vec4 result;
-uniform sampler2D flowField;
-const float zero = 128. / 255.;
-vec4 flowAt(vec2 p) {
-  return textureLod(flowField,p,0.) - zero;
+
+ivec2 address(ivec3 point) {
+  ivec3 q = clamp(point,ivec3(0),ivec3(cells)-1);
+  return ivec2(q.x,q.y+int(cells.y)*q.z);
 }
+
+ivec3 volumeCell() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  return ivec3(p.x,p.y%int(cells.y),p.y/int(cells.y));
+}
+
+vec4 sampleCell(ivec3 point) {
+  return texelFetch(flowField,address(point),0) - neutral;
+}
+
+vec3 curl(vec3 dx,vec3 dy,vec3 dz) {
+  return vec3(dy.z-dz.y,dz.x-dx.z,dx.y-dy.x);
+}
+
+const ivec3 X = ivec3(1,0,0);
+const ivec3 Y = ivec3(0,1,0);
+const ivec3 Z = ivec3(0,0,1);
 `
 
 export const accelerate = common + `
 uniform float dt;
+uniform highp sampler3D gases;
 uniform vec4 logs[14];
+
 void main() {
-  vec4 prev = flowAt(uv);
-  vec2 v = prev.rg * 2.;
-  vec2 p = vec2(1.6*(uv.x-.5),uv.y);
-  vec2 drift = v + vec2(-p.x * .22,.51 + .27 * air);
-  vec2 origin = uv - drift * vec2(.625,1.) * dt;
-  v = flowAt(origin).rg * 2.;
-  // Heat from all three layers entrains the cooler air between tongues.
-  // Warm air rises into the flue and leaves a rolling shear at the edges.
-  vec3 heat = textureLod(field,uv,detail == 1 ? 2.2 : 2.5).rgb;
-  float hot = smoothstep(.015,.69,dot(heat,vec3(.9,1.,.9)));
-  float lift = 3.5 * hot - .52;
-  vec2 force = vec2(-.26 * p.x * hot,lift);
-  // Deflect the common draft along and around the moving pile. Only
-  // obstruct part of the projected flow. Air can also pass behind a log.
-  if (p.y < .8 && abs(p.x) < .7) {
-    vec2 wake = vec2(0.);
+  ivec3 cell = volumeCell();
+  vec3 q = (vec3(cell)+.5)/cells;
+  vec3 p = (q-.5)*vec3(1.6,1.,1.);
+  vec3 draft = vec3(-.22*p.x,.51+.27*air,-.21*p.z);
+  vec3 v = sampleCell(cell).rgb*2.;
+  vec3 origin = q-(v+draft)*vec3(.625,1.,1.)*dt;
+  v = currentAt(origin);
+
+  // Heating the rear face and heating the near face create different
+  // plumes. A small amount of the fine tracer survives on narrow jets.
+  vec4 gas = textureLod(gases,q,0.);
+  vec3 sheet = textureLod(field,q.xy,3.).rgb;
+  float local = dot(sheet,max(vec3(0.),1.-3.4*abs(vec3(.27,.52,.78)-q.z)));
+  float hot = smoothstep(.013,.58,gas.r+.28*gas.b+.39*local);
+  vec3 force = vec3(-.41*p.x,4.6,-.48*p.z)*hot - vec3(0.,.44,0.);
+
+  // Vorticity confinement returns some of the small rolls lost to
+  // interpolation. Scale Z differences for the longer cells in depth.
+  float ratio = cells.z/cells.y;
+  vec4 dx = sampleCell(cell+X)-sampleCell(cell-X);
+  vec4 dy = sampleCell(cell+Y)-sampleCell(cell-Y);
+  vec4 dz = (sampleCell(cell+Z)-sampleCell(cell-Z))*ratio;
+  vec3 omega = curl(dx.xyz,dy.xyz,dz.xyz);
+  vec3 slope = vec3(dx.a,dy.a,dz.a);
+  force += 5.6*cross(slope*inversesqrt(.00014+dot(slope,slope)),omega);
+
+  if (q.y < .84 && abs(p.x)<.73) {
+    vec3 world = p*vec3(vec2(1.-p.z/3.1),1.) + vec3(0.,.5,0.);
     for (int i=0;i<14;i+=2) {
-      float r = logs[i].w;
-      if (r < .004) continue;
-      vec2 a = (logs[i].xy - vec2(0.,.5)) / (1.-logs[i].z/3.1);
-      vec2 b = (logs[i+1].xy - vec2(0.,.5)) / (1.-logs[i+1].z/3.1);
-      vec2 edge = b-a;
-      vec2 from = p - vec2(0.,.5) - a;
-      float u = sat(dot(from,edge)/dot(edge,edge));
-      vec2 radial = (from - u*edge) / r;
-      float drag = 1. - smoothstep(.48,1.76,dot(radial,radial));
-      float along = 1.25*edge.y + (u-.5)*.72;
-      wake += drag * vec2(along + radial.x, -.48);
+      vec4 head = logs[i];
+      if (head.w < .004) continue;
+      vec3 axis = logs[i+1].xyz-head.xyz;
+      vec3 r = world-head.xyz;
+      vec3 d = r - axis*sat(dot(r,axis)/dot(axis,axis));
+      float wake = 1.-smoothstep(.48,2.56,dot(d,d)/sq(head.w));
+      force += wake*(2.22*d/head.w - vec3(0.,1.85,0.));
     }
-    force += clamp(wake,vec2(-1.),vec2(1.)) * 1.63;
   }
-  v = (v + dt * force) * exp(-dt * 3.2);
-  v *= smoothstep(.05,.14,p.y) * (1. - smoothstep(.61,.79,abs(p.x)));
-  result = zero + vec4(.5*v,prev.b*.81,0.);
+  v = (v+dt*force)*exp(-dt*3.6);
+  v *= smoothstep(.02,.13,q.y)*(1.-smoothstep(.63,.8,abs(p.x)));
+  v.z *= 1.-smoothstep(.34,.5,abs(p.z));
+  result = neutral + vec4(clamp(.5*v,vec3(-.49),vec3(.49)),0.);
 }`
 
 export const project = common + `
-uniform int stage;
+uniform bool finish;
 void main() {
-  vec2 cell = 1. / vec2(textureSize(flowField,0));
-  vec4 c = flowAt(uv);
-  vec4 east = flowAt(uv + vec2(cell.x,0.));
-  vec4 north = flowAt(uv + vec2(0.,cell.y));
-  if (stage == 2) {
-    // Subtract the forward pressure gradient. Its matching backward
-    // divergence gives a five-point Laplacian without checkerboard modes.
-    c.xy -= vec2(east.b - c.b,north.b - c.b) / 3.;
+  ivec3 i = volumeCell();
+  vec4 c = sampleCell(i);
+  vec4 east = sampleCell(i+X), west = sampleCell(i-X);
+  vec4 north = sampleCell(i+Y), south = sampleCell(i-Y);
+  vec4 front = sampleCell(i+Z), rear = sampleCell(i-Z);
+  float ratio = cells.z/cells.y;
+  if (finish) {
+    // A forward gradient and backward divergence form the same seven
+    // point Laplacian used for pressure, without checkerboard modes.
+    c.rgb -= vec3(east.a-c.a,north.a-c.a,ratio*(front.a-c.a))*.5;
+    vec3 omega = curl(east.rgb-west.rgb,north.rgb-south.rgb,ratio*(front.rgb-rear.rgb));
+    c.a = min(.49,length(omega)*.8);
   } else {
-    vec4 west = flowAt(uv - vec2(cell.x,0.));
-    vec4 south = flowAt(uv - vec2(0.,cell.y));
-    if (stage == 0) c.a = (c.x - west.x) + (c.y - south.y);
-    // Scale pressure by three to retain small differences on an 8-bit
-    // surface. Damped Jacobi sweeps suppress alternating rounding errors.
-    float target = .25 * (east.b + west.b + north.b + south.b - 3.*c.a);
-    c.b = mix(c.b,target,.75);
+    float divergence = (c.x-west.x)+(c.y-south.y)+ratio*(c.z-rear.z);
+    float sum = east.a+west.a+north.a+south.a+sq(ratio)*(front.a+rear.a);
+    float target = (sum-2.*divergence)/(4.+2.*sq(ratio));
+    c.a = mix(c.a,target,.79);
   }
-  result = zero + c;
+  result = neutral+c;
 }`

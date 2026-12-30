@@ -1,8 +1,14 @@
+import { grateBars } from './geometry.js'
+
 // One oriented quad per ember. The three attributes hold its projected
 // position, the path across the exposure, and the cooling light it emits.
 const limit = 192
 const stride = 12
 const clamp = x => Math.max(0,Math.min(1,x))
+// Use the same axes that form the iron mesh. The fourth component, as
+// on a log, is the radius of a rounded collision proxy.
+const iron = []
+grateBars((a,b,r) => iron.push(new Float32Array([...a,r,...b])))
 
 export function particleVertices() {
   return new Float32Array(limit * stride)
@@ -41,7 +47,7 @@ export function queueBurst(r, type, strength, pan, index = 2) {
 
 // Sample the near face of the actual billet. Keep x,y in the same
 // projected hearth coordinates as the flame sources, and z in world space.
-function shed(r, index, pan, strength, type, heavy) {
+function shed(r, index, pan, strength, type, heavy, ash = false) {
   if (r.particles.length >= limit) return
   const beam = r.endpoints[index]
   const k = index * 4
@@ -52,20 +58,20 @@ function shed(r, index, pan, strength, type, heavy) {
   const x = left + u * (right - left)
   const y = r.source[k+1] + (x - r.source[k]) * r.source[k+2] + .055
   const z = beam[2] + u * (beam[6] - beam[2]) + beam[3] * (.77 + Math.random() * .48)
-  const fine = !heavy && Math.random() < .085
-  const life = (heavy ? .88 : .37) + Math.random() * 1.14
+  const fine = !heavy && !ash && Math.random() < .085
+  const life = (ash ? 1.32 : heavy ? .88 : .37) + Math.random() * 1.14
   const launch = Math.random()
   r.particles.push({
-    x, y, z,
+    x, y, z, ash,
     life, max: life, phase: Math.random() * 6.283,
-    size: fine ? .00051 : (heavy ? .00113 : .00061) + Math.random() ** 2 * .0011,
-    shutter: fine ? .062 + Math.random() * .048 : .004 + Math.random() ** 2 * .02,
-    heat: (.64 + .53 * Math.random()) * (fine ? .52 : 1),
-    flash: type === 'log' || type === 'collapse' ? .28 + .72 * Math.random() : 0,
-    weight: heavy ? 1.9 + Math.random() * 2.2 : 0,
+    size: ash ? .00145 + Math.random() * .0011 : fine ? .00051 : (heavy ? .00113 : .00061) + Math.random() ** 2 * .0011,
+    shutter: ash ? .007 : fine ? .062 + Math.random() * .048 : .004 + Math.random() ** 2 * .02,
+    heat: ash ? .75 : (.64 + .53 * Math.random()) * (fine ? .52 : 1),
+    flash: !ash && (type === 'log' || type === 'collapse') ? .28 + .72 * Math.random() : 0,
+    weight: ash ? .78 : heavy ? 1.9 + Math.random() * 2.2 : 0,
     bed: .049 + Math.random() * .064, settled: false,
     vx: (Math.random() - .5) * strength * (heavy ? 1.18 : .82),
-    vy: .13 + launch * (.25 + strength * .79),
+    vy: ash ? .36 + launch * .42 : .13 + launch * (.25 + strength * .79),
     vz: (Math.random() - .39) * (.17 + .51 * strength)
   })
 }
@@ -91,34 +97,100 @@ export function emitSparks(r) {
           }
         }
       }
-      shed(r,from,pan,strength,type,Math.random() < debris)
+      // Replace a few embers with cool flakes, within the same draw budget.
+      const ash = (type === 'stoke' || type === 'collapse') && i % 18 === 8
+      shed(r,from,pan,strength,type,Math.random() < debris,ash)
     }
   }
   r.bursts.length = 0
 }
 
-function drift(e, dt, now, lift) {
+// Sweep the particle across each finite axis in world space. Interpolate
+// its two radial vectors to detect a crossing even on thin grate bars.
+// Require entry from outside so a newborn spark can escape its parent.
+function impact(e, logs, bars, dt, x, y, z) {
+  const dx = e.x-x, dy = e.y-y, dz = e.z-z
+  const y0 = Math.min(y,e.y), y1 = Math.max(y,e.y)
+  const x0 = Math.min(x,e.x), x1 = Math.max(x,e.x)
+  const z0 = Math.min(z,e.z), z1 = Math.max(z,e.z)
+  const count = logs.length + (bars && y0<.36 && y1>.068 ? iron.length : 0)
+  let fraction = 1, nx = 0, ny = 0, nz = 0, metal = false
+  for (let i=0; i<count; i++) {
+    const b = i < logs.length ? logs[i] : iron[i-logs.length]
+    if (b[3] < .001) continue
+    const r = b[3] + e.size
+    if (y1+r < Math.min(b[1],b[5]) || y0-r > Math.max(b[1],b[5])
+      || z1+r < Math.min(b[2],b[6]) || z0-r > Math.max(b[2],b[6])
+      || x1+r < Math.min(b[0],b[4]) || x0-r > Math.max(b[0],b[4])) continue
+    const ax = b[4]-b[0], ay = b[5]-b[1], az = b[6]-b[2]
+    const inv = 1 / (ax*ax + ay*ay + az*az)
+    const u = ((x-b[0])*ax + (y-b[1])*ay + (z-b[2])*az)*inv
+    const f = clamp(u)
+    const rx = x-b[0]-ax*f, ry = y-b[1]-ay*f, rz = z-b[2]-az*f
+    const distance = rx*rx + ry*ry + rz*rz - r*r
+    if (distance < 0) continue
+    const along = clamp(u + (dx*ax+dy*ay+dz*az)*inv) - f
+    const vx = dx-ax*along, vy = dy-ay*along, vz = dz-az*along
+    const inward = -(rx*vx + ry*vy + rz*vz)
+    if (inward <= 0) continue
+    const d = inward*inward - distance*(vx*vx + vy*vy + vz*vz)
+    if (d < 0) continue
+    const entry = distance / (inward+Math.sqrt(d))
+    if (entry >= fraction) continue
+    fraction = entry
+    nx = (rx+vx*fraction)/r
+    ny = (ry+vy*fraction)/r
+    nz = (rz+vz*fraction)/r
+    metal = i >= logs.length
+  }
+  if (fraction === 1) return
+  // Keep the tangent component and reverse the normal component, with
+  // a livelier rebound from the hard iron. Finish the unused part of dt.
+  const speed = -(nx*e.vx + ny*e.vy + nz*e.vz)
+  if (speed <= 0) return
+  const slip = metal ? .83 : .61
+  const impulse = speed * (slip + (e.ash ? .04 : metal ? .43 : .21))
+  e.vx = slip*e.vx + impulse*nx
+  e.vy = slip*e.vy + impulse*ny
+  e.vz = slip*e.vz + impulse*nz
+  const left = (1-fraction)*dt
+  e.x = x+dx*fraction + .0001*nx + left*e.vx
+  e.y = y+dy*fraction + .0001*ny + left*e.vy
+  e.z = z+dz*fraction + .0001*nz + left*e.vz
+  if (!e.ash && speed > .3 && e.max-e.life > .12) e.flash = clamp(speed*(metal ? .82 : .45))
+  if (!metal && e.weight && ny > .65 && speed < .23) {
+    e.settled = true
+    e.life = Math.min(e.life,.31)
+    e.vx = e.vy = e.vz = 0
+  }
+}
+
+function drift(e, dt, now, lift, logs, bars) {
   // A rising eddy is shared by nearby flakes. The lighter pieces turn
   // with it quickly. Chips of charcoal retain momentum and fall back.
   const column = Math.sin(13 * e.y - 5.3 * now + e.z * 7 + 5 * e.x)
   const flutter = Math.sin(e.phase + 23 * e.x + 8.1 * now - 17 * e.y)
   const heavy = e.weight > 0
-  const ax = heavy ? .14 * column - 1.2 * e.vx
+  const ax = e.ash ? .41 * column + .56 * flutter - 2.9 * e.vx : heavy ? .14 * column - 1.2 * e.vx
     : .73 * column + .61 * flutter - 1.38 * e.x - 3.4 * e.vx
-  const ay = heavy ? -e.weight - 1.15 * e.vy
+  const ay = e.ash ? .19 * flutter - e.weight - 2.8 * e.vy : heavy ? -e.weight - 1.15 * e.vy
     : 3.5 * (lift - e.vy) + .14 * flutter + .125 * column
-  const az = heavy ? -1.14 * e.vz : .41 * flutter - 1.2 * e.z - 2.4 * e.vz
+  const az = heavy && !e.ash ? -1.14 * e.vz : .41 * flutter - 1.2 * e.z - 2.4 * e.vz
   const w = 1 - e.z / 3.1
+  const x = e.x*w, y = .5+(e.y-.5)*w, z = e.z
   e.z += dt * (e.vz + .5 * dt * az)
-  const next = 1 - e.z / 3.1
-  e.x = (e.x * w + dt * (e.vx + .5 * dt * ax)) / next
-  e.y = .5 + ((e.y - .5) * w + dt * (e.vy + .5 * dt * ay)) / next
+  e.x = x + dt * (e.vx + .5 * dt * ax)
+  e.y = y + dt * (e.vy + .5 * dt * ay)
   e.vx += dt * ax
   e.vy += dt * ay
   e.vz += dt * az
+  impact(e,logs,bars,dt,x,y,z)
+  const next = 1 - e.z / 3.1
+  e.x /= next
+  e.y = .5 + (e.y-.5)/next
   if (heavy && e.y <= e.bed) {
     e.y = e.bed
-    e.flash = Math.min(1,-e.vy * .91)
+    e.flash = e.ash ? 0 : clamp(-e.vy * .91)
     e.vx *= .58
     e.vz *= .54
     e.vy *= -.26
@@ -169,7 +241,7 @@ export function stepParticles(r, dt, state) {
     const mid = h / (.48 * e.shutter + h)
     for (let j = 0; j < steps; j++) {
       e.flash *= decay
-      if (!e.settled) drift(e,h,r.time - dt + j * h,lift)
+      if (!e.settled) drift(e,h,r.time - dt + j * h,lift,r.endpoints,r.scene !== 'toy')
       e.tx += (e.x - e.tx) * lag
       e.ty += (e.y - e.ty) * lag
       e.tz += (e.z - e.tz) * lag
@@ -191,7 +263,7 @@ export function stepParticles(r, dt, state) {
     vertices[n++] = exposure * twinkle * e.heat * heat
     vertices[n++] = heat
     vertices[n++] = e.flash
-    vertices[n++] = e.shutter > .05 ? 1 : 0
+    vertices[n++] = e.ash ? -1-.46*Math.sin(e.phase+14*e.life) : e.shutter > .05 ? 1 : 0
   }
   return n
 }
@@ -206,7 +278,8 @@ export function drawSparks(r, dt, state) {
   gl.bindBuffer(gl.ARRAY_BUFFER,points.data)
   gl.bufferSubData(gl.ARRAY_BUFFER,0,vertices,0,n)
   gl.enable(gl.BLEND)
-  gl.blendFunc(gl.ONE,gl.ONE)
+  // Sparks have zero alpha and add light. Cool ash has coverage.
+  gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
   gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n / stride)
   gl.disable(gl.BLEND)
   gl.bindVertexArray(null)
@@ -258,6 +331,13 @@ void main() {
   float edge = min(plate.w - abs(p.x), opening - arch * sq(p.x / plate.w) - p.y);
   visibility *= smoothstep(0.,.048,edge);
   vec2 d = (local - vec2(u * shape.x,4.*u*(1.-u)*shape.z)) * shape.y;
+  if (energy.w < 0.) {
+    vec2 flake = vec2(d.x, d.y / -energy.w);
+    float alpha = sat(visibility * energy.x * (1.-smoothstep(.15,1.,dot(flake,flake))));
+    vec3 dust = mix(vec3(.21,.16,.14),vec3(.83,.67,.48),smoothstep(-.52,1.42,-energy.w));
+    result = vec4(dust * alpha,alpha);
+    return;
+  }
   float radius2 = dot(d,d);
   float head = exp2(-.85 * dot(local,local) * sq(shape.y));
   float taper = 1. - u * smoothstep(.0,2. * shape.w,shape.x);

@@ -21,10 +21,10 @@ fire.paused = false
 fire.fade = 1
 fire.update(0,settings)
 
-let canvas = document.getElementById('hearth')
+const canvas = document.getElementById('hearth')
 let gl, renderer, ui, lock, recovery
 let generation = 0
-let dirty = true, lost = false, asleep = false, switchingToCanvas = false
+let dirty = true, lost = false, asleep = false
 let last, statusTime = 0, noticeTimer
 let bedtime = settings.timer ? Date.now() + 60000 * settings.timer : 0
 let cooling = 0
@@ -44,7 +44,7 @@ function report(message, time = 2400) {
 }
 
 function resize() {
-  const [width,height] = dimensions(innerWidth,innerHeight,devicePixelRatio || 1,resolution.scale,gl ? 8192 : 1280)
+  const [width,height] = dimensions(innerWidth,innerHeight,devicePixelRatio || 1,resolution.scale)
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
   dirty = true
@@ -78,13 +78,13 @@ function allowSleep() {
 }
 
 function updateUI() {
-  const width = gl?.drawingBufferWidth ?? canvas.width
-  const height = gl?.drawingBufferHeight ?? canvas.height
+  const width = gl.drawingBufferWidth
+  const height = gl.drawingBufferHeight
   ui?.update({
     fps: fire.paused || lost || atRest() ? 0 : meter.fps, p95: meter.p95, width, height,
     testing: test.running, measurement: test.message,
     scale: 100 * width * height / (innerWidth * innerHeight * devicePixelRatio ** 2),
-    renderer: (gl ? 'WebGL 2 · ' + settings.quality : 'Canvas 2D') + ' · v' + version,
+    renderer: 'WebGL 2 · ' + settings.quality + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: !!fullscreen?.active,
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
   })
@@ -118,6 +118,7 @@ function stopTest() {
 
 function action(name,key,flush = false) {
   if (name === 'commit') return bookmark(settings,true)
+  if (lost) return
   if (name === 'unlock') {
     if (!settings.muted) sound.unlock().then(updateUI)
     return
@@ -231,16 +232,16 @@ function tick(now) {
       renderer.render(dt,fire)
       dirty = false
     } catch (error) {
-      if (!gl?.isContextLost()) recover(error)
+      if (!gl.isContextLost()) fail(error)
       return
     }
   }
   sound.update(fire,settings)
-  if (test.running && test.sample(delta,gl?.drawingBufferWidth ?? canvas.width,gl?.drawingBufferHeight ?? canvas.height)) {
+  if (test.running && test.sample(delta,gl.drawingBufferWidth,gl.drawingBufferHeight)) {
     report(test.message,8000)
     updateUI()
   }
-  if (playing && delta > 0 && meter.sample(delta) && gl && resolution.sample(meter.fps)) {
+  if (playing && delta > 0 && meter.sample(delta) && resolution.sample(meter.fps)) {
     meter.reset()
     resize()
   }
@@ -248,18 +249,6 @@ function tick(now) {
     updateUI()
     statusTime = now
   }
-}
-
-async function startGL(attempt) {
-  const target = canvas
-  const next = new Renderer(gl,settings,sceneFailed)
-  await next.init()
-  // An older decode can finish after a second loss or software recovery.
-  if (generation !== attempt || target !== canvas || next.gl !== gl || switchingToCanvas) return false
-  resize()
-  next.render(0,fire)
-  renderer = next
-  return true
 }
 
 function resumePlayback() {
@@ -273,81 +262,64 @@ function resumePlayback() {
   }
 }
 
-async function startCanvas() {
-  // A delayed context restoration can arrive while the fallback module
-  // is still downloading. It must not restart the old renderer.
-  switchingToCanvas = true
-  const { Fallback } = await import('./fallback.js')
-  if (gl) {
-    // A canvas that has been used by WebGL cannot switch to a 2D context.
-    const replacement = canvas.cloneNode()
-    canvas.replaceWith(replacement)
-    canvas = replacement
-    gl = null
-  }
-  renderer = new Fallback(canvas,settings,sceneFailed)
-  resize()
-}
-
-async function recover(error) {
+function interrupt() {
   stopTest()
   ++generation
   clearTimeout(recovery)
   lost = true
   sound.suspend()
   allowSleep()
-  console.warn('Fireplace renderer unavailable',error)
-  if (gl) {
-    try {
-      await startCanvas()
-      lost = false
-      report('Switched to simpler graphics')
-      resumePlayback()
-      return
-    } catch (failure) {
-      console.error(failure)
-    }
+  document.getElementById('ui').hidden = true
+}
+
+function fail(error) {
+  interrupt()
+  console.error('Fireplace renderer unavailable',error)
+  report('Unable to start the fireplace. Reload the page to try again.',0)
+}
+
+async function startGL() {
+  // Context loss may interrupt initial texture decoding or a previous restore.
+  const attempt = ++generation
+  try {
+    const next = new Renderer(gl,settings,sceneFailed)
+    await next.init()
+    if (generation !== attempt || gl.isContextLost()) return
+    resize()
+    next.render(0,fire)
+    if (gl.isContextLost()) return
+    renderer = next
+  } catch (error) {
+    if (generation === attempt && !gl.isContextLost()) fail(error)
+    return
   }
-  report('Graphics unavailable. Reload the page to retry.',0)
+  clearTimeout(recovery)
+  lost = false
+  document.getElementById('notice').classList.remove('visible')
+  document.getElementById('ui').hidden = false
+  if (!ui) {
+    ui = createControls(settings,action,!!fullscreen)
+    requestAnimationFrame(tick)
+  }
+  resumePlayback()
+  updateUI()
 }
 
 async function start() {
   gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false})
-  if (gl) {
-    try {
-      await startGL(generation)
-    } catch (error) {
-      console.warn(error)
-      await startCanvas()
-    }
+  if (!gl) {
+    report('Fireplace requires WebGL 2. Enable hardware acceleration or open this page in a browser with WebGL 2 support.',0)
+    return
   }
-  if (!renderer) await startCanvas()
-  ui = createControls(settings, action, !!fullscreen)
   canvas.addEventListener('webglcontextlost',event => {
-    if (event.target !== canvas || !gl || switchingToCanvas) return
-    stopTest()
     event.preventDefault()
-    ++generation
-    clearTimeout(recovery)
-    lost = true
-    sound.suspend()
-    allowSleep()
+    interrupt()
     report('Restoring the fireplace…',0)
-    recovery = setTimeout(() => recover('Context restoration timed out'), 10000)
+    recovery = setTimeout(() => {
+      report('Waiting for WebGL 2 to recover. You can also reload the page.',0)
+    },10000)
   })
-  canvas.addEventListener('webglcontextrestored',async event => {
-    if (event.target !== canvas || !gl || !lost || switchingToCanvas) return
-    const attempt = generation
-    try {
-      if (!await startGL(attempt)) return
-      clearTimeout(recovery)
-      lost = false
-      resumePlayback()
-      document.getElementById('notice').classList.remove('visible')
-    } catch (error) {
-      if (attempt === generation) recover(error)
-    }
-  })
+  canvas.addEventListener('webglcontextrestored',() => startGL().catch(fail))
   document.addEventListener('visibilitychange',() => {
     if (document.hidden) {
       stopTest()
@@ -362,12 +334,7 @@ async function start() {
   })
   document.addEventListener('fullscreenchange',updateUI)
   document.addEventListener('webkitfullscreenchange',updateUI)
-  keepAwake()
-  updateUI()
-  requestAnimationFrame(tick)
+  return startGL()
 }
 
-start().catch(error => {
-  console.error(error)
-  report('The fireplace could not load. Refresh the page to try again.',0)
-})
+start().catch(fail)
