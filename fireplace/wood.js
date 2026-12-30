@@ -37,6 +37,31 @@ void main() {
   result = vec4(seams,relief,bleached,height);
 }`
 
+// Both the vertex displacement and the gas outlets sample the same bark.
+export const barkCoordinates = `
+vec2 timberUV(vec2 local,float seed) {
+  vec2 p = local * vec2(.58 + seed*.22,.64) + vec2(seed*.17,.03+.32*fract(seed*4.7));
+  if (seed > .54) p.y = 1.-p.y;
+  if (fract(seed*6.) > .5) p.x = 1.-p.x;
+  return p;
+}
+
+vec2 barkUV(vec2 p,float seed) {
+  if (detail == 0) return p;
+  return p + vec2(.049,.029)*(noise4(p*vec2(.82,.66)+seed).xy-.5)
+    + vec2(.006,.004)*(noise4(p*vec2(2.13,2.7)).zw-.5);
+}
+
+// Shrinkage follows the permanent depth of char. Ash and firelight
+// can flicker and fade without swelling or shrinking the geometry.
+float barkRadius(vec4 plate,float edge,float carbon,float broken,float joint) {
+  float relief = (plate.g - .39)*edge;
+  float spall = edge*sat(1.12*plate.r+.69*plate.b-.32*plate.a);
+  float shrink = (.078+.075*spall+joint*.129*broken)*carbon*carbon;
+  return 1.024 + (.168+.17*broken)*relief*carbon - shrink;
+}
+`
+
 // Dimensions are in hearth heights. Keep the material anchored to the log
 // as it rolls, so the same split can heat up, open and cool again.
 export const woodSurface = `

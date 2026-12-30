@@ -1,4 +1,4 @@
-import { woodSurface } from './wood.js'
+import { woodSurface, barkCoordinates } from './wood.js'
 
 // Two screen-spanning strips meet along the lintel. Below it the room
 // sits behind the wood. Above it the arch covers even a falling log.
@@ -118,7 +118,7 @@ void main() {
   result = vec4(mix(room,color,interior),0.);
 }`
 
-export const solidVertex = `
+export const solidVertex = barkCoordinates + `
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 tex;
 uniform vec4 cutProfile; // check angles and lengths for wood, w = 3 for iron, 4 for the bed
@@ -205,29 +205,20 @@ void main() {
     float side = sign(local.x - wood.x);
     if (abs(local.x - wood.x) < .001) local.x = wood.x;
     st = tex;
-    st.xy = local * vec2(.58 + wood.w * .22,.64) + vec2(wood.w * .17, .03 + .32 * fract(wood.w * 4.7));
-    if (wood.w > .54) st.y = 1. - st.y;
-    if (fract(wood.w * 6.) > .5) st.x = 1. - st.x;
+    st.xy = timberUV(local,wood.w);
     vec2 sampleAt = vec2((.5+47.*sat(local.x))/48., (float(piece)*16.+.5+15.*local.y)/112.);
     vec4 carbon = textureLod(thermal,sampleAt,0.);
     // Sample the same warped plate field as the surface shader.
     // Apply this before changing to end grain coordinates so the two
     // copies of each rim vertex always recede by the same distance.
-    vec2 reliefUV = st.xy;
-    if (detail > 0) {
-      reliefUV += vec2(.049,.029)*(noise4(st.xy*vec2(.82,.66)+wood.w).xy-.5);
-      reliefUV += vec2(.006,.004)*(noise4(st.xy*vec2(2.13,2.7)).zw-.5);
-    }
+    vec2 reliefUV = barkUV(st.xy,wood.w);
     vec4 plate = textureLod(charcoal,reliefUV,2.);
     float edge = smoothstep(0.,.035,min(local.y,1.-local.y));
-    float relief = (plate.g - .39)*edge;
     if (abs(tex.z) > .5) st.xy = .5 + .45 * pos.yz;
     // Lost bark follows irreversible char depth, never instantaneous heat.
     float broken = smoothstep(.245,.57,wood.z);
     float joint = 1. - smoothstep(.0,.114,abs(local.x-wood.x));
-    float spall = edge*sat(1.12*plate.r+.69*plate.b-.32*plate.a);
-    float shrink = (.078 + .075*spall + joint*.129*broken) * carbon.g * carbon.g;
-    float radius = 1.024 + (.168+.17*broken)*relief*carbon.g - shrink;
+    float radius = barkRadius(plate,edge,carbon.g,broken,joint);
     float axial = second ? (pos.x-cut)/(1.-cut) : pos.x/cut;
     world = mix(head.xyz, end.xyz, axial) + delta * head.w * radius;
     // The splintered inner faces cant open toward the viewer.

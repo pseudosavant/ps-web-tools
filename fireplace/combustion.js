@@ -1,3 +1,5 @@
+import { barkCoordinates } from './wood.js'
+
 // Seven cylindrical strips. Columns run head to tail. Rows run around
 // the bark in the billet's unrolled UVs. The repeated row seals the seam.
 const W = 48, RING = 15, STRIDE = W * (RING + 1), COUNT = 7
@@ -210,7 +212,7 @@ export class Combustion {
 // Transfer heat from the last gas volume into the same material coordinates
 // the next volume samples. The two histories stay on the GPU. Each log can
 // be replaced without disturbing accumulated scorch marks on its neighbours.
-export const scorch = `
+export const scorch = barkCoordinates + `
 uniform sampler2D baseline;
 uniform sampler2D thermal;
 uniform highp sampler3D gases;
@@ -220,7 +222,21 @@ uniform int resetMask;
 uniform float dt;
 uniform float burnStep;
 uniform float rounding;
-out vec4 result;
+uniform vec2 woodState[7];
+uniform bool blocks;
+uniform sampler2D charcoal;
+uniform sampler2D profiles;
+layout(location=0) out vec4 result;
+layout(location=1) out vec4 outlet;
+
+// Cache the seam pattern at thermal update rate, in the same UVs as
+// the eroding bark. A parcel of gas needs only one filtered lookup.
+vec4 releaseAt(vec4 skin, vec2 shape, vec4 plate, float edge, vec2 fracture) {
+  float hot = sat(.25+.72*skin.r+.44*skin.a-.3*skin.b);
+  float radius = barkRadius(plate,edge,skin.g,fracture.x,fracture.y);
+  float vent = smoothstep(.115,.37,plate.r)*edge;
+  return vec4(hot,shape.r*radius,max(shape.g,vent),skin.g);
+}
 
 float received(vec3 p) {
   vec2 q = (p.xy - vec2(0.,.5))/(1. - p.z/3.1) + vec2(0.,.5);
@@ -237,8 +253,21 @@ void main() {
   bool second = u > cut;
   int id = logIndex + (second ? 7 : 0);
   vec4 head = logs[2*id], tail = logs[2*id+1];
-  if ((resetMask & (1<<logIndex)) != 0 || head.w < .002) {
+  if (head.w < .002) {
     result = ground;
+    outlet = vec4(0.);
+    return;
+  }
+  float v = float(pixel.y%16%15)/15.;
+  vec2 shape = texelFetch(profiles,pixel,0).rg;
+  float seed = woodState[logIndex].x;
+  vec2 fracture = vec2(smoothstep(.245,.57,woodState[logIndex].y),1.-smoothstep(0.,.114,abs(u-cut)));
+  vec2 location = barkUV(timberUV(vec2(u,v),seed),seed);
+  vec4 plate = textureLod(charcoal,location,4.);
+  float edge = smoothstep(0.,.035,min(v,1.-v));
+  if ((resetMask & (1<<logIndex)) != 0) {
+    result = ground;
+    outlet = releaseAt(ground,shape,plate,edge,fracture);
     return;
   }
   vec4 previous = texelFetch(thermal,pixel,0);
@@ -246,10 +275,11 @@ void main() {
   vec3 front = normalize(cross(axis,vec3(0.,1.,0.)));
   vec3 up = cross(front,axis);
   // The seam samples the exact same point at row zero and row fifteen.
-  float angle = float(pixel.y%16%15)*(6.2831853/15.) + tail.w;
+  float angle = v*6.2831853 + tail.w;
   vec3 n = sin(angle)*up - cos(angle)*front;
   float axial = second ? (u-cut)/(1.-cut) : u/cut;
-  vec3 p = mix(head.xyz,tail.xyz,axial) + n*head.w;
+  float radius = blocks ? 1. : 1.25*shape.r*barkRadius(plate,edge,previous.g,fracture.x,fracture.y);
+  vec3 p = mix(head.xyz,tail.xyz,axial) + n*(head.w*radius);
   vec3 side = .028*cross(axis,n);
   float heat = .42*received(p+.018*n) + .2*received(p+.075*n);
   heat += .19*(received(p+.04*n+side) + received(p+.04*n-side));
@@ -271,4 +301,5 @@ void main() {
   depth = max(depth,ground.g);
   float dust = mix(previous.b,ground.b*(1.-.87*wash),1.-exp(-dt*3.));
   result = vec4(temp,depth,dust,incident);
+  outlet = releaseAt(result,shape,plate,edge,fracture);
 }`

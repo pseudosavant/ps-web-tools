@@ -142,6 +142,7 @@ export class Sections {
 function billet(index, vertices, indices, part) {
   const cut = breakRing(index)
   const start = vertices.length / 6
+  part.start = start
   // Directions of two cleaved faces and the cant of each saw cut. Positive
   // cant exposes part of the end grain to the front of the hearth.
   const [face, turn, left, right] = [
@@ -255,6 +256,43 @@ function billet(index, vertices, indices, part) {
   // Match the painted checks to the centers of the two V-shaped cuts.
   const rimV = (end, row) => vertices[6 * (start + row * (sides+1) + checks[end]) + 4]
   part.checks = new Float32Array([rimV(0,0),rimV(1,rings+1),...extent])
+}
+
+// Sample the side mesh in its unrolled material coordinates. The same
+// point on the wood stays at the same texel when it rolls or fractures.
+export function skinProfiles(vertices,parts,width,height) {
+  const data = new Uint8Array(width*height*2)
+  const stride = height / pile.length
+  for (let n=0; n<pile.length; n++) {
+    const {start, checks} = parts[n]
+    const cut = breakRing(n)
+    function ringRadius(i,v) {
+      const row = start + (i > cut ? i+1 : i)*(sides+1)
+      let j = Math.min(sides-1,Math.floor(v*sides))
+      const y = k => vertices[6*(row+k)+4]
+      if (j && y(j)>v) j--
+      else if (j+1<sides && y(j+1)<v) j++
+      const f = (v-y(j))/(y(j+1)-y(j))
+      const k = 6*(row+j)
+      return Math.hypot(vertices[k+1]*(1-f) + vertices[k+7]*f,
+                        vertices[k+2]*(1-f) + vertices[k+8]*f)
+    }
+    for (let row=0; row<stride; row++) {
+      const v = (row % (stride-1))/(stride-1)
+      for (let x=0; x<width; x++) {
+        const u = x/(width-1), i = Math.min(rings-1,Math.floor(u*rings))
+        const f = u*rings-i
+        const r = ringRadius(i,v)*(1-f) + ringRadius(i+1,v)*f
+        const end = u < .5 ? 0 : 1
+        const lip = Math.max(0,1-Math.abs(v-checks[end])/.069)
+        const reach = Math.min(1,Math.max(0,(checks[end+2]-Math.abs(u-end))*13))
+        const k = 2*((n*stride+row)*width+x)
+        data[k] = Math.round(204*r)
+        data[k+1] = Math.round(255*lip*reach)
+      }
+    }
+  }
+  return data
 }
 
 function grate(vertices, indices) {

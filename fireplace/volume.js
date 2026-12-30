@@ -27,7 +27,7 @@ layout(location=2) out vec4 c;
 layout(location=3) out vec4 d;
 uniform highp sampler3D gases;
 uniform sampler2D vortices;
-uniform sampler2D thermal;
+uniform sampler2D outlets;
 uniform vec4 logs[28];
 uniform float cuts[7];
 uniform vec4 source[7];
@@ -102,10 +102,8 @@ vec4 evolve(float plane) {
       diversion += influence * (crossflow - 2. * normal * dot(normal,crossflow));
       // A capsule gives a smooth wake. Clip it to the cut planes for
       // combustion so the invisible rounded ends cannot seal a split.
-      dist = max(dist,(abs(axial-.5)-.5)*sqrt(axis2));
-      if (dist > .052) continue;
-      solid = max(solid,1. - smoothstep(-.042,-.004,dist));
-      if (source[i].w <= .01) continue;
+      float cutPlane = (abs(axial-.5)-.5)*sqrt(axis2);
+      if (max(dist,cutPlane) > .052+.19*head.w) continue;
       // Undo the billet's slope and roll so a jet tracks the same hot
       // split when the wood settles or tips off its support.
       vec3 toward = normalize(cross(axis,vec3(0.,1.,0.)));
@@ -113,13 +111,18 @@ vec4 evolve(float plane) {
       float roll = logs[part*2+1].w;
       u = part < 7 ? u*cuts[i] : mix(cuts[i],1.,u);
       float theta = fract((atan(dot(radial,up),-dot(radial,toward)+.0001)-roll)*.15915494);
-      vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(i)+.5+15.*theta)/112.),0.);
+      vec4 outlet = textureLod(outlets,vec2((.5+47.*u)/48.,(16.*float(i)+.5+15.*theta)/112.),0.);
+      if (!blocks) dist += head.w*(1.-1.25*outlet.g);
+      dist = max(dist,cutPlane);
+      if (dist > .052) continue;
+      solid = max(solid,1. - smoothstep(-.042,-.004,dist));
+      if (source[i].w <= .01) continue;
       float shape = 1.-smoothstep(.0,.041,abs(dist-.008));
       vec4 pores = noise4(vec2(u*.83+float(i)*.137+theta*.18,theta*.61+t*.17));
       float jet = smoothstep(.51,.8,.52*pores.x+.29*pores.z+.19*g.y);
-      float hot = sat(.25+.72*skin.r+.44*skin.a-.3*skin.b);
+      float hot = outlet.r;
       float side = smoothstep(-.45,.30,radial.y/max(.01,head.w));
-      float sheltered = 1. + .37*smoothstep(.12,.38,p.z);
+      float sheltered = 1. + (blocks ? .37 : .42)*smoothstep(.12,.38,p.z);
       float outflow = source[i].w*hot*shape*(.62+.545*side)*sheltered;
       float streak = noise4(vec2(p.x*1.03+float(i)*.21,t*.15+p.z*.48)).x;
       // Even between bursts, a hot face keeps releasing volatiles.
@@ -127,6 +130,15 @@ vec4 evolve(float plane) {
       float facing = smoothstep(.21,.91,radial.z / head.w);
       seam += .63 * facing * smoothstep(.36,.65,pores.y) * smoothstep(.28,.83,streak);
       if (blocks) seam += .24 * (1.-smoothstep(-.19,.06,p.z));
+      else {
+        // Pyrolysis gas vents through the same heated fissures as the
+        // luminous bark. Let bursts vary without sliding the cracks.
+        float open = smoothstep(.15,.74,outlet.a);
+        float pulse = smoothstep(.21,.69,.63*streak+.37*pores.y);
+        float vent = outlet.b*open*pulse;
+        seam = seam*(1.-.29*open)+.68*vent*(.27+1.66*facing);
+        diversion += normal*(.3*outflow*vent);
+      }
       fuel = max(fuel, outflow * seam);
     }
   }
@@ -139,6 +151,9 @@ vec4 evolve(float plane) {
   // Integrate a first-order rate for any substep, including warm-up.
   float rich = smoothstep(.105,.42,gas.g);
   float rate = (8.4+3.3*air+2.2*g.y)*(1.-.61*rich);
+  // Gas near the open face of the hearth mixes more quickly with
+  // air than a pocket confined between logs near the back wall.
+  rate *= 1. + 1.28*smoothstep(.53,.92,q.z);
   float capacity = rate*dt;
   float burn = gas.g*capacity/(1.+.5*capacity);
   float cooling = (.776 + .54 * g.x) / (.48 + .65*power);

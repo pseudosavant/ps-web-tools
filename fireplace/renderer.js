@@ -5,7 +5,7 @@ import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite, antialias } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
-import { buildGeometry, fractureU, pile, Sections } from './geometry.js'
+import { buildGeometry, fractureU, pile, Sections, skinProfiles } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
 import { illumination, measure } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, rooms } from './architecture.js'
@@ -25,7 +25,7 @@ const slots = {
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
-  displayColor: 25, freshGas: 26, projectedWind: 27
+  displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29
 }
 
 function program(gl, vs, fs) {
@@ -307,6 +307,27 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE13)
     this.heat = target(gl,this.burn.width,this.burn.height,false,gl.RGBA8)
     this.thermal = target(gl,this.burn.width,this.burn.height,false,gl.RGBA8)
+    this.woodState = new Float32Array(pile.length*2)
+    const {width,height} = this.burn
+    gl.activeTexture(gl.TEXTURE28)
+    texture(gl,false,false)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,width,height,0,gl.RG,gl.UNSIGNED_BYTE,
+      skinProfiles(vertices,parts,width,height))
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
+    // Both thermal histories write the same outlet map. Only transport reads it.
+    gl.activeTexture(gl.TEXTURE29)
+    const map = texture(gl,false,false)
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height)
+    for (const history of [this.heat,this.thermal]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER,history.fb)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,map,0)
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1])
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        throw Error('Could not allocate gas outlets')
+      }
+    }
+    gl.activeTexture(gl.TEXTURE13)
     if (blocks) {
       const { ToyHearth } = await import('./toy.js')
       if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
@@ -604,6 +625,11 @@ export class Renderer {
     gl.viewport(0,0,burn.width,burn.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.heat.fb)
     this.use(scorch)
+    for (let i=0; i<pile.length; i++) {
+      this.woodState[2*i] = state.logs[i].seed
+      this.woodState[2*i+1] = state.logs[i].settle
+    }
+    gl.uniform2fv(scorch.woodState,this.woodState)
     gl.uniform1f(scorch.dt,burn.time-start)
     gl.uniform1f(scorch.burnStep,burn.burnStep)
     gl.uniform1f(scorch.rounding,burn.phase)

@@ -1,9 +1,30 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildGeometry, fractureU, pile } from '../geometry.js'
+import { buildGeometry, fractureU, pile, skinProfiles } from '../geometry.js'
 
 const { vertices, indices, parts } = buildGeometry()
 const logs = parts.slice(0, pile.length)
+
+test('gas outlets follow the side mesh through a full turn with no seam', () => {
+  const width = 48, rows = 16
+  const profile = skinProfiles(vertices,parts,width,rows*pile.length)
+  const stride = 2 * width * rows
+  assert.equal(profile.length,pile.length*stride)
+  for (let n=0; n<logs.length; n++) {
+    const start = n*stride
+    const strip = profile.subarray(start,start+stride)
+    assert.deepEqual(strip.subarray(0,width*2),strip.subarray(-width*2))
+    const radius = strip.filter((_,j) => j%2 === 0)
+    assert.ok(Math.min(...radius) > 85 && Math.max(...radius) < 255)
+    assert.ok(Math.max(...radius)-Math.min(...radius) > 48)
+    for (const end of [0,1]) {
+      const j = Math.round(logs[n].checks[end]*(rows-1))
+      const k = 2 * (j*width + end*(width-1))
+      assert.ok(strip[k+1] > 100)
+      assert.equal(strip[2*(j*width+width/2)+1],0)
+    }
+  }
+})
 
 test('the bark and both saw cuts form a closed surface with matching displacement UVs', () => {
   for (const { offset, count } of logs) {
