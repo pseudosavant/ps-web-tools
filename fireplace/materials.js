@@ -17,9 +17,16 @@ void main() {
   float bounce = lamp * (.27 + nearFire * 1.08) + plume;
   vec3 color = base * (vec3(.061,.059,.07) + bounce * vec3(1.27,.84,.53));
   color *= 1. - .36 * smoothstep(.56, .9, length(p - vec2(0.,.42)));
+  // The side walls recede into the firebox and catch raking light.
+  float sides = smoothstep(.57,.82,abs(p.x)) * (1. - smoothstep(.72,.91,abs(p.x)));
+  color += base * sides * vec3(.92,.51,.21) * lamp * (1. - smoothstep(.22,.68,p.y));
+  if (p.y > .274 || abs(p.x) > .782) {
+    result = vec4(color,0.);
+    return;
+  }
   // A pile of hot fragments, with a varying silhouette and independent
   // variations in heat. The silver ash stays neutral as the bed cools.
-  vec2 bed = vec2(p.x / 1.38 + .5, (p.y - .004) * 3.98);
+  vec2 bed = vec2(p.x / 1.38 + .5, (p.y - .004) * 3.74);
   vec3 coal = texture(clinker, bed).rgb;
   vec4 rough = noise4(p * 1.7);
   float edge = length((bed - vec2(.5,.45)) * vec2(2.05,1.95));
@@ -34,6 +41,8 @@ void main() {
   float mound = smoothstep(.6,1.,edge);
   float shade = smoothstep(.0,.145,p.y) * .31 + .68 - .64 * mound;
   color = mix(color * (1. - .43 * mask), max(cold, ember) * shade, mask);
+  float foot = length((vec2(abs(p.x),p.y) - vec2(.57,.026)) * vec2(11.,43.));
+  color *= 1. - .79 * (1. - smoothstep(0.,1.,foot));
   result = vec4(color,0.);
 }`
 
@@ -140,7 +149,9 @@ void main() {
   float lower = sat(.5 - .59 * normal.y);
   float rim = pow(1. - abs(normal.z), 2.);
   float end = smoothstep(.78,1.1,length(st.xy - .5) * 2.) * abs(st.z);
-  float checking = 1. - smoothstep(.025, .19, ridges + .125 * (fleck.z - .46));
+  float checking = 1. - smoothstep(.023, .19, ridges + .118 * (fleck.z - .46));
+  float channel = textureLod(charcoal,cut,4.5).g;
+  checking *= .2 + .8 * smoothstep(.08,.32,channel);
   float age = wood.x * 1.04 + .37 * (grain.x-.5) + .22 * (fleck.g-.5) + .12 * lower;
   float charred = smoothstep(.43,.79,age);
   float flake = smoothstep(.46, .82, ridges) * (.35 + .65 * grain.b);
@@ -157,9 +168,10 @@ void main() {
   hot += .12 * (noise4(st.xy * .8 + vec2(t*.035, wood.w)).z - .5);
   float temp = wood.y * charred * (.62 + .32 * coals);
   float glow = smoothstep(.32, 1.12, hot) * temp;
-  float cracks = checking * glow * (.31 + .74 * grain.z + .32 * fleck.x);
+  float cracks = checking * glow * (.28 + .88 * grain.z + .44 * fleck.x);
   cracks *= 1. - .69 * abs(st.z);
-  color += vec3(1.52,.48,.062) * cracks * vec3(1.,cracks,cracks*cracks);
+  color += vec3(1.64,.69,.094) * cracks * vec3(1.,cracks,cracks*cracks);
+  color += vec3(.31,.056,.008) * glow * (1. - smoothstep(.08,.39,channel)) * grain.x;
   color += vec3(1.,.22,.036) * glow * glow * (.075 + .83 * flake + .55 * rim);
   result = vec4(color, tail.w / 3.);
 }`

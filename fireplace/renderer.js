@@ -1,6 +1,6 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { solidVertex, solid, room } from './materials.js'
-import { composite, sparksVertex, sparks } from './composite.js'
+import { radiance, composite, sparksVertex, sparks } from './composite.js'
 import { buildGeometry, pile } from './geometry.js'
 
 const fields = {
@@ -9,9 +9,13 @@ const fields = {
   quality: [832, 520, 2]
 }
 const looks = ['natural', 'cinema', 'vivid', 'ink']
+const lintels = {brick: 0, stone: .883, steel: .976, stove: .972}
 const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
 const support = log => log.visibility * (1 - log.drop)
-const slots = { field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5, solids: 6, vortices: 7 }
+const slots = {
+  field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
+  solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10
+}
 
 function program(gl, vs, fs) {
   const handle = gl.createProgram()
@@ -78,6 +82,28 @@ function target(gl, width, height, depth) {
   }
 }
 
+function lighting(gl, width, height) {
+  const fb = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
+  const attachments = [gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]
+  const layers = attachments.map((slot,i) => {
+    gl.activeTexture(gl.TEXTURE8+i)
+    const tex = texture(gl,false,false)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,slot,gl.TEXTURE_2D,tex,0)
+    return tex
+  })
+  gl.activeTexture(gl.TEXTURE0)
+  gl.drawBuffers(attachments)
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    throw Error('Could not allocate flame layers')
+  }
+  return { fb, width, height, release() {
+    for (const tex of layers) gl.deleteTexture(tex)
+    gl.deleteFramebuffer(fb)
+  } }
+}
+
 function buffers(gl, vertices, indices, usage, split) {
   const vao = gl.createVertexArray()
   gl.bindVertexArray(vao)
@@ -126,6 +152,7 @@ export class Renderer {
     this.plume = program(gl, vertex, advect)
     this.room = program(gl, vertex, room)
     this.solid = program(gl, solidVertex, solid)
+    this.radiance = program(gl, vertex, radiance)
     this.composite = program(gl, vertex, composite)
     this.sparks = program(gl, sparksVertex, sparks)
     const { vertices, indices, parts } = buildGeometry()
@@ -182,8 +209,10 @@ export class Renderer {
       this.detail = detail
       this.current?.release()
       this.next?.release()
+      this.layers?.release()
       this.current = target(gl,width,height,false)
       this.next = target(gl,width,height,false)
+      this.layers = lighting(gl,width*2,height*2)
       this.warm = true
     }
     const height = Math.min(1, 16 * h / (9*w)) * 100 / settings.zoom
@@ -299,7 +328,9 @@ export class Renderer {
       vertices[n++] = e.x
       vertices[n++] = e.y
       vertices[n++] = e.size * (.35 + 3.4 * e.vy)
-      vertices[n++] = state.fade * Math.min(1, ratio * 2.1) * (1.28 + .43 * Math.sin(e.life * 27))
+      const opening = lintels[this.scene] || .988 - .16 * e.x * e.x
+      const mask = Math.max(0,Math.min(1,ratio * 2.1,(opening - e.y) * 12))
+      vertices[n++] = state.fade * mask * (1.28 + .43 * Math.sin(e.life * 27))
       vertices[n++] = e.vx / e.vy
       vertices[n++] = 1.23 + e.vy * 4.2
     }
@@ -336,6 +367,13 @@ export class Renderer {
     }
     this.position(state)
     this.simulate(dt)
+    const look = looks.indexOf(settings.look)
+    gl.viewport(0,0,this.layers.width,this.layers.height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
+    this.use(this.radiance)
+    gl.uniform1i(this.radiance.look,look)
+    gl.uniform1f(this.radiance.opening,lintels[this.scene])
+    gl.drawArrays(gl.TRIANGLES,0,3)
     gl.viewport(0,0,this.surface.width,this.surface.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)
     gl.clear(gl.DEPTH_BUFFER_BIT)
@@ -344,7 +382,8 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST)
     gl.bindVertexArray(this.models.vao)
     this.use(solid)
-    for (let i = 0; i < this.parts.length; i++) {
+    // Draw nearer billets first to reject the occluded fragments early.
+    for (let i = this.parts.length - 1; i >= 0; i--) {
       const part = this.parts[i]
       if (i < pile.length) {
         const log = state.logs[i]
@@ -365,7 +404,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
     this.use(this.composite)
     gl.uniform1f(this.composite.exposure,settings.brightness * .01 * state.fade)
-    gl.uniform1i(this.composite.look,looks.indexOf(settings.look))
+    gl.uniform1i(this.composite.look,look)
     gl.drawArrays(gl.TRIANGLES,0,3)
     this.drawSparks(dt,state)
   }

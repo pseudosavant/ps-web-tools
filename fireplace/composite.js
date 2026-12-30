@@ -1,9 +1,12 @@
-export const composite = `
+// Shade at twice the simulation grid density. Keep all three radiance
+// layers separate until the final full resolution visibility test.
+export const radiance = `
 in vec2 uv;
-out vec4 result;
-uniform sampler2D solids;
-uniform float exposure;
+layout(location=0) out vec4 rear;
+layout(location=1) out vec4 middle;
+layout(location=2) out vec4 front;
 uniform int look;
+uniform float opening;
 
 vec3 emission(float heat, float base) {
   // Translucent amber soot at the outer boundary, then a luminous mantle
@@ -20,40 +23,84 @@ vec3 emission(float heat, float base) {
 }
 
 void main() {
-  vec2 p = view(uv);
-  vec2 q = toUV(p);
-  vec4 plume = texture(field,q);
-  vec4 spill = textureLod(field,q,4.2);
-  vec3 broad = textureLod(field,q,6.).rgb;
+  vec2 q = uv;
+  vec2 p = vec2((q.x - .5) * 1.6,q.y);
+  // Scale the reconstructed glow with the simulation grid. Broad amber
+  // scatter wraps around a billet even when the flame is behind it.
+  float lod = detail == 0 ? 3. : detail == 1 ? 3.65 : 4.15;
+  vec4 spill = textureLod(field,q,lod);
+  vec3 broad = textureLod(field,q,lod+2.).rgb;
+  vec4 plume;
   vec2 shimmer = vec2(0.);
-  vec4 turbulenceMap = noise4(p * vec2(3.45,2.2) - vec2(0.,t*1.56));
+  vec4 turbulenceMap = vec4(.5);
   if (detail > 0) {
+    turbulenceMap = noise4(p * vec2(3.45,2.2) - vec2(0.,t*1.56));
     float haze = sat(spill.a * 1.5 + dot(spill.rgb,vec3(.62))) * smoothstep(.22,.6,p.y);
-    shimmer = (turbulenceMap.zw - .5) * vec2(.0025,.0036) * haze;
+    shimmer = (turbulenceMap.zw - .5) * haze;
     vec2 ripple = (turbulenceMap.xy - .5) * .017;
     ripple += (turbulenceMap.zw - .5) * .003;
     if (detail > 1) ripple += (noise4(p*8. - vec2(-.14,t*4.)).xy - .5) * .003;
-    plume = texture(field,q + ripple);
+    plume = textureLod(field,q + ripple,0.);
+  } else plume = textureLod(field,q,0.);
+  vec3 energy = max(vec3(0.),plume.rgb - .027);
+  if (detail > 0) {
+    vec3 fold = textureLod(field,q + (turbulenceMap.xy-.5)*.023 + vec2(.006,-.012),2.).rgb;
+    vec3 lead = clamp((plume.rgb - fold)*.31,vec3(-.075),vec3(.075));
+    energy = max(vec3(0.), energy * (.87 + .22 * turbulenceMap.x) + lead);
   }
-  vec4 surface = texture(solids, uv + shimmer);
-  vec3 visible = 1. - step(vec3(.17, .5, .83), vec3(surface.a));
-  vec3 energy = max(vec3(0.),plume.rgb - .027) * visible;
-  vec3 fold = textureLod(field,q + (turbulenceMap.xy-.5)*.023 + vec2(.006,-.012),1.65).rgb;
-  vec3 lead = clamp((plume.rgb - fold)*.31,vec3(-.075),vec3(.075));
-  energy = max(vec3(0.), energy * (.87 + .22 * turbulenceMap.x) + lead * visible);
-  vec3 bloom = max(vec3(0.),mix(spill.rgb, broad, .64) - .026);
-  float halo = dot(bloom, vec3(.74,.63,.56)) * (1. - .66 * surface.a);
+  vec3 bloom = max(vec3(0.),mix(spill.rgb, broad, .55) - .018);
+  float halo = dot(bloom,vec3(.66,.62,.59));
+  halo += dot(max(vec3(0.),textureLod(field,q,lod-1.8).rgb - .17),vec3(.18));
   float base = (1. - smoothstep(.15,.37,p.y)) * (.85 + .24 * air);
-  vec3 fire = emission(energy.r,base) + emission(energy.g,base) + emission(energy.b,max(base,.44));
   float soot = smoothstep(.045,.39,plume.a) * smoothstep(.24,.82,p.y);
-  vec3 color = surface.rgb + fire + vec3(.86,.26,.056) * halo;
-  color += vec3(.15,.109,.081) * soot * visible.x;
+  float lintel = opening > 0. ? opening : .988 - .16 * p.x * p.x;
+  // The convection column disappears up the flue behind the lintel.
+  float clearance = 1. - smoothstep(lintel - .096,lintel,p.y);
+  energy *= clearance;
+  soot *= clearance;
+  halo *= clearance;
+  shimmer *= clearance;
+  vec3 blue = look == 2 ? vec3(.04,.13,.42) * smoothstep(.26,.58,energy.b) : vec3(0.);
+  rear = vec4((emission(energy.r,base) + vec3(.15,.109,.081)*soot) * .6, shimmer.x + .502);
+  middle = vec4(emission(energy.g,base) * .6, shimmer.y + .502);
+  front = vec4((emission(energy.b,max(base,.44)) + blue) * .6, halo);
+}`
+
+export const composite = `
+in vec2 uv;
+out vec4 result;
+uniform sampler2D solids;
+uniform sampler2D farLight;
+uniform sampler2D midLight;
+uniform sampler2D nearLight;
+uniform float exposure;
+uniform int look;
+
+void main() {
+  vec2 q = toUV(view(uv));
+  vec4 rear = texture(farLight,q);
+  vec4 middle = texture(midLight,q);
+  vec4 front = texture(nearLight,q);
+  vec2 shimmer = (vec2(rear.a,middle.a) - 128./255.) * .0036 / lens.xy;
+  vec2 st = uv + shimmer;
+  vec4 surface;
+  if (detail > 0) {
+    vec2 d = vec2(.47,.16) / vec2(textureSize(solids,0));
+    vec2 e = vec2(-.16,.47) / vec2(textureSize(solids,0));
+    surface = .25 * (texture(solids,st+d) + texture(solids,st-d)
+      + texture(solids,st+e) + texture(solids,st-e));
+  } else {
+    surface = texture(solids,st);
+  }
+  vec3 weight = clamp(vec3(1.,2.,3.) - 3. * surface.a,0.,1.);
+  vec3 fire = mat3(rear.rgb,middle.rgb,front.rgb) * weight;
+  float halo = front.a * (1. - .73 * surface.a);
+  vec3 color = surface.rgb + fire / .6 + vec3(.81,.29,.084) * halo;
   if (look == 1) {
     color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.07,.92,.8);
     color += vec3(.013,.022,.031) * (1. - smoothstep(.04,.47,color.r));
   } else if (look == 2) {
     color *= vec3(1.1,1.04,1.23);
-    color += vec3(.04,.13,.42) * smoothstep(.26,.58,energy.b);
   } else if (look == 3) {
     float key = floor(sat(dot(color, vec3(.32,.54,.14))) * 8.) * .125;
     color = mix(vec3(.062,.024,.056), vec3(.87,.18,.062), smoothstep(.0,.5,key));
