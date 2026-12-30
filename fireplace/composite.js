@@ -86,9 +86,11 @@ mat3 folds(vec3 tracer, vec3 smoothTracer, vec3 base, float variation) {
     energy *= variation * (.9 + .27 * edge);
   }
   vec3 wrinkle = energy - base;
-  vec3 sheet = smoothstep(vec3(.047),vec3(.44),energy + .966*wrinkle);
+  // Keep weak, diffuse tracer wisps translucent. Recover the bright
+  // sheet when enough fuel collects in one fold of the plume.
+  vec3 sheet = smoothstep(vec3(.157),vec3(.448),energy + .39*wrinkle);
   vec3 shell = sheet*(1.-smoothstep(vec3(.23),vec3(.66),energy));
-  return mat3(1.42*wrinkle+.218*sheet+.586*shell,sheet,shell);
+  return mat3(1.06*wrinkle+.237*sheet+.64*shell,sheet,shell);
 }
 
 void main() {
@@ -147,7 +149,7 @@ void main() {
       vec3 body = textureLod(field,q+ripple,3.3).rgb;
       mat3 low,high;
       if (detail > 0) {
-        vec2 path = vec2(.004*(turbulenceMap.y-.5) + bend.x*.5 + .0024,.0035 + .003*air);
+        vec2 path = .7*vec2(.004*(turbulenceMap.y-.5) + bend.x*.5 + .0024,.0035 + .003*air);
         float focus = detail > 1 ? .91 : .44;
         vec3 mid = textureLod(field,q + ripple,focus).rgb;
         vec3 a = textureLod(field,q + ripple + path,focus).rgb;
@@ -185,7 +187,9 @@ void main() {
           float haze = max(0.,cell.a-.14)*(1.-smoothstep(.09,.29,cell.r));
           float carbon = max(.0,cell.b-.021)*(1.-smoothstep(.105,.41,cell.g));
           float hot = .8*cell.r+.255*cell.b-.5*cell.g-.05+fold.x*smoothstep(.026,.35,cell.b);
-          hot = max(0.,hot-.5*max(0.,hot-.915));
+          // Compress the hottest folds before converting to color so
+          // that neighboring sheets keep structure during a flare.
+          hot = max(0.,hot-.61*max(0.,hot-.922));
           // Approximate hot soot with Wien's law at 620, 550 and 460 nm.
           // Temperature is a visual proxy. Normalize each channel at
           // 1920 K before applying exposure and white balance below.
@@ -203,7 +207,7 @@ void main() {
           float span = stride*clearance*visible;
           float tau = span*(6.12*carbon+3.8*haze);
           float stepVisibility = transmission/(1.+.5*tau);
-          float glow = 37.*carbon*(.147+.26*fold.y+1.51*fold.z);
+          float glow = 37.*carbon*(.040+.3*fold.y+1.44*fold.z);
           // Retain amber in translucent folds without tinting the
           // near-white highlights at the hottest part of a sheet.
           float white = sat((temperature-1850.)*.0028);
