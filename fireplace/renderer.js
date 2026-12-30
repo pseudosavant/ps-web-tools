@@ -4,8 +4,8 @@ import { gasVolume, volume } from './volume.js'
 import { solidVertex, solid, room } from './materials.js'
 import { radiance, highlights, composite } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
-import { buildGeometry, pile, Supports } from './geometry.js'
-import { Combustion } from './combustion.js'
+import { buildGeometry, fractureU, pile, Sections } from './geometry.js'
+import { Combustion, scorch } from './combustion.js'
 import { illumination, measure } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, rooms } from './architecture.js'
 
@@ -20,7 +20,7 @@ const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
-  scatter: 18, gases: 19, opticsMap: 20, toyContact: 21
+  scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22
 }
 
 function program(gl, vs, fs) {
@@ -149,9 +149,8 @@ export class Renderer {
     this.source = new Float32Array(4 * pile.length)
     this.beams = new Float32Array(pile.length * 8)
     this.endpoints = pile.map((_, i) => this.beams.subarray(i*8,i*8+8))
-    this.supports = new Supports()
+    this.sections = new Sections()
     this.burn = new Combustion()
-    this.beneath = new Array(pile.length)
     this.order = pile.map((_,i) => i)
     this.particles = []
     this.bursts = []
@@ -169,6 +168,7 @@ export class Renderer {
       blocks ? null : image(this.scene), blocks ? null : image(this.scene+'-wide')])
     this.plume = program(gl, vertex, advect)
     this.volume = program(gl,vertex,volume)
+    this.scorch = program(gl,vertex,scorch)
     this.accelerate = program(gl,vertex,accelerate)
     this.project = program(gl,vertex,project)
     this.room = program(gl, vertex, room)
@@ -202,9 +202,12 @@ export class Renderer {
       if (i === 4) this.exterior = handle
       if (img) this.upload(img)
     })
-    gl.activeTexture(gl.TEXTURE13)
-    this.thermal = texture(gl,false,false)
+    gl.activeTexture(gl.TEXTURE22)
+    texture(gl,false,false)
     gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.burn.width,this.burn.height)
+    gl.activeTexture(gl.TEXTURE13)
+    this.heat = target(gl,this.burn.width,this.burn.height,false,gl.RGBA8)
+    this.thermal = target(gl,this.burn.width,this.burn.height,false,gl.RGBA8)
     if (blocks) {
       const { ToyHearth } = await import('./toy.js')
       if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
@@ -319,7 +322,7 @@ export class Renderer {
   }
 
   position(state) {
-    const { source, endpoints } = this
+    const { source, endpoints, sections } = this
     const logs = state.logs
     let count = 0
     if (this.sequence !== state.sequence) {
@@ -339,10 +342,11 @@ export class Renderer {
       out[4] = x1 + wobble - .075 * settle
       out[6] = z1
       out[7] = (seed - .5) * .82 + .23 * settle
-      this.supports.fit(out, this.beneath, count, (y1-y0) * (1 - .66 * settle) + wobble)
+      const tilt = (y1-y0) * (1 - .66 * settle) + wobble
+      sections.supports.fit(out,sections.beneath,count,tilt)
       out[1] += fall * 1.09
       out[5] += fall * .92
-      if (visibility > 0 && !drop) this.beneath[count++] = out
+      count = sections.place(i,out,tilt,count,this.scene === 'toy' ? 0 : settle,visibility > 0 && !drop)
       const k = i * 4, lens = 1 / (1 - (z0 + z1) / 6.2)
       source[k] = (out[0] + out[4]) * .5 * lens
       source[k + 1] = (out[1] + out[5] - 1) * .5 * lens + .5 - radius * (i < 2 ? .14 : 1.1)
@@ -386,6 +390,7 @@ export class Renderer {
     if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
     if (pass.detail) gl.uniform1i(pass.detail, this.detail)
     if (pass.cells) gl.uniform3fv(pass.cells,grids[this.detail])
+    if (pass.cuts) gl.uniform1fv(pass.cuts,this.sections.cuts)
     if (pass.coverage) gl.uniform1f(pass.coverage,this.coverage)
   }
 
@@ -398,7 +403,7 @@ export class Renderer {
       if (i === -1) {
         this.use(accelerate)
         gl.uniform1f(accelerate.dt,Math.min(.04,dt))
-        gl.uniform4fv(accelerate.logs,this.beams)
+        gl.uniform4fv(accelerate.logs,this.sections.data)
       } else {
         if (i === 0) this.use(project)
         gl.uniform1i(project.finish,i === sweeps)
@@ -418,7 +423,7 @@ export class Renderer {
     const {gl,volume} = this
     gl.activeTexture(gl.TEXTURE19)
     this.use(volume)
-    gl.uniform4fv(volume.logs,this.beams)
+    gl.uniform4fv(volume.logs,this.sections.data)
     gl.uniform4fv(volume.source,this.source)
     gl.uniform1f(volume.dz,1/this.gas.depth)
     gl.viewport(0,0,this.gas.width,this.gas.height)
@@ -439,6 +444,29 @@ export class Renderer {
       this.fresh = tmp
     }
     gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
+  heatWood(dt,state) {
+    const {gl, burn, scorch} = this
+    const start = burn.time
+    if (!burn.update(dt,state,this.sections.axes,this.sections.cuts)) return
+    gl.activeTexture(gl.TEXTURE22)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,burn.width,burn.height,gl.RGBA,gl.UNSIGNED_BYTE,burn.data)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
+    gl.viewport(0,0,burn.width,burn.height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.heat.fb)
+    this.use(scorch)
+    gl.uniform1f(scorch.dt,burn.time-start)
+    gl.uniform4fv(scorch.logs,this.sections.data)
+    gl.uniform1i(scorch.resetMask,burn.resetMask)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    const previous = this.thermal
+    this.thermal = this.heat
+    this.heat = previous
+    gl.activeTexture(gl.TEXTURE13)
+    gl.bindTexture(gl.TEXTURE_2D,this.thermal.tex)
     gl.activeTexture(gl.TEXTURE0)
   }
 
@@ -482,7 +510,7 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST)
     gl.bindVertexArray(this.models.vao)
     this.use(solid)
-    gl.uniform4fv(solid.logs,this.beams)
+    gl.uniform4fv(solid.logs,this.sections.data)
     // Draw nearer billets first to reject the occluded fragments early.
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const part = this.parts[i]
@@ -493,9 +521,8 @@ export class Renderer {
         const log = state.logs[i]
         if (log.visibility < .001) continue
         gl.uniform1i(solid.piece,i)
-        gl.uniform4fv(solid.head,this.endpoints[i],0,4)
         gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
-        gl.uniform4f(solid.wood,log.char,log.heat,log.settle,log.seed)
+        gl.uniform4f(solid.wood,fractureU[i],log.heat,log.settle,log.seed)
       } else {
         gl.uniform4f(solid.tail,0,0,0,i === pile.length ? 3 : 4)
       }
@@ -533,13 +560,7 @@ export class Renderer {
     }
     this.position(state)
     this.emitSparks()
-    if (this.burn.update(dt,state,this.endpoints)) {
-      gl.activeTexture(gl.TEXTURE13)
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
-      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,this.burn.width,this.burn.height,gl.RGBA,gl.UNSIGNED_BYTE,this.burn.data)
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
-      gl.activeTexture(gl.TEXTURE0)
-    }
+    this.heatWood(dt,state)
     this.simulate(dt)
     gl.viewport(0,0,3,1)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.emitters.fb)
@@ -548,7 +569,7 @@ export class Renderer {
     gl.viewport(0,0,this.shadow.width,this.shadow.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.shadow.fb)
     this.use(this.illumination)
-    gl.uniform4fv(this.illumination.logs,this.beams)
+    gl.uniform4fv(this.illumination.logs,this.sections.data)
     gl.drawArrays(gl.TRIANGLES,0,3)
     if (this.scene !== 'toy') this.lightRoom()
     const look = looks.indexOf(settings.look)

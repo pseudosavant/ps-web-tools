@@ -8,7 +8,9 @@ const float ashGain = 1.;
 
 vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   vec2 bark = local;
-  float cap = abs(st.z);
+  float cap = min(1.,abs(st.z));
+  float broken = smoothstep(.245,.57,wood.z);
+  float endGrain = step(1.5,abs(st.z));
   float radius = length(st.xy - .5) / .45;
   if (cap > .5) bark.y = fract(atan(st.x - .5,.5 - st.y + .00001) * .15915494);
   vec2 sampleAt = vec2((.5+47.*sat(bark.x))/48., (float(piece)*16.+.5+15.*bark.y)/112.);
@@ -16,7 +18,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   vec3 base = normalize(mix(normalize(radial), geometric, .29));
   float lower = sat(.51 - .62 * base.y);
   float rim = sq(1. - abs(base.z));
-  float shell = 1. - cap * (1. - smoothstep(.46,.96,radius));
+  float shell = 1. - (cap-endGrain) * (1. - smoothstep(.46,.96,radius));
 
   // Warp the charcoal along the grain. Differentiate the black troughs
   // between plates from soot on an otherwise continuous, dark surface.
@@ -39,6 +41,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float age = skin.g + .32 * (grain.r-.5) + .17 * (fleck.g-.5) + .065 * lower;
   age -= .36 * (1. - shell);
   float charred = smoothstep(.26,.62,age);
+  float fracture = broken * (1. - smoothstep(.004,.052,abs(bark.x-wood.x)));
   float groove = 1. - smoothstep(.044,.215,plateHeight);
   float check = 1. - smoothstep(.045,.32,(scale+.014) / (.117+bank));
   check *= smoothstep(.053,.21,bank) * shell * charred;
@@ -70,6 +73,8 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float lip = (edge + .53*lower) * smoothstep(.35,.74,grain.a + .32*(fleck.y-.5));
   float ash = smoothstep(.095,.57,skin.b + .22 * (fleck.b-.5) + .32 * (grain.z-.5));
   ash = sat(ashGain * charred * (ash * (.09 + .81 * frost) + .65*lip*frost));
+  ash = mix(ash, .83, broken*frost*smoothstep(.06,.65,base.y)*(.41+.46*grain.b));
+  ash *= 1.-.92*fracture;
 
   // Use the broad shape of the carbon scales for raking light. Clamp the
   // gradient on the very steep walls so a seam cannot flip the normal.
@@ -112,6 +117,11 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   // expose the incandescent core.
   deep += 1.29 * gap * pits * smoothstep(.49,.76,.58*grain.z + .42*fleck.a);
   float core = deep * heat * (.46 + .54 * shell) * (1.29 + .49*fireSide.y);
+  // Crumbling coal exposes an incandescent center at the fresh break.
+  // The colder outer flakes stay opaque, with red light between them.
+  float heart = wood.y * (.19+.81*skin.r) * (.51+.49*grain.r);
+  core += heart * fracture * (.17 + .63*groove + .31*pits + endGrain*(1.14-.69*radius));
+  core += heart * broken * (1.-ash) * (.81*groove + .43*pits + .64*gap) * (.26+lower);
   float amber = smoothstep(.12,.87,core);
   vec3 ember = core * vec3(1.18,.16 + .38 * amber,.023 + .091 * amber);
   ember += vec3(.53,.113,.023) * heat * heat * (.16 * groove + .44 * lifted + .63 * rim);

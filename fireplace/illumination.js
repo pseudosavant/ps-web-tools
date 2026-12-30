@@ -50,13 +50,13 @@ void main() {
 export const illumination = `
 in vec2 uv;
 out vec4 result;
-uniform vec4 logs[14];
+uniform vec4 logs[28];
 
 float visibility(vec3 from, vec3 to) {
   vec3 ray = to - from;
   float length2 = dot(ray,ray);
   float shadow = 0.;
-  for (int i = 0; i < 14; i+=2) {
+  for (int i = 0; i < 28; i+=2) {
     float radius = logs[i].w;
     if (radius <= .001) continue;
     vec3 edge = logs[i+1].xyz - logs[i].xyz;

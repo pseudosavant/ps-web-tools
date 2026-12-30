@@ -11,7 +11,8 @@ layout(location=3) out vec4 d;
 uniform highp sampler3D gases;
 uniform sampler2D vortices;
 uniform sampler2D thermal;
-uniform vec4 logs[14];
+uniform vec4 logs[28];
+uniform float cuts[7];
 uniform vec4 source[7];
 uniform float dt;
 uniform float slice;
@@ -41,10 +42,11 @@ vec4 evolve(float plane) {
   float fuel = 0.;
   float solid = 0.;
   if (p.y<.81 && abs(p.x)<.69) {
-    for (int i=0;i<7;i++) {
-      vec4 head = logs[i*2];
+    for (int part=0;part<14;part++) {
+      vec4 head = logs[part*2];
       if (head.w < .006) continue;
-      vec3 axis = logs[i*2+1].xyz - head.xyz;
+      int i = part%7;
+      vec3 axis = logs[part*2+1].xyz - head.xyz;
       vec3 r = p - head.xyz;
       float u = sat(dot(r,axis) / dot(axis,axis));
       vec3 radial = r - u*axis;
@@ -65,7 +67,8 @@ vec4 evolve(float plane) {
       // split when the wood settles or tips off its support.
       vec3 toward = normalize(cross(axis,vec3(0.,1.,0.)));
       vec3 up = cross(toward,normalize(axis));
-      float roll = logs[i*2+1].w;
+      float roll = logs[part*2+1].w;
+      u = part < 7 ? u*cuts[i] : mix(cuts[i],1.,u);
       float theta = fract((atan(dot(radial,up),-dot(radial,toward)+.0001)-roll)*.15915494);
       vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(i)+.5+15.*theta)/112.),0.);
       float shape = 1.-smoothstep(.0,.041,abs(dist-.008));

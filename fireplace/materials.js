@@ -103,11 +103,11 @@ void main() {
 export const solidVertex = `
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 tex;
-uniform vec4 head;
 uniform vec4 tail;
 uniform vec4 wood;
 uniform sampler2D charcoal;
-uniform vec4 logs[14];
+uniform vec4 logs[28];
+uniform float cuts[7];
 uniform int piece;
 out vec3 world;
 out vec2 local;
@@ -140,8 +140,8 @@ vec2 nearby(vec3 p,vec3 n,vec3 axis) {
 // Keeps the underside of a new billet and its contacts in shadow as it falls.
 float contact(vec3 p,vec3 normal) {
   float cover = 0.;
-  for (int i = 0; i < 7; i++) {
-    if (i == piece) continue;
+  for (int i = 0; i < 14; i++) {
+    if (i%7 == piece || logs[i*2].w == 0.) continue;
     vec3 toA = logs[i*2].xyz - p;
     vec3 axis = logs[i*2+1].xyz - logs[i*2].xyz;
     float r = logs[i*2].w;
@@ -162,26 +162,41 @@ void main() {
     radial = vec3(0.);
     occlusion = 1.;
   } else {
-    vec3 axis = normalize(tail.xyz - head.xyz);
+    float cut = cuts[piece];
+    bool second = tex.x > cut;
+    int id = piece + (second ? 7 : 0);
+    vec4 head = logs[2*id], end = logs[2*id+1];
+    vec3 axis = normalize(end.xyz - head.xyz);
     vec3 toward = normalize(cross(axis, vec3(0.,1.,0.)));
     vec3 up = cross(toward, axis);
-    float roll = tail.w;
+    float roll = end.w;
     vec2 v = mat2(cos(roll),sin(roll),-sin(roll),cos(roll)) * pos.yz;
     vec3 delta = v.x * up + v.y * toward;
-    radial = abs(tex.z) > .5 ? axis * tex.z : delta;
+    radial = abs(tex.z) > .5 ? axis * sign(tex.z) : delta;
+    // The two lips of the fracture share material coordinates until
+    // the log parts. Keep the rim and the exposed interior watertight.
+    local = tex.xy;
+    float side = sign(local.x - wood.x);
+    if (abs(local.x - wood.x) < .001) local.x = wood.x;
     st = tex;
-    st.xy = tex.xy * vec2(.58 + wood.w * .22,.64) + vec2(wood.w * .17, .03 + .32 * fract(wood.w * 4.7));
+    st.xy = local * vec2(.58 + wood.w * .22,.64) + vec2(wood.w * .17, .03 + .32 * fract(wood.w * 4.7));
     if (wood.w > .54) st.y = 1. - st.y;
     if (fract(wood.w * 6.) > .5) st.x = 1. - st.x;
-    local = tex.xy;
     vec2 sampleAt = vec2((.5+47.*sat(local.x))/48., (float(piece)*16.+.5+15.*local.y)/112.);
     vec4 carbon = textureLod(thermal,sampleAt,0.);
     float relief = textureLod(charcoal, st.xy, 2.).g - .39;
     relief *= smoothstep(0.,.035,min(local.y,1.-local.y));
     if (abs(tex.z) > .5) st.xy = .5 + .45 * pos.yz;
     // Char depth is irreversible. A cooling split cannot regain lost wood.
-    float shrink = .09 * carbon.g * carbon.g;
-    world = mix(head.xyz, tail.xyz, pos.x) + delta * head.w * (1.024 + .16 * relief * carbon.g - shrink);
+    float broken = smoothstep(.245,.57,wood.z);
+    float joint = 1. - smoothstep(.0,.114,abs(local.x-wood.x));
+    float shrink = (.088 + joint*.129*broken) * carbon.g * carbon.g;
+    float radius = 1.024 + (.172+.18*broken)*relief*carbon.g - shrink;
+    float axial = second ? (pos.x-cut)/(1.-cut) : pos.x/cut;
+    world = mix(head.xyz, end.xyz, axial) + delta * head.w * radius;
+    // The splintered inner faces cant open toward the viewer.
+    float lever = sat(1. - abs(local.x-wood.x)/mix(wood.x,1.-wood.x,step(0.,side)));
+    world += head.w * broken * lever * axis * side * .14*pos.z;
     vec3 normal = normalize(radial);
     occlusion = contact(world,normal);
     fireSide = detail > 0 ? nearby(world,normal,axis) : vec2(radiated(world + .044*normal));
@@ -204,9 +219,8 @@ in float occlusion;
 in vec2 fireSide;
 in vec4 nearest;
 out vec4 result;
-uniform vec4 head;
 uniform vec4 tail;
-uniform vec4 wood; // char, temperature, settling, seed
+uniform vec4 wood; // fracture coordinate, temperature, settling, seed
 uniform float opening;
 uniform float arch;
 uniform vec4 plate;

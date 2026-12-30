@@ -70,10 +70,66 @@ function cross(a, b) {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
+const rings = 72, sides = 56
+const breakRing = index => 24 + (index * 7) % 23
+export const fractureU = pile.map((_, index) => breakRing(index) / rings)
+
+// The whole billet keeps a single fuel clock. The two sides of a broken
+// billet land independently. Store the second seven axes after the first
+// seven so a surface sample keeps its original log number and grain.
+export class Sections {
+  constructor() {
+    this.data = new Float32Array(2 * pile.length * 8)
+    this.axes = Array.from({length: pile.length * 2}, (_,i) => this.data.subarray(i*8,i*8+8))
+    this.cuts = new Float32Array(pile.length)
+    this.beneath = new Array(this.axes.length)
+    this.supports = new Supports()
+  }
+
+  place(i, beam, tilt, count, settle, resting) {
+    const left = this.axes[i], right = this.axes[i+pile.length]
+    left.set(beam)
+    right[3] = 0
+    this.cuts[i] = 1
+    if (!resting) return count
+    if (settle <= .245) {
+      this.beneath[count++] = left
+      return count
+    }
+    const f = Math.min(1,(settle-.245)/.325)
+    const split = f*f*(3-2*f)
+    const u = this.cuts[i] = fractureU[i]
+    const dx = beam[4]-beam[0], dz = beam[6]-beam[2]
+    const gap = (.105 + .14*settle)*beam[3]*split / Math.hypot(dx,dz)
+    right.set(beam)
+    left[4] = beam[0] + dx*(u-gap)
+    left[6] = beam[2] + dz*(u-gap)
+    right[0] = beam[0] + dx*(u+gap)
+    right[2] = beam[2] + dz*(u+gap)
+    left[7] -= .17*split
+    right[7] += .22*split
+    // The broken ends shed some of the original cross section. Fit both
+    // before adding either to the support list to avoid stacking siblings.
+    left[3] = right[3] = beam[3]*(1-.078*split)
+    const y = beam[1] + (beam[5]-beam[1])*u
+    this.supports.fit(left,this.beneath,count,tilt*u-.034)
+    this.supports.fit(right,this.beneath,count,tilt*(1-u)+.034)
+    left[1] = beam[1] + (left[1]-beam[1])*split
+    left[5] = y + (left[5]-y)*split
+    right[1] = y + (right[1]-y)*split
+    right[5] = beam[5] + (right[5]-beam[5])*split
+    beam[1] = left[1]
+    beam[5] = right[5]
+    this.beneath[count++] = left
+    this.beneath[count++] = right
+    return count
+  }
+}
+
 // Build an irregular split log in local space. A continuous seam along the
 // hidden side lets the relief and grain wrap without stretching at the ends.
 function billet(index, vertices, indices) {
-  const rings = 72, sides = 56
+  const cut = breakRing(index)
   const start = vertices.length / 6
   // Directions of two cleaved faces and the cant of each saw cut. Positive
   // cant exposes part of the end grain to the front of the hearth.
@@ -104,8 +160,12 @@ function billet(index, vertices, indices) {
   const span = (a, b) => (vertices[a * 6 + 1] - vertices[b * 6 + 1]) ** 2
     + (vertices[a * 6 + 2] - vertices[b * 6 + 2]) ** 2
 
-  for (let i = 0; i <= rings; i++) {
-    const u = i / rings
+  // Two closed pieces meet at a jagged transverse fracture. Duplicate
+  // the ring so both halves can move apart when the core gives way.
+  for (let i = 0; i <= rings + 1; i++) {
+    const u = (i > cut ? i - 1 : i) / rings
+    const joint = i === cut || i === cut+1
+    const materialU = u + (joint ? (i === cut ? -.0001 : .0001) : 0)
     const end = u < .5 ? 0 : 1
     const distance = Math.abs(u - end)
     const rim = Math.max(0, 1 - distance * 16) ** 2
@@ -139,9 +199,10 @@ function billet(index, vertices, indices) {
         - rim * (.022 + .066 * chip) - .155 * depth
       const y = radius * Math.sin(theta), z = -radius * Math.cos(theta)
       const rough = rim * (.013 * (chip - .35) + .015 * depth)
-      const x = u + (1 - u) * cant(0, y, z) + u * cant(1, y, z) + (end ? -rough : rough)
-      vertices.push(x, y, z, u, v, 0)
-      if (i && j) {
+      const split = joint ? .013 * (grain(col, 113) - .5) : 0
+      const x = u + (1 - u) * cant(0, y, z) + u * cant(1, y, z) + (end ? -rough : rough) + split
+      vertices.push(x, y, z, materialU, v, 0)
+      if (i && i !== cut + 1 && j) {
         const d = start + i * (sides + 1) + j, b = d - sides - 1
         // Join the nearer lips of a flake instead of giving every ridge
         // the same diagonal crease.
@@ -150,11 +211,13 @@ function billet(index, vertices, indices) {
       }
     }
   }
-  for (const end of [0, 1]) {
+  for (const [row,cap] of [[0,-1],[rings+1,1],[cut,2],[cut+1,-2]]) {
     const center = vertices.length / 6
-    const ring = start + end * rings * (sides + 1)
-    const cap = end * 2 - 1
-    vertices.push(end, 0, 0, end, .5, cap)
+    const ring = start + row * (sides + 1)
+    const end = Number(cap > 0), joint = Math.abs(cap) === 2
+    const materialU = vertices[ring * 6 + 3]
+    const u = joint ? fractureU[index] : end
+    vertices.push(u, 0, 0, materialU, .5, cap)
     // Inset rings keep the saw cut planar behind the chipped rim. The
     // drying check runs partway into the heartwood as a shallow V.
     for (const r of [.3, .62, .86, 1]) {
@@ -163,9 +226,10 @@ function billet(index, vertices, indices) {
         const y = vertices[k + 1] * r, z = vertices[k + 2] * r
         const slit = j === checks[end] ? .038 * (r - .3) : 0
         // Match both position and displacement UV at the shared edge.
-        const x = r === 1 ? vertices[k] : end + cant(end, y, z) - cap * slit
+        const x = r === 1 ? vertices[k] : joint ? u + r*(vertices[k]-u) - .008*cap*(1-r)
+          : end + cant(end, y, z) - cap * slit
         const d = vertices.length / 6, b = d - sides - 1
-        vertices.push(x, y, z, end, vertices[k + 4], cap)
+        vertices.push(x, y, z, materialU, vertices[k + 4], cap)
         if (!j) continue
         if (r === .3) {
           if (end) indices.push(center, d - 1, d)

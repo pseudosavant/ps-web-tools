@@ -38,29 +38,37 @@ export class Combustion {
     this.flux = new Float32Array(RING)
     this.elapsed = 0
     this.time = 0
+    this.resetMask = 0
   }
 
-  update(dt, fire, endpoints) {
+  update(dt, fire, endpoints, cuts) {
     if (!fire.paused && dt > 0 && Number.isFinite(dt)) this.elapsed += dt
     const changed = this.sequence !== fire.sequence || this.out !== (fire.remaining === 0)
     if (!changed && this.elapsed < 0.08) return false
     const reset = fire.sequence - this.sequence >= COUNT
     this.sequence = fire.sequence
     this.out = fire.remaining === 0
+    this.resetMask = 0
     dt = this.elapsed
     this.elapsed = 0
     this.time += dt
     for (let i = 0; i < COUNT; i++) {
       const log = fire.logs[i]
       if (this.out || !log.visibility || !endpoints[i][3]) {
+        this.resetMask |= 1 << i
         if (this.seeds[i] !== -1) this.data.fill(0, i * STRIDE * 4, (i + 1) * STRIDE * 4)
         this.seeds[i] = -1
         continue
       }
       const fresh = reset || this.seeds[i] !== log.seed || this.ages[i] > log.age
+      if (fresh) this.resetMask |= 1 << i
       this.seeds[i] = log.seed
       this.ages[i] = log.age
-      this.billet(i, fire, endpoints, dt, fresh)
+      const cut = cuts?.[i] ?? 1
+      this.billet(i, fire, endpoints, dt, fresh, 0, cut)
+      if (cut < 1) this.billet(i, fire, endpoints, dt, fresh, cut, 1)
+      const start = i * STRIDE
+      this.data.copyWithin(4 * (start + RING * W), 4 * start, 4 * (start + W))
     }
     const previous = this.temperature
     this.temperature = this.next
@@ -68,8 +76,8 @@ export class Combustion {
     return true
   }
 
-  billet(i, fire, endpoints, dt, fresh) {
-    const log = fire.logs[i], a = endpoints[i], start = i * STRIDE
+  billet(i, fire, endpoints, dt, fresh, lo, hi) {
+    const log = fire.logs[i], a = endpoints[lo ? i + COUNT : i], start = i * STRIDE
     const {up, front, flux, data, temperature, next, soak, ash, grain} = this
     // Use the same rotation as solidVertex. The glowing face should turn
     // with the timber, then slowly cool after it rolls out of the fire.
@@ -77,7 +85,7 @@ export class Combustion {
     const length = Math.hypot(ax, ay, az), horizontal = Math.hypot(ax, az)
     const fx = -az / horizontal, fz = ax / horizontal
     const ux = -fz * ay / length, uy = horizontal / length, uz = fx * ay / length
-    const roll = (log.seed - 0.5) * 0.82 + 0.23 * log.settle
+    const roll = a[7]
     for (let j = 0; j < RING; j++) {
       const angle = j * 2 * Math.PI / RING + roll
       up[j] = Math.sin(angle)
@@ -93,15 +101,18 @@ export class Combustion {
     const offset = 2731 * log.seed + 83 * i
     const t = this.time
 
-    for (let x = 0; x < W; x++) {
+    const first = lo ? 1 + Math.floor(lo * (W - 1)) : 0
+    const last = Math.floor(hi * (W - 1))
+    for (let x = first; x <= last; x++) {
       const u = x / (W - 1)
-      const px = a[0] + u * ax, py = a[1] + u * ay, pz = a[2] + u * az
+      const f = (u - lo) / (hi - lo)
+      const px = a[0] + f * ax, py = a[1] + f * ay, pz = a[2] + f * az
       // Project the closest point on each neighbouring log once per
       // column. Only the side facing that log receives its radiant heat.
       flux.fill(0)
-      for (let n = 0; n < COUNT; n++) {
-        const b = endpoints[n], source = fire.logs[n].heat
-        if (i === n || !source || !b[3]) continue
+      for (let n = 0; n < endpoints.length; n++) {
+        const b = endpoints[n], source = fire.logs[n % COUNT].heat
+        if (a === b || !source || !b[3]) continue
         const bx = b[4] - b[0], by = b[5] - b[1], bz = b[6] - b[2]
         const dx = b[0] - px, dy = b[1] - py, dz = b[2] - pz
         const v = clamp(-(bx * dx + by * dy + bz * dz) / (bx * bx + by * by + bz * bz))
@@ -135,7 +146,7 @@ export class Combustion {
         // for every sample, so diffusion has no preferred travel direction.
         const across = temperature[j ? k - W : k + W * (RING - 1)] +
                        temperature[j + 1 < RING ? k + W : k - W * (RING - 1)]
-        const along = temperature[x ? k - 1 : k] + temperature[x + 1 < W ? k + 1 : k]
+        const along = temperature[x > first ? k - 1 : k] + temperature[x < last ? k + 1 : k]
         const diffusion = 0.24 * along + 0.08 * across - 0.64 * temperature[k]
         const heat = next[k] = mix(temperature[k], target, warm) + warm * (1 - warm) * diffusion
 
@@ -156,6 +167,62 @@ export class Combustion {
         data[index + 3] = Math.round(255 * exposure)
       }
     }
-    data.copyWithin(4 * (start + RING * W), 4 * start, 4 * (start + W))
   }
 }
+
+// Transfer heat from the last gas volume into the same material coordinates
+// the next volume samples. The two histories stay on the GPU. Each log can
+// be replaced without disturbing accumulated scorch marks on its neighbours.
+export const scorch = `
+uniform sampler2D baseline;
+uniform sampler2D thermal;
+uniform highp sampler3D gases;
+uniform vec4 logs[28];
+uniform float cuts[7];
+uniform int resetMask;
+uniform float dt;
+out vec4 result;
+
+float received(vec3 p) {
+  vec2 q = (p.xy - vec2(0.,.5))/(1. - p.z/3.1) + vec2(0.,.5);
+  vec4 cell = textureLod(gases,vec3(toUV(q),p.z+.5),0.);
+  return max(0.,dot(cell.rgb,vec3(.7,-.38,.83)));
+}
+
+void main() {
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  int logIndex = pixel.y/16;
+  vec4 ground = texelFetch(baseline,pixel,0);
+  float u = float(pixel.x)/47.;
+  float cut = cuts[logIndex];
+  bool second = u > cut;
+  int id = logIndex + (second ? 7 : 0);
+  vec4 head = logs[2*id], tail = logs[2*id+1];
+  if ((resetMask & (1<<logIndex)) != 0 || head.w < .002) {
+    result = ground;
+    return;
+  }
+  vec4 previous = texelFetch(thermal,pixel,0);
+  vec3 axis = normalize(tail.xyz - head.xyz);
+  vec3 front = normalize(cross(axis,vec3(0.,1.,0.)));
+  vec3 up = cross(front,axis);
+  // The seam samples the exact same point at row zero and row fifteen.
+  float angle = float(pixel.y%16%15)*(6.2831853/15.) + tail.w;
+  vec3 n = sin(angle)*up - cos(angle)*front;
+  float axial = second ? (u-cut)/(1.-cut) : u/cut;
+  vec3 p = mix(head.xyz,tail.xyz,axial) + n*head.w;
+  vec3 side = .028*cross(axis,n);
+  float heat = .42*received(p+.018*n) + .2*received(p+.075*n);
+  heat += .19*(received(p+.04*n+side) + received(p+.04*n-side));
+  float wash = smoothstep(.07,.73,heat);
+  // Fast surface heating and slower cooling. Start a new layer of char
+  // only after sustained exposure. Hot gas strips away some loose ash.
+  float incident = mix(previous.a,ground.a + .59*wash,1.-exp(-dt*4.));
+  float target = ground.r + .51*wash*(1.-ground.r);
+  float temp = mix(previous.r,target,1.-exp(-dt*(target > previous.r ? 4.8 : 1.9)));
+  float dose = smoothstep(.56,.93,temp)*smoothstep(.08,.7,wash);
+  float limit = ground.g + .34*(1.-ground.g)*dose;
+  float depth = max(max(previous.g,ground.g),min(limit,previous.g+dt*.072*dose));
+  float dust = mix(previous.b,ground.b*(1.-.87*wash),1.-exp(-dt*3.));
+  result = vec4(temp,depth,dust,incident);
+}`

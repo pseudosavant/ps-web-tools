@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildGeometry, pile } from '../geometry.js'
+import { buildGeometry, fractureU, pile } from '../geometry.js'
 
 const { vertices, indices, parts } = buildGeometry()
 const logs = parts.slice(0, pile.length)
@@ -47,5 +47,24 @@ test('chipped edges and narrow checks never fold a triangle inside out', () => {
       const outward = cap ? nx * cap : ny * v[a + 1] + nz * v[a + 2]
       assert.ok(outward > 0, 'triangle has zero area or faces inward')
     }
+  }
+})
+
+test('a split leaves two capped pieces without any triangle spanning the gap', () => {
+  for (const [id, { offset, count }] of logs.entries()) {
+    const cut = fractureU[id]
+    const caps = new Set()
+    for (let i = offset / 2; i < offset / 2 + count; i += 3) {
+      const side = j => Math.sign(vertices[6*indices[i+j]+3] - cut)
+      assert.notEqual(side(0), 0)
+      assert.equal(side(1), side(0))
+      assert.equal(side(2), side(0))
+      const cap = vertices[6*indices[i]+5]
+      if (Math.abs(cap) === 2) {
+        assert.equal(Math.sign(cap), -side(0))
+        caps.add(cap)
+      }
+    }
+    assert.equal(caps.size, 2)
   }
 })

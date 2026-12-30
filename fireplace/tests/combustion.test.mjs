@@ -7,8 +7,8 @@ import { pile } from '../geometry.js'
 function setup() {
   const fire = new Fire(undefined, () => 0.5)
   const field = new Combustion()
-  const endpoints = pile.map(([x, y, z, endX, endY, endZ, r, layer]) =>
-    new Float32Array([x, y, z, r, endX, endY, endZ, layer]))
+  const endpoints = pile.map(([x, y, z, endX, endY, endZ, r]) =>
+    new Float32Array([x, y, z, r, endX, endY, endZ, 0]))
   const update = dt => field.update(dt, fire, endpoints)
   const pixel = (slot, row, column) => {
     const offset = ((slot * 16 + row) * field.width + column) * 4
@@ -45,8 +45,8 @@ test('one tightly packed texture, sealed cylindrical seams and no updates while 
 test('radiant transfer heats the facing side and follows the actual length of a neighbouring split', () => {
   const {fire, endpoints, update, pixel} = setup()
   // Two parallel billets. The shorter one sits behind the right half of the first.
-  endpoints[0].set([-0.35, 0.3, 0.18, 0.08, 0.35, 0.3, 0.18, 1])
-  endpoints[1].set([0, 0.3, 0.01, 0.08, 0.35, 0.3, 0.01, 1])
+  endpoints[0].set([-0.35, 0.3, 0.18, 0.08, 0.35, 0.3, 0.18, 0])
+  endpoints[1].set([0, 0.3, 0.01, 0.08, 0.35, 0.3, 0.01, 0])
   fire.fire = fire.coals = 0
   fire.logs.slice(2).forEach(log => { log.heat = 0 })
   fire.logs[0].settle = 0
@@ -69,7 +69,7 @@ test('a lone log is hotter facing the flame and bed, and sheds ash when stoked',
   const {fire, endpoints, update, pixel} = setup()
   fire.logs.slice(1).forEach(log => { log.visibility = log.heat = 0 })
   Object.assign(fire.logs[0], {char: 0.95, settle: 0})
-  endpoints[0].set([-0.3, 0.26, 0.17, 0.08, 0.3, 0.26, 0.17, 1])
+  endpoints[0].set([-0.3, 0.26, 0.17, 0.08, 0.3, 0.26, 0.17, 0])
   update(0)
   assert.ok(pixel(0, 0, 23)[3] > pixel(0, 7, 23)[3] + 45)
   assert.ok(pixel(0, 11, 23)[3] > pixel(0, 4, 23)[3])
@@ -117,15 +117,35 @@ test('wind-down clears every channel and a replacement log inherits no residual 
 })
 
 test('an automatic replacement can reuse a slot between updates even with the same seed', () => {
-  const {fire, update, pixel} = setup()
+  const {fire, field, update, pixel} = setup()
   update(0)
   const old = pixel(1, 4, 26)
   assert.ok(old[0] > 75 && old[1] > 180)
   fire.update(fire.logs[1].left + 1)
   assert.ok(fire.logs[1].automatic)
   update(0.08)
+  assert.equal(field.resetMask & 31, 2)
   const fresh = pixel(1, 4, 26)
   assert.ok(fresh[0] < 5 && fresh[1] < 10 && fresh[2] === 0)
+})
+
+test('only empty or newly placed logs clear their GPU heat history', () => {
+  const {fire,field,update} = setup()
+  update(0)
+  assert.equal(field.resetMask, 127)
+  update(.08)
+  assert.equal(field.resetMask, 96)
+  fire.addLog()
+  update(0)
+  assert.equal(field.resetMask, 96)
+  update(.08)
+  assert.equal(field.resetMask, 64)
+  fire.restart()
+  update(0)
+  assert.equal(field.resetMask, 127)
+  fire.update(300, {mode:'wind',duration:5})
+  update(0)
+  assert.equal(field.resetMask, 127)
 })
 
 test('a new log scorches in patches while most of the core is still intact', () => {

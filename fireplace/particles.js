@@ -1,4 +1,4 @@
-import { grateBars } from './geometry.js'
+import { fractureU, grateBars } from './geometry.js'
 
 // One oriented quad per ember. The three attributes hold its projected
 // position, the path across the exposure, and the cooling light it emits.
@@ -49,15 +49,19 @@ export function queueBurst(r, type, strength, pan, index = 2) {
 // projected hearth coordinates as the flame sources, and z in world space.
 function shed(r, index, pan, strength, type, heavy, ash = false) {
   if (r.particles.length >= limit) return
-  const beam = r.endpoints[index]
   const k = index * 4
   const spread = type === 'pop' ? .1 : .76
-  const u = .05 + .9 * clamp(.5 + .5 * pan + spread * (Math.random() - .5))
+  const along = type === 'collapse' ? fractureU[index] + .085 * (Math.random() - .5)
+    : .05 + .9 * clamp(.5 + .5 * pan + spread * (Math.random() - .5))
+  const cut = r.sections?.cuts[index] ?? 1
+  const u = along > cut ? (along - cut)/(1-cut) : along/cut
+  const beam = cut < 1 ? r.sections.axes[along > cut ? index+7 : index] : r.endpoints[index]
   const left = beam[0] / (1 - beam[2] / 3.1)
   const right = beam[4] / (1 - beam[6] / 3.1)
   const x = left + u * (right - left)
-  const y = r.source[k+1] + (x - r.source[k]) * r.source[k+2] + .055
   const z = beam[2] + u * (beam[6] - beam[2]) + beam[3] * (.77 + Math.random() * .48)
+  const y = cut < 1 ? .5 + (beam[1] + u * (beam[5] - beam[1]) - .5) / (1 - z / 3.1)
+    : r.source[k+1] + (x - r.source[k]) * r.source[k+2] + .055
   const fine = !heavy && !ash && Math.random() < .085
   const life = (ash ? 1.32 : heavy ? .88 : .37) + Math.random() * 1.14
   const launch = Math.random()
@@ -241,7 +245,7 @@ export function stepParticles(r, dt, state) {
     const mid = h / (.48 * e.shutter + h)
     for (let j = 0; j < steps; j++) {
       e.flash *= decay
-      if (!e.settled) drift(e,h,r.time - dt + j * h,lift,r.endpoints,r.scene !== 'toy')
+      if (!e.settled) drift(e,h,r.time - dt + j * h,lift,r.sections?.axes ?? r.endpoints,r.scene !== 'toy')
       e.tx += (e.x - e.tx) * lag
       e.ty += (e.y - e.ty) * lag
       e.tz += (e.z - e.tz) * lag

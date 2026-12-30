@@ -50,7 +50,7 @@ const ivec3 Z = ivec3(0,0,1);
 export const accelerate = common + `
 uniform float dt;
 uniform highp sampler3D gases;
-uniform vec4 logs[14];
+uniform vec4 logs[28];
 
 void main() {
   ivec3 cell = volumeCell();
@@ -81,7 +81,7 @@ void main() {
 
   if (q.y < .84 && abs(p.x)<.73) {
     vec3 world = p*vec3(vec2(1.-p.z/3.1),1.) + vec3(0.,.5,0.);
-    for (int i=0;i<14;i+=2) {
+    for (int i=0;i<28;i+=2) {
       vec4 head = logs[i];
       if (head.w < .004) continue;
       vec3 axis = logs[i+1].xyz-head.xyz;

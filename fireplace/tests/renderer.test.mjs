@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildGeometry, pile, Supports } from '../geometry.js'
+import { buildGeometry, pile, Sections, Supports } from '../geometry.js'
 import { architecture, rooms } from '../architecture.js'
 import { Renderer } from '../renderer.js'
 import { Fire } from '../simulation.js'
@@ -121,6 +121,24 @@ test('a log settles onto the grate after the log beneath it burns away', () => {
   }
   assert.ok(Math.abs(above[1] - .26) < .002)
   assert.ok(Math.abs(above[1] - above[5]) < .001)
+})
+
+test('after a fracture only the supported half stays elevated', () => {
+  const pile = new Sections()
+  const base = new Float32Array([-.45,.3,0,.09,-.27,.3,0,0])
+  const beam = new Float32Array([-.45,.45,0,.07,.45,.32,0,0])
+  pile.place(0,base,0,0,0,true)
+  assert.equal(pile.place(1,beam,0,1,.21,true),2)
+  assert.equal(pile.cuts[1],1)
+  assert.equal(pile.place(1,beam,0,1,.68,true),3)
+  const left = pile.axes[1], right = pile.axes[8]
+  assert.ok(left[4] < right[0])
+  assert.ok(left[1] > .4)
+  assert.ok(right[1] < .26 && right[5] < .26)
+  assert.ok(pile.cuts[1] > .3 && pile.cuts[1] < .7)
+  pile.place(1,beam,0,1,0,true)
+  assert.equal(pile.cuts[1],1)
+  assert.equal(right[3],0)
 })
 
 test('heavy sparks fall and settle while light sparks rise without invalid trail vertices', () => {
