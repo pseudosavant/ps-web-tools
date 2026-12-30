@@ -126,7 +126,7 @@ export class Combustion {
     const shed = fresh ? 1 : -Math.expm1(-dt * (0.27 + 2 * fire.boost))
     // A thin skin can scorch against a hot neighbour long before the
     // new log has lost an appreciable fraction of its mass.
-    const scorch = 0.73 * log.heat * ease(clamp((log.age - 1) / 43))
+    const scorch = 0.73 * log.heat * ease(clamp((log.burnAge - 1) / 43))
     const offset = 2731 * log.seed + 83 * i
     const t = this.time
     const conduction = warm * (1 - warm)

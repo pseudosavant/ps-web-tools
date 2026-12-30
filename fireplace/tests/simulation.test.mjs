@@ -135,6 +135,24 @@ test('10× advances fuel, char and embers while keeping motion on the real clock
   assert.equal(f.fire + f.coals, 0)
 })
 
+test('a 10× fire ignites fresh wood promptly after it lands, even in a short wind down', () => {
+  const f = fireplace()
+  const fast = {...wind,speed:'10'}
+  f.update(0,fast)
+  f.addLog()
+  const log = f.logs[5]
+  f.update(.4,fast)
+  assert.ok(log.drop > 0)
+  assert.equal(log.burnAge,0)
+  assert.equal(log.heat,0)
+  f.update(2.15,fast)
+  assert.ok(Math.abs(log.burnAge-20)<1e-8)
+  assert.ok(log.heat>.4)
+  f.update(1,wind)
+  assert.ok(Math.abs(log.burnAge-21)<1e-8)
+  assert.ok(log.heat>.4)
+})
+
 test('10× endless replaces the first spent log automatically', () => {
   const f = fireplace()
   const first = f.logs.slice(0, 5).reduce((a, b) => a.left < b.left ? a : b)

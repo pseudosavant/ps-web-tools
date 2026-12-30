@@ -60,6 +60,7 @@ export class Fire {
       seed, life, fuel, automatic, order: fresh ? this.sequence : i,
       left: fuel ? life * fuel + GLOW : 0,
       age: fresh ? 0 : life * (1 - fuel),
+      burnAge: fresh ? 0 : life * (1 - fuel),
       fracture: 0.24 + 0.12 * this.random(),
       drop: fresh && !automatic ? 1 : 0,
       settle: 0,
@@ -103,6 +104,10 @@ export class Fire {
   _wood(i, dt, burn, audible, initial = false) {
     const log = this.logs[i]
     const fuel = log.fuel
+    // Keep the fall in real time. Once the log lands, ignition and
+    // charring follow the burn clock even if speed changes mid-fire.
+    const falling = log.drop ? Math.min(dt,Math.max(0,DROP-log.age)) : 0
+    log.burnAge += (dt-falling)*this.speed
     log.age += dt
     log.left = Math.max(0, log.left - burn)
     log.fuel = clamp((log.left - GLOW) / log.life)
@@ -114,9 +119,9 @@ export class Fire {
     const spent = 1 - log.fuel
     log.char = 0.29 * ease(spent / 0.07) + 0.71 * Math.sqrt(spent)
     const glow = ease(log.left / GLOW)
-    const caught = ease((log.age - DROP) / (12 + 22 * log.seed))
+    const caught = ease(log.burnAge / (12 + 22 * log.seed))
     log.heat = caught * glow * (0.8 + 0.2 * log.char)
-    log.visibility = ease(log.left / (0.7 * GLOW)) * (log.automatic ? ease(log.age / 13) : 1)
+    log.visibility = ease(log.left / (0.7 * GLOW)) * (log.automatic ? ease(log.burnAge / 13) : 1)
 
     // A little continuous shrinkage, one sudden break, then a final slump.
     const broken = log.fuel <= log.fracture

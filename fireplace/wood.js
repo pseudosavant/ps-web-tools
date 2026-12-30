@@ -78,7 +78,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     chips = texture(charcoal,abs(fract(.5*fine)*2.-1.),-.56).g;
   }
   float pits = 1. - smoothstep(.035,.17,chips);
-  float age = skin.g + .32 * (grain.r-.5) + .17 * (fleck.g-.5) + .065 * lower;
+  float age = skin.g + .35 * (grain.r-.5) + .17 * (fleck.g-.5) + .065 * lower;
   age -= .36 * (1. - shell);
   float charred = smoothstep(.26,.62,age);
   float fracture = broken * (1. - smoothstep(.004,.052,abs(bark.x-wood.x)));
@@ -112,7 +112,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float gap = max(crack,seam*charred);
   float lifted = smoothstep(.23,.62,scale + .37 * (scale-plateHeight) + .28*(chips-.33));
   float edge = smoothstep(.06,.29,abs(scale-bank)) + .66*groove;
-  float frost = smoothstep(.16,.47,.61*chips+.39*scale) * (1.-pits);
+  float frost = smoothstep(.115,.41,.61*chips+.39*scale) * (1.-pits);
   float lip = (edge + .53*lower) * smoothstep(.35,.74,grain.a + .32*(fleck.y-.5));
   float ash = smoothstep(.095,.57,skin.b + .22 * (fleck.b-.5) + .32 * (grain.z-.5));
   ash = sat(ashGain * charred * (ash * (.09 + .81 * frost) + .65*lip*frost));
@@ -143,7 +143,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     * (1.-.58*weathering*(1.-plate.a));
   vec3 timberColor = raw * vec3(.63,.55,.47) * (1. - .54 * smoothstep(.06,.44,age));
   vec3 albedo = mix(timberColor,vec3(soot),charred);
-  albedo = mix(albedo,vec3(.78,.74,.72) * (.61 + .47 * chips),ash);
+  albedo = mix(albedo,vec3(.81,.77,.73) * (.65 + .5 * chips),ash);
   float lux = lamp * (.13 + .84 * incidence + .28 * rake + .66 * rim)
     + .17 * lit + 1.23 * fireSide.x + .21 * skin.a;
   vec3 color = albedo * (vec3(.11,.106,.118) + lux * vec3(1.,.62,.39)
@@ -164,17 +164,21 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   // expose the incandescent core.
   deep += 1.29 * crack * pits * smoothstep(.49,.76,.58*grain.z + .42*fleck.a);
   float core = deep * heat * (.46 + .54 * shell) * (1.29 + .49*fireSide.y);
-  float exposed = smoothstep(.36,.84,.36*skin.a+.37*grain.b+.37*fleck.a+.27*fireSide.y);
-  core += .83*heat*weathering*seam*seam*exposed;
+  float exposed = smoothstep(.32,.79,.39*skin.a+.42*grain.b+.29*fleck.a+.32*fireSide.y);
+  // The seam stays dark behind a cold scale. Exposed carbon gradually
+  // glows through the rim where the edge has receded into the log.
+  float opening = smoothstep(.27,.81,skin.g+.34*plate.b-.19*ash);
+  core += heat*weathering*seam*exposed*(.22+.87*seam)*opening;
   // Crumbling coal exposes an incandescent center at the fresh break.
   // The colder outer flakes stay opaque, with red light between them.
   float heart = wood.y * (.19+.81*skin.r) * (.51+.49*grain.r);
   core += heart * fracture * (.17 + .63*groove + .31*pits + endGrain*(1.14-.69*radius));
   core += heart * broken * (1.-ash) * (.53*groove + .43*pits + .64*crack) * (.26+lower);
-  float amber = smoothstep(.12,.87,core);
+  float amber = smoothstep(.13,.91,core);
   vec3 ember = core * vec3(1.18,.16 + .38 * amber,.023 + .091 * amber);
   ember += vec3(.53,.113,.023) * heat * heat * (.16 * groove + .44 * lifted + .63 * rim);
   ember += vec3(.33,.12,.036) * heat * frost * (.21 + .81 * edge);
   ember += vec3(.31,.093,.019) * lower * lower * (rim + .24) * coals * (.49 + .7 * fleck.y) * temp;
+  ember += vec3(.83,.095,.007)*seam*opening*heat*heat*(.06+.51*exposed);
   return color + ember * emberGain;
 }`
