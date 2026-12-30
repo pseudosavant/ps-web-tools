@@ -101,6 +101,7 @@ function markup() {
             <p>Pinch or scroll to zoom. Double-click the fire for full screen.</p>
           </div>
           <div id="panel-sound" role="tabpanel" aria-labelledby="tab-sound">
+            <p id="audio-info" hidden>This browser has no Web Audio support. You can still save sound settings for another device.</p>
             ${toggle('muted', 'Sound')}
             ${slider('volume', 'Fire volume')}
             <div>
@@ -178,6 +179,8 @@ export function createControls(settings, action) {
   const tabs = [...root.querySelectorAll('[role=tab]')]
   const expand = find('[data-cmd=fullscreen]')
   const audio = find('[data-cmd=sound]')
+  const soundSupported = !!(window.AudioContext || window.webkitAudioContext)
+  find('#audio-info').hidden = soundSupported
   const pause = find('[data-cmd=pause]')
   const idleMs = 2700
   let status = {}
@@ -252,7 +255,8 @@ export function createControls(settings, action) {
   function renderStatus() {
     const {fps, width, height, scale, renderer, full, paused, sound, remaining, sleep, asleep} = status
     const audible = sound && !settings.muted
-    setButton(audio, audible ? 'sound' : 'muted', audible ? 'Mute' : settings.muted ? 'Unmute' : 'Enable sound')
+    setButton(audio, audible ? 'sound' : 'muted', !soundSupported ? 'Sound unavailable'
+      : audible ? 'Mute' : settings.muted ? 'Unmute' : 'Enable sound')
     setButton(expand, full ? 'exit' : 'fullscreen', full ? 'Exit full screen' : 'Full screen')
     setButton(pause, paused ? 'play' : 'pause', paused ? 'Resume' : 'Pause')
     stats.hidden = !settings.diagnostics || !!asleep
@@ -352,6 +356,7 @@ export function createControls(settings, action) {
       case 'help': return guide.hidden ? openPanel(true) : back()
       case 'close': return back()
       case 'sound':
+        if (!soundSupported) return action('unavailable')
         if (settings.muted || status.sound) change('muted', !settings.muted)
         else action('unlock')
         return

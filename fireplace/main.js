@@ -101,6 +101,9 @@ function action(name,key) {
     return
   }
   switch (name) {
+    case 'unavailable':
+      report('This browser has no Web Audio support')
+      return
     case 'wake':
       asleep = false
       canvas.style.visibility = ''

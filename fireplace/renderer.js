@@ -67,6 +67,7 @@ function target(gl, width, height, depth) {
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, width, height)
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb)
   } else {
+    gl.clear(gl.COLOR_BUFFER_BIT)
     gl.generateMipmap(gl.TEXTURE_2D)
   }
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {

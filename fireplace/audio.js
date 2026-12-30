@@ -337,6 +337,7 @@ export class HearthAudio {
     try {
       if (!this.ctx) {
         const Context = window.AudioContext || window.webkitAudioContext
+        if (!Context) return false
         this.ctx = new Context()
         this.ready = this.setup(this.ctx).then(node => {
           this.node = node

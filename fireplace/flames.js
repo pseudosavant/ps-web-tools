@@ -10,6 +10,7 @@ void main() {
 
 export const shared = `
 precision highp float;
+precision highp int;
 uniform vec4 env; // time, fire, coals, air
 uniform vec4 lens; // width, height, x and y of the lower left
 uniform vec3 light;
