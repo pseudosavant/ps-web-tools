@@ -244,7 +244,10 @@ vec2 layer(vec2 q) {
 }
 vec3 energyAt(vec4 a,vec4 b,vec4 c,float depth) {
   float z = depth * 1.4 - .15;
-  vec3 weight = smoothstep(vec3(z-.028),vec3(z+.065),vec3(a.w,b.w,c.w));
+  // The march has already clipped each cell against its solid.
+  // Reject light crossing a silhouette during upsampling, but let a
+  // thin sheet that grazes the wood retain its measured brightness.
+  vec3 weight = smoothstep(vec3(z-.032),vec3(z+.006),vec3(a.w,b.w,c.w));
   return mat3(a.rgb*a.rgb,b.rgb*b.rgb,c.rgb*c.rgb) * weight / ${encoding * encoding};
 }
 `
