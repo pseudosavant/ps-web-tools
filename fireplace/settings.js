@@ -56,12 +56,12 @@ export function sceneURL(settings, address = location.href) {
 }
 
 let pending, lastWrite = -Infinity
-export function bookmark(settings) {
+export function bookmark(settings, flush = false) {
   // Collapse slider and pinch input. Replacing the entry preserves Back
   // navigation and avoids hitting browser limits on History writes.
   clearTimeout(pending)
   const wait = lastWrite + 350 - performance.now()
-  if (wait > 0) {
+  if (!flush && wait > 0) {
     pending = setTimeout(() => bookmark(settings), wait)
     return
   }

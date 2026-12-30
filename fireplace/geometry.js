@@ -1,13 +1,13 @@
 // Coordinates are in hearth heights, with the eye looking down -Z.
 // Each billet has two supports, a radius, and an optical layer for the flames.
 export const pile = [
-  [-.55, .29, -.15,  .15, .315, -.24, .090, 1],
-  [-.09, .35, -.32,  .54, .310, -.13, .095, 1],
-  [-.29, .24,  .21,  .39, .260,  .02, .079, 1],
-  [-.49, .27,  .25,  .16, .430, -.01, .083, 2],
-  [-.08, .51,  .18,  .47, .265,  .29, .091, 2],
-  [-.44, .34,  .28,  .13, .545,  .22, .078, 2],
-  [-.16, .48,  .33,  .45, .395,  .22, .072, 2]
+  [-.53, .286,-.18,  .16, .282,-.081, .099, 1],
+  [-.09, .305,-.307, .55, .302,-.275, .110, 1],
+  [-.18, .264, .215, .39, .290, .071, .078, 1],
+  [-.435,.285, .052, .125,.456, .010, .095, 2],
+  [-.096,.52,  .28,  .496,.272, .195, .095, 2],
+  [-.43, .395,-.058, .12, .548,-.060, .076, 2],
+  [-.16, .635, .306, .44, .460, .284, .068, 2]
 ]
 
 function unit([x, y, z]) {
@@ -29,7 +29,7 @@ function billet(index, vertices, indices) {
   const profile = (theta, u) => {
     const a = theta + phase + u * 0.21
     const bulge = 1 + .038 * sin(17 * u + phase) + .026 * sin(23 * u + a * 3)
-    const bark = .064 * sin(a * 3) + .043 * cos(6 * a) + .023 * sin(a * 15) + .014 * sin(a * 22 + 8 * u)
+    const bark = .046 * sin(a * 3) + .036 * cos(6 * a) + .019 * sin(a * 15) + .011 * sin(a * 22 + 8 * u)
     // Split faces interrupted by a strip of bark.
     const bevel = Math.max(1, 1.21 * cos(a), 1.08 * cos(a + 1.92), 1.14 * cos(a - 1.95))
     return (bulge + bark) / bevel
@@ -68,7 +68,7 @@ function billet(index, vertices, indices) {
 
 function grate(vertices, indices) {
   // Wrapping the corners gives the forged bars a narrow firelit bevel.
-  const profile = [[-1,-.76],[-.76,-1],[.76,-1],[1,-.76],[1,.76],[.76,1],[-.76,1],[-1,.76]]
+  const profile = [[-1,-.63],[-.63,-1],[.63,-1],[1,-.63],[1,.63],[.63,1],[-.63,1],[-1,.63]]
   function bar(begin, end, r, thickness = r) {
     const axis = unit(end.map((n, i) => n - begin[i]))
     const up = Math.abs(axis[1]) > .9 ? [1,0,0] : [0,1,0]
@@ -88,21 +88,60 @@ function grate(vertices, indices) {
     }
   }
   for (let i = -3; i <= 3; i++) {
-    const x = i * .156
-    const y = Math.abs(i) === 3 ? .362 : .31
-    bar([x, .18, -.31], [x, .18, .375], .0115)
-    bar([x, .167, .375], [x * 1.024, y, .41], .013)
-    if (Math.abs(i) === 3) bar([x, .18, .378], [x * 1.04, .083, .405], .018)
+    const x = i * .158
+    const y = Math.abs(i) === 3 ? .334 : .292
+    bar([x, .18, -.31], [x, .18, .375], .0105)
+    bar([x, .166, .375], [x * 1.054, y, .418], .0115)
+    if (Math.abs(i) === 3) {
+      bar([x, .18, .378], [x * 1.04, .094, .405], .016)
+      bar([x * 1.04, .095, .386], [x * 1.04, .095, .43], .009, .025)
+    }
   }
-  bar([-.493, .172, .397], [.493, .172, .397], .014, .012)
+  bar([-.494, .172, .397], [.494, .172, .397], .0115, .011)
   bar([-.49, .17, -.26], [.49, .17, -.26], .013)
+}
+
+// Shards of clinker break up the ground plane. The elliptical distribution
+// has a glowing, high center and trails off into scattered ash at the sides.
+function fragments(vertices, indices) {
+  let seed = 736
+  const random = () => {
+    seed = (Math.imul(1664525,seed) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  for (let i = 0; i < 410; i++) {
+    const a = random() * 2 * Math.PI
+    const r = Math.sqrt(random())
+    const x = .552 * Math.cos(a) * r, z = .091 + .325 * Math.sin(a) * r
+    const y = .106 + .052 * (1 - r * r) - .052 * Math.max(0, z)
+    const size = .005 + .022 * random() ** 2
+    const shape = .85 + 1.32 * random()
+    const spin = 2 * Math.PI * random()
+    const heat = .45 + random() * .65 - .44 * r * r
+    const s = Math.sin(spin), c = Math.cos(spin)
+    const v = vertices.length / 6
+    for (let row = 0; row < 2; row++) {
+      for (let j = 0; j < 7; j++) {
+        const t = j * (Math.PI * 2 / 7) + .51 * row
+        const radius = size * (.68 + .47 * random()) * (1 - .38 * row)
+        const dx = Math.cos(t) * radius * shape, dz = Math.sin(t) * radius
+        vertices.push(x + c*dx - s*dz, y + size * (row * .74 + random() * .52 - .63),
+          z + s*dx + c*dz, heat, row, random())
+        const k = v + j, next = v + (j + 1) % 7
+        if (row) indices.push(k+7,next+7,v+14)
+        else indices.push(k, k+7, next, k+7, next+7, next)
+      }
+    }
+    vertices.push(x, y + size * .84, z, heat, 1, random())
+  }
 }
 
 export function buildGeometry() {
   const vertices = [], indices = [], parts = []
-  for (let i = 0; i <= pile.length; i++) {
+  for (let i = 0; i < pile.length + 2; i++) {
     const first = indices.length
-    if (i === pile.length) grate(vertices, indices)
+    if (i === pile.length + 1) fragments(vertices, indices)
+    else if (i === pile.length) grate(vertices, indices)
     else billet(i, vertices, indices)
     parts.push({ count: indices.length - first, offset: first * 2 })
   }

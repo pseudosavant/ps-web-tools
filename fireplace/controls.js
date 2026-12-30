@@ -133,6 +133,7 @@ function markup() {
               <tbody>${help.map(row => `<tr>${row.map(item => `<td>${item}</td>`).join('')}</tr>`).join('')}</tbody>
             </table>
             <p>Press A, move the pointer or tap the fire to show controls. Use left and right to adjust sliders.</p>
+            <p>If the controller can’t start sound or full screen, click the button with the browser pointer.</p>
           </div>
         </div>
         <footer data-row>
@@ -166,7 +167,6 @@ function setButton(button, symbol, label) {
 
 export function createControls(settings, action) {
   const root = document.getElementById('ui')
-  const canvas = document.getElementById('hearth')
   root.innerHTML = markup()
   const find = selector => root.querySelector(selector)
   const dock = find('.dock')
@@ -187,6 +187,8 @@ export function createControls(settings, action) {
   let returnToSettings = false
   let keyboardFocus = false
   let holding = false
+  let adjusting = false
+  let rangeKey
 
   function hide() {
     clearTimeout(timer)
@@ -272,13 +274,15 @@ export function createControls(settings, action) {
   function update(next) {
     const fallingAsleep = next.asleep && !status.asleep
     const waking = !next.asleep && status.asleep
+    const rendererChanged = next.renderer !== status.renderer
     status = next
     if (fallingAsleep) {
       closePanel()
       hide()
     }
     if (waking) reveal()
-    renderStatus()
+    if (waking || rendererChanged) renderValues()
+    else renderStatus()
   }
 
   function change(key, value) {
@@ -286,6 +290,20 @@ export function createControls(settings, action) {
     settings[key] = value
     action('change', key)
     renderValues()
+  }
+
+  // The scene changes continuously. Flush the last pending URL write
+  // when the user lets go, including a held key or controller direction.
+  function adjust(key, value) {
+    if (settings[key] === value) return
+    adjusting = true
+    change(key, value)
+  }
+
+  function commit() {
+    if (!adjusting) return
+    adjusting = false
+    action('commit')
   }
 
   function focus(element) {
@@ -358,7 +376,10 @@ export function createControls(settings, action) {
     } else if (key === 'muted') command('sound')
     else change(key, item.classList.contains('toggle') ? !settings[key] : item.value)
   })
-  root.addEventListener('input', ({target}) => change(target.dataset.key, target.valueAsNumber))
+  root.addEventListener('input', ({target}) => adjust(target.dataset.key, target.valueAsNumber))
+  root.addEventListener('change', ({target}) => {
+    if (target.type === 'range' && !rangeKey) commit()
+  })
   root.addEventListener('focusin', reveal)
 
   function move(direction) {
@@ -379,7 +400,7 @@ export function createControls(settings, action) {
     }
     const {key} = active.dataset
     if (active.type === 'range') {
-      change(key, Math.max(Number(active.min), Math.min(Number(active.max), settings[key] + step * 5)))
+      adjust(key, Math.max(Number(active.min), Math.min(Number(active.max), settings[key] + step * 5)))
     } else if (active.classList.contains('toggle')) {
       change(key, key === 'muted' ? step < 0 : step > 0)
     } else {
@@ -418,20 +439,33 @@ export function createControls(settings, action) {
     // The dock follows media-player keys even if the last click left
     // a button focused. Inside the sheet, Space activates that button.
     if (key === ' ' && !shade.hidden && event.target.tagName === 'BUTTON') return
-    if (key.startsWith('arrow')) {
-      if (event.target.type === 'range' && (key === 'arrowleft' || key === 'arrowright')) return
-      move(key.slice(5))
-    } else if (key === 'escape') back()
-    else if (key === '+' || key === '=' || key === '-') change('zoom', Math.max(100, Math.min(200, settings.zoom + (key === '-' ? -5 : 5))))
-    else if (Object.hasOwn(shortcuts, key)) {
+    if (event.target.type === 'range' && ['arrowleft','arrowright','home','end','pageup','pagedown'].includes(key)) {
+      rangeKey = event.code || event.key
+      return
+    }
+    if (key === 'enter' && event.repeat) return event.preventDefault()
+    if (key === 'enter' && shade.hidden && !dock.contains(document.activeElement)) focus(expand)
+    else if (key.startsWith('arrow')) move(key.slice(5))
+    else if (key === 'escape') back()
+    else if (key === '+' || key === '=' || key === '-') {
+      rangeKey = event.code || event.key
+      adjust('zoom', Math.max(100, Math.min(200, settings.zoom + (key === '-' ? -5 : 5))))
+    } else if (Object.hasOwn(shortcuts, key)) {
       if (!event.repeat) command(shortcuts[key])
     } else return
     event.preventDefault()
   })
+  window.addEventListener('keyup', event => {
+    if ((event.code || event.key) === rangeKey) {
+      rangeKey = null
+      commit()
+    }
+  })
 
+  // A graphics recovery may replace the canvas while the controls live on.
   const touches = new Map()
   let pinch
-  const isAudioControl = event => event.target.closest('[data-cmd=sound], [data-key=muted]')
+  const isAudioControl = event => event.target.closest?.('[data-cmd=sound], [data-key=muted]')
   function distance() {
     const [a, b] = touches.values()
     return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
@@ -441,7 +475,7 @@ export function createControls(settings, action) {
     // Touch activates browser media on release. Let the sound button
     // handle its own unlock so a long press cannot immediately mute it.
     if (!beginInput(false, event.pointerType === 'mouse' && !isAudioControl(event))) return
-    if (event.target === canvas && event.pointerType === 'touch') {
+    if (event.target.id === 'hearth' && event.pointerType === 'touch') {
       touches.set(event.pointerId, event)
       if (touches.size === 2) pinch = {distance: distance(), zoom: settings.zoom}
     }
@@ -449,14 +483,14 @@ export function createControls(settings, action) {
   window.addEventListener('pointermove', event => {
     if (touches.has(event.pointerId)) {
       touches.set(event.pointerId, event)
-      if (touches.size === 2 && pinch.distance > 0) {
-        change('zoom', Math.max(100, Math.min(200, Math.round(pinch.zoom * distance() / pinch.distance))))
+      if (touches.size === 2 && pinch?.distance > 0) {
+        adjust('zoom', Math.max(100, Math.min(200, Math.round(pinch.zoom * distance() / pinch.distance))))
       }
     } else if (event.pointerType !== 'touch') reveal()
   })
   function release(event) {
-    touches.delete(event.pointerId)
-    holding = false
+    if (touches.delete(event.pointerId) && touches.size < 2) commit()
+    holding = touches.size > 0
     if (event.pointerType !== 'mouse' && event.type === 'pointerup' && !status.asleep && !status.sound && !isAudioControl(event)) {
       action('unlock')
     }
@@ -464,9 +498,18 @@ export function createControls(settings, action) {
   }
   window.addEventListener('pointerup', release)
   window.addEventListener('pointercancel', release)
-  canvas.addEventListener('dblclick', () => command('fullscreen'))
-  canvas.addEventListener('wheel', event => {
-    if (!event.ctrlKey && !status.asleep) {
+  window.addEventListener('blur', () => {
+    holding = false
+    touches.clear()
+    rangeKey = null
+    commit()
+    if (shade.hidden) hide()
+  })
+  window.addEventListener('dblclick', event => {
+    if (event.target.id === 'hearth' && !status.asleep) command('fullscreen')
+  })
+  window.addEventListener('wheel', event => {
+    if (event.target.id === 'hearth' && !event.ctrlKey && !status.asleep) {
       reveal()
       change('zoom', Math.max(100, Math.min(200, settings.zoom - Math.sign(event.deltaY) * 5)))
     }
@@ -492,14 +535,14 @@ export function createControls(settings, action) {
     command(key)
   }
 
-  listenForControllers(controller)
+  listenForControllers(controller, commit)
   renderValues()
   reveal()
   return {update, reveal}
 }
 
 // Only poll while a controller is connected. Repeat directions, never actions.
-function listenForControllers(onPress) {
+function listenForControllers(onPress, onRelease) {
   if (!navigator.getGamepads) return
   const mapping = ['select','back','log','stoke','previous','next',null,null,'fullscreen','settings',null,null,
     'arrowup','arrowdown','arrowleft','arrowright']
@@ -529,7 +572,7 @@ function listenForControllers(onPress) {
             held.set(id, now + (repeat ? 105 : 380))
             if (document.hasFocus()) onPress(mapping[i])
           }
-        } else held.delete(id)
+        } else if (held.delete(id) && i >= 12) onRelease()
       }
     }
     if (polling) requestAnimationFrame(poll)
@@ -537,6 +580,9 @@ function listenForControllers(onPress) {
   window.addEventListener('gamepadconnected', () => {
     if (!polling) poll(performance.now())
   })
-  window.addEventListener('gamepaddisconnected', () => held.clear())
+  window.addEventListener('gamepaddisconnected', () => {
+    held.clear()
+    onRelease()
+  })
   poll(performance.now())
 }

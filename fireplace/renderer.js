@@ -10,6 +10,7 @@ const fields = {
 }
 const looks = ['natural', 'cinema', 'vivid', 'ink']
 const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
+const support = log => log.visibility * (1 - log.drop)
 const slots = { field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5, solids: 6, vortices: 7 }
 
 function program(gl, vs, fs) {
@@ -197,18 +198,19 @@ export class Renderer {
     const { source, endpoints } = this
     const logs = state.logs
     // Lower the top layer as its supports burn away.
-    const base = Math.max(logs[0].visibility, logs[1].visibility, logs[2].visibility)
-    const upper = Math.max(logs[3].visibility, logs[4].visibility)
     for (let i = 0; i < pile.length; i++) {
       const { drop, settle, visibility, heat, fuel, seed } = logs[i]
       const [x0,y0,z0,x1,y1,z1,r,layer] = pile[i]
       const out = endpoints[i]
-      const support = i < 3 ? 1 : i < 5 ? base : .55 * base + .45 * upper
-      const rest = (1 - .66 * settle) * support
+      let rest = 1 - .66 * settle
+      if (i === 3) rest *= Math.max(support(logs[0]),support(logs[2]))
+      if (i === 4) rest *= support(logs[2])
+      if (i === 5) rest *= Math.max(support(logs[0]),support(logs[3]))
+      if (i === 6) rest *= support(logs[4])
       const wobble = (seed - .5) * .043
       const radius = r * (.67 + .33 * Math.sqrt(fuel)) * Math.sqrt(visibility)
       const fall = drop * (.84 + .04 * i)
-      const lower = .185 + radius * .78
+      const lower = .191 + radius * .84
       out[0] = x0 + wobble + .08 * settle
       out[1] = lower + (y0 - lower) * rest + fall * 1.09
       out[2] = z0
@@ -280,7 +282,7 @@ export class Renderer {
     const { gl, particles, vertices } = this
     this.nextSpark -= dt * state.fire
     if (this.nextSpark < 0 && state.fire > .05) {
-      const i = Math.floor(Math.random() * 5)
+      const i = Math.floor(Math.random() * state.logs.length)
       if (state.logs[i].heat > .2) this.spark(i, this.source[4*i] * 1.5, .28)
       this.nextSpark = .045 - Math.log(1 - Math.random()) * .24
     }
@@ -351,7 +353,7 @@ export class Renderer {
         gl.uniform4fv(solid.tail,this.endpoints[i],4,4)
         gl.uniform4f(solid.wood,log.char,log.heat,log.settle,log.seed)
       } else {
-        gl.uniform4f(solid.tail,0,0,0,3)
+        gl.uniform4f(solid.tail,0,0,0,i === pile.length ? 3 : 4)
       }
       gl.drawElements(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,part.offset)
     }

@@ -18,7 +18,7 @@ fire.fade = 1
 fire.update(0,settings)
 
 let canvas = document.getElementById('hearth')
-let gl, renderer, ui, lock
+let gl, renderer, ui, lock, recovery
 let dirty = true, lost = false, asleep = false
 let last, frames = 0, fps = 0, elapsed = 0, statusTime = 0, noticeTimer
 let bedtime = settings.timer ? Date.now() + 60000 * settings.timer : 0
@@ -48,15 +48,17 @@ async function toggleFullscreen() {
     if (fullscreen()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document)
     else await (root.requestFullscreen || root.webkitRequestFullscreen).call(root)
   } catch {
-    report('Full screen unavailable. Try the browser’s full screen control.')
+    report(root.requestFullscreen || root.webkitRequestFullscreen
+      ? 'Click Full screen or press F to give the browser permission.'
+      : 'Use the browser’s full screen control on this device.')
   }
 }
 
 async function keepAwake() {
-  if (!navigator.wakeLock || document.hidden || asleep || fire.paused || lock) return
+  if (!navigator.wakeLock || document.hidden || lost || asleep || fire.paused || lock) return
   try {
     const next = await navigator.wakeLock.request('screen')
-    if (asleep || fire.paused || document.hidden || lock) {
+    if (asleep || lost || fire.paused || document.hidden || lock) {
       await next.release()
       return
     }
@@ -71,9 +73,11 @@ function allowSleep() {
 }
 
 function updateUI() {
+  const width = gl?.drawingBufferWidth ?? canvas.width
+  const height = gl?.drawingBufferHeight ?? canvas.height
   ui?.update({
-    fps: fire.paused ? 0 : fps, width: canvas.width, height: canvas.height,
-    scale: 100 * canvas.width * canvas.height / (innerWidth * innerHeight * devicePixelRatio ** 2),
+    fps: fire.paused || lost ? 0 : fps, width, height,
+    scale: 100 * width * height / (innerWidth * innerHeight * devicePixelRatio ** 2),
     renderer: (gl ? 'WebGL 2 · ' + settings.quality : 'Canvas 2D') + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: fullscreen(),
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
@@ -91,6 +95,7 @@ async function share() {
 }
 
 function action(name,key) {
+  if (name === 'commit') return bookmark(settings,true)
   if (name === 'unlock') {
     if (!settings.muted) sound.unlock().then(updateUI)
     return
@@ -98,10 +103,11 @@ function action(name,key) {
   switch (name) {
     case 'wake':
       asleep = false
+      canvas.style.visibility = ''
       settings.timer = bedtime = 0
       bookmark(settings)
       fire.fade = 1
-      sound.resume()
+      if (!lost) sound.resume()
       last = undefined
       break
     case 'change':
@@ -148,28 +154,39 @@ function action(name,key) {
   keepAwake()
 }
 
-function tick(now) {
-  requestAnimationFrame(tick)
-  if (document.hidden || lost || asleep) return
-  const delta = last == null ? 0 : Math.max(0,(now - last) * .001)
-  last = now
-  const dt = fire.paused ? 0 : Math.min(.1,delta)
+function checkSleep() {
+  if (asleep) return
   const fade = bedtime ? Math.min(1,Math.max(0,(bedtime - Date.now()) / 15000)) : 1
   if (fade !== fire.fade) dirty = true
   fire.fade = fade
-  if (!fire.paused) fire.update(dt,settings)
-  if (!fire.paused || dirty || renderer.dirty) {
-    renderer.render(dt,fire)
-    dirty = false
-  }
-  sound.update(fire,settings)
   if (!fade) {
     asleep = true
+    canvas.style.visibility = 'hidden'
     allowSleep()
     sound.suspend()
     updateUI()
-    return
   }
+}
+
+function tick(now) {
+  requestAnimationFrame(tick)
+  if (document.hidden || asleep) return
+  checkSleep()
+  if (lost || asleep) return
+  const delta = last == null ? 0 : Math.max(0,(now - last) * .001)
+  last = now
+  const dt = fire.paused ? 0 : Math.min(.1,delta)
+  if (!fire.paused) fire.update(dt,settings)
+  if (!fire.paused || dirty || renderer.dirty) {
+    try {
+      renderer.render(dt,fire)
+      dirty = false
+    } catch (error) {
+      if (!gl?.isContextLost()) recover(error)
+      return
+    }
+  }
+  sound.update(fire,settings)
   if (!fire.paused && delta > 0) {
     elapsed += delta
     frames++
@@ -193,51 +210,87 @@ async function startGL() {
   renderer.render(0,fire)
 }
 
+function resumePlayback() {
+  last = undefined
+  elapsed = frames = 0
+  checkSleep()
+  if (!document.hidden && !lost && !asleep) {
+    sound.resume()
+    keepAwake()
+    resize()
+  }
+}
+
+async function startCanvas() {
+  const { Fallback } = await import('./fallback.js')
+  if (gl) {
+    // A canvas that has been used by WebGL cannot switch to a 2D context.
+    const replacement = canvas.cloneNode()
+    canvas.replaceWith(replacement)
+    canvas = replacement
+    gl = null
+  }
+  renderer = new Fallback(canvas,settings)
+  resize()
+}
+
+async function recover(error) {
+  clearTimeout(recovery)
+  lost = true
+  sound.suspend()
+  allowSleep()
+  console.warn('Fireplace renderer unavailable',error)
+  if (gl) {
+    try {
+      await startCanvas()
+      lost = false
+      report('Switched to simpler graphics')
+      resumePlayback()
+      return
+    } catch (failure) {
+      console.error(failure)
+    }
+  }
+  report('Graphics unavailable. Reload the page to retry.',0)
+}
+
 async function start() {
   gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false})
   if (gl) {
     try {
       await startGL()
     } catch (error) {
-      console.error(error)
-      const replacement = canvas.cloneNode()
-      canvas.replaceWith(replacement)
-      canvas = replacement
-      gl = null
+      console.warn(error)
+      await startCanvas()
     }
   }
-  if (!gl) {
-    const { Fallback } = await import('./fallback.js')
-    renderer = new Fallback(canvas,settings)
-    resize()
-  }
+  if (!renderer) await startCanvas()
   ui = createControls(settings, action)
   canvas.addEventListener('webglcontextlost',event => {
     event.preventDefault()
     lost = true
+    sound.suspend()
+    allowSleep()
     report('Restoring the fireplace…',0)
+    recovery = setTimeout(() => recover('Context restoration timed out'), 10000)
   })
-  canvas.addEventListener('webglcontextrestored',async () => {
+  canvas.addEventListener('webglcontextrestored',async event => {
+    if (event.target !== canvas) return
+    clearTimeout(recovery)
     try {
       await startGL()
-      last = undefined
       lost = false
+      resumePlayback()
       document.getElementById('notice').classList.remove('visible')
-    } catch {
-      report('Graphics unavailable. Reload the page to retry.',0)
+    } catch (error) {
+      recover(error)
     }
   })
   document.addEventListener('visibilitychange',() => {
-    last = undefined
-    elapsed = frames = 0
     if (document.hidden) {
       allowSleep()
       sound.suspend()
-    } else if (!asleep) {
-      sound.resume()
-      keepAwake()
-      resize()
-    }
+    } else resumePlayback()
   })
   window.addEventListener('resize',resize)
   document.addEventListener('fullscreenchange',updateUI)

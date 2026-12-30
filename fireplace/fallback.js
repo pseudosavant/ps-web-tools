@@ -60,6 +60,7 @@ export class Fallback {
   load(name) {
     if (!this.textures[name]) {
       const image = this.textures[name] = new Image()
+      image.onload = () => { this.dirty = true }
       image.src = new URL('./textures/' + name + '.webp', import.meta.url)
     }
     return this.textures[name].naturalWidth ? this.textures[name] : null
@@ -152,6 +153,7 @@ export class Fallback {
   }
 
   render(dt, state) {
+    this.dirty = false
     const ctx = this.ctx, { width, height, style } = ctx.canvas
     const { zoom, brightness, scene, look } = this.settings
     const scale = Math.max(width / 960, height / 540) * zoom / 100

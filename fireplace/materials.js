@@ -50,7 +50,7 @@ out vec3 radial;
 void main() {
   if (tail.w > 2.5) {
     world = pos;
-    st = pos;
+    st = tex;
     radial = vec3(0.);
   } else {
     vec3 axis = normalize(tail.xyz - head.xyz);
@@ -61,7 +61,10 @@ void main() {
     vec3 delta = v.x * up + v.y * toward;
     radial = abs(tex.z) > .5 ? axis * tex.z : delta;
     st = tex;
-    st.xy = tex.xy * vec2(.82,.93) + vec2(wood.w * .17, .04);
+    st.xy = tex.xy * vec2(.58 + wood.w * .22,.64) + vec2(wood.w * .17, .03 + .32 * fract(wood.w * 4.7));
+    if (wood.w > .54) st.y = 1. - st.y;
+    if (fract(wood.w * 6.) > .5) st.x = 1. - st.x;
+    if (abs(tex.z) > .5) st.xy = tex.xy;
     float relief = textureLod(charcoal, st.xy, 2.).g - .39;
     world = mix(head.xyz, tail.xyz, pos.x) + delta * head.w * (1. + .11 * relief * wood.x);
   }
@@ -81,54 +84,81 @@ uniform vec4 tail;
 uniform vec4 wood; // char, temperature, settling, seed
 uniform sampler2D charcoal;
 uniform sampler2D timber;
+uniform sampler2D clinker;
 
 void main() {
   vec3 n = normalize(cross(dFdx(world), dFdy(world)));
-  if (n.z < 0.) n = -n;
   vec2 p = (world.xy - vec2(0.,.5)) / (1. - world.z / 3.1) + vec2(0.,.5);
   vec3 plume = textureLod(field, toUV(p), 4.).rgb;
   float lit = dot(plume, vec3(.92,.82,.66));
   float lamp = mix(light.x,light.z,p.x + .5);
   vec3 fireColor = vec3(1.,.49,.19);
-  if (tail.w > 2.5) {
-    float grit = noise4(p * 14.).z;
-    vec3 dir = normalize(vec3(-world.x, .42 - world.y, -.33));
-    float edge = pow(1. - abs(n.z), 3.);
-    float forge = .045 + .44 * max(0., dot(n,dir)) + .23 * edge + .08 * max(0.,-n.y);
-    vec3 iron = (.72 + grit * .56) * (vec3(.024,.02,.019) + forge * (lit + lamp) * fireColor);
-    result = vec4(iron,1.);
+  if (tail.w > 3.5) {
+    vec4 ash = noise4(p * vec2(6.,13.));
+    float grain = noise4(p * 23.).b;
+    float pulse = noise4(p * 1.84 + vec2(.031,-.019)*t).r;
+    float heat = sat(st.x + .34 * pulse + .16 * ash.y - .18 * st.y - .21 * grain) * coals;
+    float dust = smoothstep(.31,.83,st.z + .13 * ash.x) * (.26 + .74 * grain);
+    float top = max(0.,n.y);
+    vec3 color = vec3(.039,.032,.027) + vec3(.82,.61,.51) * top * dust * .59;
+    color *= (.13 + lamp + lit) * (.64 + .45 * ash.w);
+    vec2 bed = vec2(p.x / 1.38 + .5,(p.y - .004) * 3.98);
+    vec3 shard = texture(clinker,bed + vec2(.07 * st.x, .28 + .046 * st.y)).rgb;
+    color += shard * vec3(1.05,.89,.75) * (.23 * coals + heat);
+    color += vec3(.75,.33,.1) * heat * heat * vec3(1., heat, heat * heat);
+    color *= .51 + .49 * smoothstep(0.,.28,st.y);
+    result = vec4(color,.3333);
     return;
   }
-  vec3 rough = texture(charcoal, st.xy).rgb;
-  vec3 raw = texture(timber, st.xy).rgb;
+  if (tail.w > 2.5) {
+    vec3 grit = noise4(p * 13.).xyz;
+    float scale = noise4(p * 3.7).z;
+    vec3 dir = normalize(vec3(-world.x, .42 - world.y, -.29));
+    float edge = 1. - abs(n.z);
+    float reflectance = .036 + .012 * scale + .38 * max(0.,dot(n,dir)) + .49 * edge;
+    float bounce = .17 * max(0.,-n.y) + .24 * max(0.,n.y);
+    float dapple = .44 + .38 * scale + .59 * grit.z;
+    float forge = (reflectance + bounce) * (lit * .72 + lamp * .77);
+    vec3 iron = dapple * (vec3(.023,.021,.025) + forge * fireColor);
+    iron *= .42 + .58 * smoothstep(.12,.37,world.z);
+    result = vec4(iron,world.z > .27 ? 1. : .3333);
+    return;
+  }
   vec4 fleck = noise4(st.xy * vec2(2.1,1.32));
   vec4 grain = noise4(st.xy * vec2(.61,.43) + wood.w);
+  vec2 cut = st.xy + .009 * (fleck.xy - .5) + .035 * (grain.xy - .5);
+  vec3 rough = texture(charcoal, cut).rgb;
+  vec3 raw = texture(timber, cut).rgb;
   float ridges = rough.g;
   if (abs(st.z) > .5) {
-    vec2 local = st.xy - vec2(.41 + .17 * wood.w,.505);
+    vec2 local = st.xy - vec2(.5,.5);
     float rings = sin((length(local) + .025 * fleck.x + .008 * fleck.z) * 234.);
     raw = mix(raw, vec3(.58,.39,.22), .54) * (.93 + .14 * rings);
-    ridges *= .84 + .12 * rings;
+    ridges *= .75 + .19 * rings;
   }
   vec3 normal = normalize(mix(normalize(radial), n, .29));
   float lower = sat(.5 - .59 * normal.y);
   float rim = pow(1. - abs(normal.z), 2.);
+  float end = smoothstep(.78,1.1,length(st.xy - .5) * 2.) * abs(st.z);
   float checking = 1. - smoothstep(.025, .19, ridges + .125 * (fleck.z - .46));
-  float age = wood.x * 1.09 + .27 * (grain.x-.5) + .16 * (fleck.g-.5) + .17 * lower;
-  float charred = smoothstep(.31,.71,age);
+  float age = wood.x * 1.04 + .37 * (grain.x-.5) + .22 * (fleck.g-.5) + .12 * lower;
+  float charred = smoothstep(.43,.79,age);
   float flake = smoothstep(.46, .82, ridges) * (.35 + .65 * grain.b);
   float incidence = max(0., dot(normal, normalize(vec3(-world.x,.52-world.y,-world.z))));
   float uplight = lower * lower * coals * 1.2;
-  vec3 albedo = mix(raw * .8, vec3(.021 + .39 * ridges * ridges + .27 * flake), charred);
+  vec3 albedo = mix(raw * .49, vec3(.024 + .41 * ridges * ridges + .2 * flake), charred);
   float irradiance = lamp * (.38 + incidence * .95) + uplight + .75 * lit + rim * 1.12 * lamp;
-  vec3 color = albedo * (vec3(.09,.085,.09) + irradiance * vec3(1.,.53,.26));
+  vec3 color = albedo * (vec3(.09,.085,.09) + irradiance * vec3(1.,.59,.34));
+  color += rim * rim * fireColor * (lit * .38 + lamp * .11) * (.5 + fleck.z);
+  color *= 1. - .54 * abs(st.z);
   // Fissures are hottest at the edges and underside of a log. The charcoal
   // covering it remains opaque except where the shell has actually split.
-  float hot = .25 * grain.y + .33 * fleck.y + .62 * lower + .2 * rim + .29 * lit;
+  float hot = .25 * grain.y + .33 * fleck.y + .62 * lower + .18 * rim + .29 * lit + .26 * end;
   hot += .12 * (noise4(st.xy * .8 + vec2(t*.035, wood.w)).z - .5);
   float temp = wood.y * charred * (.62 + .32 * coals);
   float glow = smoothstep(.32, 1.12, hot) * temp;
-  float cracks = checking * glow * (.37 + .74 * grain.z + .32 * fleck.x);
+  float cracks = checking * glow * (.31 + .74 * grain.z + .32 * fleck.x);
+  cracks *= 1. - .69 * abs(st.z);
   color += vec3(1.52,.48,.062) * cracks * vec3(1.,cracks,cracks*cracks);
   color += vec3(1.,.22,.036) * glow * glow * (.075 + .83 * flake + .55 * rim);
   result = vec4(color, tail.w / 3.);

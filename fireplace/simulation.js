@@ -84,7 +84,7 @@ export class Fire {
   }
 
   addLog() {
-    const i = this.logs.findIndex(log => log.left <= 0)
+    const i = this._timeLeft() > 0 ? this.logs.findIndex(log => log.left <= 0) : 2
     if (i === -1) return false
     this._place(i, 1)
     if (this.mode !== 'wind' || !this.remaining) this._timer()

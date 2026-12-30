@@ -81,6 +81,14 @@ void main() {
   fuel.y = max(feed(p, source[2], .33, .17), feed(p, source[3], .32, .34));
   fuel.z = max(feed(p, source[4], .31, .06), feed(p, source[5], .29, .21));
   fuel.z = max(fuel.z, feed(p, source[6], .28, .83));
+  // Hot gases from the other billets still reach the chimney when one
+  // side of the rear layer has burned out.
+  float gap = 1. - smoothstep(.05,.85,min(source[0].w,source[1].w));
+  if (gap > 0.) {
+    float live = max(max(source[2].w,source[3].w),max(source[4].w,max(source[5].w,source[6].w)));
+    float center = gap * min(1.04,max(.92 * max(source[0].w,source[1].w),1.16 * live));
+    fuel.x = max(fuel.x,feed(p,vec4(.0,.306,.015,center),.235,.42));
+  }
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
   vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;
   jets = jets * .55 + veins * .45;
