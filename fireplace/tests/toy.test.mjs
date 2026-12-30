@@ -118,6 +118,40 @@ test('the free end of a broken log lands on the grate during a fast burn', () =>
   }
 })
 
+test('clear plates and their studs fit between or below the grate rails', () => {
+  const [boxes,,,,coals] = model()
+  let rails = 0, above = 0
+  const base = new BlockSupports().base/.074
+  for (let k=0;k<boxes.length;k+=16) {
+    const [x,y,z,,w,h,d] = boxes.slice(k,k+7)
+    if (Math.abs(x)>8 || Math.abs(y+h-base)>.02) continue
+    rails++
+    for (let i=0;i<coals.length;i+=16) {
+      const [u,v,t,,r,a] = coals.slice(i,i+6)
+      if (v+a < y-h || v-a > y+h) continue
+      const dx = Math.max(0,Math.abs(x-u)-w)
+      const dz = Math.max(0,Math.abs(z-t)-d)
+      assert.ok(dx*dx+dz*dz >= r*r,`coal at ${u},${t} intersects iron at ${x},${z}`)
+    }
+  }
+  for (let i=0;i<coals.length;i+=16) if (coals[i+1]>base) above++
+  assert.ok(above > 0)
+  assert.ok(rails > 5)
+})
+
+test('the outer ends of the lower round bricks have iron supports', () => {
+  const [boxes] = model()
+  const base = new BlockSupports().base/.074
+  for (const [x,z] of [[-6.88,-4.27],[6.58,-2.78],[-6.36,3.54],[6.42,3.48]]) {
+    let supported = false
+    for (let i=0;i<boxes.length;i+=16) {
+      const [u,v,t,,w,h,d] = boxes.slice(i,i+7)
+      if (Math.abs(v+h-base)<.02 && Math.abs(u-x)<w && Math.abs(t-z)<d) supported = true
+    }
+    assert.ok(supported,`missing support at ${x},${z}`)
+  }
+})
+
 test('clear coals draw in depth order with a separate stud on each plate', () => {
   const coals = model()[4]
   let z = -Infinity

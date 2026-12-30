@@ -6,6 +6,7 @@ export const blockCuts = fractureU.map((u,i) => Math.round(u*piecesPerLog[i])/pi
 // Dimension the assembly in stud pitches. One round brick is 1.2 studs tall.
 const unit = .074
 const radius = .99
+const pitch = 3.72, grateTop = 2.04
 export const blockPile = [
   [ .58,0,-2.78,6.58,0,-2.78],
   [-6.88,0,-4.27,-.88,0,-4.27],
@@ -20,7 +21,7 @@ function addSpareLogs(round,wood) {
   const angle = .73, c = Math.cos(angle), s = Math.sin(angle)
   for (const j of [-1,1,0]) {
     const x = -11.59 - j*radius*s
-    const z = 10.5 + j*radius*c
+    const z = 10.62 + j*radius*c
     const y = .60 + radius + (j ? 0 : radius*Math.sqrt(3))
     for (let i=-1.5; i<=1.5; i++) {
       const q = i*1.2
@@ -34,7 +35,7 @@ function addSpareLogs(round,wood) {
 export class BlockSupports extends Supports {
   constructor() {
     super()
-    this.base = .151
+    this.base = grateTop*unit
     this.rigid = true
     this.cuts = blockCuts
   }
@@ -244,7 +245,11 @@ export function model() {
     box(x,14.8,8.82,4.4,.4,1.32,mocha)
     const depth = side < 0 ? 6 : 4
     box(11.8*side,0,7.5+depth,6,.6,depth,mocha)
-    for (let i=-2.5; i<=2.5; i++) pin(11.8*side+i,.6,7+depth,mocha)
+    for (let i=-2.5; i<=2.5; i++) {
+      // Smooth tiles under the front end of the wood stack.
+      if (side < 0 && (i === .5 || i === 1.5)) continue
+      pin(11.8*side+i,.6,7+depth,mocha)
+    }
     for (let i=0; i<5; i++) pin(side*(10.5+i),16.36,8.85,mocha)
   }
   row(-15,15,13.2,7.5,1.2,3,reds)
@@ -254,24 +259,24 @@ export function model() {
   box(0,15.6,9.35,31,.76,5,mocha)
 
   // Black fire irons, one shaft with two clips, a scoop and a brush.
-  const tx = 11.8, tz = 9.3
+  const tx = 12.42, tz = 9.25, gap = .85
   round(tx,.88,tz,1.38,.56,iron)
-  round(tx,1.43,tz,.4,.64,iron)
+  round(tx,1.43,tz,.225,.64,iron)
   round(tx,4.22,tz,.19,5.45,iron)
-  round(tx,6.65,tz,.27,2.55,iron,3)
+  round(tx,6.65,tz,.24,2.2,iron,3)
   for (const side of [-1,1]) {
-    const x = tx+1.01*side
-    round(x,5.64,tz+.29,.15,4.24,iron)
+    const x = tx+gap*side
+    round(x,5.8,tz+.29,.15,4.56,iron)
     round(x,6.65,tz+.23,.34,.23,iron,3)
     round(x,3.73,tz+.29,.29,.38,iron)
-    add(3,x,7.75,tz+.29,.43,.43,.43,0,iron,1,0)
+    add(3,x,8.08,tz+.29,.43,.43,.43,0,iron,1,0)
   }
-  const shovel = tx-1.01
+  const shovel = tx-gap
   box(shovel,1.73,tz+.33,1.21,1.84,.27,iron)
   box(shovel,1.73,tz+.93,1.21,.16,.62,iron)
   for (const side of [-1,1]) box(shovel+.53*side,1.86,tz+.79,.15,1.59,.5,iron)
-  box(tx+1.01,3.04,tz+.66,1.48,.49,.74,iron)
-  for (let i=-4; i<=4; i++) round(tx+1.01+i*.145,2.33,tz+.42,.064,1.51,iron)
+  box(tx+gap,3.04,tz+.66,1.24,.49,.74,iron)
+  for (let i=-4; i<=4; i++) round(tx+gap+i*.123,2.33,tz+.42,.057,1.51,iron)
   // Three spare logs built from short round bricks.
   addSpareLogs(round,wood)
 
@@ -287,25 +292,49 @@ export function model() {
   box(0,-2,21,55,1.2,31,0x170905,6)
   round(0,1.45,7.67,.4,15,iron,3)
   for (let i=-2; i<=2; i++) {
-    const x = i*3.72
-    box(x,1.64,7.5,.52,.4,13,iron)
+    const x = i*pitch
+    box(x,grateTop-.4,7.5,.52,.4,13,iron)
     box(x,0,8.3,1.18,.47,1.18,iron)
     box(x,.47,8.3,1.18,1.74,1.18,iron)
     pin(x,2.21,7.71,iron)
   }
 
+  // The crosspieces support the round bricks between the rails.
+  // Match the 2.04 stud grate plane used when settling broken logs.
+  for (const z of [-4.27,-2.78,0,1.84,3.48]) {
+    for (let i=-2; i<2; i++) {
+      if (z > 1 && (i === -1 || i === 0)) continue
+      box((i+.5)*pitch,grateTop-.25,z+.2,pitch-.48,.25,.40,iron)
+    }
+  }
+
   // The last batch is translucent, ordered from the back of the bed.
+  function coal(x,z,h,heat) {
+    const color = pick([0xff3601,0xff8b02,0xff0600,0xd80200])
+    if (h>.4) round(x,(h-.4)*.5,z,.47,h-.41,0xda2901,1,0,heat*.64)
+    round(x,h-.2,z,.487,.399,color,1,0,heat)
+    pin(x,h,z,color,heat)
+  }
   for (let z=-4; z<=8; z++) {
-    for (let x=-8; x<8; x++) {
-      const r = (x+.5)**2/68 + (z-1)**2/45
-      if (z >= 7 ? Math.abs(x+.5) > 6.5 || Math.abs((x+.5)/3.72-Math.round((x+.5)/3.72))<.27
-        : r > 1.03 || (r>.66 && random(4)===0)) continue
+    if (z === 5 || z === 6) {
+      // Taller stacks between the rails, clear of the front logs.
+      for (const side of [-1,1]) {
+        for (let i=0; i<6; i++) {
+          const x = side*(.82+pitch*Math.floor(i/3)+1.04*(i%3))
+          const h = .4*((z === 5 ? 5 : 3)+random(2)-(i>3 ? 1 : 0))
+          coal(x,z,h,(.68+random(8)/17)*1.18)
+        }
+      }
+      continue
+    }
+    for (let x=-7.5; x<8; x++) {
+      const r = x*x/68 + (z-1)**2/45
+      const gap = Math.abs(x - pitch*Math.round(x/pitch))
+      if (z >= 7 ? Math.abs(x)>6.5 || gap<1.1 : r>1.03 || (r>.66 && random(4)===0)) continue
       const heat = (.6+random(8)/17)*(z >= 7 ? 1.33 : 1.07-.31*r)
-      const h = z >= 7 ? .4 : .4 * Math.max(1,Math.round(4.28-3.39*r+random(3)*.22))
-      const color = pick([0xff4a01,0xff8102,0xff0100,0xd80200])
-      if (h>.4) round(x+.5,(h-.4)*.5,z,.47,h-.41,0xda2901,1,0,heat*.72)
-      round(x+.5,h-.2,z,.487,.399,color,1,0,heat)
-      pin(x+.5,h,z,color,heat)
+      // Keep even the stud caps below the iron.
+      const stack = z >= 7 ? 1 : Math.max(1,Math.round(4.04-3.13*r+random(3)*.20))
+      coal(x,z,.4*Math.min(gap < .55 ? 3 : 4,stack),heat)
     }
   }
 
@@ -325,6 +354,25 @@ function contacts(model) {
   const map = new Uint8Array(width*height*4)
   const depth = new Float32Array(width*height)
   const occlusion = new Float32Array(depth.length), sweep = new Float32Array(depth.length)
+  // The irons and spare wood sit several studs in front of the brick.
+  // Project them from the upper left softbox. Widen and soften the
+  // shadow with distance instead of baking their bounds into the wall.
+  const softShadow = new Float32Array(depth.length)
+  function project(x,y,z,rx,ry) {
+    const gap = z-7.49
+    const u = 8*(x+24+.31*gap), v = 8*(y+4-.46*gap)
+    const blur = .13+.24*gap
+    const strength = .56*Math.min(1,Math.min(rx,ry)/blur)
+    const w = (rx+blur)*8, h = (ry+blur)*8
+    for (let j=Math.max(0,Math.floor(v-h));j<Math.min(height,v+h);j++) {
+      for (let k=Math.max(0,Math.floor(u-w));k<Math.min(width,u+w);k++) {
+        const dx = Math.abs(k+.5-u)/8 - rx, dy = Math.abs(j+.5-v)/8 - ry
+        const a = Math.max(0,Math.min(1,.5-.5*Math.max(dx,dy)/blur))
+        const index = j*width+k
+        softShadow[index] = Math.max(softShadow[index],strength*a*a*(3-2*a))
+      }
+    }
+  }
   for (const floor of [false,true]) {
     depth.fill(-16)
     for (const list of model) {
@@ -334,6 +382,10 @@ function contacts(model) {
         const pin = list[i+15], horizontal = list[i+12] === 3 || list[i+12] === 7
         const x = list[i], y = list[i+1], z = list[i+2]
         const rx = list[i+(horizontal ? 5 : 4)], ry = list[i+(horizontal ? 4 : 5)], rz = list[i+6]
+        if (!floor && z > 7.5 && y < 9 && Math.abs(x) > 8.8) {
+          project(x,y,z,rx,ry)
+          continue
+        }
         const u = 8*(x+24), v = 8*(floor ? z+12 : y+4)
         const w = rx*8, h = (floor ? rz : ry)*8
         const top = floor ? y+ry : z+rz
@@ -361,7 +413,8 @@ function contacts(model) {
     }
     for (let i = 0; i < depth.length; i++) {
       const k = 4*i + (floor ? 2 : 0)
-      map[k] = Math.round(255*(1-occlusion[i]))
+      const shadow = !floor && Math.abs(depth[i]-7.49)<.02 ? softShadow[i] : 0
+      map[k] = Math.round(255*(1-occlusion[i])*(1-shadow))
       map[k+1] = Math.max(0,Math.min(255,Math.round(7*(depth[i]+12))))
     }
   }
@@ -458,6 +511,10 @@ void main() {
     dye.rgb *= 1. - .21*skin.g;
     partStyle.y *= .91+.15*skin.r;
   } else if (mount.w == 4.) {
+    if (center.z < 6.5) {
+      // Less light reaches the bases of the stacked clear plates.
+      dye.a *= .32 + .68*smoothstep(.58,2.45,p.y);
+    }
     dye.a *= coals * (.94+.11*sin(3.7*t+4.2*center.x+9.4*center.z));
   }
   // One moving key light per piece.
@@ -580,10 +637,15 @@ void main() {
     float r = radial;
     float band = smoothstep(.54,.92,abs(height));
     float lensing = .36 + .45*band + .51*rim + .16*smoothstep(.66,.97,r);
-    vec3 lit = vec3(1.9,.018+.91*dye.g,.002);
+    // A longer path through tinted plastic turns the rim a deeper red.
+    float depth = 1.-facing;
+    vec3 lit = vec3(1.67,.039+1.19*dye.g,.002);
+    lit *= vec3(1.-.31*depth,1.-.78*depth,1.);
     vec3 color = base*.38 + shine*1.48 + lit*dye.a*lensing;
     color += vec3(1.,.38,.018)*dye.a*pow(sat(dot(n,normalize(vec3(.42,.033,1.)))),56.);
-    color += vec3(1.,.68,.22)*dye.a*(.39*band*rim+.42*strip+.23*pow(r,10.)*band);
+    color += vec3(1.,.68,.22)*dye.a*(.41*band*rim+.48*strip+.29*pow(r,10.)*band);
+    color += vec3(.9,.42,.07)*dye.a*pow(facing,6.)*max(.0,height)*band;
+    color *= .52+.48*smoothstep(.0,.31,local.y+halfSize.y);
     result = vec4(color,sat((z+.65)/1.4));
     return;
   }
@@ -630,7 +692,7 @@ void main() {
     vec3 image = .46*textureLod(floorMirror,q,0.).rgb +
       .27*(textureLod(floorMirror,q+blur,0.).rgb+textureLod(floorMirror,q-blur,0.).rgb);
     float gloss = .25+.45*rim;
-    color = .47*color + gloss*image*vec3(1.,.75,.58)*ao;
+    color = .29*color + gloss*image*vec3(1.,.75,.58)*ao;
     color += vec3(1.,.48,.09)*image.r*image.g*.79;
   }
   result = vec4(color*shelter,sat((z+.65)/1.4));
