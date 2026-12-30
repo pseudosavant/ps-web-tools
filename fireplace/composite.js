@@ -133,6 +133,9 @@ void main() {
     // End each ray at the first piece of wood or iron. The depth test
     // at output resolution still protects the silhouette on enlargement.
     float stopAt = textureLod(solids,scene,0.).a * 1.4 - .15;
+    // One cell may straddle the wood. Skip only whole cells behind
+    // it and keep the fractional visibility for that last sample.
+    int covered = int(floor(stopAt*(3.*float(n))));
     vec3 exposed = smoothstep(vec3(stopAt-.1),vec3(stopAt+.08),vec3(.24,.52,.78));
     halo = dot(spillLight,.16+.84*exposed)*clearance*smoothstep(.0,.1,p.y);
     float sn = sin(16.*stride), cs = cos(16.*stride);
@@ -172,9 +175,9 @@ void main() {
         vec3 end = transpose(high)[band];
         vec3 color = vec3(0.);
         float moment = 0.;
-        for(int i=0; i<n; i++) {
+        int steps = min(n,(band+1)*n-covered);
+        for(int i=0; i<steps; i++) {
           float z = (float((band+1)*n-i)-.5)*stride;
-          if (z+.5*stride<=stopAt) break;
           vec2 address = origin + drift*z
             + .009*(turbulenceMap.xy-.5)*twist.y;
           twist = turn*twist;
