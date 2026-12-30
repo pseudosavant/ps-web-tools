@@ -107,7 +107,28 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   }
   float pits = 1. - smoothstep(.035,.17,chips);
   float age = skin.g + .35 * (grain.r-.5) + .17 * (fleck.g-.5) + .065 * lower;
-  age -= .36 * (1. - shell);
+  float saw = cap-endGrain;
+  float edgeHeat = 0.;
+  float endChecks = 0.;
+  if (saw > .5) {
+    // Char advances from the lip toward the cooler heart.
+    float eaten = radius + .91*smoothstep(.28,.96,skin.g)
+      + .13*(grain.z-.5)+.12*(fleck.x-.5);
+    float ringChar = smoothstep(.79,1.01,eaten);
+    age += .465*ringChar-.255;
+    shell = max(shell,ringChar);
+    edgeHeat = ringChar*(.23+.73*grain.y+.51*lower);
+    // Short drying checks reach inward from the exposed end grain.
+    float angle = bark.y*(4.+floor(wood.w*3.)) + 7.*wood.w + .43*bark.x
+      + .28*grain.y+.091*fleck.b+.032*plate.r;
+    float distanceToCheck = abs(fract(angle)-.5)*radius;
+    float spread = smoothstep(.16,.8,skin.g+.17*grain.z);
+    float width = (.007+.025*spread)*(.48+.92*grain.x);
+    float aa = min(.092,.52*fwidth(distanceToCheck))+.0015;
+    float reach = .99-.37*spread-.31*grain.w+.09*fleck.z;
+    float crack = (1.-smoothstep(width-aa,width+aa,distanceToCheck))*sat(width/aa);
+    endChecks = crack*smoothstep(reach-.16,reach+.11,radius);
+  }
   rind = smoothstep(.08,.94,rind+.31*(grain.w-.5)+.25*(fleck.x-.5));
   float charred = smoothstep(.26,.62,age-.021*rind);
   float husk = sat(.56*scale+.57*chips-.43*plate.r+.43*(grain.z-.5));
@@ -139,7 +160,9 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     vec2 knot = (st.xy-.5) * vec2(1.,1.13) + .11 * (wood.w-.5);
     float phase = 208. * (length(knot) + .019 * grain.x + .006 * fleck.z);
     float rings = sin(phase) * (1.-smoothstep(1.4,3.3,fwidth(phase)));
-    raw = mix(raw,vec3(.58,.37,.19),.64) * (.9 + .14 * rings);
+    raw = mix(raw,vec3(.56,.359,.196),.64) * (.86 + .21*rings);
+    split = max(split,endChecks);
+    seam *= 1.-.58*saw;
   }
   float crack = max(check,split);
   float gap = max(crack,seam*charred);
@@ -210,6 +233,9 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float heart = wood.y * (.19+.81*skin.r) * (.51+.49*grain.r);
   core += heart * fracture * (.17 + .63*groove + .31*pits + endGrain*(1.14-.69*radius));
   core += heart * broken * (1.-ash) * (.53*groove + .43*pits + .64*crack) * (.26+lower);
+  // Keep the deepest slits dark until heat reaches the exposed grain.
+  core *= 1.-.62*saw;
+  core += split*edgeHeat*temp*(.14+.46*heat);
   float amber = smoothstep(.13,.91,core);
   vec3 ember = core * vec3(1.18,.16 + .38 * amber,.023 + .091 * amber);
   ember += vec3(.53,.113,.023) * heat * heat * (.16 * groove + .44 * lifted + .63 * rim);

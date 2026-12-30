@@ -184,8 +184,9 @@ float contact(vec3 p,vec3 normal) {
     vec3 axis = logs[i*2+1].xyz - logs[i*2].xyz;
     float r = logs[i*2].w;
     vec3 d = toA + axis * sat(-dot(toA,axis) / dot(axis,axis));
-    float attenuation = r / max(.0001, length(d));
-    float cosine = sat(dot(d,normal) / max(.0001,length(d)));
+    float inv = inversesqrt(max(1e-8,dot(d,d)));
+    float attenuation = r * inv;
+    float cosine = sat(dot(d,normal) * inv);
     cover += min(1.,attenuation * attenuation) * (.25 + .75 * cosine);
   }
   return 1. / (1. + cover * 1.83);
@@ -240,6 +241,11 @@ void main() {
     float radius = barkRadius(plate,edge,carbon.g,broken,joint);
     float axial = second ? (pos.x-cut)/(1.-cut) : pos.x/cut;
     world = mix(head.xyz, end.xyz, axial) + delta * head.w * radius;
+    // Recess the saw cut as the end chars. Use the same expression
+    // on the side and the end so that their common rim stays sealed.
+    float endLoss = (1.-smoothstep(.0,.063,min(local.x,1.-local.x)))
+      * (1.-smoothstep(.24,.9,length(pos.yz))) * sq(carbon.g);
+    world += axis * (.13*head.w*sign(.5-local.x)*endLoss);
     // The splintered inner faces cant open toward the viewer.
     float lever = sat(1. - abs(local.x-wood.x)/mix(wood.x,1.-wood.x,step(0.,side)));
     world += head.w * broken * lever * axis * side * .14*pos.z;
