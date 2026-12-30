@@ -101,7 +101,6 @@ function markup() {
             <p>Pinch or scroll to zoom. Double-click the fire for full screen.</p>
           </div>
           <div id="panel-sound" role="tabpanel" aria-labelledby="tab-sound">
-            <p id="audio-info" hidden>This browser has no Web Audio support. You can still save sound settings for another device.</p>
             ${toggle('muted', 'Sound')}
             ${slider('volume', 'Fire volume')}
             <div>
@@ -109,6 +108,7 @@ function markup() {
               <p id="soundscape"></p>
             </div>
             ${slider('ambientVolume', 'Ambience volume')}
+            <p id="audio-info" hidden>This browser can’t play audio. The Sound switch still sets your preference for shared links.</p>
           </div>
           <div id="panel-graphics" role="tabpanel" aria-labelledby="tab-graphics">
             <div>
@@ -179,8 +179,9 @@ export function createControls(settings, action) {
   const tabs = [...root.querySelectorAll('[role=tab]')]
   const expand = find('[data-cmd=fullscreen]')
   const audio = find('[data-cmd=sound]')
+  const audioInfo = find('#audio-info')
   const soundSupported = !!(window.AudioContext || window.webkitAudioContext)
-  find('#audio-info').hidden = soundSupported
+  if (soundSupported) setText(audioInfo, 'Use the speaker button to start sound on this device.')
   const pause = find('[data-cmd=pause]')
   const idleMs = 2700
   let status = {}
@@ -228,7 +229,8 @@ export function createControls(settings, action) {
         field.style.setProperty('--fill', `${100 * (value - field.min) / (field.max - field.min)}%`)
         setText(find(`[data-value="${key}"]`), display)
       } else if (field.classList.contains('toggle')) {
-        field.setAttribute('aria-checked', key === 'muted' ? !value && !!status.sound : value)
+        // The switch saves the preference even when this device cannot play audio.
+        field.setAttribute('aria-checked', key === 'muted' ? !value : value)
       } else {
         field.setAttribute('aria-checked', field.value === value)
         field.tabIndex = field.value === value ? 0 : -1
@@ -266,7 +268,7 @@ export function createControls(settings, action) {
       setText(find('#monitor'), perf)
     }
     if (shade.hidden) return
-    find('[data-key=muted]').setAttribute('aria-checked', !!audible)
+    audioInfo.hidden = soundSupported && (settings.muted || !!sound)
     const timeLeft = !Number.isFinite(remaining) ? '' : remaining > 0 ? `About ${duration(remaining)} left.` : 'The fire is out.'
     setText(find('#fuel'), settings.mode === 'endless'
       ? 'Adds wood automatically to keep the fire going.'
@@ -289,10 +291,10 @@ export function createControls(settings, action) {
     else renderStatus()
   }
 
-  function change(key, value) {
+  function change(key, value, flush = true) {
     if (settings[key] === value) return
     settings[key] = value
-    action('change', key)
+    action('change', key, flush)
     renderValues()
   }
 
@@ -301,7 +303,7 @@ export function createControls(settings, action) {
   function adjust(key, value) {
     if (settings[key] === value) return
     adjusting = true
-    change(key, value)
+    change(key, value, false)
   }
 
   function commit() {
@@ -378,8 +380,7 @@ export function createControls(settings, action) {
     else if (tab) {
       page = tab
       openPanel()
-    } else if (key === 'muted') command('sound')
-    else change(key, item.classList.contains('toggle') ? !settings[key] : item.value)
+    } else change(key, item.classList.contains('toggle') ? !settings[key] : item.value)
   })
   root.addEventListener('input', ({target}) => adjust(target.dataset.key, target.valueAsNumber))
   root.addEventListener('change', ({target}) => {
@@ -387,7 +388,7 @@ export function createControls(settings, action) {
   })
   root.addEventListener('focusin', reveal)
 
-  function move(direction) {
+  function move(direction, repeat) {
     const active = document.activeElement
     const step = direction === 'left' || direction === 'up' ? -1 : 1
     if (shade.hidden && !dock.contains(active)) return focus(expand)
@@ -407,11 +408,14 @@ export function createControls(settings, action) {
     if (active.type === 'range') {
       adjust(key, Math.max(Number(active.min), Math.min(Number(active.max), settings[key] + step * 5)))
     } else if (active.classList.contains('toggle')) {
-      change(key, key === 'muted' ? step < 0 : step > 0)
+      change(key, key === 'muted' ? step < 0 : step > 0, !repeat)
     } else {
       const next = cycle([...row.querySelectorAll('button:not([hidden])')], active)
       focus(next)
-      if (key || active.dataset.page) next.click()
+      if (key) {
+        if (repeat) adjust(key, next.value)
+        else change(key, next.value)
+      } else if (active.dataset.page) next.click()
     }
   }
 
@@ -450,8 +454,10 @@ export function createControls(settings, action) {
     }
     if (key === 'enter' && event.repeat) return event.preventDefault()
     if (key === 'enter' && shade.hidden && !dock.contains(document.activeElement)) focus(expand)
-    else if (key.startsWith('arrow')) move(key.slice(5))
-    else if (key === 'escape') back()
+    else if (key.startsWith('arrow')) {
+      if (event.repeat) rangeKey = event.code || event.key
+      move(key.slice(5), event.repeat)
+    } else if (key === 'escape') back()
     else if (key === '+' || key === '=' || key === '-') {
       rangeKey = event.code || event.key
       adjust('zoom', Math.max(100, Math.min(200, settings.zoom + (key === '-' ? -5 : 5))))
@@ -516,14 +522,14 @@ export function createControls(settings, action) {
   window.addEventListener('wheel', event => {
     if (event.target.id === 'hearth' && !event.ctrlKey && !status.asleep) {
       reveal()
-      change('zoom', Math.max(100, Math.min(200, settings.zoom - Math.sign(event.deltaY) * 5)))
+      change('zoom', Math.max(100, Math.min(200, settings.zoom - Math.sign(event.deltaY) * 5)), false)
     }
   }, {passive: true})
 
-  function controller(key) {
+  function controller(key, repeat) {
     const wasVisible = root.classList.contains('show')
     if (!beginInput(true)) return
-    if (key.startsWith('arrow')) return move(key.slice(5))
+    if (key.startsWith('arrow')) return move(key.slice(5), repeat)
     if (key === 'back') return back()
     if (key === 'select') {
       if (shade.hidden && (!wasVisible || !dock.contains(document.activeElement))) focus(expand)
@@ -543,7 +549,7 @@ export function createControls(settings, action) {
   listenForControllers(controller, commit)
   renderValues()
   reveal()
-  return {update, reveal}
+  return {update, reveal, renderValues}
 }
 
 // Only poll while a controller is connected. Repeat directions, never actions.
@@ -575,7 +581,7 @@ function listenForControllers(onPress, onRelease) {
           const repeat = held.get(id)
           if (!repeat || (i >= 12 && now >= repeat)) {
             held.set(id, now + (repeat ? 105 : 380))
-            if (document.hasFocus()) onPress(mapping[i])
+            if (document.hasFocus()) onPress(mapping[i], !!repeat)
           }
         } else if (held.delete(id) && i >= 12) onRelease()
       }

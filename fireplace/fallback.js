@@ -41,7 +41,8 @@ function ash(image) {
 }
 
 export class Fallback {
-  constructor(canvas, settings) {
+  constructor(canvas, settings, sceneFailed) {
+    this.sceneFailed = sceneFailed
     this.settings = settings
     this.ctx = canvas.getContext('2d', { alpha: false })
     this.time = 0
@@ -61,6 +62,11 @@ export class Fallback {
     if (!this.textures[name]) {
       const image = this.textures[name] = new Image()
       image.onload = () => { this.dirty = true }
+      image.onerror = () => {
+        if (this.settings.scene !== name) return
+        if (this.scene) delete this.textures[name]
+        this.sceneFailed(this,name)
+      }
       image.src = new URL('./textures/' + name + '.webp', import.meta.url)
     }
     return this.textures[name].naturalWidth ? this.textures[name] : null
@@ -167,7 +173,8 @@ export class Fallback {
     ctx.fillStyle = state.fade === 0 ? '#000' : '#080302'
     ctx.fillRect(0, 0, 960, 540)
     if (state.fade === 0) return
-    const back = this.load(scene), coals = this.load('coals')
+    if (this.load(scene)) this.scene = scene
+    const back = this.textures[this.scene], coals = this.load('coals')
     ctx.globalAlpha = 0.14 + light * 0.64
     if (back) ctx.drawImage(back, 0, 0, 960, 540)
     ctx.globalAlpha = light

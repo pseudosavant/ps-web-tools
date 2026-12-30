@@ -130,10 +130,10 @@ function image(name) {
 }
 
 export class Renderer {
-  constructor(gl, settings, report) {
+  constructor(gl, settings, sceneFailed) {
     this.gl = gl
     this.settings = settings
-    this.report = report
+    this.sceneFailed = sceneFailed
     this.time = 1 + Math.random() * 100
     this.lens = new Float32Array(4)
     this.env = new Float32Array(4)
@@ -152,7 +152,7 @@ export class Renderer {
 
   async init() {
     const gl = this.gl
-    this.scene = this.settings.scene
+    this.requested = this.scene = this.settings.scene
     const bitmaps = Promise.all(['char','wood','coals',this.scene].map(image))
     this.plume = program(gl, vertex, advect)
     this.room = program(gl, vertex, room)
@@ -193,16 +193,22 @@ export class Renderer {
   }
 
   changeScene() {
-    const name = this.scene = this.settings.scene
+    const name = this.requested = this.settings.scene
+    if (name === this.scene) return
     const gl = this.gl
-    image(name).then(img => {
-      if (this.scene !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
+    return image(name).then(img => {
+      if (this.settings.scene !== name || this.requested !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
       gl.activeTexture(gl.TEXTURE5)
       gl.bindTexture(gl.TEXTURE_2D, this.surround)
       this.upload(img)
       gl.activeTexture(gl.TEXTURE0)
+      this.scene = name
       this.dirty = true
-    }).catch(() => this.report('Unable to load this hearth'))
+    }).catch(() => {
+      if (this.requested !== name || gl.isContextLost()) return
+      this.requested = this.scene
+      this.sceneFailed(this,name)
+    })
   }
 
   resize() {
@@ -365,7 +371,7 @@ export class Renderer {
     const { gl, settings, light, env, solid } = this
     if (gl.isContextLost()) return
     this.dirty = false
-    if (settings.scene !== this.scene) this.changeScene()
+    if (settings.scene !== this.requested) this.changeScene()
     this.resize()
     this.time += dt
     const now = this.time

@@ -103,24 +103,30 @@ class Soundscape {
     this.aL = new Air(rate)
     this.aR = new Air(rate)
     this.wall = [0.0131, 0.0217, 0.0274, 0.0373].map(t => new Reflection(rate, t))
-    this.dcL = this.dcR = 0
     this.cut = pole(26, rate)
     this.voices = Array.from({length: 48}, () => new Impact())
-    this.count = 0
-    this.fire = this.coals = this.air = this.boost = this.gain = this.env = 0
-    this.quiet = this.wind = this.rain = this.roll = this.surge = this.flare = 0
-    this.sizzle = this.sizzleL = this.sizzleR = this.pan = 0
+    this.pan = 0
     this.sizzleIn = between(1, 6)
     this.sizzleDecay = 0
     this.gust = this.flicker = this.rustle = 0
-    this.thunderIn = this.thunder = 0
+    this.thunderIn = 0
     this.crackIn = interval()
     this.dropIn = interval()
-    this.controlIn = 0
     this.controlStep = Math.round(rate / 200)
     this.slew = pole(12, rate)
-    this.volume = 0
     this.target = {master: 0}
+    this.clearMix()
+  }
+
+  clearMix() {
+    this.volume = this.count = this.controlIn = this.dcL = this.dcR = 0
+    this.fire = this.coals = this.air = this.boost = this.gain = this.env = 0
+    this.quiet = this.wind = this.rain = this.roll = this.surge = this.flare = 0
+    this.sizzle = this.sizzleL = this.sizzleR = this.thunder = 0
+    for (const wall of this.wall) {
+      wall.line.fill(0)
+      wall.out = 0
+    }
   }
 
   impact(delay, pan, level, pitch, seconds, cutoff, ring, soft = false) {
@@ -242,7 +248,9 @@ class Soundscape {
   render(left, right) {
     const target = this.target.master
     if (!target && this.volume < 0.00001) {
-      this.count = 0
+      // Settings can change while the audio clock is idle. Discard the old
+      // envelopes and reflections once, after the fade has reached silence.
+      if (this.volume || this.count) this.clearMix()
       left.fill(0)
       right.fill(0)
       return
@@ -314,18 +322,32 @@ export class HearthAudio {
         const node = new AudioWorkletNode(ctx, 'hearth', {
           numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2]
         })
-        this.send = data => node.port.postMessage(data)
-        return node
+        return {node, send: data => node.port.postMessage(data)}
       } catch {
         // Older browsers and insecure LAN previews may lack worklet support.
       }
     }
     const node = ctx.createScriptProcessor(2048, 0, 2)
     const synth = new Soundscape(ctx.sampleRate)
-    this.send = data => synth.receive(data)
     node.onaudioprocess = ({outputBuffer}) =>
       synth.render(outputBuffer.getChannelData(0), outputBuffer.getChannelData(1))
-    return node
+    return {node, send: data => synth.receive(data)}
+  }
+
+  async connect(ctx) {
+    try {
+      const {node, send} = await this.setup(ctx)
+      if (this.ctx !== ctx) return
+      node.connect(ctx.destination)
+      this.node = node
+      this.send = send
+    } catch (error) {
+      // A broken graph needs a new context. A blocked resume only needs
+      // another gesture and can keep its existing graph.
+      if (this.ctx === ctx) this.ctx = this.ready = null
+      if (ctx.state !== 'closed') ctx.close().catch(() => {})
+      throw error
+    }
   }
 
   async unlock() {
@@ -335,16 +357,17 @@ export class HearthAudio {
     if (this.starting && navigator.userActivation?.isActive === false) return false
     this.starting = true
     try {
-      if (!this.ctx) {
+      if (!this.ctx || this.ctx.state === 'closed') {
         const Context = window.AudioContext || window.webkitAudioContext
         if (!Context) return false
         this.ctx = new Context()
-        this.ready = this.setup(this.ctx).then(node => {
-          this.node = node
-          node.connect(this.ctx.destination)
-        })
+        this.node = this.send = null
+        this.unlocked = false
+        this.ready = this.connect(this.ctx)
       }
-      await Promise.all([this.ready, this.ctx.resume()])
+      const ctx = this.ctx
+      await Promise.all([this.ready, ctx.resume()])
+      if (this.ctx !== ctx) return false
       this.unlocked = true
       if (this.hidden) this.suspend()
       else this.sync()

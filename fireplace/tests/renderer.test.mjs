@@ -5,6 +5,45 @@ import { Renderer } from '../renderer.js'
 import { Fire } from '../simulation.js'
 import { dimensions, defaults } from '../settings.js'
 
+test('stale and failed image loads preserve the last displayed hearth and allow retry', async t => {
+  const loads = {}
+  const original = globalThis.Image
+  t.after(() => {
+    if (original) globalThis.Image = original
+    else delete globalThis.Image
+  })
+  globalThis.Image = class {
+    decode() {
+      const name = this.src.pathname.split('/').pop()
+      return new Promise((resolve,reject) => { loads[name] = {resolve,reject} })
+    }
+  }
+  const gl = { isTexture: () => true, isContextLost: () => false, activeTexture() {}, bindTexture() {} }
+  const settings = { ...defaults }
+  const errors = []
+  const r = new Renderer(gl,settings,(_,name) => errors.push(name))
+  r.scene = r.requested = 'brick'
+  let uploads = 0
+  r.upload = () => { uploads++ }
+  settings.scene = 'steel'
+  const old = r.changeScene()
+  settings.scene = 'stone'
+  const next = r.changeScene()
+  loads['steel.webp'].resolve()
+  await old
+  assert.equal(uploads,0)
+  loads['stone.webp'].reject()
+  await next
+  assert.deepEqual(errors,['stone'])
+  assert.equal(r.scene,'brick')
+  assert.equal(r.requested,'brick')
+  const retry = r.changeScene()
+  loads['stone.webp'].resolve()
+  await retry
+  assert.equal(r.scene,'stone')
+  assert.equal(uploads,1)
+})
+
 test('all log, iron and coal triangles fit the unsigned short element buffer', () => {
   const { indices, vertices, parts } = buildGeometry()
   assert.equal(parts.length,pile.length + 2)

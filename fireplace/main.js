@@ -19,6 +19,7 @@ fire.update(0,settings)
 
 let canvas = document.getElementById('hearth')
 let gl, renderer, ui, lock, recovery
+let generation = 0
 let dirty = true, lost = false, asleep = false
 let last, frames = 0, fps = 0, elapsed = 0, statusTime = 0, noticeTimer
 let bedtime = settings.timer ? Date.now() + 60000 * settings.timer : 0
@@ -94,7 +95,19 @@ async function share() {
   }
 }
 
-function action(name,key) {
+function sceneFailed(source, name) {
+  if (source !== renderer || settings.scene !== name) return
+  report('Unable to load this hearth')
+  if (source.scene && source.scene !== name) {
+    settings.scene = source.scene
+    saveSettings(settings)
+    bookmark(settings,true)
+    ui?.renderValues()
+    dirty = true
+  }
+}
+
+function action(name,key,flush = false) {
   if (name === 'commit') return bookmark(settings,true)
   if (name === 'unlock') {
     if (!settings.muted) sound.unlock().then(updateUI)
@@ -108,7 +121,7 @@ function action(name,key) {
       asleep = false
       canvas.style.visibility = ''
       settings.timer = bedtime = 0
-      bookmark(settings)
+      bookmark(settings,true)
       fire.fade = 1
       if (!lost) sound.resume()
       last = undefined
@@ -126,7 +139,7 @@ function action(name,key) {
       if (!settings.muted && !sound.active) sound.unlock().then(updateUI)
       fire.update(0, settings)
       saveSettings(settings)
-      bookmark(settings)
+      bookmark(settings,flush || name === 'reset')
       break
     case 'log':
       if (!fire.addLog()) report('The grate is full')
@@ -179,7 +192,9 @@ function tick(now) {
   const delta = last == null ? 0 : Math.max(0,(now - last) * .001)
   last = now
   const dt = fire.paused ? 0 : Math.min(.1,delta)
-  if (!fire.paused) fire.update(dt,settings)
+  // Fuel and the wind-down deadline follow elapsed time even during a
+  // slow frame. Limit only the gas simulation to a small number of steps.
+  if (!fire.paused) fire.update(delta,settings)
   if (!fire.paused || dirty || renderer.dirty) {
     try {
       renderer.render(dt,fire)
@@ -205,12 +220,15 @@ function tick(now) {
   }
 }
 
-async function startGL() {
-  const next = new Renderer(gl,settings,report)
+async function startGL(attempt) {
+  const next = new Renderer(gl,settings,sceneFailed)
   await next.init()
-  renderer = next
+  // An older decode can finish after a second loss or software recovery.
+  if (generation !== attempt) return false
   resize()
-  renderer.render(0,fire)
+  next.render(0,fire)
+  renderer = next
+  return true
 }
 
 function resumePlayback() {
@@ -233,11 +251,12 @@ async function startCanvas() {
     canvas = replacement
     gl = null
   }
-  renderer = new Fallback(canvas,settings)
+  renderer = new Fallback(canvas,settings,sceneFailed)
   resize()
 }
 
 async function recover(error) {
+  ++generation
   clearTimeout(recovery)
   lost = true
   sound.suspend()
@@ -261,7 +280,7 @@ async function start() {
   gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false})
   if (gl) {
     try {
-      await startGL()
+      await startGL(generation)
     } catch (error) {
       console.warn(error)
       await startCanvas()
@@ -270,7 +289,10 @@ async function start() {
   if (!renderer) await startCanvas()
   ui = createControls(settings, action)
   canvas.addEventListener('webglcontextlost',event => {
+    if (event.target !== canvas || !gl) return
     event.preventDefault()
+    ++generation
+    clearTimeout(recovery)
     lost = true
     sound.suspend()
     allowSleep()
@@ -278,19 +300,21 @@ async function start() {
     recovery = setTimeout(() => recover('Context restoration timed out'), 10000)
   })
   canvas.addEventListener('webglcontextrestored',async event => {
-    if (event.target !== canvas) return
-    clearTimeout(recovery)
+    if (event.target !== canvas || !gl || !lost) return
+    const attempt = generation
     try {
-      await startGL()
+      if (!await startGL(attempt)) return
+      clearTimeout(recovery)
       lost = false
       resumePlayback()
       document.getElementById('notice').classList.remove('visible')
     } catch (error) {
-      recover(error)
+      if (attempt === generation) recover(error)
     }
   })
   document.addEventListener('visibilitychange',() => {
     if (document.hidden) {
+      bookmark(settings,true)
       allowSleep()
       sound.suspend()
     } else resumePlayback()
