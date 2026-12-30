@@ -147,7 +147,7 @@ void main() {
   vec3 spillLight = bloom*vec3(.71,.64,.59);
   spillLight += max(vec3(0.),textureLod(field,q,lod-1.8).rgb - .17)*.18;
   float halo = 0.;
-  float lintel = opening - arch * sq(p.x / plate.w);
+  float lintel = min(1.,opening - arch * sq(p.x / plate.w));
   float clearance = 1. - smoothstep(lintel - .096,lintel,p.y);
   shimmer *= clearance;
   vec3 center = vec3(.27,.58,.842);
@@ -320,37 +320,7 @@ vec4 display(vec3 rgb) {
   return vec4(mapped,dot(mapped,vec3(.30,.59,.11)));
 }
 
-void main() {
-  vec2 q = toUV(view(uv));
-  if (look == 0 && (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.)) {
-    vec3 wall = texture(solids,uv).rgb;
-    vec3 over = max(vec3(0.),wall - .73);
-    wall = min(wall,vec3(.73)) + over / (1. + over * 3.12);
-    result = display(wall);
-    return;
-  }
-  vec2 coords = layer(q);
-  vec4 rear = texture(farLight,coords);
-  vec4 middle = texture(midLight,coords);
-  vec4 front = texture(nearLight,coords);
-  vec4 haze = texture(opticsMap,coords);
-  vec2 shimmer = (haze.xy - 128./255.) * .0036 / lens.xy;
-  vec2 st = uv + shimmer;
-  vec4 surface = texture(solids,st);
-  // Sum overlapping radiance in approximate linear light. Preserve thin
-  // golden layers over charred wood instead of clipping every intersection.
-  vec3 flux = energyAt(rear,middle,front,surface.a);
-  // A resolved solid hides most of the diffuse glow behind it.
-  // Fade with coverage so thin iron bars keep antialiased edges.
-  float halo = haze.z * (1. - .65 * surface.a) * (1.-.66*smoothstep(.01,.29,surface.a));
-  vec3 color = sqrt(haze.w * surface.rgb * surface.rgb + flux);
-  if (detail > 0) {
-    vec3 soft = textureLod(scatter,q,2.).rgb;
-    vec3 wide = textureLod(scatter,q,4.).rgb;
-    color += (.155 * soft + .213 * wide) * vec3(1.,.77,.55);
-    halo *= .48;
-  }
-  color += vec3(.71,.255,.072) * halo;
+vec4 tone(vec3 color,vec3 flux) {
   if (look == 1) {
     color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.07,.92,.8);
     color += vec3(.013,.022,.031) * (1. - smoothstep(.04,.47,color.r));
@@ -366,7 +336,43 @@ void main() {
   // A soft shoulder keeps the core of a bright flame from clipping hard.
   vec3 over = max(vec3(0.),color - .73);
   color = min(color,vec3(.73)) + over / (1. + over * 3.12);
-  result = display(color);
+  return display(color);
+}
+
+void main() {
+  vec2 q = toUV(view(uv));
+  // The room has its own dynamic light. Outside the fire volume
+  // clamping a ray to the nearest texel would repeat it up the wall.
+  if (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) {
+    result = tone(textureLod(solids,uv,0.).rgb,vec3(0.));
+    return;
+  }
+  vec2 coords = layer(q);
+  vec4 haze = textureLod(opticsMap,coords,0.);
+  vec2 shimmer = (haze.xy - 128./255.) * .0036 / lens.xy;
+  vec2 st = uv + shimmer;
+  vec4 surface = textureLod(solids,st,0.);
+  vec4 rear = textureLod(farLight,coords,0.);
+  vec4 middle = textureLod(midLight,coords,0.);
+  vec4 front = textureLod(nearLight,coords,0.);
+  // Sum overlapping radiance in approximate linear light. Preserve thin
+  // golden layers over charred wood instead of clipping every intersection.
+  vec3 flux = energyAt(rear,middle,front,surface.a);
+  // A resolved solid hides most of the diffuse glow behind it.
+  // Fade with coverage so thin iron bars keep antialiased edges.
+  float halo = haze.z * (1. - .65 * surface.a) * (1.-.66*smoothstep(.01,.29,surface.a));
+  vec3 color = sqrt(haze.w * surface.rgb * surface.rgb + flux);
+  if (detail > 0) {
+    vec3 soft = textureLod(scatter,q,2.).rgb;
+    vec3 wide = textureLod(scatter,q,4.).rgb;
+    // Taper the blur at the edge of the scatter map.
+    vec2 rim = abs(q-.5);
+    float fade = smoothstep(0.,.045,.5-max(rim.x,rim.y));
+    color += (.155 * soft + .213 * wide) * vec3(1.,.77,.55)*fade;
+    halo *= .48;
+  }
+  color += vec3(.71,.255,.072) * halo;
+  result = tone(color,flux);
 }`
 
 // An FXAA-style search on the final image, before the spark trails.
