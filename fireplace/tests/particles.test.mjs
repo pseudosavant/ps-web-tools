@@ -1,0 +1,99 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { particleVertices, particleBuffer, queueBurst, emitSparks, stepParticles, drawSparks } from '../particles.js'
+
+function scene() {
+  return {
+    source: new Float32Array([0,.26,.05,1]),
+    endpoints: [[-.3,.31,-.27,.08, .3,.34,-.18,1]],
+    settings: {brightness: 100}, time: 0, nextSpark: 1000,
+    particles: [], bursts: [], vertices: particleVertices()
+  }
+}
+
+const normal = {air: .55, fire: 1, fade: 1}
+
+test('a rear log releases sparks at its depth, with a brief impact flare', () => {
+  const r = scene()
+  queueBurst(r,'log',.85,0,0)
+  emitSparks(r)
+  assert.equal(r.particles.length,35)
+  assert.ok(r.particles.every(p => p.z < 0 && p.z > -.27 && p.flash > 0))
+  const spark = r.particles[0]
+  const {z,flash} = spark
+  for (let i = 0; i < 10; i++) {
+    r.time += .01
+    stepParticles(r,.01,normal)
+  }
+  assert.ok(spark.flash < .2 * flash)
+  assert.ok(Math.abs(spark.z - z) < .05)
+  assert.ok(r.vertices.every(Number.isFinite))
+  const before = r.vertices.slice()
+  stepParticles(r,0,normal)
+  assert.deepEqual(r.vertices,before)
+  stepParticles(r,0,{...normal,fade:0})
+  assert.ok(before[8] > 0)
+  assert.equal(r.vertices[8],0)
+})
+
+function trail(hz, air) {
+  const r = scene()
+  r.particles.push({x: -.14, y: .39, z: .13, life: 1, max: 1, phase: .9, size: .0006,
+    weight: 0, vx: .15, vy: .19, vz: .2, shutter: .08})
+  for (let i = 0; i < hz / 2; i++) {
+    r.time += 1 / hz
+    stepParticles(r,1 / hz,{...normal,air})
+  }
+  return r.vertices
+}
+
+test('the draft lifts wisps and their bent paths persist across frame rates', () => {
+  const slow = trail(30,1)
+  const fast = trail(120,1)
+  assert.ok(slow[1] > trail(30,0)[1] + .04)
+  assert.ok(slow[5] < 0)
+  assert.ok(Math.abs(slow[6]) > .0001)
+  assert.ok(Math.abs(slow[7]) > .0001)
+  for (let i = 0; i < 8; i++) assert.ok(Math.abs(slow[i]-fast[i]) < .003)
+})
+
+test('repeated bursts stay bounded, die away and clear on restart', () => {
+  const r = scene()
+  for (let i = 0; i < 100; i++) queueBurst(r,'collapse',1,0,0)
+  emitSparks(r)
+  assert.equal(stepParticles(r,.01,normal),r.vertices.length)
+  for (let i = 0; i < 30; i++) stepParticles(r,.1,normal)
+  assert.equal(r.particles.length,0)
+  queueBurst(r,'stoke',1,0,0)
+  emitSparks(r)
+  queueBurst(r,'log',1,0,0)
+  queueBurst(r,'restart',1,0,0)
+  assert.equal(r.particles.length,0)
+  assert.equal(r.bursts.length,0)
+  assert.equal(r.warm,true)
+})
+
+test('each live particle uses one quad in a single instanced draw', () => {
+  const r = scene()
+  const attributes = [], draws = []
+  let uploaded = 0
+  r.gl = new Proxy({
+    drawingBufferHeight: 2160, TRIANGLE_STRIP: 5,
+    vertexAttribPointer(i,width) { attributes[i] = {width,divisor:0} },
+    vertexAttribDivisor(i,divisor) { attributes[i].divisor = divisor },
+    bufferSubData(target,offset,data,start,length) { uploaded = length },
+    drawArraysInstanced(...args) { draws.push(args) }
+  },{get: (object,key) => object[key] ?? (() => {})})
+  r.sparks = {}
+  r.use = () => {}
+  r.points = particleBuffer(r.gl,r.vertices.byteLength)
+  assert.deepEqual(attributes.map(a => a.divisor),[0,1,1,1])
+  drawSparks(r,.01,normal)
+  assert.equal(draws.length,0)
+  queueBurst(r,'log',.85,0,0)
+  emitSparks(r)
+  drawSparks(r,.01,normal)
+  const stride = attributes.reduce((n,a) => n + a.width * a.divisor,0)
+  assert.equal(uploaded,35 * stride)
+  assert.deepEqual(draws,[[r.gl.TRIANGLE_STRIP,0,4,35]])
+})

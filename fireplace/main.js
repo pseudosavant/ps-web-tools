@@ -1,12 +1,13 @@
 import { Fire } from './simulation.js'
 import { Renderer } from './renderer.js'
-import { createControls } from './controls.js'
+import { createControls, fullscreenAPI } from './controls.js'
 import { HearthAudio } from './audio.js'
 import { FrameTest } from './frame-test.js'
 import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, Resolution, FrameMeter } from './settings.js'
 
 const version = document.querySelector('meta[name="fireplace-version"]').content
 const settings = readSettings()
+const fullscreen = fullscreenAPI(document)
 bookmark(settings)
 const resolution = new Resolution(settings)
 const meter = new FrameMeter()
@@ -49,19 +50,12 @@ function resize() {
   dirty = true
 }
 
-function fullscreen() {
-  return !!(document.fullscreenElement || document.webkitFullscreenElement)
-}
-
 async function toggleFullscreen() {
-  const root = document.documentElement
+  if (!fullscreen) return
   try {
-    if (fullscreen()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document)
-    else await (root.requestFullscreen || root.webkitRequestFullscreen).call(root)
+    await fullscreen.toggle()
   } catch {
-    report(root.requestFullscreen || root.webkitRequestFullscreen
-      ? 'Click Full screen or press F to give the browser permission.'
-      : 'Use the browser’s full screen control on this device.')
+    report('Click Full screen or press F to give the browser permission.')
   }
 }
 
@@ -91,7 +85,7 @@ function updateUI() {
     testing: test.running, measurement: test.message,
     scale: 100 * width * height / (innerWidth * innerHeight * devicePixelRatio ** 2),
     renderer: (gl ? 'WebGL 2 · ' + settings.quality : 'Canvas 2D') + ' · v' + version,
-    remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: fullscreen(),
+    remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: !!fullscreen?.active,
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
   })
 }
@@ -328,7 +322,7 @@ async function start() {
     }
   }
   if (!renderer) await startCanvas()
-  ui = createControls(settings, action)
+  ui = createControls(settings, action, !!fullscreen)
   canvas.addEventListener('webglcontextlost',event => {
     if (event.target !== canvas || !gl || switchingToCanvas) return
     stopTest()

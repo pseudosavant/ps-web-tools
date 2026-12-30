@@ -3,6 +3,7 @@
 // move the shadow penumbra even when the overall fuel load is constant.
 export const measure = `
 out vec4 result;
+uniform highp sampler3D gases;
 void main() {
   int zone = int(gl_FragCoord.x);
   float center = (float(zone)-1.) * .30;
@@ -13,7 +14,19 @@ void main() {
     float h = .185 + .087 * float(y);
     for (int x=-2; x<=2; x++) {
       float dx = .078 * float(x);
-      vec3 v = textureLod(field,toUV(vec2(center+dx,h)),lod).rgb;
+      vec2 q = toUV(vec2(center+dx,h));
+      vec3 v = textureLod(field,q,lod).rgb;
+      if (detail > 0) {
+        vec3 peak = vec3(0.);
+        for (int layer=0; layer<3; layer++) {
+          for (int k=0; k<5; k++) {
+            float z = (float(5*layer + k)+.5)/15.;
+            vec4 cell = textureLod(gases,vec3(q,z),0.);
+            peak[layer] = max(peak[layer],dot(cell.rb,vec2(.72,.28)));
+          }
+        }
+        v = .38*v + .62*peak;
+      }
       v = smoothstep(vec3(.008), vec3(.47), v);
       // Integrate the layer depths with a tent at the region boundaries.
       float edge = abs(x)==2 ? .47 : 1.;

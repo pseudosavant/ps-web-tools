@@ -1,7 +1,9 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project } from './flow.js'
+import { gasVolume, volume } from './volume.js'
 import { solidVertex, solid, room } from './materials.js'
-import { radiance, highlights, composite, sparksVertex, sparks } from './composite.js'
+import { radiance, highlights, composite } from './composite.js'
+import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, pile, Supports } from './geometry.js'
 import { Combustion } from './combustion.js'
 import { illumination, measure } from './illumination.js'
@@ -18,7 +20,7 @@ const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
-  scatter: 18
+  scatter: 18, gases: 19, opticsMap: 20
 }
 
 function program(gl, vs, fs) {
@@ -91,9 +93,9 @@ function target(gl, width, height, depth, flatFormat) {
 function lighting(gl, width, height) {
   const fb = gl.createFramebuffer()
   gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
-  const attachments = [gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]
+  const attachments = [gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]
   const layers = attachments.map((slot,i) => {
-    gl.activeTexture(gl.TEXTURE8+i)
+    gl.activeTexture(i === 3 ? gl.TEXTURE20 : gl.TEXTURE8+i)
     const tex = texture(gl,false,false)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
     gl.framebufferTexture2D(gl.FRAMEBUFFER,slot,gl.TEXTURE_2D,tex,0)
@@ -153,7 +155,7 @@ export class Renderer {
     this.order = pile.map((_,i) => i)
     this.particles = []
     this.bursts = []
-    this.vertices = new Float32Array(192 * 6)
+    this.vertices = particleVertices()
     this.nextSpark = 0
     this.warm = true
   }
@@ -164,6 +166,7 @@ export class Renderer {
     this.requested = this.scene = this.settings.scene
     const bitmaps = Promise.all(['char','wood','coals',this.scene,this.scene+'-wide'].map(image))
     this.plume = program(gl, vertex, advect)
+    this.volume = program(gl,vertex,volume)
     this.accelerate = program(gl,vertex,accelerate)
     this.project = program(gl,vertex,project)
     this.room = program(gl, vertex, room)
@@ -178,7 +181,7 @@ export class Renderer {
     const { vertices, indices, parts } = buildGeometry()
     this.parts = parts
     this.models = buffers(gl, vertices, indices, gl.STATIC_DRAW, 3)
-    this.points = buffers(gl, this.vertices.byteLength, null, gl.DYNAMIC_DRAW, 4)
+    this.points = particleBuffer(gl,this.vertices.byteLength)
     const noise = windTexture()
     gl.activeTexture(gl.TEXTURE7)
     texture(gl, true, false)
@@ -286,6 +289,12 @@ export class Renderer {
       this.scratch = target(gl,w,h,false,format)
       this.flow = target(gl,w,h,false,format)
       gl.clearBufferfv(gl.COLOR,0,new Float32Array(4).fill(128/255))
+      this.gas?.release()
+      this.fresh?.release()
+      gl.activeTexture(gl.TEXTURE19)
+      this.gas = gasVolume(gl,detail)
+      this.fresh = gasVolume(gl,detail)
+      gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
       gl.activeTexture(gl.TEXTURE0)
       this.warm = true
     }
@@ -293,7 +302,7 @@ export class Renderer {
     // Shade at least one sample per simulation cell. In a wide view, cap
     // the oversampling at the next rung above 125% of projected height.
     const full = fields[this.quality][1] * 2
-    this.coverage = Math.max(.5, Math.min(1, Math.ceil(10*h/(this.lens[1]*full))/8))
+    this.coverage = Math.max(.5, Math.min(this.detail ? .75 : 1, Math.ceil(10*h/(this.lens[1]*full))/8))
   }
 
   position(state) {
@@ -306,7 +315,7 @@ export class Renderer {
     }
     for (const i of this.order) {
       const { drop, settle, visibility, heat, fuel, seed } = logs[i]
-      const [x0,y0,z0,x1,y1,z1,r,layer] = pile[i]
+      const [x0,y0,z0,x1,y1,z1,r] = pile[i]
       const out = endpoints[i]
       const wobble = (seed - .5) * .043
       const radius = r * (.67 + .33 * Math.sqrt(fuel)) * Math.sqrt(visibility)
@@ -316,7 +325,7 @@ export class Renderer {
       out[3] = radius
       out[4] = x1 + wobble - .075 * settle
       out[6] = z1
-      out[7] = layer
+      out[7] = (seed - .5) * .82 + .23 * settle
       this.supports.fit(out, this.beneath, count, (y1-y0) * (1 - .66 * settle) + wobble)
       out[1] += fall * 1.09
       out[5] += fall * .92
@@ -368,12 +377,41 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
   }
 
+  transport(dt) {
+    const {gl,volume} = this
+    gl.activeTexture(gl.TEXTURE19)
+    this.use(volume)
+    gl.uniform4fv(volume.logs,this.beams)
+    gl.uniform4fv(volume.source,this.source)
+    gl.uniform1f(volume.dz,1/this.gas.depth)
+    gl.viewport(0,0,this.gas.width,this.gas.height)
+    const steps = this.warm ? 14 : Math.ceil(dt*22)
+    const step = this.warm ? .047 : dt / Math.max(1,steps)
+    gl.uniform1f(volume.dt,step)
+    for (let j=0;j<steps;j++) {
+      this.env[0] = (this.time - (steps-1-j)*step) % 5000
+      gl.uniform4fv(volume.env,this.env)
+      gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
+      for (let i=0;i<this.fresh.targets.length;i++) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER,this.fresh.targets[i])
+        gl.uniform1f(volume.slice,i*4)
+        gl.drawArrays(gl.TRIANGLES,0,3)
+      }
+      const tmp = this.gas
+      this.gas = this.fresh
+      this.fresh = tmp
+    }
+    gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
   simulate(dt) {
     const { gl, plume } = this
     if (this.detail && dt && !this.warm) {
       gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
       this.currents(dt)
     }
+    if (this.detail) this.transport(dt)
     this.use(plume)
     gl.uniform4fv(plume.source, this.source)
     gl.viewport(0,0,this.next.width,this.next.height)
@@ -397,98 +435,9 @@ export class Renderer {
     this.warm = false
   }
 
-  event(type, strength, pan, index = 2) {
-    if (type === 'restart') {
-      this.particles.length = 0
-      this.bursts.length = 0
-      this.warm = true
-      return
-    }
-    const count = type === 'pop' ? Math.floor(strength * 3) : Math.floor(42 * strength)
-    const debris = type === 'collapse' ? .76 : type === 'log' ? .53 : .18
-    if (count > 0 && this.bursts.length < 32) this.bursts.push({ count, index, pan, strength, debris })
-  }
-
-  emitSparks() {
-    // Use this frame's settled wood position, especially on impact.
-    for (const { count, index, pan, strength, debris } of this.bursts) {
-      for (let i = 0; i < count; i++) this.spark(index, pan, strength,Math.random() < debris)
-    }
-    this.bursts.length = 0
-  }
-
-  spark(index, pan, strength, heavy = false) {
-    if (this.particles.length >= 192) return
-    const k = index * 4
-    const x = this.source[k] + .34 * (Math.random() - .5) + pan * .105
-    const y = this.source[k+1] + (x - this.source[k]) * this.source[k+2] + .055
-    const life = .45 + Math.random() * 1.6
-    this.particles.push({
-      x, y, life, max: life, phase: Math.random() * 13, size: (heavy ? .007 : .004) + Math.random() * .005,
-      weight: heavy ? 1.9 + Math.random() * 2.2 : 0,
-      bed: .038 + Math.random() * .085, settled: false,
-      vx: (Math.random() - .5) * strength * (heavy ? 1.05 : .62),
-      vy: .18 + Math.random() * (.29 + strength * .74)
-    })
-  }
-
-  drawSparks(dt, state) {
-    const { gl, particles, vertices } = this
-    this.nextSpark -= dt * state.fire
-    if (this.nextSpark < 0 && state.fire > .05) {
-      const i = Math.floor(Math.random() * state.logs.length)
-      if (state.logs[i].heat > .2) this.spark(i, this.source[4*i] * 1.5, .28)
-      this.nextSpark = .045 - Math.log(1 - Math.random()) * .24
-    }
-    let n = 0
-    for (let j = particles.length - 1; j >= 0; j--) {
-      const e = particles[j]
-      e.life -= dt
-      if (e.life <= 0 || e.y > 1.03) { particles.splice(j,1); continue }
-      if (!e.settled) {
-        // Small sparks follow the draft. Heavier pieces arc back onto the
-        // coal bed, losing energy on each bounce and dimming in place.
-        const flutter = Math.sin(this.time * 9 + e.phase + e.y * 13)
-        e.vx += dt * (.47 * flutter - .8 * e.x - 1.8 * e.vx)
-        const ay = e.weight ? -e.weight - 1.15 * e.vy : .54 + .38 * state.air - 2.9 * e.vy
-        e.x += e.vx * dt
-        e.y += (e.vy + .5*dt*ay) * dt
-        e.vy += dt * ay
-        if (e.weight && e.y <= e.bed) {
-          e.y = e.bed
-          e.vx *= .58
-          e.vy *= -.26
-          if (e.vy < .15) {
-            e.settled = true
-            e.vx = e.vy = 0
-            e.life = Math.min(e.life,.39)
-          }
-        }
-      }
-      const ratio = e.life / e.max
-      vertices[n++] = e.x
-      vertices[n++] = e.y
-      vertices[n++] = e.size + .017 * Math.hypot(e.vx,e.vy)
-      const room = rooms[this.scene]
-      const opening = this.opening - room.arch / room.unit * (e.x / this.plate[3]) ** 2
-      const edge = Math.min(opening - e.y,this.plate[3] - Math.abs(e.x))
-      const mask = Math.max(0,Math.min(1,ratio * 2.1,edge * 12))
-      vertices[n++] = this.settings.brightness*.01 * state.fade * mask * (1.28 + .43 * Math.sin(e.life * 27))
-      vertices[n++] = e.vx
-      vertices[n++] = -e.vy
-    }
-    if (!n) return
-    this.use(this.sparks)
-    gl.uniform1f(this.sparks.pixels,gl.drawingBufferHeight)
-    gl.bindVertexArray(this.points.vao)
-    gl.bindBuffer(gl.ARRAY_BUFFER,this.points.data)
-    gl.bufferSubData(gl.ARRAY_BUFFER,0,vertices,0,n)
-    gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE)
-    gl.drawArrays(gl.POINTS,0,n/6)
-    gl.disable(gl.BLEND)
-    gl.bindVertexArray(null)
-  }
+  event(...args) { queueBurst(this,...args) }
+  emitSparks() { emitSparks(this) }
+  drawSparks(dt,state) { drawSparks(this,dt,state) }
 
   render(dt, state) {
     const { gl, settings, light, env, solid } = this

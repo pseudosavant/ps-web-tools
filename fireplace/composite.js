@@ -1,10 +1,12 @@
-// Shade at twice the simulation grid density. Keep all three radiance
-// layers separate until the final full resolution visibility test.
+// Accumulate the volume into three depth ranges. Store their individual
+// centers of light for the full resolution visibility test against wood.
 export const radiance = `
 in vec2 uv;
 layout(location=0) out vec4 rear;
 layout(location=1) out vec4 middle;
 layout(location=2) out vec4 front;
+layout(location=3) out vec4 optics;
+uniform highp sampler3D gases;
 uniform int look;
 uniform float opening;
 uniform float arch;
@@ -21,7 +23,7 @@ vec3 emission(float heat, float base, float root) {
   // The hot reaction sheet wraps around a more transparent interior.
   // Leave a window through the middle of the largest tongues of gas.
   float core = smoothstep(.37,.77,heat);
-  color *= 1. - .63 * core;
+  color *= 1. - .41 * core;
   float blue = smoothstep(.15,.49,heat) * base * (.36 + 1.28 * root);
   if (look == 2) {
     float jet = smoothstep(.12,.5,heat) * smoothstep(.18,.82,base + .62 * root);
@@ -81,9 +83,44 @@ void main() {
   halo *= clearance * smoothstep(.0,.1,p.y);
   shimmer *= clearance;
   float lower = look == 2 ? .45 : .42;
-  rear = vec4((emission(energy.r,base,.5*young.r) + vec3(.15,.109,.081)*soot) * .6, shimmer.x + .502);
-  middle = vec4(emission(energy.g,base,young.g) * .6, shimmer.y + .502);
-  front = vec4(emission(energy.b,max(base,lower),young.b) * .6, halo);
+  vec3 center = vec3(.27,.58,.842);
+  if (detail > 0 && clearance > 0. && abs(p.x) < .742 && p.y > .05) {
+    int n = detail == 1 ? 6 : 8;
+    float stride = 1. / (3.*float(n));
+    vec3 total = vec3(0.);
+    vec3 moment = vec3(0.);
+    vec3 gas = vec3(0.);
+    vec3 peak = vec3(0.);
+    vec2 billow = noise4(vec2(1.2*p.x,.75*p.y-.56*t) + .04*(turbulenceMap.xy-.5)).xy-.5;
+    vec2 bend = (billow * .041 + ripple) * smoothstep(.18,.58,p.y);
+    for(int band = 0; band<3; band++) {
+      for(int i=0; i<8; i++) {
+        if (i>=n) break;
+        float z = (float(band*n+i)+.5)*stride;
+        vec2 distortion = ripple*(.38+.54*z) + bend * (1.25-1.2*z)
+          + .009*(turbulenceMap.xy-.5)*sin(16.*z+5.*p.y);
+        vec4 cell = textureLod(gases,vec3(q+distortion,z),0.);
+        float heat = max(0.,.71*cell.r+.29*cell.b-.018);
+        float amount = heat * heat;
+        total[band] += amount;
+        moment[band] += z * amount;
+        gas[band] += cell.g*amount;
+        peak[band] = max(peak[band],heat);
+      }
+    }
+    center = (moment + center*.002) / (total + .002);
+    vec3 concentration = sqrt(total * (2.6 / float(n)));
+    vec3 fresh = gas / (total+.002);
+    vec3 optical = mix(concentration,peak,.45);
+    vec3 fine = clamp(.62 + energy * .53 + .18*billow.x,.48,1.24);
+    vec3 thin = smoothstep(vec3(.012),vec3(.15),optical);
+    energy = (optical * fine + .85*energy*thin) * clearance;
+    young = smoothstep(vec3(.02),vec3(.32),fresh);
+  } else if (detail > 0) energy = vec3(0.);
+  rear = vec4((emission(energy.r,base,.5*young.r) + vec3(.15,.109,.081)*soot) * .6, center.r);
+  middle = vec4(emission(energy.g,base,young.g) * .6, center.g);
+  front = vec4(emission(energy.b,max(base,lower),young.b) * .6, center.b);
+  optics = vec4(shimmer+.502,halo,1.);
 }`
 
 const optics = `
@@ -100,9 +137,10 @@ vec2 layer(vec2 q) {
   vec2 d = .5 / vec2(textureSize(farLight,0));
   return clamp(q*coverage,d,coverage-d);
 }
-vec3 energyAt(vec3 a,vec3 b,vec3 c,float depth) {
-  vec3 weight = clamp(vec3(1.,2.,3.) - 3. * depth,0.,1.);
-  return mat3(a*a,b*b,c*c) * weight;
+vec3 energyAt(vec4 a,vec4 b,vec4 c,float depth) {
+  float z = depth * 1.4 - .15;
+  vec3 weight = smoothstep(vec3(z-.028),vec3(z+.065),vec3(a.w,b.w,c.w));
+  return mat3(a.rgb*a.rgb,b.rgb*b.rgb,c.rgb*c.rgb) * weight;
 }
 `
 
@@ -115,9 +153,9 @@ void main() {
   vec2 st = (p - lens.zw) / lens.xy;
   vec4 surface = textureLod(solids,st,0.);
   vec2 q = layer(uv);
-  vec3 a = textureLod(farLight,q,0.).rgb;
-  vec3 b = textureLod(midLight,q,0.).rgb;
-  vec3 c = textureLod(nearLight,q,0.).rgb;
+  vec4 a = textureLod(farLight,q,0.);
+  vec4 b = textureLod(midLight,q,0.);
+  vec4 c = textureLod(nearLight,q,0.);
   vec3 flux = energyAt(a,b,c,surface.a) / .36 + surface.rgb*surface.rgb;
   float hot = dot(flux,vec3(.36,.55,.09));
   result = vec4(min(flux,vec3(2.)) * (.5*smoothstep(.21,.84,hot)),1.);
@@ -125,6 +163,7 @@ void main() {
 
 export const composite = optics + `
 uniform sampler2D scatter;
+uniform sampler2D opticsMap;
 uniform float exposure;
 uniform int look;
 
@@ -141,7 +180,8 @@ void main() {
   vec4 rear = texture(farLight,coords);
   vec4 middle = texture(midLight,coords);
   vec4 front = texture(nearLight,coords);
-  vec2 shimmer = (vec2(rear.a,middle.a) - 128./255.) * .0036 / lens.xy;
+  vec3 haze = texture(opticsMap,coords).rgb;
+  vec2 shimmer = (haze.xy - 128./255.) * .0036 / lens.xy;
   vec2 st = uv + shimmer;
   vec4 surface;
   if (detail > 0) {
@@ -154,9 +194,9 @@ void main() {
   }
   // Sum overlapping radiance in approximate linear light. Preserve thin
   // golden layers over charred wood instead of clipping every intersection.
-  vec3 flux = energyAt(rear.rgb,middle.rgb,front.rgb,surface.a);
+  vec3 flux = energyAt(rear,middle,front,surface.a);
   vec3 fire = sqrt(flux);
-  float halo = front.a * (1. - .65 * surface.a);
+  float halo = haze.z * (1. - .65 * surface.a);
   vec3 color = sqrt(surface.rgb * surface.rgb + flux / .36);
   if (detail > 0) {
     vec3 soft = textureLod(scatter,q,1.75).rgb;
@@ -181,32 +221,4 @@ void main() {
   vec3 over = max(vec3(0.),color - .73);
   color = min(color,vec3(.73)) + over / (1. + over * 3.12);
   result = vec4(color * exposure, 1.);
-}`
-
-export const sparksVertex = `
-layout(location=0) in vec4 ember;
-layout(location=1) in vec2 velocity;
-out vec3 trail;
-uniform float pixels;
-void main() {
-  vec2 clip = (ember.xy - lens.zw) / lens.xy * 2. - 1.;
-  gl_Position = vec4(clip,0.,1.);
-  gl_PointSize = clamp(pixels / lens.y * ember.z,1.,64.);
-  trail = vec3(velocity, ember.w);
-}`
-
-export const sparks = `
-in vec3 trail;
-out vec4 result;
-void main() {
-  vec2 p = gl_PointCoord - .5;
-  float speed = length(trail.xy);
-  vec2 axis = speed > .001 ? trail.xy / speed : vec2(0.,1.);
-  float along = dot(axis,p);
-  float across = dot(vec2(axis.y,-axis.x),p);
-  float d = length(vec2(across*(1. + 4.3*speed),along));
-  float a = (1. - smoothstep(.0,.40,d)) * (1. + along);
-  float glow = .21 * (1. - smoothstep(.03,.50,length(p)));
-  vec3 flash = vec3(1., .32 + .5 * a, .074 + .22 * a) * a;
-  result = vec4((flash + vec3(1.,.3,.04)*glow) * trail.z, 1.);
 }`

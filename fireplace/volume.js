@@ -1,0 +1,128 @@
+// A camera-aligned volume stores the fire in a frustum extending from
+// behind the fuel to the front of the grate. Four slices share each draw.
+export const volume = `
+in vec2 uv;
+layout(location=0) out vec4 a;
+layout(location=1) out vec4 b;
+layout(location=2) out vec4 c;
+layout(location=3) out vec4 d;
+uniform highp sampler3D gases;
+uniform sampler2D flowField;
+uniform sampler2D vortices;
+uniform sampler2D thermal;
+uniform vec4 logs[14];
+uniform vec4 source[7];
+uniform float dt;
+uniform float slice;
+uniform float dz;
+
+vec3 ray(vec2 p,float z) {
+  return vec3((p - vec2(0.,.5)) * (1. - z / 3.1) + vec2(0.,.5),z);
+}
+vec3 grid(vec3 p) {
+  return vec3(toUV((p.xy-vec2(0.,.5))/(1.-p.z/3.1)+vec2(0.,.5)),p.z+.5);
+}
+vec4 evolve(float plane,vec2 draft) {
+  vec3 q = vec3(uv,(plane+.5)*dz);
+  vec3 p = ray(vec2((uv.x-.5)*1.6,uv.y),q.z-.5);
+  // Vortices perpendicular to the grate as well as along it. Advect
+  // eddies with the hot gas to hold a coherent curl over several frames.
+  vec2 s = vec2(p.x,p.y - t*.64);
+  vec2 v = textureLod(vortices,s * vec2(.74,.47) + p.z*vec2(.28,-.21) + vec2(t*.04,.2),0.).rg-.5;
+  vec2 w = textureLod(vortices,vec2(p.z,s.y) * vec2(.91,.67) + p.x * vec2(.56,.14) - vec2(.23,.04*t),0.).rg-.5;
+  vec4 g = noise4(s * vec2(1.9,.98) + p.z * vec2(-1.3,.66) + v*.032);
+  vec2 curl = textureLod(vortices,s*vec2(1.47,1.1)+v*.073-p.z*.38+vec2(.054*t,.08*t),0.).rg-.5;
+  vec3 velocity = vec3(v.x*1.17+.15*(g.x-.5),.42+.28*air+.10*power+.62*v.y+.27*w.y,w.x*.47+.15*(g.z-.5));
+  velocity.xy += curl*vec2(.82,.54);
+  velocity.xy += draft * vec2(.88,.53);
+  velocity.xz -= p.xz * (.13 + p.y*.48);
+  vec3 back = grid(p - dt * velocity);
+  vec4 gas = textureLod(gases,back,0.);
+  // R is hot gas concentration, G unburned vapour, B luminous soot and
+  // A the dim smoke trail. Burning and dilution continue between logs.
+  float heat = gas.r;
+  float vapour = gas.g;
+  float burn = min(vapour,dt * (1.6+air+g.y));
+  float cooling = (.84 + .56 * g.x) / (.48 + .65*power);
+  heat = max(0.,heat + burn * .30 - dt * (cooling + .51*(1.-smoothstep(.0,.2,heat))));
+  vapour = max(.0,vapour - burn);
+  float smoke = max(0.,gas.a - dt*.42);
+  float fuel = 0.;
+  float solid = 0.;
+  if (p.y<.81 && abs(p.x)<.69) {
+    for (int i=0;i<7;i++) {
+      vec4 head = logs[i*2];
+      if (head.w < .006) continue;
+      vec3 axis = logs[i*2+1].xyz - head.xyz;
+      vec3 r = p - head.xyz;
+      float u = sat(dot(r,axis) / dot(axis,axis));
+      vec3 radial = r - u*axis;
+      float dist = length(radial) - head.w;
+      if (dist > .061) continue;
+      solid = max(solid,1. - smoothstep(-.042,-.004,dist));
+      if (source[i].w <= .01) continue;
+      // Undo the billet's slope and roll so a jet tracks the same hot
+      // split when the wood settles or tips off its support.
+      vec3 toward = normalize(cross(axis,vec3(0.,1.,0.)));
+      vec3 up = cross(toward,normalize(axis));
+      float roll = logs[i*2+1].w;
+      float theta = fract((atan(dot(radial,up),-dot(radial,toward)+.0001)-roll)*.15915494);
+      vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(i)+.5+15.*theta)/112.),0.);
+      float shape = 1.-smoothstep(.0,.041,abs(dist-.008));
+      vec4 pores = noise4(vec2(u*.83+float(i)*.137+theta*.18,theta*.61+t*.17));
+      float jet = smoothstep(.51,.8,.52*pores.x+.29*pores.z+.19*g.y);
+      float hot = sat(.25+.72*skin.r+.44*skin.a-.3*skin.b);
+      float side = smoothstep(-.45,.30,radial.y/max(.01,head.w));
+      float sheltered = 1. + .37*smoothstep(.12,.38,p.z);
+      float outflow = source[i].w*hot*shape*(.66+.48*side)*sheltered;
+      float streak = noise4(vec2(p.x*1.03+float(i)*.21,t*.15+p.z*.48)).x;
+      float seam = smoothstep(.25,.64,streak) * (.18+.88*jet);
+      float facing = smoothstep(.21,.91,radial.z / head.w);
+      seam += .63 * facing * smoothstep(.36,.65,pores.y) * smoothstep(.28,.83,streak);
+      fuel = max(fuel, outflow * seam);
+    }
+  }
+  fuel *= .57 + .56 * power;
+  vapour = max(vapour,.42 * fuel);
+  heat = max(heat,fuel);
+  float soot = mix(gas.b,heat*sat(1.25-vapour*2.2),sat(dt*18.));
+  smoke = max(smoke,soot * (.39+.42*g.z));
+  float border = smoothstep(.0,.075,q.y)*smoothstep(.0,.07,min(q.z,1.-q.z));
+  return vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
+}
+void main() {
+  vec2 drift = 2.*(textureLod(flowField,uv,0.).xy - 128./255.);
+  a = evolve(slice,drift);
+  b = evolve(slice+1.,drift);
+  c = evolve(slice+2.,drift);
+  d = evolve(slice+3.,drift);
+}`
+
+export function gasVolume(gl,detail) {
+  const [width,height,depth] = [[4,4,4],[160,112,24],[208,144,32]][detail]
+  const tex = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_3D,tex)
+  gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA8,width,height,depth)
+  gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
+  for (const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T,gl.TEXTURE_WRAP_R]) {
+    gl.texParameteri(gl.TEXTURE_3D,axis,gl.CLAMP_TO_EDGE)
+  }
+  const attachments = [gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]
+  const targets = []
+  for (let z=0; z<depth; z+=4) {
+    const fb = gl.createFramebuffer()
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
+    for (let i=0;i<4;i++) gl.framebufferTextureLayer(gl.FRAMEBUFFER,attachments[i],tex,0,z+i)
+    gl.drawBuffers(attachments)
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      throw Error('Unable to allocate the gas volume')
+    }
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    targets.push(fb)
+  }
+  return {width,height,depth,tex,targets,release(){
+    for (const fb of targets) gl.deleteFramebuffer(fb)
+    gl.deleteTexture(tex)
+  }}
+}

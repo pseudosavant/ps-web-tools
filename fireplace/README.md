@@ -2,7 +2,7 @@
 
 [Open the fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/). The page is public and unlisted. It runs from static files with no build or third-party service.
 
-Move the pointer, tap, or press A on a connected gamepad to show the controls. Choose Full screen to fill the display. Sound begins with the first interaction allowed by the browser. The controls fade when idle. Press **?** for shortcuts.
+Move the pointer, tap, or press A on a connected gamepad to show the controls. Choose Full screen to fill the display. The button and its shortcuts appear only if the browser allows full screen for the page. Otherwise use the browser’s own viewing controls. Sound begins with the first interaction allowed by the browser. The controls fade when idle. Press **?** for shortcuts.
 
 | Action | Keyboard | Standard gamepad |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps
 
 ## Graphics
 
-The WebGL 2 renderer moves three layers of hot gas through the firebox. Each log tracks temperature, charring and ash around its surface. Hot patches release gas as the wood settles. The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. Original generated still textures supply surface detail. The renderer tracks the changing position and energy of three regions of the fire to light the room and cast moving shadows. Flames, sparks, heat haze and stereo sound are synthesized during playback. A simpler Canvas 2D renderer runs when WebGL 2 is unavailable.
+On Balanced and Quality, the WebGL 2 renderer transports heat, wood gas, glowing soot and smoke through a three-dimensional grid. It traces the light through the grid and checks its depth against the wood and iron. Each log tracks temperature, charring and ash around its surface. Hot patches release gas as the wood settles. The front-facing room uses a mesh for the firebox, projecting mantel, supports, hearth and floor. Original generated still textures supply surface detail. The renderer tracks the changing position and energy of three regions of the fire to light the room and cast moving shadows. Flames, sparks, heat haze and stereo sound are synthesized during playback. A simpler Canvas 2D renderer runs when WebGL 2 is unavailable.
 
 | Preset | Flame grid | Airflow |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ The WebGL 2 renderer moves three layers of hot gas through the firebox. Each log
 | Balanced | 576 × 360 | Draft plus a 128 × 80 velocity grid and four pressure iterations |
 | Quality | 832 × 520 | Draft plus a 192 × 120 velocity grid and eight pressure iterations |
 
-The velocity grid models buoyancy and air moving around the wood. All three layers share this two-dimensional current. Each layer also has its own smaller eddies.
+The velocity grid models buoyancy and air moving around the wood. Smaller eddies stir the gas in depth. Balanced uses 160 × 112 × 24 cells. Quality uses 208 × 144 × 32 cells. Performance uses three layers of flame without the volume simulation.
 
 The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
 
@@ -48,6 +48,10 @@ The performance overlay reports the actual drawing buffer, frame rate, p95 frame
 **Settings → Graphics → Test frame rate** measures 30 seconds after a two-second warmup. You can close settings while the test runs. It reports average fps, p95 frame time, the range of actual render sizes, and how many frames took more than 33.5 ms. These are browser frame intervals. The TV may display frames at a different rate. The test runs locally and leaves your settings and bookmark alone.
 
 **Settings → Graphics → Check WebGPU** requests an adapter and device, runs a tiny compute shader, verifies the returned value and releases the test device. It leaves the fireplace renderer and bookmark unchanged. A pass confirms compute support on that browser. It does not measure frame rate.
+
+## Planned scene
+
+After the realistic fireplaces, add a LEGO fireplace. Build the full surround, mantel, firebox, grate and logs from interlocking bricks. Give the flames a distinct appearance with translucent pieces and glowing studs for embers. Keep the live fire, lighting and tending controls.
 
 ## Local checks
 

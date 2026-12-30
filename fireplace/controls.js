@@ -58,7 +58,8 @@ const help = [
   ['Controls', '?', '']
 ]
 
-function markup() {
+function markup(canExpand) {
+  const rows = canExpand ? help : help.filter(([, key]) => key !== 'F')
   return `
     <div class="stats" hidden></div>
     <div class="dock" role="group" aria-label="Fireplace controls" data-row>
@@ -68,7 +69,7 @@ function markup() {
       ${button('pause', 'Pause', 'pause', false)}
       ${button('sound', 'Enable sound', 'muted', false)}
       ${button('settings', 'Settings', 'settings', false)}
-      ${button('fullscreen', 'Full screen')}
+      ${canExpand ? button('fullscreen', 'Full screen') : ''}
     </div>
     <div class="shade" hidden>
       <section role="dialog" aria-modal="true" aria-labelledby="sheet-title">
@@ -106,7 +107,7 @@ function markup() {
             ${slider('frameY', 'Vertical framing', 0, 100, .01)}
             <div data-row id="reset-frame">${button('frame', 'Reset framing', 'restart')}</div>
             ${slider('brightness', 'Brightness', 50, 150)}
-            <p>Pinch or scroll to zoom. Drag to frame the fire. Double-click for full screen.</p>
+            <p>Pinch or scroll to zoom. Drag to frame the fire.${canExpand ? ' Double-click for full screen.' : ''}</p>
           </div>
           <div id="panel-sound" role="tabpanel" aria-labelledby="tab-sound">
             ${toggle('muted', 'Sound')}
@@ -147,10 +148,10 @@ function markup() {
           <div class="guide" hidden>
             <table>
               <thead><tr><th>Action</th><th>Keyboard</th><th>Xbox</th></tr></thead>
-              <tbody>${help.map(row => `<tr>${row.map(item => `<td>${item}</td>`).join('')}</tr>`).join('')}</tbody>
+              <tbody>${rows.map(row => `<tr>${row.map(item => `<td>${item}</td>`).join('')}</tr>`).join('')}</tbody>
             </table>
             <p>Press A, move the pointer or tap the fire to show controls. Use left and right to adjust sliders.</p>
-            <p>If the controller can’t start sound or full screen, click the button with the browser pointer.</p>
+            <p>If the controller can’t start sound${canExpand ? ' or full screen' : ''}, click the button with the browser pointer.</p>
           </div>
         </div>
         <footer data-row>
@@ -235,9 +236,28 @@ export function wheelZoom(zoom, delta, mode) {
   return Math.max(100, Math.min(450, zoom - Math.max(-15, Math.min(15, change))))
 }
 
-export function createControls(settings, action) {
+// Some browsers only allow video to enter full screen. Check the root
+// element and document policy together before offering the control.
+export function fullscreenAPI(doc) {
+  const root = doc.documentElement
+  if (doc.fullscreenEnabled && typeof root?.requestFullscreen === 'function' && typeof doc.exitFullscreen === 'function') {
+    return {
+      get active() { return !!doc.fullscreenElement },
+      toggle: () => doc.fullscreenElement ? doc.exitFullscreen() : root.requestFullscreen()
+    }
+  }
+  if (doc.webkitFullscreenEnabled && typeof root?.webkitRequestFullscreen === 'function' && typeof doc.webkitExitFullscreen === 'function') {
+    return {
+      get active() { return !!doc.webkitFullscreenElement },
+      toggle: () => doc.webkitFullscreenElement ? doc.webkitExitFullscreen() : root.webkitRequestFullscreen()
+    }
+  }
+  return null
+}
+
+export function createControls(settings, action, canExpand = !!fullscreenAPI(document)) {
   const root = document.getElementById('ui')
-  root.innerHTML = markup()
+  root.innerHTML = markup(canExpand)
   const find = selector => root.querySelector(selector)
   const dock = find('.dock')
   const shade = find('.shade')
@@ -248,6 +268,7 @@ export function createControls(settings, action) {
   const tabs = [...root.querySelectorAll('[role=tab]')]
   const presets = [...root.querySelectorAll('.framing button')]
   const expand = find('[data-cmd=fullscreen]')
+  const dockFocus = expand || find('[data-cmd=settings]')
   const audio = find('[data-cmd=sound]')
   const audioInfo = find('#audio-info')
   const soundSupported = !!(window.AudioContext || window.webkitAudioContext)
@@ -346,7 +367,7 @@ export function createControls(settings, action) {
     const audible = sound && !settings.muted
     setButton(audio, audible ? 'sound' : 'muted', !soundSupported ? 'Sound unavailable'
       : audible ? 'Mute' : settings.muted ? 'Unmute' : 'Enable sound')
-    setButton(expand, full ? 'exit' : 'fullscreen', full ? 'Exit full screen' : 'Full screen')
+    if (expand) setButton(expand, full ? 'exit' : 'fullscreen', full ? 'Exit full screen' : 'Full screen')
     setButton(pause, paused ? 'play' : 'pause', paused ? 'Resume' : 'Pause')
     stats.hidden = !settings.diagnostics || !!asleep
     if (!stats.hidden || (!shade.hidden && page === 'graphics')) {
@@ -514,7 +535,7 @@ export function createControls(settings, action) {
   function move(direction, repeat, keyboard = false) {
     const active = document.activeElement
     const step = direction === 'left' || direction === 'up' ? -1 : 1
-    if (shade.hidden && !dock.contains(active)) return focus(expand)
+    if (shade.hidden && !dock.contains(active)) return focus(dockFocus)
     if (!guide.hidden) {
       scroller.scrollBy(0, step * scroller.clientHeight / 2)
       return
@@ -574,6 +595,7 @@ export function createControls(settings, action) {
     if (event.ctrlKey || event.metaKey) commit()
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
     const key = event.key.toLowerCase()
+    if (key === 'f' && !expand) return
     if (!beginInput(true, key !== 'm')) return event.preventDefault()
     if (key === 'tab') return tabKey(event)
     // The dock follows media-player keys even if the last click left
@@ -588,7 +610,7 @@ export function createControls(settings, action) {
       return
     }
     if (key === 'enter' && event.repeat) return event.preventDefault()
-    if (key === 'enter' && shade.hidden && !dock.contains(document.activeElement)) focus(expand)
+    if (key === 'enter' && shade.hidden && !dock.contains(document.activeElement)) focus(dockFocus)
     else if (key.startsWith('arrow')) {
       if (event.repeat) rangeKey = event.code || event.key
       move(key.slice(5), event.repeat)
@@ -674,7 +696,7 @@ export function createControls(settings, action) {
     if (shade.hidden) hide()
   })
   window.addEventListener('dblclick', event => {
-    if (event.target.id === 'hearth' && !status.asleep) command('fullscreen')
+    if (expand && event.target.id === 'hearth' && !status.asleep) command('fullscreen')
   })
   window.addEventListener('wheel', event => {
     if (event.target.id === 'hearth' && !event.ctrlKey && !status.asleep) {
@@ -688,12 +710,13 @@ export function createControls(settings, action) {
   }, {passive: true})
 
   function controller(key, repeat) {
+    if (key === 'fullscreen' && !expand) return
     const wasVisible = root.classList.contains('show')
     if (!beginInput(true)) return
     if (key.startsWith('arrow')) return move(key.slice(5), repeat)
     if (key === 'back') return back()
     if (key === 'select') {
-      if (shade.hidden && (!wasVisible || !dock.contains(document.activeElement))) focus(expand)
+      if (shade.hidden && (!wasVisible || !dock.contains(document.activeElement))) focus(dockFocus)
       else if (root.contains(document.activeElement)) document.activeElement.click()
       return
     }

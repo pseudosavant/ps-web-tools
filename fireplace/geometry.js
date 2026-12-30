@@ -73,33 +73,80 @@ function cross(a, b) {
 // Build an irregular split log in local space. A continuous seam along the
 // hidden side lets the relief and grain wrap without stretching at the ends.
 function billet(index, vertices, indices) {
-  const rings = 72, sides = 48
+  const rings = 72, sides = 56
   const start = vertices.length / 6
-  const phase = (index + 1) * 14.73
-  const {sin, cos, abs, PI} = Math
-  const profile = (theta, u) => {
-    const a = theta + phase + u * 0.21
-    const bulge = 1 + .038 * sin(17 * u + phase) + .026 * sin(23 * u + a * 3)
-    const bark = .046 * sin(a * 3) + .036 * cos(6 * a) + .019 * sin(a * 15) + .011 * sin(a * 22 + 8 * u)
-    // Split faces interrupted by a strip of bark.
-    const bevel = Math.max(1, 1.21 * cos(a), 1.08 * cos(a + 1.92), 1.14 * cos(a - 1.95))
-    return (bulge + bark) / bevel
+  // Directions of two cleaved faces and the cant of each saw cut. Positive
+  // cant exposes part of the end grain to the front of the hearth.
+  const [face, turn, left, right] = [
+    [1.94, -1.72, -.024, .034],
+    [4.26,  1.86,  .032, .016],
+    [2.32, -1.98,  .031,-.015],
+    [2.63, -1.82,  .067, .009],
+    [3.73,  1.75,  .033, .062],
+    [ .91,  1.67,  .041,-.022],
+    [2.18, -1.76, -.019, .043]
+  ][index]
+  function grain(j, k) {
+    let a = Math.imul(j + 131 * index, 374761393) ^ Math.imul(k + 1, 668265263)
+    a = Math.imul(a ^ (a >>> 13), 1274126177)
+    return ((a ^ (a >>> 16)) >>> 0) / 4294967296
   }
+  function strip(j, x) {
+    const k = Math.floor(x), f = x - k
+    return grain(j, k) * (1 - f) + grain(j, k + 1) * f
+  }
+  const rake = [.046 * (grain(2, 40) - .5), .049 * (grain(3, 41) - .5)]
+  const cant = (end, y, z) => rake[end] * y + (end ? -right : left) * z
+  const checks = [14 + Math.floor(12 * grain(0, 42)), 29 + Math.floor(13 * grain(1, 42))]
+  const extent = [.15 + .18 * grain(4, 43), .1 + .16 * grain(5, 43)]
+  const taper = (grain(6, 45) - .5) * .15
+  const twist = (grain(7, 45) - .5) * .29
+  const span = (a, b) => (vertices[a * 6 + 1] - vertices[b * 6 + 1]) ** 2
+    + (vertices[a * 6 + 2] - vertices[b * 6 + 2]) ** 2
+
   for (let i = 0; i <= rings; i++) {
     const u = i / rings
+    const end = u < .5 ? 0 : 1
+    const distance = Math.abs(u - end)
+    const rim = Math.max(0, 1 - distance * 16) ** 2
+    const check = Math.max(0, 1 - distance / extent[end])
+    const heading = face + twist * (u - .5)
+    const size = 1 + taper * (u - .5) + .036 * (strip(57, 3 * u) - .5)
     for (let j = 0; j <= sides; j++) {
-      const v = j / sides
-      const theta = 2 * PI * v
-      const edge = abs(u * 2 - 1) ** 20
-      const radius = profile(theta, u) * (1 - edge * .075)
-      const chip = .008 * sin(5 * theta + phase) + .005 * cos(theta * 19) + .014 * sin(2 * theta + 9 * u)
-      const x = u + edge * chip
-      const y = radius * sin(theta) + .065 * sin(7 * u + phase)
-      const z = -radius * cos(theta) + .05 * cos(6 * u + phase)
+      const col = j % sides
+      // Cluster vertices at the lips of a narrow drying check. Give it a
+      // broken path along the fibres and taper it out into the solid wood.
+      const offset = col - checks[end]
+      const lip = Math.abs(offset) <= 1
+      const drift = lip ? check * (.31 * (strip(58, u * 22) - .5) - .72 * offset) : 0
+      const v = (j + drift) / sides
+      const theta = 2 * Math.PI * (col + drift) / sides
+      const depth = offset === 0 ? check : 0
+      const a = theta - heading
+      const section = 1 / Math.max(1 / 1.036, Math.cos(a) / .776, Math.cos(a - turn) / .843)
+      const bark = Math.max(0, (section - .956) / .08)
+      // Long ridges follow the grain. Shorter overlapping plates break away
+      // on the bark, leaving the two split faces comparatively smooth.
+      const ridge = grain(col, 50) - .5
+      const patch = 70 + Math.floor(col / 3)
+      const plate = strip(patch, u * (9 + 9 * grain(patch, 56)) + grain(patch, 57))
+      const nick = strip(col, u * 35 + 3 * ridge)
+      const fibres = .028 * ridge + .021 * (strip(col, 5 * u) - .5)
+      const scales = .065 * ridge + .062 * (plate - .5) + .041 * (nick - .5)
+        - .24 * Math.max(0, .42 - plate - .24 * nick)
+      const chip = grain(col, 51 + end)
+      const radius = size * section + fibres + bark * scales
+        - rim * (.022 + .066 * chip) - .155 * depth
+      const y = radius * Math.sin(theta), z = -radius * Math.cos(theta)
+      const rough = rim * (.013 * (chip - .35) + .015 * depth)
+      const x = u + (1 - u) * cant(0, y, z) + u * cant(1, y, z) + (end ? -rough : rough)
       vertices.push(x, y, z, u, v, 0)
       if (i && j) {
         const d = start + i * (sides + 1) + j, b = d - sides - 1
-        indices.push(b - 1, b, d, d, d - 1, b - 1)
+        // Join the nearer lips of a flake instead of giving every ridge
+        // the same diagonal crease.
+        if (span(b - 1, d) < span(b, d - 1)) indices.push(b - 1, b, d, d, d - 1, b - 1)
+        else indices.push(b - 1, b, d - 1, b, d, d - 1)
       }
     }
   }
@@ -108,13 +155,24 @@ function billet(index, vertices, indices) {
     const ring = start + end * rings * (sides + 1)
     const cap = end * 2 - 1
     vertices.push(end, 0, 0, end, .5, cap)
-    for (let j = 0; j <= sides; j++) {
-      const k = 6 * (ring + j)
-      const y = vertices[k + 1], z = vertices[k + 2]
-      // Reuse the exact bark coordinates for displacement at the cut.
-      // The shader projects the rings separately from the y,z position.
-      vertices.push(vertices[k], y, z, end, j / sides, cap)
-      if (j) indices.push(center, center + j, center + j + 1)
+    // Inset rings keep the saw cut planar behind the chipped rim. The
+    // drying check runs partway into the heartwood as a shallow V.
+    for (const r of [.3, .62, .86, 1]) {
+      for (let j = 0; j <= sides; j++) {
+        const k = 6 * (ring + j)
+        const y = vertices[k + 1] * r, z = vertices[k + 2] * r
+        const slit = j === checks[end] ? .038 * (r - .3) : 0
+        // Match both position and displacement UV at the shared edge.
+        const x = r === 1 ? vertices[k] : end + cant(end, y, z) - cap * slit
+        const d = vertices.length / 6, b = d - sides - 1
+        vertices.push(x, y, z, end, vertices[k + 4], cap)
+        if (!j) continue
+        if (r === .3) {
+          if (end) indices.push(center, d - 1, d)
+          else indices.push(center, d, d - 1)
+        } else if (end) indices.push(b - 1, d - 1, d, d, b, b - 1)
+        else indices.push(b - 1, b, d, d, d - 1, b - 1)
+      }
     }
   }
 }
