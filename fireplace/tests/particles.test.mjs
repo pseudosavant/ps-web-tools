@@ -64,10 +64,19 @@ test('one pop shares a hot patch and follows the actual worn radius', () => {
   assert.ok(Math.max(...offsets)-Math.min(...offsets) <= .018001)
 })
 
-test('a rear log releases sparks at its depth, with a brief impact flare', () => {
+function rearImpact(t, seed) {
+  t.mock.method(Math, 'random', () => {
+    seed = (Math.imul(seed,1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  })
   const r = scene()
   queueBurst(r,'log',.85,0,0)
   emitSparks(r)
+  return r
+}
+
+test('a rear log releases sparks at its depth, with a brief impact flare', t => {
+  const r = rearImpact(t,831)
   assert.equal(r.particles.length,35)
   assert.ok(r.particles.every(p => p.z < 0 && p.z > -.27 && p.flash > 0))
   const spark = r.particles[0]
@@ -85,6 +94,25 @@ test('a rear log releases sparks at its depth, with a brief impact flare', () =>
   stepParticles(r,0,{...normal,fade:0})
   assert.ok(before[8] > 0)
   assert.equal(r.vertices[8],0)
+})
+
+test('a glancing impact redirects upward motion toward the viewer without jumping in depth', t => {
+  const r = rearImpact(t,832)
+  const spark = r.particles[0]
+  const { z, vy, vz, flash } = spark
+  for (let i = 0; i < 10; i++) {
+    const before = spark.z
+    r.time += .01
+    stepParticles(r,.01,normal)
+    if (!i) {
+      assert.ok(spark.vy < vy && spark.vz > vz)
+    }
+    assert.ok(spark.z > before && spark.z - before < .007)
+    assert.ok(spark.z < 0)
+  }
+  // This launch travels farther than a slow rebound in the first 100 ms.
+  assert.ok(spark.z - z > .05)
+  assert.ok(spark.flash < .2 * flash)
 })
 
 function trail(hz, air) {
