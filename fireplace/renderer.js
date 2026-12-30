@@ -254,6 +254,7 @@ export class Renderer {
     this.vertices = particleVertices()
     this.nextSpark = 0
     this.warm = true
+    this.gasPhase = 0
   }
 
   async init() {
@@ -606,6 +607,8 @@ export class Renderer {
     for (let j=0;j<steps;j++) {
       this.env[0] = (this.time - (steps-1-j)*step) % 5000
       gl.uniform4fv(volume.env,this.env)
+      this.gasPhase = (this.gasPhase + .61803398875) % 1
+      gl.uniform1f(volume.phase,this.gasPhase)
       gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
       for (let i=0;i<this.fresh.targets.length;i++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER,this.fresh.targets[i])

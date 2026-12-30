@@ -49,6 +49,7 @@ uniform float dt;
 uniform bool blocks;
 uniform ivec3 batch; // first slice and two packed lists of active sections
 uniform float dz;
+uniform float phase;
 uniform vec4 bounds;
 
 vec3 ray(vec2 p,float z) {
@@ -73,7 +74,7 @@ vec4 sampleGas(vec3 back) {
     vec3 correction = .5*(gas.rgb*(2.*dot(weight,vec3(1.)))-mat3(sx,sy,sz)*weight);
     vec3 limit = min(.21*gas.rgb,vec3(.038,.018,.035));
     // Short steps resample the volume more often per second.
-    gas.rgb += clamp(correction,-limit,limit)*(.35+.21*sat(2.-120.*dt));
+    gas.rgb += clamp(correction,-limit,limit)*(.35+.14*sat(2.-120.*dt));
   }
   return gas;
 }
@@ -189,14 +190,22 @@ vec4 evolve(float plane) {
 
   // Soot builds slowly on the fuel side of the reaction zone. Stop
   // replenishing it in spent gas and let it oxidize in the rising flow.
-  float activeGas = smoothstep(.002,.052,vapour);
-  float target = heat*(1.14-.88*smoothstep(.088,.38,vapour));
+  // Evaluate soot formation halfway through the reaction. The
+  // freshly released gas sets a lower bound throughout the step.
+  float midFuel = max(.42*fuel,gas.g-.5*burn);
+  float midHeat = max(.71*fuel,.5*(heat+gas.r));
+  float activeGas = smoothstep(.002,.052,midFuel);
+  float target = midHeat*(1.14-.88*smoothstep(.088,.38,midFuel));
   float grow = dt*21.*activeGas;
   float fade = dt*(1.4+air)*(1.-activeGas);
   float soot = max(0.,gas.b+(grow*(target-gas.b)-fade*(gas.b+.22))/(1.+.5*(grow+fade)));
   float smoke = max(gas.a-dt*.42,soot*(.39+.42*g.z));
   float border = smoothstep(.0,.075,q.y)*smoothstep(.0,.07,min(q.z,1.-q.z));
-  return vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
+  vec4 result = vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
+  // Round fractional changes across cells and steps. Otherwise a
+  // trace of vapour can survive indefinitely in an 8-bit texture.
+  float offset = fract(dot(gl_FragCoord.xy,vec2(.75487767,.5698403)) + plane*.37 + phase);
+  return floor(result*255. + offset)/255.;
 }
 void main() {
   float slice = float(batch.x);

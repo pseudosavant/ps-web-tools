@@ -437,6 +437,31 @@ test('switching anti-aliasing releases attachments and reuses the fire simulatio
   assert.equal(buffers.size,0)
 })
 
+test('gas rounding advances once per transport step across all depth batches', () => {
+  const values = []
+  const gl = new Proxy({
+    uniform1f(name,value) {
+      if (name === 'phase') values.push(value)
+    }
+  },{get(object,name) { return object[name] ?? (() => {}) }})
+  const r = new Renderer(gl,defaults)
+  r.volume = {phase:'phase'}
+  r.gas = r.fresh = {width:160,height:112,depth:24,targets:[1,2,3,4,5,6]}
+  r.warm = false
+  r.transport(0)
+  assert.equal(values.length,0)
+  r.transport(.08)
+  assert.equal(values.length,2)
+  for (let i=2; i<144; i++) r.transport(1/144)
+  assert.equal(values.length,144)
+  assert.ok(values.every(x => x >= 0 && x < 1))
+  // Small fractions must make progress over time, including at high refresh.
+  for (const drop of [.1,.2,.4,.75]) {
+    const lost = values.filter(x => x < drop).length
+    assert.ok(Math.abs(lost - drop*values.length) < 2)
+  }
+})
+
 test('a paused resize rebinds the tracer texture without stepping the gas', () => {
   const bindings = []
   const gl = {TEXTURE_2D:3553,bindTexture: (...args) => bindings.push(args)}
