@@ -361,12 +361,32 @@ export function bedHeight(x,z) {
   return .081 + .068*Math.max(0,1-r2)
 }
 
+// Narrow strips of the bed limit the search to nearby chips at startup.
+function bedBand(z) {
+  return Math.max(0,Math.min(31,Math.floor(16+32*z)))
+}
+
+// Store the contact shade below -1 in the mound's material coordinate.
+// Nonnegative values on the loose chips specify heat.
+function ashCover(chips,x,z) {
+  let cover = 0
+  const row = chips[bedBand(z)]
+  for (const chip of row) {
+    const dx = x-chip.x, dz = z-chip.z
+    if (Math.abs(dx)>chip.reach) continue
+    const along = (dx*chip.c+dz*chip.s)*chip.long
+    const across = (dz*chip.c-dx*chip.s)*chip.short
+    cover = Math.max(cover,1.4-along*along-across*across)
+  }
+  return -1-Math.min(1,cover)
+}
+
 // The mound under the grate buries the bases of the loose fragments.
 // Give it a ragged edge and real depth to intercept flames near the floor.
-function mound(vertices,indices,random) {
+function mound(vertices,indices,random,chips) {
   const rings = 52, sides = 204
   const center = vertices.length/6
-  vertices.push(0,bedHeight(0,.028),.028,-1,.5,0)
+  vertices.push(0,bedHeight(0,.028),.028,ashCover(chips,0,.028),.5,0)
   for (let i=1; i<=rings; i++) {
     const r = i/rings
     for (let j=0; j<sides; j++) {
@@ -374,7 +394,7 @@ function mound(vertices,indices,random) {
       const edge = 1 + .019*Math.sin(11*a) + .012*Math.sin(27*a) + .009*Math.sin(41*a)
       const x = .609*r*Math.cos(a)*edge
       const z = .028+.405*r*Math.sin(a)*edge
-      vertices.push(x,bedHeight(x,z)+.006*(random()-.5),z,-1,random(),r)
+      vertices.push(x,bedHeight(x,z)+.006*(random()-.5),z,ashCover(chips,x,z),random(),r)
     }
   }
   for (let j=0; j<sides; j++) indices.push(center,center+1+(j+1)%sides,center+1+j)
@@ -392,6 +412,7 @@ function mound(vertices,indices,random) {
 // Shards of clinker break up the bed. The elliptical distribution
 // has a glowing, high center and trails off into scattered ash at the sides.
 function fragments(vertices, indices) {
+  const chips = Array.from({length:32},()=>[])
   let seed = 736
   const random = () => {
     seed = (Math.imul(1664525,seed) + 1013904223) >>> 0
@@ -402,28 +423,35 @@ function fragments(vertices, indices) {
     const r = Math.sqrt(random())
     const x = .552 * Math.cos(a) * r, z = .091 + .325 * Math.sin(a) * r
     const y = bedHeight(x,z)
-    const size = .005 + .020 * random() ** 2
-    const shape = .85 + 1.32 * random()
+    const size = .006 + .024 * random() ** 2.4
+    // The iron bars limit the height of the largest chips.
+    const crown = Math.min(.166-y,size*(.72 + .29*Math.sin(21*x+13*z)**2))
+    const shape = .91 + 1.63 * random()
     const spin = 2 * Math.PI * random()
     const heat = .45 + random() * .65 - .44 * r * r
     const s = Math.sin(spin), c = Math.cos(spin)
     const v = vertices.length / 6
+    const long = size*shape*1.2+.007, short = size*1.25+.007
+    const reach = 1.2*Math.max(long,short)
+    const chip = {x,z,c,s,reach,long:1/long,short:1/short}
+    for (let j=bedBand(z-reach); j<=bedBand(z+reach); j++) chips[j].push(chip)
     for (let row = 0; row < 3; row++) {
       for (let j = 0; j < 7; j++) {
         const t = j * (Math.PI * 2 / 7) + .22 * row
-        const radius = size * (.67 + .55 * random()) * (row === 2 ? .54 : row ? .93 : 1)
+        const radius = size * (.67 + .55 * random()) * (row === 2 ? .63 : row ? .93 : 1)
         const dx = Math.cos(t) * radius * shape, dz = Math.sin(t) * radius
-        const slope = row === 0 ? 1 : row === 1 ? .89 : .44
-        vertices.push(x + c*dx - s*dz, y + size * (row * .55 + random() * .34 - .75) - .003,
+        const slope = row === 0 ? 1 : row === 1 ? .95 : .53
+        const level = (row-1)*.65 + random() * .37 - .12
+        vertices.push(x + c*dx - s*dz, Math.max(.080,y + (level < 0 ? size : crown)*level),
           z + s*dx + c*dz, heat, slope*Math.cos(t+spin), slope*Math.sin(t+spin))
         const k = v + row*7 + j, next = v + row*7 + (j + 1) % 7
-        if (row === 2) indices.push(k,next,v+21)
+        if (row === 2) indices.push(k,v+21,next)
         else indices.push(k, k+7, next, k+7, next+7, next)
       }
     }
-    vertices.push(x, y + size * .75 - .003, z, heat, 0, 0)
+    vertices.push(x+.24*c*size, y + crown, z+.24*s*size, heat, 0, 0)
   }
-  mound(vertices,indices,random)
+  mound(vertices,indices,random,chips)
 }
 
 export function buildGeometry() {

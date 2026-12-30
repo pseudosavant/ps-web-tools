@@ -705,9 +705,9 @@ export class Renderer {
       const count = this.sections.cuts[i] === 1 ? part.intact : part.count
       gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,part.offset)
     }
-    gl.disable(gl.CULL_FACE)
     gl.uniform4f(solid.cutProfile,0,0,0,4)
     gl.drawElements(gl.TRIANGLES,bed.count,gl.UNSIGNED_SHORT,bed.offset)
+    gl.disable(gl.CULL_FACE)
     gl.bindVertexArray(null)
     // A pair of strips shares the exact same arch edge at both depths.
     this.use(this.room)

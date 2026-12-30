@@ -65,6 +65,27 @@ test('all log, iron and coal triangles fit the unsigned short element buffer', (
   assert.equal(count,indices.length)
 })
 
+test('loose coals have outward-facing caps and fit between the hearth and grate', () => {
+  const {vertices,indices,parts} = buildGeometry()
+  const {offset,count} = parts.at(-1)
+  let crowns = 0
+  const peak = v => vertices[v+4] === 0 && vertices[v+5] === 0
+  for (let k = offset/2; k < offset/2+count; k+=3) {
+    const a = indices[k]*6, b = indices[k+1]*6, c = indices[k+2]*6
+    if (vertices[a+3] < 0) continue
+    for (const v of [a,b,c]) {
+      assert.ok(vertices[v+1] >= Math.fround(.08) && vertices[v+1] < .1665)
+    }
+    if (peak(a) || peak(b) || peak(c)) {
+      const dx = vertices[b]-vertices[a], dz = vertices[b+2]-vertices[a+2]
+      const normalY = dz*(vertices[c]-vertices[a])-dx*(vertices[c+2]-vertices[a+2])
+      assert.ok(normalY > 0)
+      crowns++
+    }
+  }
+  assert.ok(crowns > 0)
+})
+
 test('fresh fuel, spent slots and moving supports do not create orphaned flames', () => {
   const r = new Renderer(null,defaults)
   const f = new Fire(undefined, () => .5)

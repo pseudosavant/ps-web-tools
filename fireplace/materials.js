@@ -34,6 +34,21 @@ uniform float opening;
 uniform float lining;
 uniform float arch;
 
+// Intersect the viewing ray with the floor at the edge of the ash.
+// A tightly shaded contact merges into a wider penumbra on the hearth.
+float groundShade(vec2 p) {
+  if (p.y < -.09 || p.y > .15 || abs(p.x) > .83) return 1.;
+  float w = .419 / (.5-p.y);
+  vec2 floorXZ = vec2(p.x*w,3.1*(1.-w));
+  float radius = length((floorXZ-vec2(0.,.028))/vec2(.609,.405));
+  vec4 dust = noise4(floorXZ*vec2(5.,2.5));
+  float edge = smoothstep(.91,1.26,radius+.12*(dust.g-.5));
+  float grit = smoothstep(.62,.885,dust.z+.25*(dust.r-.5));
+  edge *= 1.-.34*grit*(1.-smoothstep(1.06,1.37,radius));
+  float foot = length((abs(floorXZ-vec2(0.,.405))-vec2(.49,0.))*vec2(18.,11.));
+  return (.31+.69*edge)*(.31+.69*smoothstep(.2,1.15,foot));
+}
+
 vec3 roomColor(vec2 p) {
   vec2 st = plate.xy + p * vec2(.5625,1.) * plate.z;
   vec3 diffuse = texture(exterior,st).rgb;
@@ -72,7 +87,8 @@ void main() {
   float lintel = opening - arch * sq(p.x / plate.w);
   float edgeDist = min(min(p.y,lintel - p.y),plate.w - abs(p.x));
   float interior = smoothstep(.0,.052,edgeDist);
-  vec3 room = interior < 1. ? roomColor(p) : vec3(0.);
+  float ground = groundShade(p);
+  vec3 room = interior < 1. ? roomColor(p)*ground : vec3(0.);
   if (interior <= 0.) {
     result = vec4(room,0.);
     return;
@@ -113,8 +129,7 @@ void main() {
   float scatter = smoothstep(.3,.86,coal.r) * heat * heat;
   ember += vec3(.24,.174,.043) * scatter + vec3(.24,.063,.009) * heat;
   color = mix(color * (1. - .43 * mask), max(cold, ember) * shade, mask);
-  float foot = length((vec2(abs(p.x),p.y) - vec2(.57,.026)) * vec2(11.,43.));
-  color *= 1. - .79 * (1. - smoothstep(0.,1.,foot));
+  color *= mix(ground,1.,mask);
   result = vec4(mix(room,color,interior),0.);
 }`
 
@@ -265,37 +280,52 @@ void main() {
   float lamp = .65 * mix(light.x,light.z,p.x + .5) + .36 * nearest.w;
   vec3 fireColor = vec3(1.,.49,.19);
   if (cutProfile.w > 3.5) {
-    vec4 ash = noise4(p * vec2(6.,13.));
-    float grain = noise4(p * 23.).b;
-    float pulse = noise4(p * 1.84 + vec2(.031,-.019)*t).r;
+    // Anchor the changing light to the topography of the bed.
+    vec2 bed = vec2(world.x/1.29+.5,.55-world.z);
+    vec4 ash = noise4(world.xz * vec2(5.,6.));
+    float grain = noise4(world.xz * 15.).b;
+    float pulse = noise4(world.xz * 1.26 + vec2(.031,-.019)*t).r;
+    float direct = nearest.w / (.61 + 2.7*dot(toGas,toGas));
     if (st.x < -.5) {
-      vec2 bed = vec2(world.x/1.29+.5,.55-world.z);
       vec3 c = texture(clinker,bed).rgb;
       float front = smoothstep(.68,1.,st.z);
       float crust = smoothstep(.42,.84,.47*st.y+.53*grain+.19*front-.27*c.g);
       float glow = coals*(1.04 + .61*(pulse-.5) + .42*(ash.g-.5)) * (1.-.77*front);
       vec3 color = c * vec3(1.22,.91,.68)*glow;
       color += vec3(.36,.13,.021)*glow*glow*(.65+c.r);
-      color *= .73 + .4*abs(n.z) + .16*st.y;
-      color = mix(color,vec3(.31,.27,.25)*(.09+lamp+.42*lit),.72*crust);
+      float diffuse = direct*sat(dot(n,direction));
+      color *= .76 + .29*diffuse + .16*st.y;
+      vec3 gray = vec3(.27,.23,.215)*(.09+.52*lamp+.23*lit+vec3(1.,.78,.59)*diffuse);
+      color = mix(color,gray,.84*crust);
       color += .084*c*(.43+lamp);
-      color = mix(color,vec3(.17,.077,.038)*lamp,smoothstep(.94,1.,st.z));
+      color *= 1.+.39*(st.x+1.);
+      color = mix(color,vec3(.10,.055,.032)*lamp,smoothstep(.90,1.,st.z));
       result = vec4(color,(world.z+.65)/1.4);
       return;
     }
-    vec3 flake = normalize(mix(n,radial,.72));
+    vec3 flake = normalize(mix(n,radial,.33));
     float top = max(0.,flake.y);
     float dust = smoothstep(.29,.82,.53*ash.x+.47*grain+.19*top-.16*st.x);
-    float heat = sat(st.x + .35*pulse + .16*ash.y - .23*top - .26*grain) * coals;
-    vec3 color = vec3(.047,.035,.032) + vec3(.76,.64,.56) * top * dust * .44;
-    color *= (.18 + .67*lamp + .63*lit) * (.62 + .54*ash.w);
-    vec2 bed = vec2(p.x / 1.38 + .5,(p.y - .004) * 3.98);
-    vec3 shard = texture(clinker,bed + vec2(.07 * st.x, .28 + .046 * st.y)).rgb;
-    float recess = 1.-.74*dust*top;
-    color += shard * vec3(1.05,.79,.59) * (.17 * coals + heat) * recess;
-    color += vec3(.75,.33,.1) * heat * heat * vec3(1., heat, heat * heat) * recess;
-    color += vec3(.38,.161,.033) * heat * smoothstep(.38,.95,ash.g + .42 * heat);
-    color *= .67 + .33 * smoothstep(0.,.44,st.y);
+    float heat = sat(st.x + .43*pulse + .23*ash.y - .39*top - .32*grain) * coals;
+    float diffuse = direct*sat(dot(flake,direction));
+    vec3 color = vec3(.047,.035,.032) + vec3(.61,.54,.47) * top * dust * .44;
+    color *= (.15 + .42*lamp + .41*lit + vec3(1.33,.87,.56)*diffuse) * (.48 + .81*ash.w);
+    // These chips have the same cracked skin as the parent wood.
+    // Tilt the grain to leave a continuous pattern over the crown.
+    float bias = (fract(st.x*47.1)-.5)*2.1;
+    vec2 face = mat2(1.,bias,-bias,1.)*(world.xz*vec2(.97,1.72) + world.y*vec2(.67,-1.77));
+    vec2 crustUV = face + st.x*vec2(.87,.19) + .012*ash.zw + .004*grain;
+    vec4 plate = textureGrad(charcoal,fract(crustUV),dFdx(face),dFdy(face));
+    float recess = 1.-.86*dust*top;
+    float rim = smoothstep(.76,1.,length((world.xz-vec2(0.,.028))/vec2(.609,.405)));
+    heat *= 1.-.58*rim;
+    float crack = sat(.96*plate.r+.26*(1.-plate.a))*smoothstep(.13,.75,ash.b);
+    color *= .27 + 1.51*plate.g + .89*plate.b;
+    float scar = (.61+.45*plate.g+.37*plate.b+.64*crack)*heat;
+    scar += (.235+.53*crack)*coals*(1.-.73*rim);
+    vec3 glow = vec3(1.28,.37,.064)*vec3(1.,scar,scar*scar);
+    color += glow*scar*scar*recess;
+    color *= (.46 + .54*smoothstep(.0,.62,st.y)) * mix(1.,.74,rim);
     result = vec4(color,(world.z+.65)/1.4);
     return;
   }
