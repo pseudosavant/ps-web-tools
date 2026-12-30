@@ -1,4 +1,4 @@
-import { defaults } from './settings.js'
+import { defaults, framePercent } from './settings.js'
 
 const paths = {
   log: 'M10 4 4 10.5C.4 14 5.5 23 10 20l10-9c.7-.7 1-1.6 1-2.5M4 10.5c4-3 10 5 6 9.5m-4-6c1.1-.9 3 2 2 2.9M10 12l3-3m4-7v6m-3-3h6',
@@ -29,10 +29,10 @@ function choices(key, label, options) {
     </div></div>`
 }
 
-function slider(key, label, min = 0, max = 100) {
+function slider(key, label, min = 0, max = 100, step = 1) {
   return `<label class="field" data-row>
     <span><span id="label-${key}">${label}</span><span data-value="${key}" aria-hidden="true"></span></span>
-    <input type="range" data-key="${key}" min="${min}" max="${max}" aria-labelledby="label-${key}">
+    <input type="range" data-key="${key}" min="${min}" max="${max}" step="${step}" aria-labelledby="label-${key}">
     </label>`
 }
 
@@ -102,8 +102,8 @@ function markup() {
             <div class="choices framing" data-row role="group" aria-label="Framing presets">
               <button data-cmd="mantel">Mantel</button><button data-cmd="hearth">Hearth</button><button data-cmd="closeup">Fire</button>
             </div>
-            ${slider('frameX', 'Horizontal framing')}
-            ${slider('frameY', 'Vertical framing')}
+            ${slider('frameX', 'Horizontal framing', 0, 100, .01)}
+            ${slider('frameY', 'Vertical framing', 0, 100, .01)}
             <div data-row id="reset-frame">${button('frame', 'Reset framing', 'restart')}</div>
             ${slider('brightness', 'Brightness', 50, 150)}
             <p>Pinch or scroll to zoom. Drag to frame the fire. Double-click for full screen.</p>
@@ -178,6 +178,59 @@ function setButton(button, symbol, label) {
   setText(button.querySelector('span'), label)
 }
 
+const closeupY = { brick: 28, stone: 32, steel: 38, stove: 26 }
+function preset(name, scene) {
+  return {
+    zoom: name === 'closeup' ? 245 : name === 'hearth' ? 162 : defaults.zoom,
+    frameX: defaults.frameX,
+    frameY: name === 'closeup' ? closeupY[scene] : defaults.frameY
+  }
+}
+
+function matchesFrame(a, b) {
+  return a.zoom === b.zoom && a.frameX === b.frameX && a.frameY === b.frameY
+}
+
+// Pixels available for panning on each axis, including portrait at 100%.
+function overflow(width, height, zoom) {
+  const scale = Math.max(width / 16, height / 9) * zoom / 100
+  return [16 * scale - width, 9 * scale - height]
+}
+
+// Follow the same point on the hearth through a pan or pinch. The renderer
+// measures framing from the left and bottom edges of the magnified room.
+export function gestureFrame(start, point, width, height) {
+  const ratio = start.distance ? point.distance / start.distance : 1
+  const zoom = Math.max(100, Math.min(450, Math.round(start.zoom * ratio)))
+  const [beforeX, beforeY] = overflow(width, height, start.zoom)
+  const [afterX, afterY] = overflow(width, height, zoom)
+  const scale = zoom / start.zoom
+  const x = (start.x + start.frameX * beforeX / 100) * scale - point.x
+  const y = (height - start.y + start.frameY * beforeY / 100) * scale - (height - point.y)
+  return {
+    zoom,
+    frameX: afterX < 1 ? start.frameX : framePercent(100 * x / afterX),
+    frameY: afterY < 1 ? start.frameY : framePercent(100 * y / afterY)
+  }
+}
+
+// A D-pad tap travels about 1% of the visible picture at high zoom.
+// Holding the direction moves faster. Keep keyboard arrows fine-grained.
+export function nudgeFrame(settings, key, direction, width, height, repeat, keyboard) {
+  const [x, y] = overflow(width, height, settings.zoom)
+  const travel = key === 'frameX' ? x / width : y / height
+  const visible = keyboard ? .5 : repeat ? 5 : 1
+  const step = Math.min(keyboard ? 1 : 5, visible / Math.max(travel, .01))
+  return framePercent(settings[key] + direction * step)
+}
+
+// Retain fractional trackpad motion between events. A typical wheel notch
+// is 100 CSS pixels or three lines, both worth five percentage points.
+export function wheelZoom(zoom, delta, mode) {
+  const change = delta * (mode === 1 ? 5 / 3 : mode === 2 ? 15 : .05)
+  return Math.max(100, Math.min(450, zoom - Math.max(-15, Math.min(15, change))))
+}
+
 export function createControls(settings, action) {
   const root = document.getElementById('ui')
   root.innerHTML = markup()
@@ -189,6 +242,7 @@ export function createControls(settings, action) {
   const stats = find('.stats')
   const fields = [...root.querySelectorAll('[data-key]')]
   const tabs = [...root.querySelectorAll('[role=tab]')]
+  const presets = [...root.querySelectorAll('.framing button')]
   const expand = find('[data-cmd=fullscreen]')
   const audio = find('[data-cmd=sound]')
   const audioInfo = find('#audio-info')
@@ -205,6 +259,7 @@ export function createControls(settings, action) {
   let holding = false
   let adjusting = false
   let rangeKey
+  let wheelTimer, wheelPosition
 
   function hide() {
     clearTimeout(timer)
@@ -230,19 +285,18 @@ export function createControls(settings, action) {
     if (!timer && shade.hidden && !holding) timer = setTimeout(checkIdle, idleMs)
   }
 
-  // CSS pixels outside the viewport at this zoom. The axes are independent
-  // so a phone in portrait can still pan at minimum zoom.
-  function overflow() {
-    const scale = Math.max(innerWidth / 16, innerHeight / 9) * settings.zoom / 100
-    return [16 * scale - innerWidth, 9 * scale - innerHeight]
-  }
-
   function framingControls() {
-    const [x,y] = overflow()
-    find('[data-key=frameX]').parentElement.hidden = x < 1
-    find('[data-key=frameY]').parentElement.hidden = y < 1
-    find('#reset-frame').hidden = settings.zoom === defaults.zoom &&
-      settings.frameX === defaults.frameX && settings.frameY === defaults.frameY
+    const [x,y] = overflow(innerWidth, innerHeight, settings.zoom)
+    const active = document.activeElement
+    const horizontal = find('[data-key=frameX]')
+    const vertical = find('[data-key=frameY]')
+    if ((x < 1 && active === horizontal) || (y < 1 && active === vertical)) focus(find('[data-key=zoom]'))
+    horizontal.parentElement.hidden = x < 1
+    vertical.parentElement.hidden = y < 1
+    find('#reset-frame').hidden = matchesFrame(settings, defaults)
+    for (const button of presets) {
+      button.setAttribute('aria-pressed', matchesFrame(settings, preset(button.dataset.cmd, settings.scene)))
+    }
   }
   window.addEventListener('resize',framingControls)
 
@@ -339,9 +393,12 @@ export function createControls(settings, action) {
   }
 
   function commit() {
+    clearTimeout(wheelTimer)
+    wheelTimer = wheelPosition = undefined
     if (!adjusting) return
     adjusting = false
     action('commit')
+    if (shade.hidden) renderValues()
   }
 
   function focus(element) {
@@ -418,12 +475,7 @@ export function createControls(settings, action) {
       case 'hearth':
       case 'closeup':
       case 'frame':
-        for (const key of ['zoom','frameX','frameY']) settings[key] = defaults[key]
-        if (name === 'hearth') settings.zoom = 162
-        if (name === 'closeup') {
-          settings.zoom = 245
-          settings.frameY = {brick:28,stone:32,steel:38,stove:26}[settings.scene]
-        }
+        Object.assign(settings, preset(name, settings.scene))
         action('change','zoom',true)
         renderValues()
         if (name === 'frame') focus(find('[data-key=zoom]'))
@@ -453,7 +505,7 @@ export function createControls(settings, action) {
   })
   root.addEventListener('focusin', reveal)
 
-  function move(direction, repeat) {
+  function move(direction, repeat, keyboard = false) {
     const active = document.activeElement
     const step = direction === 'left' || direction === 'up' ? -1 : 1
     if (shade.hidden && !dock.contains(active)) return focus(expand)
@@ -467,11 +519,17 @@ export function createControls(settings, action) {
     if (!row || !container.contains(row)) return focus(container.querySelector('button'))
     if (!shade.hidden && (direction === 'up' || direction === 'down')) {
       const rows = [...container.querySelectorAll('[data-row]')].filter(el => el.offsetHeight)
-      return focus(cycle(rows, row).querySelector('input,button:not([tabindex="-1"]):not([hidden])'))
+      const next = cycle(rows, row)
+      return focus(next.querySelector('[aria-pressed=true]') ||
+        next.querySelector('input,button:not([tabindex="-1"]):not([hidden])'))
     }
     const {key} = active.dataset
     if (active.type === 'range') {
-      adjust(key, Math.max(Number(active.min), Math.min(Number(active.max), settings[key] + step * 5)))
+      if (key === 'frameX' || key === 'frameY') {
+        adjust(key, nudgeFrame(settings, key, step, innerWidth, innerHeight, repeat, keyboard))
+      } else {
+        adjust(key, Math.max(Number(active.min), Math.min(Number(active.max), settings[key] + step * 5)))
+      }
     } else if (active.classList.contains('toggle')) {
       change(key, key === 'muted' ? step < 0 : step > 0, !repeat)
     } else {
@@ -493,6 +551,7 @@ export function createControls(settings, action) {
   }
 
   function beginInput(keys, unlock = true) {
+    if (wheelTimer) commit()
     keyboardFocus = keys
     root.classList.toggle('keys', keys)
     if (status.asleep) {
@@ -506,6 +565,7 @@ export function createControls(settings, action) {
 
   const shortcuts = {f:'fullscreen', m:'sound', d:'diagnostics', l:'log', s:'stoke', r:'restart', ',':'settings', '?':'help', ' ':'pause'}
   window.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey) commit()
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
     const key = event.key.toLowerCase()
     if (!beginInput(true, key !== 'm')) return event.preventDefault()
@@ -515,6 +575,10 @@ export function createControls(settings, action) {
     if (key === ' ' && !shade.hidden && event.target.tagName === 'BUTTON') return
     if (event.target.type === 'range' && ['arrowleft','arrowright','home','end','pageup','pagedown'].includes(key)) {
       rangeKey = event.code || event.key
+      if (key.startsWith('arrow') && ['frameX','frameY'].includes(event.target.dataset.key)) {
+        move(key.slice(5), event.repeat, true)
+        event.preventDefault()
+      }
       return
     }
     if (key === 'enter' && event.repeat) return event.preventDefault()
@@ -540,30 +604,31 @@ export function createControls(settings, action) {
 
   // A graphics recovery may replace the canvas while the controls live on.
   const pointers = new Map()
-  let pinch, drag
+  let gesture
   const isAudioControl = event => event.target.closest?.('[data-cmd=sound], [data-key=muted]')
-  function distance() {
+  function midpoint() {
     const [a, b] = pointers.values()
-    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+    if (!b) return { x: a.clientX, y: a.clientY, distance: 0 }
+    return {
+      x: (a.clientX + b.clientX) / 2,
+      y: (a.clientY + b.clientY) / 2,
+      distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+    }
   }
-  function beginDrag() {
-    const [p] = pointers.values()
-    const [x,y] = overflow()
-    drag = {x,y,start:p,left:settings.frameX,bottom:settings.frameY}
+  function beginGesture() {
+    const { zoom, frameX, frameY } = settings
+    gesture = pointers.size ? { ...midpoint(), zoom, frameX, frameY } : null
   }
-  function pan(event) {
-    const dx = event.clientX - drag.start.clientX
-    const dy = event.clientY - drag.start.clientY
-    if (!drag.moved && Math.hypot(dx,dy) < 5) return
-    drag.moved = true
-    const percent = value => Math.max(0,Math.min(100,Math.round(value)))
-    const x = drag.x < 1 ? drag.left : percent(drag.left - 100 * dx / drag.x)
-    const y = drag.y < 1 ? drag.bottom : percent(drag.bottom + 100 * dy / drag.y)
-    if (x === settings.frameX && y === settings.frameY) return
-    settings.frameX = x
-    settings.frameY = y
+  function moveGesture() {
+    const point = midpoint()
+    if (!gesture.distance && !gesture.moved && Math.hypot(point.x - gesture.x, point.y - gesture.y) < 5) return
+    gesture.moved = true
+    const frame = gestureFrame(gesture, point, innerWidth, innerHeight)
+    if (matchesFrame(settings, frame)) return
+    const key = frame.zoom === settings.zoom ? 'frame' : 'zoom'
+    Object.assign(settings, frame)
     adjusting = true
-    action('change','frame',false)
+    action('change', key, false)
   }
   window.addEventListener('pointerdown', event => {
     holding = true
@@ -573,22 +638,18 @@ export function createControls(settings, action) {
     if (event.target.id === 'hearth' && event.button === 0) {
       event.target.setPointerCapture(event.pointerId)
       pointers.set(event.pointerId, event)
-      if (pointers.size === 1) beginDrag()
-      if (pointers.size === 2) pinch = {distance: distance(), zoom: settings.zoom}
+      beginGesture()
     }
   })
   window.addEventListener('pointermove', event => {
     if (pointers.has(event.pointerId)) {
       pointers.set(event.pointerId, event)
-      if (pointers.size === 1) pan(event)
-      if (pointers.size === 2 && pinch?.distance > 0) {
-        adjust('zoom', Math.max(100, Math.min(450, Math.round(pinch.zoom * distance() / pinch.distance))))
-      }
+      moveGesture()
     } else if (event.pointerType !== 'touch') reveal()
   })
   function release(event) {
     if (pointers.delete(event.pointerId)) {
-      if (pointers.size === 1) beginDrag()
+      beginGesture()
       if (pointers.size < 2) commit()
     }
     holding = pointers.size > 0
@@ -612,7 +673,11 @@ export function createControls(settings, action) {
   window.addEventListener('wheel', event => {
     if (event.target.id === 'hearth' && !event.ctrlKey && !status.asleep) {
       reveal()
-      change('zoom', Math.max(100, Math.min(450, settings.zoom - Math.sign(event.deltaY) * 5)), false)
+      const mode = event.deltaMode
+      wheelPosition = wheelZoom(wheelPosition ?? settings.zoom, event.deltaY, mode)
+      adjust('zoom', Math.round(wheelPosition))
+      clearTimeout(wheelTimer)
+      wheelTimer = setTimeout(commit, 150)
     }
   }, {passive: true})
 

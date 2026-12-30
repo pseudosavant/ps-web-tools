@@ -149,6 +149,7 @@ export class Renderer {
     this.beneath = new Array(pile.length)
     this.order = pile.map((_,i) => i)
     this.particles = []
+    this.bursts = []
     this.vertices = new Float32Array(192 * 6)
     this.nextSpark = 0
     this.warm = true
@@ -203,11 +204,14 @@ export class Renderer {
     const mesh = architecture(this.scene)
     if (!this.walls) {
       this.walls = buffers(gl,mesh.vertices,mesh.indices,gl.STATIC_DRAW,3)
-      this.walls.count = mesh.indices.length
     } else {
+      gl.bindVertexArray(this.walls.vao)
       gl.bindBuffer(gl.ARRAY_BUFFER,this.walls.data)
       gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STATIC_DRAW)
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.indices,gl.STATIC_DRAW)
+      gl.bindVertexArray(null)
     }
+    this.walls.count = mesh.indices.length
     gl.activeTexture(gl.TEXTURE14)
     this.depthMap ??= texture(gl,false,false)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
@@ -342,11 +346,20 @@ export class Renderer {
   event(type, strength, pan, index = 2) {
     if (type === 'restart') {
       this.particles.length = 0
+      this.bursts.length = 0
       this.warm = true
       return
     }
     const count = type === 'pop' ? Math.floor(strength * 3) : Math.floor(42 * strength)
-    for (let i = 0; i < count; i++) this.spark(index, pan, strength)
+    if (count > 0 && this.bursts.length < 32) this.bursts.push({ count, index, pan, strength })
+  }
+
+  emitSparks() {
+    // Use this frame's settled wood position, especially on impact.
+    for (const { count, index, pan, strength } of this.bursts) {
+      for (let i = 0; i < count; i++) this.spark(index, pan, strength)
+    }
+    this.bursts.length = 0
   }
 
   spark(index, pan, strength) {
@@ -423,6 +436,7 @@ export class Renderer {
       light[i] = (.61 + flutter) * state.fire + .29 * state.coals
     }
     this.position(state)
+    this.emitSparks()
     if (this.burn.update(dt,state,this.endpoints)) {
       gl.activeTexture(gl.TEXTURE13)
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)

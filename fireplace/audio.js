@@ -129,15 +129,17 @@ class Soundscape {
     }
   }
 
-  impact(delay, pan, level, pitch, seconds, cutoff, ring, soft = false) {
+  impact(delay, pan, level, pitch, seconds, cutoff, ring, soft = false, channel = 'fire') {
     if (this.count >= this.voices.length) return
-    this.voices[this.count++].start(this.rate, delay, clamp(pan, -1, 1),
+    const voice = this.voices[this.count++]
+    voice.fire = channel === 'fire'
+    voice.start(this.rate, delay, clamp(pan, -1, 1),
       level, pitch, seconds, cutoff, ring, soft)
   }
 
   crack(delay, pan, size) {
     const scale = 0.3 + size
-    this.impact(delay, pan, this.gain * size * between(0.36, 0.77),
+    this.impact(delay, pan, size * between(0.36, 0.77),
       between(450, 1960) / scale, between(0.00084, 0.0034) * scale,
       between(1750, 6500) / Math.sqrt(scale), between(0.09, 0.46))
   }
@@ -160,7 +162,7 @@ class Soundscape {
       this.scatter(pan, strength, between(0.03, 0.19), 1 + strength * 5)
     } else if (type === 'log' || type === 'collapse') {
       const pitch = between(89, 168)
-      const mass = this.gain * (0.4 + 0.6 * strength)
+      const mass = 0.4 + 0.6 * strength
       this.impact(0, pan, mass * 0.52, pitch, 0.062, 620, 0.96, true)
       this.impact(0.004, pan, mass * 0.25, pitch * 2.7, 0.021, 1600, 0.7)
       this.impact(between(0.09, 0.22), pan, mass * 0.21, pitch * 1.26, 0.035, 700, 0.73, true)
@@ -241,7 +243,7 @@ class Soundscape {
     while (this.dropIn <= 0) {
       this.dropIn += interval()
       this.impact(dt * Math.random(), between(-1, 1), this.shower * between(0.02, 0.14),
-        between(340, 2400), between(0.001, 0.008), between(400, 2800), 0.47, true)
+        between(340, 2400), between(0.001, 0.008), between(400, 2800), 0.47, true, 'rain')
     }
   }
 
@@ -267,7 +269,9 @@ class Soundscape {
       let r = 0.89 * y + 0.45 * x + this.aR.outside(this.breeze, this.shower, this.roll)
       for (let j = this.count - 1; j >= 0; j--) {
         const v = this.voices[j]
-        const sound = v.sample()
+        // A burst can last over half a second. Follow the current fire
+        // level even on cracks scheduled before the slider moved.
+        const sound = v.sample() * (v.fire ? this.gain : 1)
         l += sound * v.l
         r += sound * v.r
         if (v.remaining === 0) {
@@ -383,30 +387,38 @@ export class HearthAudio {
     this.state = state
     this.settings = settings
     if (!this.active) return
-    if (this.ctx.currentTime >= this.next || this.muted !== settings.muted || this.paused !== state.paused) {
-      this.sync()
-    }
+    if (this.ctx.currentTime >= this.next || this.idle !== this.silent) this.sync()
+  }
+
+  get silent() {
+    const {paused, fade, remaining} = this.state
+    const {muted, volume, ambience, ambientVolume} = this.settings
+    // New wood has fuel while still falling. Wake before its first impact,
+    // even when the grate is cold and the flames have yet to catch.
+    const hearth = volume > 0 && remaining !== 0
+    const outside = ambientVolume > 0 && ambience !== 'off'
+    return muted || paused || fade === 0 || !(hearth || outside)
   }
 
   sync() {
     if (!this.active || !this.state || !this.settings) return
-    const {fire, coals, air, boost, fade = 1, paused} = this.state
-    const {volume, ambience, ambientVolume, muted} = this.settings
-    this.next = muted || paused ? Infinity : this.ctx.currentTime + 0.05
-    this.muted = muted
-    this.paused = paused
+    const {fire, coals, air, boost, fade = 1} = this.state
+    const {volume, ambience, ambientVolume} = this.settings
+    this.idle = this.silent
+    this.next = this.idle ? Infinity : this.ctx.currentTime + 0.05
     this.send({
       fire, coals, air, boost, ambience,
       gain: clamp(volume / 100),
       env: clamp(ambientVolume / 100),
-      master: muted || paused ? 0 : fade
+      master: this.idle ? 0 : fade
     })
   }
 
   event(type, strength = 1, pan = 0) {
-    if (this.active && !this.paused && !this.muted) {
-      this.send({type, strength: clamp(strength), pan: clamp(pan, -1, 1)})
-    }
+    if (!this.active || !this.settings?.volume || this.silent) return
+    // Restart emits synchronously, before the next frame's mix update.
+    if (this.idle) this.sync()
+    this.send({type, strength: clamp(strength), pan: clamp(pan, -1, 1)})
   }
 
   suspend() {

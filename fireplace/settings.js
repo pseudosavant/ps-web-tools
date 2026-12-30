@@ -23,6 +23,13 @@ const choices = {
   quality: ['performance', 'balanced', 'quality']
 }
 
+// At 450% zoom on a 4K TV, a whole percent can move the image 134 pixels.
+export function framePercent(value) {
+  return Math.max(0, Math.min(100, Math.round(value * 100) / 100))
+}
+
+const isFraming = key => key === 'frameX' || key === 'frameY'
+
 export function readSettings(url = location.href) {
   const params = new URL(url).searchParams
   const result = { ...defaults, ...(params.has('preset') ? preset1 : {}) }
@@ -36,7 +43,9 @@ export function readSettings(url = location.href) {
     if (value == null || value === '') continue
     if (ranges[key]) {
       const [min, max] = ranges[key]
-      if (isFinite(Number(value))) result[key] = Math.min(max, Math.max(min, Math.round(Number(value))))
+      const number = Number(value)
+      if (!Number.isFinite(number)) continue
+      result[key] = isFraming(key) ? framePercent(number) : Math.min(max, Math.max(min, Math.round(number)))
     } else if (choices[key]) {
       if (choices[key].includes(value)) result[key] = value
     } else if (['true','false','1','0'].includes(String(value))) {
@@ -51,7 +60,8 @@ export function sceneURL(settings, address = location.href) {
   url.hash = ''
   url.search = '?preset=1'
   for (const key of Object.keys(defaults)) {
-    if (settings[key] !== preset1[key]) url.searchParams.set(key, settings[key])
+    const value = isFraming(key) ? framePercent(settings[key]) : settings[key]
+    if (value !== preset1[key]) url.searchParams.set(key, value)
   }
   return url.href
 }
@@ -99,6 +109,7 @@ export class Resolution {
     this.good = this.slow = this.trial = 0
     this.wait = 9
     this.cooldown = 1
+    this.baseline = this.hold = 0
   }
 
   // Sample once per second. React to large drops immediately and give
@@ -111,15 +122,35 @@ export class Resolution {
       return false
     }
     const previous = this.scale
+    // A TV or browser can cap presentation below 60 Hz. If two pixel
+    // reductions buy no extra frames, restore the sharper picture. Retry
+    // only when the frame rate changes enough to indicate a new load.
+    if (this.hold && Math.abs(fps - this.hold) < 3) return false
+    this.hold = 0
+    if (this.baseline && Math.abs(fps - this.baseline) >= 2.5) this.baseline = 0
     if (this.trial && --this.trial === 0) this.wait = 9
     this.good = fps >= 57 ? this.good + 1 : 0
     this.slow = fps < 53 ? this.slow + 1 : 0
     if (fps < 40 || (fps < 48 && this.slow >= 2) || this.slow >= 4) {
       if (this.trial) this.wait = Math.min(180, Math.max(45, this.wait * 2))
       const lower = this.trial && fps >= 40 ? this.stable : Math.floor(previous * Math.max(.52, fps / 59))
-      this.scale = Math.max(25, lower)
+      if (this.trial || fps < 28) this.baseline = 0
+      else if (!this.baseline && previous > 25) {
+        this.baseline = fps
+        this.sharp = previous
+        this.cuts = 0
+      }
+      if (this.baseline && (this.cuts >= 2 || previous === 25)) {
+        this.hold = fps
+        this.scale = this.sharp
+        this.baseline = 0
+      } else {
+        this.scale = Math.max(25, lower)
+        if (this.baseline) this.cuts++
+      }
       this.trial = this.slow = 0
     } else if (this.good >= this.wait && previous < this.settings.scale) {
+      this.baseline = 0
       this.stable = previous
       this.trial = 30
       this.scale = Math.min(this.settings.scale, Math.ceil(previous * 1.12))

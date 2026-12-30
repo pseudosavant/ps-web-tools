@@ -114,6 +114,23 @@ test('fresh fuel, spent slots and moving supports do not create orphaned flames'
   assert.equal(f.logs[2].drop,1)
 })
 
+test('impact sparks start at the new log position even across a slow frame', () => {
+  const r = new Renderer(null,defaults)
+  const f = new Fire((...args) => r.event(...args), () => .8)
+  f.addLog()
+  f.update(.49,defaults)
+  r.position(f)
+  f.update(.09,defaults)
+  r.position(f)
+  r.emitSparks()
+  const k = 5 * 4
+  assert.ok(r.particles.length >= 35)
+  for (const spark of r.particles.slice(-35)) {
+    const y = r.source[k+1] + (spark.x - r.source[k]) * r.source[k+2]
+    assert.ok(Math.abs(spark.y - y - .055) < .0001)
+  }
+})
+
 test('a log settles onto the grate after the log beneath it burns away', () => {
   const solver = new Supports()
   const wood = new Float32Array([-.35,.27,0, .09, .35,.27,0,1])
@@ -158,6 +175,23 @@ test('the calibrated room meshes include a recessed firebox and projecting heart
     assert.ok(indices.every(i => i < width * height))
     assert.ok(heights.some(z => z < 10))
     assert.ok(heights.some(z => z > 150))
+    // Each merged strip must still cover its entire row exactly once.
+    let k = 0
+    for (let y = 0; y < height - 1; y++) {
+      const end = y * width + width - 1
+      for (let i = y * width; i < end; k += 6) {
+        const j = indices[k+1]
+        assert.ok(j > i && j <= end)
+        assert.deepEqual(Array.from(indices.subarray(k,k+6)),[i,j,j+width,j+width,i+width,i])
+        for (let x = i+1; x < j; x++) {
+          assert.equal(vertices[x*6+2],vertices[i*6+2])
+          assert.equal(vertices[(x+width)*6+2],vertices[(i+width)*6+2])
+        }
+        i = j
+      }
+    }
+    assert.equal(k,indices.length)
+    assert.ok(k < (width-1)*(height-1)*3)
   }
 })
 

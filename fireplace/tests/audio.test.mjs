@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Fire } from '../simulation.js'
+import { defaults } from '../settings.js'
 
 // Capture the processor as a browser worklet host would. No output device
 // or real-time clock is required to exercise stereo rendering and silence.
@@ -51,6 +53,41 @@ for (const rate of [44100,48000]) {
   })
 }
 
+test('fire volume controls delayed stoke crackles and leaves raindrops alone', t => {
+  const original = Math.random
+  t.after(() => { Math.random = original })
+  function measure(gain, rain = false) {
+    let seed = 2
+    Math.random = () => {
+      seed = (Math.imul(1664525,seed) + 1013904223) >>> 0
+      return seed / 4294967296
+    }
+    const {send,render} = worklet(48000)
+    const mix = {fire: rain ? 0 : .95, coals: rain ? 0 : .8, air: .55, boost: 0,
+      gain: 1, env: 1, master: 1, ambience: rain ? 'rain' : 'off'}
+    send(mix)
+    for (let i = 0; i < 188; i++) render()
+    if (!rain) send({type: 'stoke', strength: 1, pan: 0})
+    send({...mix,gain})
+    // Listen from 300 to 600 ms after changing the slider. The fade has
+    // settled but the last cracks in the burst are still due.
+    for (let i = 0; i < 113; i++) render()
+    let peak = 0, energy = 0
+    for (let i = 0; i < 113; i++) {
+      for (const channel of render()) for (const sample of channel) {
+        peak = Math.max(peak,Math.abs(sample))
+        energy += sample * sample
+      }
+    }
+    return {peak,energy}
+  }
+  assert.ok(measure(1).peak > .01)
+  assert.ok(measure(0).peak < .001)
+  const rain = measure(1,true)
+  assert.ok(rain.peak > .01)
+  assert.deepEqual(measure(0,true),rain)
+})
+
 test('muting clears old rain, crackles and reflections before a changed mix resumes', () => {
   const {send,render,silent} = worklet(48000)
   const rain = {fire: 1, coals: .8, air: .5, boost: 0, gain: 1, env: 1, ambience: 'rain', master: 1}
@@ -65,6 +102,69 @@ test('muting clears old rain, crackles and reflections before a changed mix resu
     send({...rain,...changes})
     for (let i = 0; i < 400; i++) assert.ok(silent())
   }
+})
+
+function connectedHearth() {
+  const {send,render,silent} = worklet(48000)
+  const messages = []
+  const audio = new HearthAudio()
+  audio.node = {}
+  audio.ctx = {state: 'running', currentTime: 0}
+  audio.send = message => {
+    messages.push(message)
+    send(message)
+  }
+  const fire = new Fire((...event) => audio.event(...event))
+  fire.paused = false
+  return {audio,fire,messages,render,silent}
+}
+
+test('a spent quiet fire idles until a log starts falling or the fire restarts', () => {
+  const settings = {...defaults, mode: 'wind', duration: 5, ambience: 'off'}
+  for (const action of ['addLog','restart']) {
+    const {audio,fire,messages,render,silent} = connectedHearth()
+    fire.update(300,settings)
+    audio.update(fire,settings)
+    assert.equal(messages[0].master,0)
+    audio.ctx.currentTime = 60
+    audio.update(fire,settings)
+    assert.equal(messages.length,1)
+    assert.ok(silent())
+    fire[action]()
+    audio.update(fire,settings)
+    assert.equal(messages[1].master,1)
+    if (action === 'addLog') {
+      for (let i = 0; i < 206; i++) render()
+      fire.update(.55,settings)
+    }
+    assert.equal(messages[2].type,action === 'addLog' ? 'log' : 'restart')
+    for (let i = 0; i < 6; i++) render()
+    assert.equal(silent(),false)
+  }
+})
+
+test('zero levels idle the mixer and either slider wakes it immediately', () => {
+  const {audio,fire,messages,render,silent} = connectedHearth()
+  const settings = {...defaults, volume: 0, ambientVolume: 0, ambience: 'rain'}
+  audio.update(fire,settings)
+  fire.stoke()
+  assert.equal(messages.length,1)
+  assert.equal(messages[0].master,0)
+  settings.ambientVolume = 50
+  audio.update(fire,settings)
+  assert.equal(messages[1].master,1)
+  assert.equal(silent(),false)
+  settings.ambience = 'off'
+  audio.update(fire,settings)
+  assert.equal(messages[2].master,0)
+  for (let i = 0; i < 100; i++) render()
+  assert.ok(silent())
+  settings.volume = 80
+  audio.update(fire,settings)
+  fire.stoke()
+  assert.equal(messages[3].master,1)
+  assert.equal(messages[4].type,'stoke')
+  assert.equal(silent(),false)
 })
 
 function mockContext(t, Context) {

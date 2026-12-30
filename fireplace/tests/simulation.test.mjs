@@ -69,6 +69,21 @@ test('endless replenishes without going dark or dropping fresh wood onscreen ove
   assert.deepEqual(replacements.slice(5), [0, 0])
 })
 
+test('automatic refills go above surviving logs, including wood added by hand', () => {
+  const f = fireplace()
+  f.addLog()
+  // Every original slot is reused. Its new wood must never become a
+  // support underneath an older log as it fades into view.
+  for (let i = 0; i < 5; i++) {
+    const next = f.logs.slice(0, 5).reduce((a, b) => a.left < b.left ? a : b)
+    f.update(next.left + 0.01)
+    assert.ok(next.automatic)
+    for (const other of f.logs) {
+      if (other !== next && other.visibility) assert.ok(next.order > other.order)
+    }
+  }
+})
+
 test('realistic consumes fuel, settles, cools, goes out and can be rekindled', () => {
   const f = fireplace().update(0, realistic)
   assert.ok(f.remaining > 45 * 60 && f.remaining < 60 * 60)
@@ -136,6 +151,17 @@ test('mode changes preserve the fire and explicit duration changes restart the t
   assert.equal(f.remaining, 0)
   f.update(50)
   assert.ok(f.fire > 0.7)
+})
+
+test('adjusting the draft while paused updates the estimate without consuming fuel', () => {
+  const f = new Fire()
+  f.update(0,{ mode: 'realistic' })
+  const earlier = f.remaining
+  const left = f.logs.map(log => log.left)
+  f.update(0,{ mode: 'realistic', intensity: 0, airflow: 0 })
+  assert.ok(f.remaining > earlier)
+  assert.equal(f.remaining,Math.max(...left) / f.rate)
+  assert.deepEqual(left,f.logs.map(log => log.left))
 })
 
 test('airflow, intensity and stoking affect combustion', () => {

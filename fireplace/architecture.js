@@ -92,17 +92,28 @@ export function architecture(name) {
       vertices[k++] = v
       vertices[k++] = room.sheen
       heights[i] = depth(z)
-      if (x && y) {
-        indices[j++] = i - W - 2
-        indices[j++] = i - W - 1
-        indices[j++] = i
-        indices[j++] = i
-        indices[j++] = i - 1
-        indices[j++] = i - W - 2
+    }
+    if (y === 0) continue
+    // Merge coplanar spans on the walls and floor. Keep both sides of
+    // every change in depth so the bevel normals and shadows are intact.
+    const row = y * (W+1)
+    const sameDepth = (a,b) => vertices[6*a + 2] === vertices[6*b + 2]
+      && vertices[6*(a-W-1) + 2] === vertices[6*(b-W-1) + 2]
+    for (let left = row; left < row + W;) {
+      let right = left + 1
+      if (sameDepth(left,right)) {
+        while (right < row + W && sameDepth(left,right+1)) right++
       }
+      indices[j++] = left - W - 1
+      indices[j++] = right - W - 1
+      indices[j++] = right
+      indices[j++] = right
+      indices[j++] = left
+      indices[j++] = left - W - 1
+      left = right
     }
   }
-  return {vertices,indices,heights,width:W+1,height:H+1}
+  return {vertices,indices:indices.subarray(0,j),heights,width:W+1,height:H+1}
 }
 
 export const architectureVertex = `

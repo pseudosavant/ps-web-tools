@@ -56,7 +56,7 @@ export class Fire {
     // Keep the same slots and objects throughout the session. New wood has
     // its own grain, drying time and point at which it breaks under load.
     Object.assign(log, {
-      seed, life, fuel, automatic, order: fresh && !automatic ? this.sequence : i,
+      seed, life, fuel, automatic, order: fresh ? this.sequence : i,
       left: fuel ? life * fuel + GLOW : 0,
       age: fresh ? 0 : life * (1 - fuel),
       fracture: 0.24 + 0.12 * this.random(),
@@ -192,7 +192,7 @@ export class Fire {
     const mode = settings.mode ?? 'endless'
     const duration = Math.max(1, (settings.duration ?? 30) * 60)
     this.rate = (0.545 + 0.7 * intensity) * (0.615 + 0.7 * airflow)
-    if (mode !== this.mode || duration !== this.duration) {
+    if (mode !== this.mode || duration !== this.duration || (dt === 0 && mode === 'realistic')) {
       this.mode = mode
       this.duration = duration
       this._timer()

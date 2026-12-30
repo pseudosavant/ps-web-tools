@@ -76,6 +76,24 @@ test('adaptive sizing tolerates a single hitch and backs off after a failed incr
   assert.ok(r.scale < 100)
 })
 
+test('a fixed TV refresh cap does not leave the picture permanently blurred', () => {
+  for (const fps of [30,40,50]) {
+    const r = new Resolution({...defaults,scale:90})
+    let changes = 0
+    for (let i = 0; i < 120; i++) changes += +r.sample(fps + .3 * Math.sin(i))
+    assert.equal(r.scale,90)
+    assert.equal(changes,3)
+    r.sample(21)
+    assert.ok(r.scale < 90)
+  }
+})
+
+test('when smaller targets improve fps, adaptive resolution retains the improvement', () => {
+  const r = new Resolution({...defaults})
+  for (let i = 0; i < 30; i++) r.sample(r.scale === 100 ? 35 : 50)
+  assert.ok(r.scale <= 60)
+})
+
 test('the frame time percentile reveals stutter and resets across a pause', () => {
   const meter = new FrameMeter()
   for (let i = 0; i < 54; i++) assert.equal(meter.sample(1/60),false)

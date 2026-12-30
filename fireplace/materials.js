@@ -150,11 +150,12 @@ void main() {
     st.xy = tex.xy * vec2(.58 + wood.w * .22,.64) + vec2(wood.w * .17, .03 + .32 * fract(wood.w * 4.7));
     if (wood.w > .54) st.y = 1. - st.y;
     if (fract(wood.w * 6.) > .5) st.x = 1. - st.x;
-    if (abs(tex.z) > .5) st.xy = tex.xy;
-    local = abs(tex.z) > .5 ? vec2(pos.x, .5) : tex.xy;
+    local = tex.xy;
     vec2 sampleAt = vec2((.5+47.*sat(local.x))/48., (float(piece)*16.+.5+15.*local.y)/112.);
     vec4 carbon = textureLod(thermal,sampleAt,0.);
     float relief = textureLod(charcoal, st.xy, 2.).g - .39;
+    relief *= smoothstep(0.,.035,min(local.y,1.-local.y));
+    if (abs(tex.z) > .5) st.xy = .5 + .45 * pos.yz;
     // Recede into hot patches at the surface as the earlywood burns away.
     float shrink = .10 * carbon.g * carbon.r;
     world = mix(head.xyz, tail.xyz, pos.x) + delta * head.w * (1.024 + .16 * relief * carbon.g - shrink);
@@ -207,7 +208,7 @@ void main() {
     color += shard * vec3(1.05,.89,.75) * (.23 * coals + heat);
     color += vec3(.75,.33,.1) * heat * heat * vec3(1., heat, heat * heat);
     color += vec3(.33,.161,.033) * heat * smoothstep(.38,.95,ash.g + .42 * heat);
-  color *= .6 + .4 * smoothstep(0.,.28,st.y);
+    color *= .6 + .4 * smoothstep(0.,.28,st.y);
     result = vec4(color,.3333);
     return;
   }

@@ -21,7 +21,7 @@ fire.update(0,settings)
 let canvas = document.getElementById('hearth')
 let gl, renderer, ui, lock, recovery
 let generation = 0
-let dirty = true, lost = false, asleep = false
+let dirty = true, lost = false, asleep = false, switchingToCanvas = false
 let last, statusTime = 0, noticeTimer
 let bedtime = settings.timer ? Date.now() + 60000 * settings.timer : 0
 let cooling = 0
@@ -158,11 +158,13 @@ function action(name,key,flush = false) {
       if (fire.remaining === 0) report('Add a log to rekindle the fire')
       else {
         fire.paused = false
+        sound.update(fire,settings)
         fire.stoke()
       }
       break
     case 'restart':
       fire.paused = false
+      sound.update(fire,settings)
       fire.restart()
       report('Fresh fire')
       break
@@ -223,7 +225,10 @@ function tick(now) {
     }
   }
   sound.update(fire,settings)
-  if (playing && delta > 0 && meter.sample(delta) && gl && resolution.sample(meter.fps)) resize()
+  if (playing && delta > 0 && meter.sample(delta) && gl && resolution.sample(meter.fps)) {
+    meter.reset()
+    resize()
+  }
   if (now - statusTime >= 300) {
     updateUI()
     statusTime = now
@@ -231,10 +236,11 @@ function tick(now) {
 }
 
 async function startGL(attempt) {
+  const target = canvas
   const next = new Renderer(gl,settings,sceneFailed)
   await next.init()
   // An older decode can finish after a second loss or software recovery.
-  if (generation !== attempt) return false
+  if (generation !== attempt || target !== canvas || next.gl !== gl || switchingToCanvas) return false
   resize()
   next.render(0,fire)
   renderer = next
@@ -253,6 +259,9 @@ function resumePlayback() {
 }
 
 async function startCanvas() {
+  // A delayed context restoration can arrive while the fallback module
+  // is still downloading. It must not restart the old renderer.
+  switchingToCanvas = true
   const { Fallback } = await import('./fallback.js')
   if (gl) {
     // A canvas that has been used by WebGL cannot switch to a 2D context.
@@ -299,7 +308,7 @@ async function start() {
   if (!renderer) await startCanvas()
   ui = createControls(settings, action)
   canvas.addEventListener('webglcontextlost',event => {
-    if (event.target !== canvas || !gl) return
+    if (event.target !== canvas || !gl || switchingToCanvas) return
     event.preventDefault()
     ++generation
     clearTimeout(recovery)
@@ -310,7 +319,7 @@ async function start() {
     recovery = setTimeout(() => recover('Context restoration timed out'), 10000)
   })
   canvas.addEventListener('webglcontextrestored',async event => {
-    if (event.target !== canvas || !gl || !lost) return
+    if (event.target !== canvas || !gl || !lost || switchingToCanvas) return
     const attempt = generation
     try {
       if (!await startGL(attempt)) return

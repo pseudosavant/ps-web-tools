@@ -107,11 +107,13 @@ function billet(index, vertices, indices) {
     const center = vertices.length / 6
     const ring = start + end * rings * (sides + 1)
     const cap = end * 2 - 1
-    vertices.push(end, 0, 0, .5, .5, cap)
+    vertices.push(end, 0, 0, end, .5, cap)
     for (let j = 0; j <= sides; j++) {
       const k = 6 * (ring + j)
       const y = vertices[k + 1], z = vertices[k + 2]
-      vertices.push(vertices[k], y, z, .5 + .45 * y, .5 + .45 * z, cap)
+      // Reuse the exact bark coordinates for displacement at the cut.
+      // The shader projects the rings separately from the y,z position.
+      vertices.push(vertices[k], y, z, end, j / sides, cap)
       if (j) indices.push(center, center + j, center + j + 1)
     }
   }
