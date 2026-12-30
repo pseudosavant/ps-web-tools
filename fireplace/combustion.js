@@ -5,6 +5,14 @@ const clamp = x => Math.max(0, Math.min(1, x))
 const ease = x => x * x * (3 - 2 * x)
 const mix = (a, b, f) => a + (b - a) * f
 
+// Four normalized channels per texel. For nonnegative byte values,
+// truncation after adding half rounds to nearest. Handle the first bin
+// separately because adding 0.5 to the double just below 0.5 rounds up to 1.
+function quantize(value) {
+  const scaled = 255 * value
+  return scaled < 0.5 ? 0 : (scaled + 0.5) | 0
+}
+
 // A fixed, smooth variation in density makes patches of wood char at
 // different rates. The longer, scrolling span drives the gas currents.
 let seed = 2723
@@ -36,6 +44,9 @@ export class Combustion {
     this.up = new Float32Array(RING)
     this.front = new Float32Array(RING)
     this.flux = new Float32Array(RING)
+    this.bedWeight = new Float64Array(RING)
+    this.dustWeight = new Float64Array(RING)
+    this.sources = Array.from({length: 2 * COUNT}, () => ({}))
     this.elapsed = 0
     this.time = 0
     this.resetMask = 0
@@ -52,6 +63,20 @@ export class Combustion {
     dt = this.elapsed
     this.elapsed = 0
     this.time += dt
+    // Each hot section illuminates every other section. Reuse its axis
+    // and squared length across all 48 columns of all receiving logs.
+    this.sourceCount = 0
+    for (let n = 0; n < endpoints.length; n++) {
+      const b = endpoints[n], heat = fire.logs[n % COUNT].heat
+      if (!heat || !b[3]) continue
+      const source = this.sources[this.sourceCount++]
+      source.axis = b
+      source.heat = heat
+      const x = source.bx = b[4] - b[0]
+      const y = source.by = b[5] - b[1]
+      const z = source.bz = b[6] - b[2]
+      source.square = x * x + y * y + z * z
+    }
     for (let i = 0; i < COUNT; i++) {
       const log = fire.logs[i]
       if (this.out || !log.visibility || !endpoints[i][3]) {
@@ -79,6 +104,7 @@ export class Combustion {
   billet(i, fire, endpoints, dt, fresh, lo, hi) {
     const log = fire.logs[i], a = endpoints[lo ? i + COUNT : i], start = i * STRIDE
     const {up, front, flux, data, temperature, next, soak, ash, grain} = this
+    const {sources, sourceCount, bedWeight, dustWeight} = this
     // Use the same rotation as solidVertex. The glowing face should turn
     // with the timber, then slowly cool after it rolls out of the fire.
     const ax = a[4] - a[0], ay = a[5] - a[1], az = a[6] - a[2]
@@ -90,6 +116,9 @@ export class Combustion {
       const angle = j * 2 * Math.PI / RING + roll
       up[j] = Math.sin(angle)
       front[j] = -Math.cos(angle)
+      const slope = up[j] * uy
+      bedWeight[j] = 0.13 + 0.63 * Math.max(0, -slope)
+      dustWeight[j] = 0.47 + 0.34 * slope
     }
     const warm = fresh ? 1 : -Math.expm1(-dt * 2.1)
     const dry = fresh ? 1 : -Math.expm1(-dt / 18)
@@ -100,6 +129,8 @@ export class Combustion {
     const scorch = 0.73 * log.heat * ease(clamp((log.age - 1) / 43))
     const offset = 2731 * log.seed + 83 * i
     const t = this.time
+    const conduction = warm * (1 - warm)
+    const c = log.char, variation = 4 * c * (1 - c)
 
     const first = lo ? 1 + Math.floor(lo * (W - 1)) : 0
     const last = Math.floor(hi * (W - 1))
@@ -110,12 +141,11 @@ export class Combustion {
       // Project the closest point on each neighbouring log once per
       // column. Only the side facing that log receives its radiant heat.
       flux.fill(0)
-      for (let n = 0; n < endpoints.length; n++) {
-        const b = endpoints[n], source = fire.logs[n % COUNT].heat
-        if (a === b || !source || !b[3]) continue
-        const bx = b[4] - b[0], by = b[5] - b[1], bz = b[6] - b[2]
+      for (let n = 0; n < sourceCount; n++) {
+        const {axis: b, heat: source, bx, by, bz, square} = sources[n]
+        if (a === b) continue
         const dx = b[0] - px, dy = b[1] - py, dz = b[2] - pz
-        const v = clamp(-(bx * dx + by * dy + bz * dz) / (bx * bx + by * by + bz * bz))
+        const v = clamp(-(bx * dx + by * dy + bz * dz) / square)
         const rx = dx + bx * v, ry = dy + by * v, rz = dz + bz * v
         const distance = Math.sqrt(rx * rx + ry * ry + rz * rz)
         const gap = Math.max(b[3], distance - a[3])
@@ -134,9 +164,8 @@ export class Combustion {
       const rise = (0.39 - py) * uy - px * ux - pz * uz, toward = -px * fx - pz * fz
       const inv = 1 / Math.sqrt(0.009 + rise * rise + toward * toward)
       for (let j = 0, k = start + x; j < RING; j++, k += W) {
-        const slope = up[j] * uy
         const facing = (up[j] * rise + front[j] * toward) * inv
-        const exposure = clamp(bed * (0.13 + 0.63 * Math.max(0, -slope)) +
+        const exposure = clamp(bed * bedWeight[j] +
           gas * (0.45 + 0.34 * facing) + 0.47 * flux[j])
         if (fresh) grain[k] = sample(offset + u * 7, j * 4 / RING, 4)
         const fibre = grain[k]
@@ -148,23 +177,22 @@ export class Combustion {
                        temperature[j + 1 < RING ? k + W : k - W * (RING - 1)]
         const along = temperature[x > first ? k - 1 : k] + temperature[x < last ? k + 1 : k]
         const diffusion = 0.24 * along + 0.08 * across - 0.64 * temperature[k]
-        const heat = next[k] = mix(temperature[k], target, warm) + warm * (1 - warm) * diffusion
+        const heat = next[k] = mix(temperature[k], target, warm) + conduction * diffusion
 
         // Charring is irreversible. Ash gathers on cooler upper faces and
         // lifts away quickly under a burst of air from the bellows.
         const dose = soak[k] = mix(soak[k], exposure, dry)
-        const c = log.char
         const skin = scorch * ease(clamp((dose + 0.12 * fibre - 0.43) / 0.55))
-        const char = Math.max(skin, clamp(c + 4 * c * (1 - c) * (0.49 * (dose - 0.46) + 0.19 * fibre)))
+        const char = Math.max(skin, clamp(c + variation * (0.49 * (dose - 0.46) + 0.19 * fibre)))
         const index = 4 * k
-        const depth = Math.max(fresh ? 0 : data[index + 1], Math.round(255 * char))
-        const dust = ease(clamp((depth - 136) / 106)) * clamp(0.47 + 0.34 * slope -
+        const depth = Math.max(fresh ? 0 : data[index + 1], quantize(char))
+        const dust = ease(clamp((depth - 136) / 106)) * clamp(dustWeight[j] -
           0.21 * fibre - 0.38 * heat - 0.66 * fire.boost)
         ash[k] = mix(ash[k], dust, dust > ash[k] ? deposit : shed)
-        data[index] = Math.round(255 * heat)
+        data[index] = quantize(heat)
         data[index + 1] = depth
-        data[index + 2] = Math.round(255 * ash[k])
-        data[index + 3] = Math.round(255 * exposure)
+        data[index + 2] = quantize(ash[k])
+        data[index + 3] = quantize(exposure)
       }
     }
   }

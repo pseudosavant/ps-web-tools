@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { particleVertices, particleBuffer, queueBurst, emitSparks, stepParticles, drawSparks } from '../particles.js'
+import { hotPatch, particleVertices, particleBuffer, queueBurst, emitSparks, stepParticles, drawSparks } from '../particles.js'
 
 function scene() {
   return {
@@ -12,6 +12,36 @@ function scene() {
 }
 
 const normal = {air: .55, fire: 1, fade: 1}
+
+test('sparks favor exposed hot wood over a colder face or an insulating ash layer', () => {
+  const burn = {width: 48, height: 112, data: new Uint8Array(48*112*4)}
+  const values = [.1,0,.4,.5,.8,1]
+  const hot = (16+6)*48+24, covered = (16+8)*48+28
+  burn.data.set([191,90,0,192],hot*4)
+  burn.data.set([230,90,255,192],covered*4)
+  let n = 0
+  const choose = () => hotPatch(burn,1,7,.5,.2,()=>values[n++%values.length])
+  assert.equal(choose().u,.5)
+  burn.data[covered*4+2] = 0
+  assert.equal(choose().u,.6)
+})
+
+test('pop sparks follow the radius and tilt of the emitting log in 3D', () => {
+  const r = scene()
+  r.burn = {width:48,height:16,data:new Uint8Array(48*16*4).fill(128)}
+  queueBurst(r,'pop',1,0,0)
+  emitSparks(r)
+  assert.ok(r.particles.length > 0)
+  const a = r.endpoints[0]
+  const axis = a.slice(4,7).map((v,i) => v-a[i])
+  for (const p of r.particles) {
+    const w = 1-p.z/3.1
+    const d = [p.x*w-a[0],.5+(p.y-.5)*w-a[1],p.z-a[2]]
+    const t = d.reduce((s,v,i) => s+v*axis[i],0)/Math.hypot(...axis)**2
+    const radius = Math.hypot(...d.map((v,i)=>v-t*axis[i]))
+    assert.ok(Math.abs(radius-1.04*a[3]) < 1e-6)
+  }
+})
 
 test('a rear log releases sparks at its depth, with a brief impact flare', () => {
   const r = scene()

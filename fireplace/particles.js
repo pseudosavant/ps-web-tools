@@ -41,27 +41,63 @@ export function queueBurst(r, type, strength, pan, index = 2) {
     r.warm = true
     return
   }
-  const count = Math.floor(strength * (type === 'pop' ? 3 : 42))
+  const count = Math.floor(strength * (type === 'pop' ? 7 : 42))
   if (count > 0 && r.bursts.length < 32) r.bursts.push({type,count,index,pan,strength})
 }
 
-// Sample the near face of the actual billet. Keep x,y in the same
-// projected hearth coordinates as the flame sources, and z in world space.
+// Choose a hot, exposed patch in the unrolled wood texture. Sample a few
+// nearby candidates only when a spark leaves, without a GPU readback.
+export function hotPatch(burn, index, count, along, reach, random = Math.random) {
+  const {width, height, data} = burn
+  const rows = height / count
+  let best = -1, angle = 0, u = along
+  for (let i=0; i<7; i++) {
+    const a = .23 + .39 * random()
+    const s = clamp(along + reach * (random()-.5))
+    const row = index * rows + Math.round(a * (rows-1))
+    const k = 4 * (row * width + Math.round(s * (width-1)))
+    const score = data[k] + .29 * data[k+3] + .15 * data[k+1] - .38 * data[k+2]
+    if (score > best) {
+      best = score
+      angle = a * 2 * Math.PI
+      u = s
+    }
+  }
+  return {angle, u}
+}
+
+// Project the launch point on the rolled cylinder in the same coordinate
+// frame as the wood shader. Store camera-plane X/Y and world-space depth.
 function shed(r, index, pan, strength, type, heavy, ash = false) {
   if (r.particles.length >= limit) return
   const k = index * 4
   const spread = type === 'pop' ? .1 : .76
-  const along = type === 'collapse' ? fractureU[index] + .085 * (Math.random() - .5)
+  let along = type === 'collapse' ? fractureU[index] + .085 * (Math.random() - .5)
     : .05 + .9 * clamp(.5 + .5 * pan + spread * (Math.random() - .5))
+  const patch = r.burn && type !== 'log' && type !== 'collapse'
+    ? hotPatch(r.burn,index,r.endpoints.length,along,type === 'pop' ? .11 : .29) : null
+  if (patch) along = patch.u
   const cut = r.sections?.cuts[index] ?? 1
   const u = along > cut ? (along - cut)/(1-cut) : along/cut
   const beam = cut < 1 ? r.sections.axes[along > cut ? index+7 : index] : r.endpoints[index]
-  const left = beam[0] / (1 - beam[2] / 3.1)
-  const right = beam[4] / (1 - beam[6] / 3.1)
-  const x = left + u * (right - left)
-  const z = beam[2] + u * (beam[6] - beam[2]) + beam[3] * (.77 + Math.random() * .48)
-  const y = cut < 1 ? .5 + (beam[1] + u * (beam[5] - beam[1]) - .5) / (1 - z / 3.1)
-    : r.source[k+1] + (x - r.source[k]) * r.source[k+2] + .055
+  const dx = beam[4]-beam[0], dy = beam[5]-beam[1], dz = beam[6]-beam[2]
+  let x, y, z
+  if (patch) {
+    const horizontal = Math.hypot(dx,dz), length = Math.hypot(horizontal,dy)
+    const angle = patch.angle + beam[7]
+    const up = Math.sin(angle) * beam[3] * 1.04, front = -Math.cos(angle) * beam[3] * 1.04
+    z = beam[2] + u*dz + (dx*front - dz*up*dy/length)/horizontal
+    const w = 1-z/3.1
+    x = (beam[0] + u*dx - (dz*front + dx*up*dy/length)/horizontal)/w
+    y = .5+(beam[1] + u*dy + horizontal*up/length - .5)/w
+  } else {
+    const left = beam[0] / (1 - beam[2] / 3.1)
+    const right = beam[4] / (1 - beam[6] / 3.1)
+    x = left + u * (right - left)
+    z = beam[2] + u * dz + beam[3] * (.77 + Math.random() * .48)
+    y = cut < 1 ? .5 + (beam[1] + u * dy - .5) / (1 - z / 3.1)
+      : r.source[k+1] + (x - r.source[k]) * r.source[k+2] + .055
+  }
   const fine = !heavy && !ash && Math.random() < .085
   const life = (ash ? 1.32 : heavy ? .88 : .37) + Math.random() * 1.14
   const launch = Math.random()
@@ -70,8 +106,8 @@ function shed(r, index, pan, strength, type, heavy, ash = false) {
     life, max: life, phase: Math.random() * 6.283,
     size: ash ? .00145 + Math.random() * .0011 : fine ? .00051 : (heavy ? .00113 : .00061) + Math.random() ** 2 * .0011,
     shutter: ash ? .007 : fine ? .062 + Math.random() * .048 : .004 + Math.random() ** 2 * .02,
-    heat: ash ? .75 : (.64 + .53 * Math.random()) * (fine ? .52 : 1),
-    flash: !ash && (type === 'log' || type === 'collapse') ? .28 + .72 * Math.random() : 0,
+    heat: ash ? .75 : (.73 + .56 * Math.random()) * (fine ? .52 : 1),
+    flash: type === 'pop' ? strength : !ash && (type === 'log' || type === 'collapse') ? .28 + .72 * Math.random() : 0,
     weight: ash ? .78 : heavy ? 1.9 + Math.random() * 2.2 : 0,
     bed: .049 + Math.random() * .064, settled: false,
     vx: (Math.random() - .5) * strength * (heavy ? 1.18 : .82),
@@ -215,7 +251,7 @@ export function stepParticles(r, dt, state) {
   if (dt && r.nextSpark < 0 && fire > .05) {
     const i = Math.floor(Math.random() * state.logs.length)
     if (state.logs[i].heat > .2) shed(r,i,0,.28,'drift',false)
-    r.nextSpark = .062 - Math.log1p(-Math.random()) * .25
+    r.nextSpark = .052 - Math.log1p(-Math.random()) * .166
   }
   const steps = Math.ceil(dt * 90)
   const h = dt / Math.max(steps,1)
