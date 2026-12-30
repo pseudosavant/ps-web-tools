@@ -497,8 +497,6 @@ export class Renderer {
     gl.viewport(0,0,this.surface.width,this.surface.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.surface.fb)
     gl.clear(gl.DEPTH_BUFFER_BIT)
-    this.use(this.room)
-    gl.drawArrays(gl.TRIANGLES,0,3)
     gl.enable(gl.DEPTH_TEST)
     gl.bindVertexArray(this.models.vao)
     this.use(solid)
@@ -507,6 +505,9 @@ export class Renderer {
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const part = this.parts[i]
       if (i < pile.length) {
+        // Each split is a closed mesh with outward winding. The reverse
+        // faces of the iron and the open clinker mesh are still visible.
+        if (i === pile.length - 1) gl.enable(gl.CULL_FACE)
         const log = state.logs[i]
         if (log.visibility < .001) continue
         gl.uniform1i(solid.piece,i)
@@ -518,8 +519,13 @@ export class Renderer {
       }
       gl.drawElements(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,part.offset)
     }
-    gl.disable(gl.DEPTH_TEST)
+    gl.disable(gl.CULL_FACE)
     gl.bindVertexArray(null)
+    // Put the room at the far plane, so early depth rejection skips the
+    // masonry and coal shader under opaque iron, charcoal and wood.
+    this.use(this.room)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.disable(gl.DEPTH_TEST)
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
     if (this.detail) {

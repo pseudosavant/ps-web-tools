@@ -5,7 +5,8 @@ export const vertex = `
 out vec2 uv;
 void main() {
   uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-  gl_Position = vec4(uv * 2. - 1., 0., 1.);
+  // Only the room uses depth testing on this full-screen triangle.
+  gl_Position = vec4(uv * 2. - 1., .999, 1.);
 }`
 
 export const shared = `
@@ -110,8 +111,13 @@ void main() {
   vec3 fuel = vec3(0.);
   fuel.x = max(feed(p, source[0], .34, .03,0), feed(p, source[1], .31, .57,1));
   fuel.y = max(feed(p, source[2], .33, .17,2), feed(p, source[3], .32, .34,3));
-  fuel.z = max(feed(p, source[4], .31, .06,4), feed(p, source[5], .29, .21,5));
+  fuel.z = max(feed(p, source[4], .28, .06,4), feed(p, source[5], .29, .21,5));
   fuel.z = max(fuel.z, feed(p, source[6], .28, .83,6));
+  if (detail > 0) {
+    // The nearer end of either lower split also releases gas into the
+    // draft on the camera side of the stack.
+    fuel.z = max(fuel.z,.91*max(feed(p,source[2],.226,.93,2),feed(p,source[3],.302,.83,3)));
+  }
   // Hot gases from the other billets still reach the chimney when one
   // side of the rear layer has burned out.
   float gap = 1. - smoothstep(.05,.85,min(source[0].w,source[1].w));
@@ -123,7 +129,7 @@ void main() {
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;
   vec3 veins = noise4(vec2(p.x * 4.5 + .14 * p.y, t * .31 - p.y * .9)).xyz;
   jets = jets * .55 + veins * .45;
-  fuel *= vec3(1.04, .96, .88) * (.75 + .42 * power) * smoothstep(vec3(.235), vec3(.715), jets);
+  fuel *= vec3(.97, .94, 1.08) * (.75 + .42 * power) * smoothstep(vec3(.27), vec3(.705), jets);
   body = max(body, fuel);
   // Smoke is a longer lived tracer that gathers above cooling flames.
   float smoke = rear.a - dt * .44;

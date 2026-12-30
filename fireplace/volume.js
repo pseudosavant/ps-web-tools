@@ -36,17 +36,7 @@ vec4 evolve(float plane,vec2 draft) {
   velocity.xy += curl*vec2(.82,.54);
   velocity.xy += draft * vec2(.88,.53);
   velocity.xz -= p.xz * (.13 + p.y*.48);
-  vec3 back = grid(p - dt * velocity);
-  vec4 gas = textureLod(gases,back,0.);
-  // R is hot gas concentration, G unburned vapour, B luminous soot and
-  // A the dim smoke trail. Burning and dilution continue between logs.
-  float heat = gas.r;
-  float vapour = gas.g;
-  float burn = min(vapour,dt * (1.6+air+g.y));
-  float cooling = (.84 + .56 * g.x) / (.48 + .65*power);
-  heat = max(0.,heat + burn * .30 - dt * (cooling + .51*(1.-smoothstep(.0,.2,heat))));
-  vapour = max(.0,vapour - burn);
-  float smoke = max(0.,gas.a - dt*.42);
+  vec3 diversion = vec3(0.);
   float fuel = 0.;
   float solid = 0.;
   if (p.y<.81 && abs(p.x)<.69) {
@@ -58,7 +48,16 @@ vec4 evolve(float plane,vec2 draft) {
       float u = sat(dot(r,axis) / dot(axis,axis));
       vec3 radial = r - u*axis;
       float dist = length(radial) - head.w;
-      if (dist > .061) continue;
+      if (dist > .116) continue;
+      // Potential flow around the cross section. Split the updraft on
+      // the underside and bring it back together in the wake. Keep the
+      // component parallel to the grain, including on a sloping log.
+      vec3 normal = radial / max(.0001,dist+head.w);
+      vec3 crossflow = velocity - axis * dot(axis,velocity) / dot(axis,axis);
+      float influence = sq(head.w / max(head.w,head.w+dist))
+        * (1. - smoothstep(.041,.116,dist));
+      diversion += influence * (crossflow - 2. * normal * dot(normal,crossflow));
+      if (dist > .052) continue;
       solid = max(solid,1. - smoothstep(-.042,-.004,dist));
       if (source[i].w <= .01) continue;
       // Undo the billet's slope and roll so a jet tracks the same hot
@@ -82,6 +81,18 @@ vec4 evolve(float plane,vec2 draft) {
       fuel = max(fuel, outflow * seam);
     }
   }
+  velocity += .83 * diversion * inversesqrt(1. + .86*dot(diversion,diversion));
+  vec3 back = grid(p - dt * velocity);
+  vec4 gas = textureLod(gases,back,0.);
+  // R is hot gas concentration, G unburned vapour, B luminous soot and
+  // A the dim smoke trail. Burning and dilution continue between logs.
+  float heat = gas.r;
+  float vapour = gas.g;
+  float burn = min(vapour,dt * (1.6+air+g.y));
+  float cooling = (.84 + .56 * g.x) / (.48 + .65*power);
+  heat = max(0.,heat + burn * .30 - dt * (cooling + .51*(1.-smoothstep(.0,.2,heat))));
+  vapour = max(.0,vapour - burn);
+  float smoke = max(0.,gas.a - dt*.42);
   fuel *= .57 + .56 * power;
   vapour = max(vapour,.42 * fuel);
   heat = max(heat,fuel);

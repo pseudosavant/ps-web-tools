@@ -16,14 +16,14 @@ vec3 emission(float heat, float base, float root) {
   // Translucent amber soot at the outer boundary, then a luminous mantle
   // and a much cooler blue root where the volatiles first meet oxygen.
   float shell = smoothstep(.009,.26,heat);
-  float bright = smoothstep(.13,.53,heat);
+  float bright = smoothstep(.15,.61,heat);
   float yellow = smoothstep(.06,.41,heat);
   vec3 color = vec3(1.27, .223 + .52 * yellow, .042 + .32 * bright);
   color += vec3(.21,.4,.49) * smoothstep(.26,.57,heat);
   // The hot reaction sheet wraps around a more transparent interior.
   // Leave a window through the middle of the largest tongues of gas.
   float core = smoothstep(.37,.77,heat);
-  color *= 1. - .41 * core;
+  color *= 1. - .58 * core;
   float blue = smoothstep(.15,.49,heat) * base * (.36 + 1.28 * root);
   if (look == 2) {
     float jet = smoothstep(.12,.5,heat) * smoothstep(.18,.82,base + .62 * root);
@@ -90,6 +90,8 @@ void main() {
     vec3 total = vec3(0.);
     vec3 moment = vec3(0.);
     vec3 gas = vec3(0.);
+    vec3 veil = vec3(0.);
+    vec3 mantle = vec3(0.);
     vec3 peak = vec3(0.);
     vec2 billow = noise4(vec2(1.2*p.x,.75*p.y-.56*t) + .04*(turbulenceMap.xy-.5)).xy-.5;
     vec2 bend = (billow * .041 + ripple) * smoothstep(.18,.58,p.y);
@@ -100,7 +102,12 @@ void main() {
         vec2 distortion = ripple*(.38+.54*z) + bend * (1.25-1.2*z)
           + .009*(turbulenceMap.xy-.5)*sin(16.*z+5.*p.y);
         vec4 cell = textureLod(gases,vec3(q+distortion,z),0.);
-        float heat = max(0.,.71*cell.r+.29*cell.b-.018);
+        float heat = max(0.,.68*cell.r+.32*cell.b-.035);
+        // The brightest reaction occurs on the mixing boundary. A deep
+        // path through hot, fuel-rich gas can have a translucent center.
+        float skin = smoothstep(.09,.38,heat) * (1. - smoothstep(.39,.77,heat));
+        mantle[band] += skin * (.26 + .74*cell.b);
+        veil[band] += max(0.,cell.a-.15) * (1.-smoothstep(.07,.26,heat));
         float amount = heat * heat;
         total[band] += amount;
         moment[band] += z * amount;
@@ -112,10 +119,16 @@ void main() {
     vec3 concentration = sqrt(total * (2.6 / float(n)));
     vec3 fresh = gas / (total+.002);
     vec3 optical = mix(concentration,peak,.45);
-    vec3 fine = clamp(.62 + energy * .53 + .18*billow.x,.48,1.24);
-    vec3 thin = smoothstep(vec3(.012),vec3(.15),optical);
-    energy = (optical * fine + .85*energy*thin) * clearance;
-    young = smoothstep(vec3(.02),vec3(.32),fresh);
+    vec3 boundary = mantle * (3.8/float(n));
+    vec3 thin = smoothstep(vec3(.032),vec3(.174),optical);
+    // The finer advected field stretches the reaction sheet into folds.
+    // Let a flame window show the wood through the orange mantle.
+    vec3 folds = energy - textureLod(field,q+ripple,3.3).rgb;
+    vec3 tongues = max(vec3(0.),energy*.72 + folds*.48);
+    energy = (optical*.27 + .235*boundary + tongues*thin) * clearance;
+    energy *= vec3(.89,.96,1.34);
+    young = smoothstep(vec3(.026),vec3(.26),fresh);
+    soot = .35*soot + .34*clearance*dot(veil,vec3(1./float(n)));
   } else if (detail > 0) energy = vec3(0.);
   rear = vec4((emission(energy.r,base,.5*young.r) + vec3(.15,.109,.081)*soot) * .6, center.r);
   middle = vec4(emission(energy.g,base,young.g) * .6, center.g);
