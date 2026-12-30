@@ -144,7 +144,7 @@ void main() {
         high = low;
       }
       // Carry each channel's near and far profile through the layer.
-      float lookBlue = look == 2 ? 10. : 1.;
+      float lookBlue = look == 2 ? 12. : 1.;
       for(int band=2; band>=0; band--) {
         if (live[band]==0.) continue;
         float phase = 5.*p.y-8.*stride+float(band+1)*(16./3.);
@@ -167,24 +167,28 @@ void main() {
           // form as air mixes into the gas and the carbon incandesces.
           float haze = max(0.,cell.a-.14)*(1.-smoothstep(.09,.29,cell.r));
           float carbon = max(.0,cell.b-.021)*(1.-smoothstep(.105,.41,cell.g));
-          float hot = .8*cell.r+.255*cell.b-.5*cell.g-.037+fold.x*smoothstep(.026,.331,cell.b);
+          float hot = .8*cell.r+.255*cell.b-.5*cell.g-.05+fold.x*smoothstep(.026,.35,cell.b);
           hot = max(0.,hot-.5*max(0.,hot-.915));
           // Approximate hot soot with Wien's law at 620, 550 and 460 nm.
           // Temperature is a visual proxy. Normalize each channel at
           // 1920 K before applying exposure and white balance below.
           float temperature = 1085.+683.*hot+165.*cell.r;
           vec3 spectrum = exp2(vec3(33480.,37740.,45125.)*(1./1920.-1./temperature));
-          float root = smoothstep(.014,.12,cell.g)*(1.-smoothstep(.147,.36,cell.g))
-            * smoothstep(.063,.235,cell.b)*sat(1.-2.*cell.b)*(.009+.88*fold.y);
+          // A faint blue reaction zone sits at the edge of a fresh
+          // fold. Let luminous soot overwhelm it as the fuel burns.
+          float fringe = sat(1. - abs(12.*cell.g-1.17));
+          float fresh = sat(min(20.*(cell.b-.021),1.-2.88*cell.b));
+          float skin = fold.y*(1.-fold.y);
+          float root = sq(fringe)*fresh*sat(4.8*cell.r-.58)*(.056*fold.y+11.*sq(skin));
           // Integrate from the viewer into the hearth. The midpoint
           // approximation to Beer extinction is (1 - tau/2)/(1 + tau/2).
           // Even a full cell at maximum density has tau below 1.
           float span = stride*clearance*visible;
-          float tau = span*(5.5*carbon+3.6*haze);
+          float tau = span*(6.12*carbon+3.8*haze);
           float stepVisibility = transmission/(1.+.5*tau);
-          float glow = 37.*carbon*(.178+.36*fold.y+1.19*fold.z);
-          vec3 luminous = glow*spectrum*vec3(1.,.436,.179);
-          luminous += vec3(.054,.82,2.04)*root*lookBlue;
+          float glow = 37.*carbon*(.147+.26*fold.y+1.51*fold.z);
+          vec3 luminous = glow*spectrum*vec3(1.,.412,.173);
+          luminous += vec3(.26,4.27,9.24)*root*lookBlue;
           luminous += vec3(.163,.098,.067)*haze;
           luminous *= span*stepVisibility;
           float mass = dot(luminous,vec3(.6,.3,.1));
@@ -280,8 +284,8 @@ void main() {
   if (detail > 0) {
     vec3 soft = textureLod(scatter,q,2.).rgb;
     vec3 wide = textureLod(scatter,q,4.).rgb;
-    color += (.19 * soft + .27 * wide) * vec3(1.,.77,.55);
-    halo *= .63;
+    color += (.155 * soft + .213 * wide) * vec3(1.,.77,.55);
+    halo *= .48;
   }
   color += vec3(.71,.255,.072) * halo;
   if (look == 1) {
