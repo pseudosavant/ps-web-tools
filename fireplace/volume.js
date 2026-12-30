@@ -33,6 +33,7 @@ export function sliceBatch(logs,first,depth,boxes,lists) {
 
 // Transport and the fine tracers share the same large eddies.
 export const carrier = windGrid + `
+const float wakeReach = ${wake};
 uniform sampler2D vortices;
 vec3 ray(vec2 p,float z) {
   return vec3((p - vec2(0.,.5)) * (1. - z / 3.1) + vec2(0.,.5),z);
@@ -52,6 +53,21 @@ vec3 velocityAt(vec3 p,vec4 flow,out vec4 g) {
   velocity += flow.xyz * vec3(.84,.46,.69);
   velocity.xz -= p.xz * (.13 + p.y*.48);
   return velocity;
+}
+
+vec3 bendAround(vec3 velocity,vec3 axis,float axis2,vec3 radial,float dist,float radius,out vec3 normal) {
+  // Potential flow around the cross section. Split the updraft on
+  // the underside and bring it back together in the wake. Keep the
+  // component parallel to the grain, including on a sloping log.
+  normal = radial / max(.0001,dist+radius);
+  vec3 crossflow = velocity - axis * (dot(axis,velocity)/axis2);
+  float influence = sq(radius / max(radius,radius+dist))
+    * (1. - smoothstep(.041,wakeReach,dist));
+  return influence * (crossflow - 2. * normal * dot(normal,crossflow));
+}
+
+vec3 limitBend(vec3 delta) {
+  return .83 * delta * inversesqrt(1. + .86*dot(delta,delta));
 }`
 
 // A camera-aligned volume stores the fire in a frustum extending from
@@ -121,15 +137,9 @@ vec4 evolve(float plane) {
       float u = sat(axial);
       vec3 radial = r - u*axis;
       float dist = length(radial) - head.w;
-      if (dist > ${wake}) continue;
-      // Potential flow around the cross section. Split the updraft on
-      // the underside and bring it back together in the wake. Keep the
-      // component parallel to the grain, including on a sloping log.
-      vec3 normal = radial / max(.0001,dist+head.w);
-      vec3 crossflow = velocity - axis * (dot(axis,velocity)/axis2);
-      float influence = sq(head.w / max(head.w,head.w+dist))
-        * (1. - smoothstep(.041,${wake},dist));
-      diversion += influence * (crossflow - 2. * normal * dot(normal,crossflow));
+      if (dist > wakeReach) continue;
+      vec3 normal;
+      diversion += bendAround(velocity,axis,axis2,radial,dist,head.w,normal);
       // A capsule gives a smooth wake. Clip it to the cut planes for
       // combustion so the invisible rounded ends cannot seal a split.
       float cutPlane = (abs(axial-.5)-.5)*sqrt(axis2);
@@ -175,7 +185,7 @@ vec4 evolve(float plane) {
       fuel = max(fuel, outflow * seam);
     }
   }
-  velocity += .83 * diversion * inversesqrt(1. + .86*dot(diversion,diversion));
+  velocity += limitBend(diversion);
   vec3 back = grid(p - dt * velocity);
   vec4 gas = sampleGas(back);
   // R is hot gas concentration, G unburned vapour, B luminous soot and

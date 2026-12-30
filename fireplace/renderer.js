@@ -693,6 +693,7 @@ export class Renderer {
     gl.viewport(0,0,this.activity.width,this.activity.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.activity.fb)
     this.use(this.occupied)
+    gl.uniform4fv(this.occupied.logs,this.sections.data)
     gl.drawArrays(gl.TRIANGLES,0,3)
     gl.activeTexture(gl.TEXTURE23)
     gl.generateMipmap(gl.TEXTURE_2D)

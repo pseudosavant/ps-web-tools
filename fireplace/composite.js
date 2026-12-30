@@ -9,13 +9,36 @@ layout(location=0) out vec4 result;
 layout(location=1) out vec4 fuel;
 layout(location=2) out vec4 drift;
 uniform highp sampler3D gases;
+uniform vec4 logs[28];
 
-vec3 layerVelocity(float z) {
+// The fine tracer sees the same wake as the corresponding hot gas.
+// Evaluate here at the projected heat centroids, once per 2 by 2
+// group of gas cells instead of once for every tracer texel.
+vec3 wakeAt(vec3 p,vec3 velocity) {
+  if (p.y>.81 || abs(p.x)>.69) return vec3(0.);
+  vec3 delta = vec3(0.);
+  for (int i=0; i<14; i++) {
+    vec4 head = logs[i*2];
+    if (head.w<.006) continue;
+    vec3 axis = logs[i*2+1].xyz-head.xyz;
+    vec3 r = p-head.xyz;
+    float axis2 = dot(axis,axis);
+    vec3 radial = r-axis*sat(dot(r,axis)/axis2);
+    float dist = length(radial)-head.w;
+    if (dist > wakeReach) continue;
+    vec3 normal;
+    delta += bendAround(velocity,axis,axis2,radial,dist,head.w,normal);
+  }
+  return limitBend(delta);
+}
+
+vec3 layerVelocity(float z,float activeBand) {
   vec2 screen = vec2((uv.x-.5)*1.6,uv.y);
   vec3 p = ray(screen,z-.5);
   vec4 flow = windAt(vec3(uv,z));
   vec4 noise;
   vec3 velocity = velocityAt(p,flow,noise);
+  if (activeBand>0.) velocity += wakeAt(p,velocity);
   // Motion along the viewing ray expands the projection. Store the
   // departure from the chimney draft to leave headroom in the atlas.
   vec2 projected = (velocity.xy + (screen-vec2(0.,.5))*(velocity.z/3.1))/(1.-p.z/3.1);
@@ -38,7 +61,11 @@ void main() {
     vec3 distanceToBand = abs(vec3(1.,3.,5.)/6.-z);
     // Sample freshly released wood gas while these cells are in hand.
     // Overlap the three layers by a narrow margin across each boundary.
-    float fresh = min(1.4*v.r,2.38*v.g);
+    float vapour = 2.38*v.g;
+    float fresh = min(1.4*v.r,vapour);
+    // A hot fold can run out of vapour while it still carries
+    // incandescent soot. Let that soot sustain the fine tracer.
+    fresh = max(fresh,min(.47*v.r+.18*v.b,vapour+.48*v.b));
     vec3 weight = 1.-smoothstep(vec3(1./6.),vec3(1./6.+.05),distanceToBand);
     peak = max(peak,fresh*weight);
     vec3 heat = weight*(v.r+.24*v.b);
@@ -49,9 +76,9 @@ void main() {
   // Sample the 3D current at each plume's thermal centroid. Store
   // the near velocity in the two remaining alpha channels.
   depth /= mass;
-  vec3 rear = layerVelocity(depth.r);
-  vec3 middle = layerVelocity(depth.g);
-  vec3 front = layerVelocity(depth.b);
+  vec3 rear = layerVelocity(depth.r,found.r);
+  vec3 middle = layerVelocity(depth.g,found.g);
+  vec3 front = layerVelocity(depth.b,found.b);
   // Spare range in each occupied channel carries the strength of
   // the local curl. Even a still cell survives the mip filter.
   vec3 curl = vec3(rear.z,middle.z,front.z);
