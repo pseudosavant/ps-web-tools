@@ -3,7 +3,7 @@ import { solidVertex, solid, room } from './materials.js'
 import { radiance, composite, sparksVertex, sparks } from './composite.js'
 import { buildGeometry, pile, Supports } from './geometry.js'
 import { Combustion } from './combustion.js'
-import { illumination } from './illumination.js'
+import { illumination, measure } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, rooms } from './architecture.js'
 
 const fields = {
@@ -16,7 +16,7 @@ const sources = [1.10, 1.09, .84, .88, .81, .66, .64]
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
-  exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15
+  exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16
 }
 
 function program(gl, vs, fs) {
@@ -162,6 +162,7 @@ export class Renderer {
     this.plume = program(gl, vertex, advect)
     this.room = program(gl, vertex, room)
     this.bounce = program(gl, architectureVertex, bounce)
+    this.measure = program(gl, vertex, measure)
     this.illumination = program(gl, vertex, illumination)
     this.solid = program(gl, solidVertex, solid)
     this.radiance = program(gl, vertex, radiance)
@@ -193,6 +194,9 @@ export class Renderer {
     this.buildRoom()
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false)
+    gl.activeTexture(gl.TEXTURE16)
+    this.emitters = target(gl,3,1,false)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
     gl.activeTexture(gl.TEXTURE11)
     this.shadow = target(gl,256,144,false)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
@@ -445,6 +449,10 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE0)
     }
     this.simulate(dt)
+    gl.viewport(0,0,3,1)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.emitters.fb)
+    this.use(this.measure)
+    gl.drawArrays(gl.TRIANGLES,0,3)
     gl.viewport(0,0,this.shadow.width,this.shadow.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.shadow.fb)
     this.use(this.illumination)

@@ -16,6 +16,7 @@ uniform vec4 lens; // width, height, x and y of the lower left
 uniform vec3 light;
 uniform sampler2D field;
 uniform sampler2D turbulence;
+uniform sampler2D emitters;
 uniform int detail;
 #define t env.x
 #define power env.y
@@ -26,6 +27,13 @@ vec2 view(vec2 st) { return st * lens.xy + lens.zw; }
 vec4 noise4(vec2 p) { return textureLod(turbulence, p, 0.); }
 float sat(float x) { return clamp(x, 0., 1.); }
 float sq(float x) { return x*x; }
+// Three area lights share the same center of emission across the room,
+// firebox, grate and timber passes. The map never leaves the GPU.
+vec4 firelight(int zone) {
+  vec4 data = texelFetch(emitters,ivec2(zone,0),0);
+  return vec4((float(zone)-1.)*.30 + (data.r-.5)*.38,
+              .12 + .76*data.g, (data.b-.5)*.56, data.a*1.5);
+}
 `
 
 export const advect = `

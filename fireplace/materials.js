@@ -192,7 +192,12 @@ void main() {
   if (p.y > opening - arch * sq(p.x / plate.w)) discard;
   vec3 plume = textureLod(field, toUV(p), 4.).rgb;
   float lit = dot(plume, vec3(.92,.82,.66));
-  float lamp = mix(light.x,light.z,p.x + .5);
+  // Interpolate the local lobe of the flame along the pile. Its changing
+  // position casts a moving highlight across the metal and bark.
+  vec4 nearest = mix(firelight(1),firelight(p.x < 0. ? 0 : 2),sat(abs(p.x)*3.33));
+  vec3 toGas = nearest.xyz - world;
+  vec3 direction = toGas * inversesqrt(max(.0001,dot(toGas,toGas)));
+  float lamp = .65 * mix(light.x,light.z,p.x + .5) + .36 * nearest.w;
   vec3 fireColor = vec3(1.,.49,.19);
   if (tail.w > 3.5) {
     vec4 ash = noise4(p * vec2(6.,13.));
@@ -215,13 +220,16 @@ void main() {
   if (tail.w > 2.5) {
     vec3 grit = noise4(p * 13.).xyz;
     float scale = noise4(p * 3.7).z;
-    vec3 dir = normalize(vec3(-world.x, .42 - world.y, -.29));
+    vec3 dir = normalize(vec3(-world.x, .42 - world.y, -.29) + 1.7 * toGas);
     float edge = 1. - abs(n.z);
     float reflectance = .036 + .012 * scale + .38 * max(0.,dot(n,dir)) + .49 * edge;
     float bounce = .17 * max(0.,-n.y) + .24 * max(0.,n.y);
     float dapple = .44 + .38 * scale + .59 * grit.z;
     float forge = (reflectance + bounce) * (lit * .72 + lamp * .77);
+    vec3 eye = normalize(vec3(0.,.5,3.1) - world);
+    float gloss = pow(sat(dot(reflect(-dir,n),eye)),19.) * nearest.w;
     vec3 iron = dapple * (vec3(.023,.021,.025) + forge * fireColor);
+    iron += vec3(.55,.37,.21) * gloss * (.6 + .81 * grit.x);
     iron *= .42 + .58 * smoothstep(.12,.37,world.z);
     result = vec4(iron,world.z > .27 ? 1. : .3333);
     return;
@@ -265,7 +273,7 @@ void main() {
   float age = skin.g * 1.06 + .31 * (grain.x-.5) + .17 * (fleck.g-.5) + .06 * lower;
   float charred = smoothstep(.38,.74,age);
   float flake = smoothstep(.46, .82, ridges) * (.35 + .65 * grain.b);
-  float incidence = max(0., dot(normal, normalize(vec3(-world.x,.52-world.y,-world.z))));
+  float incidence = max(0., dot(normal, direction));
   float uplight = lower * lower * coals * 1.2;
   vec3 albedo = mix(raw * .49, vec3(.026 + .54 * ridges * ridges + .28 * flake), charred);
   float ash = smoothstep(.04,.47, skin.b * (.74 + .56 * fleck.b));

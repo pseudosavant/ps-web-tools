@@ -38,6 +38,39 @@ const clamp = x => Math.max(0,Math.min(1,x))
 const W = 320, H = 180
 const depth = z => Math.round(clamp((z + .7) / 2.5) * 255)
 
+// The brass stand, wood basket and pot project beyond the masonry in the
+// brick room. Rounded profiles produce changing highlights and cast shadows
+// on the painted wall while retaining the fine grain of the material map.
+function brickObjects(x,y,z) {
+  function rounded(cx,cy,rx,ry,back,front) {
+    const d = 1 - ((x-cx)/rx)**2 - ((y-cy)/ry)**2
+    if (d > 0) z = Math.max(z,back + front * Math.sqrt(d))
+  }
+  if (y < 154 && x < 380) {
+    rounded(299,122,49,46,.48,.18)
+    if (y > 73 && y < 103) rounded(298,91,34,30,.49,.17)
+    rounded(272,113,42,32,.4,.16)
+  }
+  if (x < 250 && y > 550) {
+    rounded(75,690,165,74,.53,.29)
+    rounded(93,634,51,71,.44,.25)
+    rounded(169,623,47,67,.48,.24)
+    if (y > 650 && y < 853) {
+      rounded(88,738,158 - .18*(y-650),135,.6,.39)
+    }
+  }
+  if (x > 1450 && y > 346) {
+    rounded(1561,824,75,30,.52,.22)
+    for (const [cx,cy] of [[1507,384],[1554,365],[1594,397]]) {
+      rounded(cx,cy,19,19,.46,.19)
+      if (y > cy && y < 798 && Math.abs(x-cx)<7) z = Math.max(z,.51)
+    }
+    rounded(1507,738,31,56,.54,.21)
+    rounded(1586,738,23,55,.48,.13)
+  }
+  return z
+}
+
 // Intersect the camera rays with the firebox, the front and underside
 // of the mantel, the surround, the hearth slab and the floor. The visible
 // faces form a connected mesh. Z increases toward the camera at z = 3.1.
@@ -70,7 +103,7 @@ function surface(room, sx, sy) {
       z = Math.max(z,.54 + (front - .54) * clamp(Math.min(sx-l,r-sx,sy-t,b-sy)/10))
     }
   }
-  return z
+  return room === rooms.brick ? brickObjects(sx,sy,z) : z
 }
 
 export function architecture(name) {
@@ -172,13 +205,10 @@ void main() {
   float ledge = max(n.y,0.) * smoothstep(.35,.72,p.z);
   // Three patches of the live flame field drive separate area lights.
   for (int i=0; i<3; i++) {
-    float x = (float(i)-1.) * .295;
-    vec3 tip = textureLod(field,toUV(vec2(x,.56)),6.).rgb;
-    vec3 low = textureLod(field,toUV(vec2(x,.33)),5.6).rgb;
-    float high = sat(dot(tip,vec3(1.55,1.04,.83)));
-    float base = sat(dot(low,vec3(.9,.8,.67)));
-    vec3 source = vec3(x,.255 + .29 * high,.16);
-    float intensity = light[i] * .36 + high * .37 + base * .35;
+    vec4 flame = firelight(i);
+    vec3 source = flame.xyz;
+    float high = sat((flame.y - .265) * 3.6);
+    float intensity = flame.w;
     vec3 d = source - p;
     float d2 = max(.01,dot(d,d));
     vec3 l = d * inversesqrt(d2);
@@ -190,7 +220,7 @@ void main() {
     weighted += source * intensity;
   }
   vec3 mean = weighted / max(.001,total);
-  vec3 bouncePos = vec3(mean.x * 2.3,.03 + .21 * mean.y,1.24);
+  vec3 bouncePos = vec3(mean.x * 2.6,.03 + .21 * mean.y,1.24 + mean.z * .63);
   vec3 d = bouncePos - p;
   float d2 = dot(d,d);
   vec3 l = d * inversesqrt(max(.001,d2));

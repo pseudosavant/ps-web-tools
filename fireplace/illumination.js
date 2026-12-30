@@ -1,3 +1,39 @@
+// Integrate energy and its first moments across the three flame layers.
+// A rising tongue shifts its light vertically and sideways. Local flares
+// move the shadow penumbra even when the overall fuel load is constant.
+export const measure = `
+out vec4 result;
+void main() {
+  int zone = int(gl_FragCoord.x);
+  float center = (float(zone)-1.) * .30;
+  float lod = log2(float(textureSize(field,0).y) * .068);
+  float total = 0.;
+  vec3 moment = vec3(0.);
+  for (int y=0; y<8; y++) {
+    float h = .185 + .087 * float(y);
+    for (int x=-2; x<=2; x++) {
+      float dx = .078 * float(x);
+      vec3 v = textureLod(field,toUV(vec2(center+dx,h)),lod).rgb;
+      v = smoothstep(vec3(.008), vec3(.47), v);
+      // Integrate the layer depths with a tent at the region boundaries.
+      float edge = abs(x)==2 ? .47 : 1.;
+      float e = dot(v,vec3(.92,1.,1.06));
+      float mass = min(1.5,e)*edge;
+      float z = dot(v,vec3(-.15,.052,.256)) / max(.001,e);
+      total += mass;
+      moment += vec3(dx,h,z) * mass;
+    }
+  }
+  // The ember bed supplies steady warm fill as the last flames die out.
+  float steady = max(0.,light[zone]) * .34;
+  float gas = 1.17 * (1. - exp(-total * .051));
+  float flux = steady + gas;
+  vec3 location = vec3(0.,.255,.04) * steady;
+  location += moment * gas / max(.001,total);
+  location /= max(.001,flux);
+  result = vec4(.5+location.x/.38,(location.y-.12)/.76,.5+location.z/.56,flux/1.5);
+}`
+
 // Soft occlusion of three extended light sources by the moving billets.
 // Evaluate in hearth space on a small grid. The masonry stays tack sharp.
 export const illumination = `
@@ -46,14 +82,8 @@ void main() {
   vec3 normal = w == back ? vec3(0.,0.,1.) : w == floorPlane ? vec3(0.,1.,0.) : vec3(-sign(sight.x),0.,0.);
   float lux = 0.;
   for (int i=0; i<3; i++) {
-    float x = .292 * (float(i) - 1.);
-    vec3 high = textureLod(field,toUV(vec2(x,.56)),6.25).rgb;
-    vec3 low = textureLod(field,toUV(vec2(x,.325)),6.25).rgb;
-    float upper = sat(dot(high,vec3(1.45,1.2,.63)));
-    float lower = sat(dot(low,vec3(.91,.82,.71)));
-    vec3 pos = vec3(x,.265 + .195 * upper + .088 * air,.025);
-    float strength = light[i] * .37 + .44 * upper + .31 * lower;
-    lux += bounce(hit,normal,pos,strength);
+    vec4 flame = firelight(i);
+    lux += bounce(hit,normal,flame.xyz,flame.w);
   }
   result = vec4(lux * .21,0.,0.,1.);
 }`
