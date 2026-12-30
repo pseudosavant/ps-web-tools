@@ -8,7 +8,7 @@ import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emi
 import { buildGeometry, fractureU, pile, Sections, skinProfiles } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
 import { CoalBed } from './coals.js'
-import { illumination, measure } from './illumination.js'
+import { illumination, lightField, measure } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, rooms } from './architecture.js'
 
 const fields = {
@@ -239,7 +239,6 @@ export class Renderer {
     this.boxes = new Float32Array(32)
     this.plate = new Float32Array(4)
     this.env = new Float32Array(4)
-    this.light = new Float32Array(3)
     this.source = new Float32Array(4 * pile.length)
     this.beams = new Float32Array(pile.length * 8)
     this.endpoints = pile.map((_, i) => this.beams.subarray(i*8,i*8+8))
@@ -272,6 +271,7 @@ export class Renderer {
     this.project = program(gl,vertex,project)
     this.room = program(gl, roomVertex, room)
     this.bounce = program(gl, architectureVertex, bounce)
+    this.lightField = program(gl, vertex, lightField)
     this.measure = program(gl, vertex, measure)
     this.illumination = program(gl, vertex, illumination)
     this.solid = program(gl, solidVertex, solid)
@@ -550,7 +550,6 @@ export class Renderer {
     gl.useProgram(pass.handle)
     if (pass.env) gl.uniform4fv(pass.env, this.env)
     if (pass.lens) gl.uniform4fv(pass.lens, this.lens)
-    if (pass.light) gl.uniform3fv(pass.light, this.light)
     if (pass.plate) gl.uniform4fv(pass.plate,this.plate)
     if (pass.opening) gl.uniform1f(pass.opening,this.opening)
     if (pass.lining) gl.uniform1f(pass.lining,rooms[this.scene].lining)
@@ -738,7 +737,7 @@ export class Renderer {
   }
 
   render(dt, state) {
-    const { gl, settings, light, env } = this
+    const { gl, settings, env } = this
     if (gl.isContextLost()) return
     this.dirty = false
     if (settings.scene !== this.requested) this.changeScene()
@@ -752,16 +751,14 @@ export class Renderer {
     env[1] = state.fire
     env[2] = state.coals
     env[3] = state.air
-    for (let i = 0; i < 3; i++) {
-      const f = now + i * 6.47
-      const flutter = Math.sin(f*7.6 + Math.sin(2.03*f)*2) * .074 +
-        Math.sin(f*12.47 + i) * .061 + Math.sin(f*4.3) * .083 + Math.sin(f*24.3) * .04
-      light[i] = (.61 + flutter) * state.fire + .29 * state.coals
-    }
     this.position(state)
     this.heatWood(dt,state)
     this.emitSparks()
     this.simulate(dt)
+    gl.viewport(0,0,24,16)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.glare.fb)
+    this.use(this.lightField)
+    gl.drawArrays(gl.TRIANGLES,0,3)
     gl.viewport(0,0,3,1)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.emitters.fb)
     this.use(this.measure)

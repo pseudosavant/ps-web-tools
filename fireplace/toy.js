@@ -531,7 +531,7 @@ void main() {
   float firebox = opening * (1. - smoothstep(.52,.61,z));
   float dark = .093+.91*smoothstep(-.62,.56,z);
   // The surrounding masonry gets a softer wash from the opening.
-  float bounce = .059*flux + .048*light.y;
+  float bounce = .079*flux + .012*power + .006*coals;
   if (z < -.5 && firebox > 0.) {
     vec2 p = (world.xy-vec2(0.,.5))/(1.-z/3.1)+vec2(0.,.5);
     bounce += .35*textureLod(irradianceMap,vec2(.5625*p.x+.5,p.y),0.).r;

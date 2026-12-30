@@ -1,46 +1,55 @@
-// Integrate energy and its first moments across the three flame layers.
-// A rising tongue shifts its light vertically and sideways. Local flares
-// move the shadow penumbra even when the overall fuel load is constant.
-export const measure = `
+// Measure many columns in parallel, reusing the glare buffer before
+// the camera pass. Each of the three lights covers 8 by 16 columns.
+// The weighted positions survive 2 by 2 filtering in the reduction.
+export const lightField = `
 out vec4 result;
 uniform highp sampler3D gases;
 void main() {
+  int zone = int(gl_FragCoord.x)/8;
+  float center = (float(zone)-1.)*.30;
+  float dx = (mod(gl_FragCoord.x,8.)-4.)*.047;
+  float h = .119 + .048*gl_FragCoord.y;
+  vec2 q = toUV(vec2(center+dx,h));
+  float energy = 0.;
+  float depth = 0.;
+  for (int k=0; k<15; k++) {
+    float z = (float(k)+.5)/15.;
+    vec4 cell = textureLod(gases,vec3(q,z),0.);
+    // Hot soot radiates. Cold, unburned vapour contributes very little.
+    float hot = max(0.,cell.r+.23*cell.b-.45*cell.g);
+    float carbon = max(0.,cell.b-.02);
+    float emission = carbon * (.08 + sq(hot));
+    energy += emission;
+    depth += emission*z;
+  }
+  float edge = 1.-smoothstep(.115,.19,abs(dx));
+  float mass = energy/(.52+energy)*edge;
+  float z = depth/max(.001,energy)-.5;
+  vec2 pos = vec2(center+dx,h-.5)*(1.-z/3.1);
+  result = vec4(.5+(pos.x-center)/.48,.5+pos.y,.5+z,1.)*mass;
+}`
+
+export const measure = `
+out vec4 result;
+uniform sampler2D scatter;
+void main() {
   int zone = int(gl_FragCoord.x);
-  float center = (float(zone)-1.) * .30;
-  float lod = log2(float(textureSize(field,0).y) * .068);
-  float total = 0.;
-  vec3 moment = vec3(0.);
+  vec4 sum = vec4(0.);
   for (int y=0; y<8; y++) {
-    float h = .185 + .087 * float(y);
-    for (int x=-2; x<=2; x++) {
-      float dx = .078 * float(x);
-      vec2 q = toUV(vec2(center+dx,h));
-      vec3 v = textureLod(field,q,lod).rgb;
-      vec3 peak = vec3(0.);
-      for (int layer=0; layer<3; layer++) {
-        for (int k=0; k<5; k++) {
-          float z = (float(5*layer + k)+.5)/15.;
-          vec4 cell = textureLod(gases,vec3(q,z),0.);
-          peak[layer] = max(peak[layer],dot(cell.rb,vec2(.72,.28)));
-        }
-      }
-      v = .38*v + .62*peak;
-      v = smoothstep(vec3(.008), vec3(.47), v);
-      // Integrate the layer depths with a tent at the region boundaries.
-      float edge = abs(x)==2 ? .47 : 1.;
-      float e = dot(v,vec3(.92,1.,1.06));
-      float mass = min(1.5,e)*edge;
-      float z = dot(v,vec3(-.15,.052,.256)) / max(.001,e);
-      total += mass;
-      moment += vec3(dx,h,z) * mass;
+    for (int x=0; x<4; x++) {
+      vec2 q = vec2(zone*8+2*x+1,2*y+1)/vec2(textureSize(scatter,0));
+      sum += textureLod(scatter,q,0.);
     }
   }
+  vec3 mean = sum.rgb/max(.001,sum.a);
+  vec3 moment = vec3((mean.x-.5)*.48,mean.y,mean.z-.5);
+  float total = sum.a*3.4;
   // The ember bed supplies steady warm fill as the last flames die out.
-  float steady = max(0.,light[zone]) * .34;
-  float gas = 1.17 * (1. - exp(-total * .051));
+  float steady = .202*power + .101*coals;
+  float gas = 1.27 * (1. - exp(-total * .051));
   float flux = steady + gas;
   vec3 location = vec3(0.,.255,.04) * steady;
-  location += moment * gas / max(.001,total);
+  location += moment * gas;
   location /= max(.001,flux);
   result = vec4(.5+location.x/.38,(location.y-.12)/.76,.5+location.z/.56,flux/1.5);
 }`

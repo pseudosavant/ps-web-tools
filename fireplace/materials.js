@@ -5,6 +5,7 @@ import { woodSurface, barkCoordinates } from './wood.js'
 // Both draws can reject hidden fragments before shading the wood or wall.
 export const roomVertex = `
 out vec2 uv;
+flat out vec3 light;
 uniform vec4 plate;
 uniform float opening;
 uniform float arch;
@@ -15,6 +16,8 @@ void main() {
   float top = sat((opening - arch*sq(p/plate.w) - lens.w)/lens.y);
   float y = gl_VertexID%2 == 0 ? (above ? top : 0.) : (above ? 1. : top);
   uv = vec2(x,y);
+  light = .49*vec3(firelight(0).w,firelight(1).w,firelight(2).w)
+    + .18*power + .091*coals;
   gl_Position = vec4(2.*uv-1.,above ? -.999 : .999,1.);
 }`
 
@@ -23,6 +26,7 @@ void main() {
 // baking the brightness of any scene into the fire itself.
 export const room = `
 in vec2 uv;
+flat in vec3 light;
 out vec4 result;
 uniform sampler2D surround;
 uniform sampler2D clinker;
@@ -278,7 +282,7 @@ void main() {
   // position casts a moving highlight across the metal and bark.
   vec3 toGas = nearest.xyz - world;
   vec3 direction = toGas * inversesqrt(max(.0001,dot(toGas,toGas)));
-  float lamp = .65 * mix(light.x,light.z,p.x + .5) + .36 * nearest.w;
+  float lamp = .22 * power + .103 * coals + .55 * nearest.w;
   vec3 fireColor = vec3(1.,.49,.19);
   if (cutProfile.w > 3.5) {
     // Anchor the changing light to the topography of the bed.
