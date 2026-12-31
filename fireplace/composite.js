@@ -238,8 +238,11 @@ void main() {
       vec3 smokeLight = sign(live)*(.003+.077*incident+.61*incoming*(.56+1.03*incident));
       // Carry each channel's near and far profile through the layer.
       float lookBlue = look == 2 ? 12. : .61;
-      for(int band=2; band>=0; band--) {
-        if (smokeLight[band]==0.) continue;
+      // Expand just the three depth bands. Constant channel and matrix
+      // indices keep the GPU from selecting among all three at each
+      // step. Preserve front-to-back transmission and per-ray lengths.
+${[2,1,0].map(band => `      if (smokeLight[${band}]>0.) {
+        const int band = ${band};
         float phase = 5.*p.y-8.*stride+float(band+1)*(16./3.);
         // The ray only needs the sine as its path turns. Advance it
         // from the previous two angles with the sine addition identity.
@@ -307,7 +310,7 @@ void main() {
         float weight = dot(color,vec3(.6,.3,.1));
         center[band] = (moment + .0001*center[band]) / (weight+.0001);
         radiance[band] = color;
-      }
+      }`).join('\n')}
     }
   }
   rear = vec4(${encoding}*sqrt(radiance[0]),center.r);
