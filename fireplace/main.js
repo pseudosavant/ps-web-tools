@@ -3,7 +3,7 @@ import { Renderer } from './renderer.js'
 import { createControls, fullscreenAPI } from './controls.js'
 import { HearthAudio } from './audio.js'
 import { FrameTest } from './frame-test.js'
-import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, Resolution, FrameMeter } from './settings.js'
+import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, pixelRatio, Resolution, FrameMeter } from './settings.js'
 
 const version = document.querySelector('meta[name="fireplace-version"]').content
 const settings = readSettings()
@@ -23,6 +23,7 @@ fire.update(0,settings)
 
 const canvas = document.getElementById('hearth')
 let gl, renderer, ui, lock, recovery
+let maxSide = 8192
 let generation = 0
 let dirty = true, lost = false, asleep = false
 let last, statusTime = 0, noticeTimer
@@ -44,8 +45,9 @@ function report(message, time = 2400) {
 }
 
 function resize(target = renderer) {
-  const [width,height] = dimensions(innerWidth,innerHeight,devicePixelRatio || 1,resolution.scale)
-  const [maxWidth,maxHeight] = dimensions(innerWidth,innerHeight,devicePixelRatio || 1,settings.scale)
+  const dpr = pixelRatio(devicePixelRatio,settings.hidpi)
+  const [width,height] = dimensions(innerWidth,innerHeight,dpr,resolution.scale,maxSide)
+  const [maxWidth,maxHeight] = dimensions(innerWidth,innerHeight,dpr,settings.scale,maxSide)
   if (target) target.pixelCeiling = maxWidth * maxHeight
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
@@ -83,11 +85,11 @@ function updateUI() {
   const width = gl.drawingBufferWidth
   const height = gl.drawingBufferHeight
   ui?.update({
-    smoothing: renderer.smoothing,
+    maxSide, smoothing: renderer.smoothing,
     fps: fire.paused || lost || atRest() ? 0 : meter.fps, p95: meter.p95, width, height,
     testing: test.running, measurement: test.message,
-    scale: 100 * width * height / (innerWidth * innerHeight * devicePixelRatio ** 2),
-    renderer: 'WebGL 2 · ' + settings.quality + ' · v' + version,
+    scale: 100 * width * height / (innerWidth * innerHeight * pixelRatio(devicePixelRatio,settings.hidpi) ** 2),
+    renderer: 'WebGL 2 · ' + settings.quality + (settings.hidpi ? ' · HiDPI' : '') + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: !!fullscreen?.active,
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
   })
@@ -147,12 +149,12 @@ function action(name,key,flush = false) {
       break
     case 'change':
     case 'reset':
-      if (name === 'reset' || ['scene','look','zoom','frameX','frameY','quality','aa','auto','scale'].includes(key)) stopTest()
+      if (name === 'reset' || ['scene','look','zoom','frameX','frameY','quality','aa','auto','scale','hidpi','smoke'].includes(key)) stopTest()
       if (name === 'reset') Object.assign(settings,defaults)
       if (name === 'reset' || key === 'timer') {
         bedtime = settings.timer ? Date.now() + settings.timer * 60000 : 0
       }
-      if (name === 'reset' || ['auto','scale','quality','aa'].includes(key)) {
+      if (name === 'reset' || ['auto','scale','quality','aa','hidpi'].includes(key)) {
         meter.reset()
         resolution.reset()
         resize()
@@ -285,6 +287,8 @@ async function startGL() {
   // Context loss may interrupt initial texture decoding or a previous restore.
   const attempt = ++generation
   try {
+    maxSide = Math.min(8192,gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+      ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))
     const next = new Renderer(gl,settings,sceneFailed)
     await next.init()
     if (generation !== attempt || gl.isContextLost()) return

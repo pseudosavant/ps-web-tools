@@ -67,9 +67,9 @@ export class Fire {
       age: fresh ? 0 : life * (1 - fuel),
       burnAge: fresh ? 0 : life * (1 - fuel),
       fracture: 0.24 + 0.12 * cut,
-      drop: fresh && !automatic ? 1 : 0,
+      drop: Number(fresh),
       settle: 0,
-      visibility: fresh && automatic ? 0 : Number(fuel > 0),
+      visibility: Number(fuel > 0),
       heat: 0, char: 0
     })
     if (fuel > 0 && !fresh) this._wood(i, 0, 0, false, true)
@@ -126,7 +126,7 @@ export class Fire {
     const glow = ease(log.left / GLOW)
     const caught = ease(log.burnAge / (12 + 22 * log.seed))
     log.heat = caught * glow * (0.8 + 0.2 * log.char)
-    log.visibility = ease(log.left / (0.7 * GLOW)) * (log.automatic ? ease(log.burnAge / 13) : 1)
+    log.visibility = ease(log.left / (0.7 * GLOW))
 
     // A little continuous shrinkage, one sudden break, then a final slump.
     const broken = log.fuel <= log.fracture
@@ -177,7 +177,9 @@ export class Fire {
       const log = this.logs[i]
       if (log.left > 0) this._wood(i, dt, burn, audible)
       if (!log.left && this.mode === 'endless' && i < INITIAL.length) {
-        this._place(i, 1, true)
+        // Returning to Endless with an empty grate can leave several
+        // slots to fill. Let each log land before dropping the next one.
+        if (!this.logs.some(other => other.left && other.drop)) this._place(i, 1, true)
       }
       power += log.heat
       flames += log.heat * ease(log.fuel / 0.23)

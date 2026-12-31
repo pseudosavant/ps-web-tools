@@ -46,7 +46,7 @@ test('starts lit and leaves two free slots, then lands each extra log just once'
   assert.deepEqual(events.filter(e => e[0] === 'log').map(e => e[3]), [5, 6])
 })
 
-test('endless replenishes without going dark or dropping fresh wood onscreen over 12 hours', () => {
+test('endless keeps refills staggered and the fire lit over 12 simulated hours', () => {
   const f = fireplace()
   const slots = [...f.logs]
   const seeds = slots.map(log => log.seed)
@@ -61,8 +61,8 @@ test('endless replenishes without going dark or dropping fresh wood onscreen ove
       if (seeds[index] === log.seed) return
       replacements[index]++
       seeds[index] = log.seed
-      assert.equal(log.drop, 0)
-      assert.ok(log.visibility < 0.01)
+      assert.ok(log.drop > 0)
+      assert.equal(log.visibility, 1)
     })
   }
   assert.ok(replacements.slice(0, 5).every(count => count >= 10))
@@ -73,7 +73,7 @@ test('automatic refills go above surviving logs, including wood added by hand', 
   const f = fireplace()
   f.addLog()
   // Every original slot is reused. Its new wood must never become a
-  // support underneath an older log as it fades into view.
+  // support underneath an older log as it lands.
   for (let i = 0; i < 5; i++) {
     const next = f.logs.slice(0, 5).reduce((a, b) => a.left < b.left ? a : b)
     f.update(next.left + 0.01)
@@ -153,14 +153,51 @@ test('a 10× fire ignites fresh wood promptly after it lands, even in a short wi
   assert.ok(log.heat>.4)
 })
 
-test('10× endless replaces the first spent log automatically', () => {
-  const f = fireplace()
-  const first = f.logs.slice(0, 5).reduce((a, b) => a.left < b.left ? a : b)
-  f.update(first.left / 10 + 0.1, { speed: '10' })
-  assert.ok(first.automatic)
-  assert.equal(first.drop, 0)
-  assert.ok(f.fire > 0 && f.coals > 0)
-  assert.equal(f.remaining, Infinity)
+test('automatic refills follow the manual drop and land once before igniting at 1× and 10×', () => {
+  for (const speed of ['1', '10']) {
+    const impacts = []
+    const f = new Fire((type, strength, pan, slot) => {
+      if (type === 'log') impacts.push([slot, strength])
+    }, () => 0.5)
+    const first = f.logs[1]
+    f.update(first.left / Number(speed), { speed })
+    assert.ok(first.automatic)
+    assert.equal(first.drop, 1)
+    assert.equal(first.visibility, 1)
+    assert.equal(f.remaining, Infinity)
+    assert.ok(f.fire > 0 && f.coals > 0)
+    assert.ok(f.addLog())
+    const manual = f.logs[5]
+    f.update(0.25, { speed })
+    assert.ok(first.drop > 0 && first.drop < 1)
+    assert.equal(first.drop, manual.drop)
+    assert.equal(first.visibility, 1)
+    assert.equal(first.heat, 0)
+    assert.equal(first.burnAge, 0)
+    assert.equal(impacts.length, 0)
+    f.update(0.3, { speed })
+    assert.equal(first.drop, 0)
+    assert.equal(first.heat, 0)
+    assert.equal(first.visibility, 1)
+    f.update(2, { speed })
+    assert.ok(first.heat > 0)
+    assert.equal(first.burnAge, manual.burnAge)
+    assert.deepEqual(impacts, [[1, 0.85], [5, 0.85]])
+  }
+})
+
+test('switching a cold grate to endless drops one replacement at a time', () => {
+  const impacts = []
+  const f = fireplace((type, strength, pan, slot) => {
+    if (type === 'log') impacts.push(slot)
+  })
+  f.update(300, wind)
+  for (let i = 0; i < 60; i++) {
+    f.update(0.1)
+    assert.ok(f.logs.filter(log => log.drop > 0).length <= 1)
+  }
+  assert.deepEqual(impacts, [0, 1, 2, 3, 4])
+  assert.deepEqual(f.logs.map(log => log.visibility), [1, 1, 1, 1, 1, 0, 0])
 })
 
 test('wind-down speed changes preserve progress and report real seconds left', () => {

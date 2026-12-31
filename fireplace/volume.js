@@ -95,6 +95,7 @@ uniform int batch; // first slice of the current draw
 uniform ivec2 listAt[4];
 uniform float dz;
 uniform float phase;
+uniform float smokeAmount;
 uniform vec4 region[4];
 
 vec3 grid(vec3 p) {
@@ -294,7 +295,10 @@ vec4 evolve(float plane,int row) {
   float soot = max(0.,gas.b+(grow*(target-gas.b)-fade*(gas.b+.22))/(1.+.5*(grow+fade)));
   // Fine soot lingers and travels with the gas beyond the luminous
   // tip. The ray pass lets this smoke appear as the gas cools.
-  float smoke = max(mist,max(gas.a-dt*.28,soot*(.53+.42*g.z)));
+  // A smoky burn leaves a longer, denser trail beyond the hot tip.
+  // Keep heat release and the incandescent soot independent of this control.
+  float lingering = max(0.,smokeAmount-1.)*(35./65.);
+  float smoke = max(mist,max(gas.a-dt*(.28-.132*lingering),soot*(.53+.42*g.z+.166*lingering)));
   float border = smoothstep(.0,.075,q.y)*smoothstep(.0,.07,min(q.z,1.-q.z));
   vec4 result = vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
   // Round fractional changes across cells and steps. Otherwise a

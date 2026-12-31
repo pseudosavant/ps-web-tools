@@ -17,9 +17,11 @@ Move the pointer, tap, or press A on a connected gamepad to show the controls. C
 | Sound | M | Select the speaker |
 | Performance overlay | D | Settings, Graphics |
 
-**Endless** replaces spent wood automatically. **Realistic** consumes the wood on the grate. More air and higher intensity burn it faster. **Wind down** stretches the burn to fit a chosen duration, including the final glow. The sleep timer fades the screen and audio independently. Tap or press a key to wake.
+**Endless** drops a fresh log onto the grate when a piece burns away. **Realistic** consumes the wood on the grate. More air and higher intensity burn it faster. **Wind down** stretches the burn to fit a chosen duration, including the final glow. The sleep timer fades the screen and audio independently. Tap or press a key to wake.
 
 Added wood varies in thickness and length. A thicker log takes longer to dry and lasts longer at the same draft. Endless spaces out automatic replacements to keep the fire going. Switching to Blocks preserves the fuel clock and fits the wood to the size of the round bricks.
+
+In **Settings → Fire**, move **Smoke** from **Clean** to **Smoky** to change how much light the wisps catch and how long they linger. The default is 35%. [Compare a clean fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=0) with [a smoky fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=90).
 
 Switch **Burn speed** from **1×** to **10×** to watch the wood deteriorate faster. A five-minute Wind down takes 30 seconds at 10×. Flames, falling logs, sound and the sleep timer keep their usual pace. [Try a fast burn](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&mode=realistic&speed=10).
 
@@ -54,6 +56,8 @@ The front-facing room uses a mesh for the firebox, projecting mantel, supports, 
 The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. Three finer tracers start where fresh wood gas enters the volume at different depths. Each follows the projected flow at the local center of heat. Stronger vortices add smaller folds. The same pass marks empty space the renderer can skip. Each ray samples up to 18, 27 or 36 points depending on the preset.
 
 The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
+
+**Settings → Graphics → 2× high DPI** requests at least two rendering pixels per browser pixel on each axis before scaling. It is off by default. At 100%, a 1920 × 1080 browser window requests a 3840 × 2160 buffer. The browser can still downsample that image. The performance overlay shows the actual drawing buffer. The device limits and pixel budget still apply. [Try the Hearth view with 2× density and a fixed pixel count](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&quality=quality&hidpi=true&auto=false&diagnostics=true).
 
 **Settings → Graphics → Anti-aliasing** smooths the outlines of the wood, grate and surround. Auto uses up to 4× MSAA for Balanced and Quality at 1080p when the device supports it. The multisampled area follows the wood, grate and coals as logs fall and settle. Blocks uses it across the whole scene. Performance and larger render sizes use FXAA, which requires less memory. The label beneath the buttons shows the active method. Choose Off for a comparison. A bookmark saves your selection. Auto adapts to the device opening the link.
 

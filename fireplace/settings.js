@@ -3,15 +3,15 @@ const storageKey = 'fireplace.room'
 // Keep this baseline stable if the default scene changes in a later version.
 const preset1 = Object.freeze({
   scene: 'brick', look: 'natural', mode: 'endless', speed: '1', duration: 30,
-  intensity: 65, airflow: 55, zoom: 100, brightness: 100,
+  intensity: 65, airflow: 55, smoke: 35, zoom: 100, brightness: 100,
   frameX: 50, frameY: 37,
   muted: false, volume: 65, ambience: 'quiet', ambientVolume: 23,
-  quality: 'balanced', scale: 100, auto: true, aa: 'auto', diagnostics: false, timer: 0
+  quality: 'balanced', scale: 100, auto: true, hidpi: false, aa: 'auto', diagnostics: false, timer: 0
 })
 export const defaults = preset1
 
 const ranges = {
-  duration: [5, 180], intensity: [0, 100], airflow: [0, 100],
+  duration: [5, 180], intensity: [0, 100], airflow: [0, 100], smoke: [0, 100],
   zoom: [100, 450], frameX: [0, 100], frameY: [0, 100], brightness: [50, 150], volume: [0, 100],
   ambientVolume: [0, 100], scale: [25, 100], timer: [0, 240]
 }
@@ -91,6 +91,12 @@ export function bookmark(settings, flush = false) {
 export function saveSettings(settings) {
   // The sleep timer is per session. A saved link can still schedule it explicitly.
   try { localStorage.setItem(storageKey, JSON.stringify({ ...settings, timer: 0 })) } catch {}
+}
+
+// The 2x option is a floor on pixel density. Preserve the native
+// resolution on phones already reporting two or more device pixels.
+export function pixelRatio(dpr,hidpi) {
+  return Math.max(dpr || 1,hidpi ? 2 : 0)
 }
 
 // Scale represents a pixel budget. 25% halves each dimension.

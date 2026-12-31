@@ -108,6 +108,7 @@ uniform highp sampler3D gases;
 uniform sampler2D solids;
 uniform sampler2D activity;
 uniform sampler2D irradianceMap;
+uniform float smokeAmount;
 uniform int look;
 uniform float opening;
 uniform float arch;
@@ -220,6 +221,7 @@ void main() {
       // Fine strands of cooling soot catch the light as they rise.
       float strands = .19+.47*smoothstep(.025,.26,wisp)
         + 1.48*smoothstep(.007,.11,wisp-spill.a);
+      strands *= smokeAmount;
       // Keep zero for an empty layer. Fold the incident light into the
       // occupied channels before marching, once per ray.
       vec3 incident = textureLod(irradianceMap,vec2(.5+.5625*p.x,p.y),0.).gba;
@@ -253,6 +255,8 @@ void main() {
           // Fresh vapour carries little hot soot. The brighter sheets
           // form as air mixes into the gas and the carbon incandesces.
           float haze = max(0.,cell.a-.14)*(1.-smoothstep(.165,.48,cell.r))*strands;
+          // Bound the optical depth even at the smokiest setting.
+          haze = min(haze,2.16);
           // A fold can screen a hotter sheet behind it even before
           // all of its soot is bright enough to emit visible light.
           float sootMass = max(0.,cell.b-.021)*(.64+.12*fold.y+.93*fold.z);
