@@ -340,7 +340,8 @@ void main() {
   vec2 p = (world.xy - vec2(0.,.5)) + vec2(0.,.5) * w;
   nearest = mix(firelight(1),firelight(p.x < 0. ? 0 : 2),sat(abs(p.x/w)*3.33));
   vec2 clip = 2. * (p - lens.zw * w) / lens.xy - w;
-  gl_Position = vec4(clip, -world.z, w);
+  // Include the near end of a log tossed from in front of the hearth.
+  gl_Position = vec4(clip, -.18*world.z, w);
 }`
 
 export const solid = `

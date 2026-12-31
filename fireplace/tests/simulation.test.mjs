@@ -186,6 +186,32 @@ test('automatic refills follow the manual drop and land once before igniting at 
   }
 })
 
+test('a toss uses real seconds and keeps its original path across setting changes', () => {
+  for (const speed of ['1','10']) {
+    const hits = []
+    const f = new Fire((type,strength,pan,id) => {
+      if (type === 'log') hits.push(id)
+    }, () => .5)
+    const auto = f.logs[1]
+    f.update(auto.left/Number(speed), {speed,entry:'toss'})
+    f.addLog()
+    const manual = f.logs[5]
+    assert.ok(auto.automatic && auto.toss && manual.toss)
+    f.update(.6,{speed,entry:'drop'})
+    assert.ok(auto.drop > 0 && auto.drop === manual.drop)
+    assert.equal(manual.burnAge,0)
+    assert.equal(manual.heat,0)
+    assert.ok(manual.toss)
+    assert.deepEqual(hits,[])
+    f.update(.3,{speed,entry:'drop'})
+    assert.deepEqual(hits,[1,5])
+    assert.equal(auto.drop,0)
+    assert.ok(Math.abs(manual.burnAge - (.9-manual.flight)*Number(speed)) < 1e-7)
+    f.addLog()
+    assert.equal(f.logs[6].toss,false)
+  }
+})
+
 test('switching a cold grate to endless drops one replacement at a time', () => {
   const impacts = []
   const f = fireplace((type, strength, pan, slot) => {

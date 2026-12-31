@@ -101,7 +101,10 @@ export class Supports {
       }
     }
 
-    return .04
+    // A long log balanced near one end needs room to tip onto a second
+    // support. Limit the angle by its span, even after a fracture.
+    if (!count) return .04
+    return Math.max(.04, Math.min(.35, .55*Math.hypot(a[4]-a[0],a[6]-a[2])))
   }
 
   fit(a, beneath, count, tilt) {
@@ -126,6 +129,42 @@ export class Supports {
     }
     this.pivot = pivot
   }
+}
+
+// Start with the fitted resting pose and move the whole billet from the
+// viewer's side. Work in world space so zooming never changes the throw.
+export function tossLog(a, log, pivot) {
+  const elapsed = log.age-log.flight
+  if (elapsed >= .16) return
+  const t = Math.min(1,log.age/log.flight), q = 1-t
+  const side = log.seed < .5 ? -1 : 1
+  const dx = a[4]-a[0], dy = a[5]-a[1], dz = a[6]-a[2]
+  const span = Math.hypot(dx,dz)
+  const length = Math.hypot(span,dy)
+  const x = .5*(a[0]+a[4]), y = .5*(a[1]+a[5]), z = .5*(a[2]+a[6])
+  const yaw = Math.atan2(dz,dx)*t + side*1.32*q
+  // A shallow ballistic arc above the grate. Leave headroom for the
+  // lintel on a full pile. The trailing end starts closest to the eye.
+  const apex = Math.max(y+.045,Math.min(.735,y+.205))
+  const lift = (Math.sqrt(apex+.32) + Math.sqrt(apex-y))**2
+  const px = x*t + side*(.61+.31*Math.abs(log.seed-.5))*q
+  const py = y*t - .32*q + lift*t*q
+  const pz = z*t + 1.42*q
+  // One short rebound tips the free end up more than the contact end.
+  const bounce = Math.max(0,elapsed/.16)
+  const rock = 4*bounce*(1-bounce)
+  const pitch = Math.atan2(dy,span)*t - side*.48*q + (.5-pivot)*.114*rock
+  const horizontal = .5*length*Math.cos(pitch)
+  const ax = horizontal*Math.cos(yaw), az = horizontal*Math.sin(yaw)
+  const ay = .5*length*Math.sin(pitch)
+  const center = elapsed > 0 ? py + .003*rock + Math.abs(ay-dy*.5) : py
+  a[0] = px-ax
+  a[1] = center-ay
+  a[2] = pz-az
+  a[4] = px+ax
+  a[5] = center+ay
+  a[6] = pz+az
+  a[7] += side*(1.26*q-.071*rock)
 }
 
 function unit([x, y, z]) {

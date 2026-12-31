@@ -5,7 +5,7 @@ import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite, antialias } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
-import { buildGeometry, fractureU, pile, Sections, skinProfiles } from './geometry.js'
+import { buildGeometry, fractureU, pile, Sections, skinProfiles, tossLog } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
 import { Relief } from './relief.js'
 import { Deposits } from './deposits.js'
@@ -551,6 +551,7 @@ export class Renderer {
   position(state) {
     const { source, endpoints, sections } = this
     const logs = state.logs
+    this.tossing = false
     const blocks = this.scene === 'toy'
     sections.supports = blocks ? this.toy.supports : this.woodSupports
     let count = 0
@@ -569,7 +570,6 @@ export class Renderer {
       // Trim both ends equally to keep the midpoint and draw order fixed.
       const trim = blocks ? 0 : logs[i].trim
       const dx = (x1-x0)*trim, dz = (z1-z0)*trim
-      const fall = drop * (.84 + .04 * i)
       const shrink = blocks ? 0 : settle
       out[0] = x0 + dx + wobble + .08 * shrink
       out[2] = z0 + dz
@@ -580,8 +580,14 @@ export class Renderer {
       const tilt = (y1-y0) * (1 - .66 * settle) + wobble
       if (!blocks) sections.supports.setWood(this.profiles,sections.axes,i,logs[i].char)
       sections.supports.fit(out,sections.beneath,count,tilt)
-      out[1] += fall * 1.09
-      out[5] += fall * .92
+      if (logs[i].toss) {
+        if (drop) this.tossing = true
+        tossLog(out,logs[i],sections.supports.pivot)
+      } else if (drop) {
+        const fall = drop * (.84 + .04 * i)
+        out[1] += fall * 1.09
+        out[5] += fall * .92
+      }
       // Placing a broken log can fit its halves again. Keep the
       // original contact for sparks before the next fit changes it.
       const k = i * 4
@@ -847,7 +853,8 @@ export class Renderer {
     const {width:w,height:h,resolve} = surface
     // Only triangle silhouettes need multiple coverage samples. Blocks
     // has geometry over the whole image, including the mantel and tiles.
-    const crop = resolve && this.scene !== 'toy' && hearthWindow(rays,lens,w,h,this.sections.axes)
+    // A tossed log crosses the foreground below the hearth.
+    const crop = resolve && !this.tossing && this.scene !== 'toy' && hearthWindow(rays,lens,w,h,this.sections.axes)
     gl.viewport(0,0,w,h)
     gl.bindFramebuffer(gl.FRAMEBUFFER,surface.fb)
     if (this.scene === 'toy') this.toy.draw(this)

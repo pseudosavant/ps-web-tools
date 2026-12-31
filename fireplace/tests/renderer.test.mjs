@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildGeometry, fractureU, pile, Sections, Supports } from '../geometry.js'
+import { buildGeometry, fractureU, pile, Sections, Supports, tossLog } from '../geometry.js'
 import { architecture, insideOpening, rooms } from '../architecture.js'
 import { Renderer, packObstacles, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
 import { sliceBatches } from '../volume.js'
@@ -166,6 +166,41 @@ test('a log settles onto the grate after the log beneath it burns away', () => {
   }
   assert.ok(Math.abs(above[1] - .26) < .002)
   assert.ok(Math.abs(above[1] - above[5]) < .001)
+})
+
+test('a toss crosses the foreground, clears the grate and settles without stretching', () => {
+  for (const seed of [.12,.8]) {
+    const rest = [-.31,.39,-.06,.08,.21,.53,.12,.28]
+    const length = a => Math.hypot(a[4]-a[0],a[5]-a[1],a[6]-a[2])
+    const flight = .75
+    for (let n=0; n<=60; n++) {
+      const a = rest.slice()
+      tossLog(a,{age:n/60,flight,seed},.1)
+      assert.ok(Math.abs(length(a)-length(rest)) < 1e-7)
+      if (n === 0) {
+        assert.ok(a[2] > 1 && a[6] > 1)
+        assert.ok(Math.max(a[1],a[5]) < 0)
+        assert.equal(Math.sign(a[0]+a[4]),Math.sign(seed-.5))
+      }
+      if (n === 28) assert.ok(Math.min(a[1],a[5]) > .5)
+      if (n === 45) a.forEach((v,i) => assert.ok(Math.abs(v-rest[i]) < 1e-7))
+      if (n === 50) assert.ok(a[5] > rest[5] && a[1] >= rest[1])
+      if (n >= 55) assert.deepEqual(a,rest)
+    }
+  }
+})
+
+test('a level log can tip onto both ends of a sloping support', () => {
+  const solver = new Supports()
+  for (const side of [1,-1]) {
+    const log = [-.3,0,0,.075,.3,0,0,0]
+    const below = [-.26*side,.285,0,.08,.18*side,.5,0,0]
+    solver.fit(log,[below],1,0)
+    const gap = j => log[1] + j/20*(log[5]-log[1]) - solver.heights[j]
+    assert.ok(Math.abs(gap(side > 0 ? 0 : 20)) < .002)
+    assert.ok(Math.abs(gap(side > 0 ? 16 : 4)) < .002)
+    for (let i = 0; i <= 20; i++) assert.ok(gap(i) >= -1e-6)
+  }
 })
 
 test('after a fracture only the supported half stays elevated', () => {

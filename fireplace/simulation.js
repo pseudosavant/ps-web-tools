@@ -48,6 +48,7 @@ export class Fire {
     const log = this.logs[i]
     const seed = this.random()
     const fresh = fuel === 1
+    const toss = fresh && this.entry === 'toss'
     // Reuse the variation in drying and fracture to size the new wood.
     // Keep the starting pile calibrated and leave room under the lintel.
     const cut = this.random()
@@ -72,6 +73,7 @@ export class Fire {
       burnAge: fresh ? 0 : life * (1 - fuel),
       fracture: 0.24 + 0.12 * cut,
       drop: Number(fresh),
+      toss, flight: toss ? .72 + .08 * cut : DROP,
       settle: 0,
       visibility: Number(fuel > 0),
       heat: 0, char: 0
@@ -115,13 +117,13 @@ export class Fire {
     const fuel = log.fuel
     // Keep the fall in real time. Once the log lands, ignition and
     // charring follow the burn clock even if speed changes mid-fire.
-    const falling = log.drop ? Math.min(dt,Math.max(0,DROP-log.age)) : 0
+    const falling = log.drop ? Math.min(dt,Math.max(0,log.flight-log.age)) : 0
     log.burnAge += (dt-falling)*this.speed
     log.age += dt
     log.left = log.left - burn < 1e-7 ? 0 : log.left - burn
     log.fuel = clamp((log.left - GLOW) / log.life)
     if (log.drop) {
-      log.drop = clamp(1 - (log.age / DROP) ** 2)
+      log.drop = clamp(1 - (log.age / log.flight) ** 2)
       if (!log.drop && audible) this.emit('log', 0.85, PAN[i], i)
     }
     // Most of the surface blackens well before the core is consumed.
@@ -210,6 +212,8 @@ export class Fire {
     const mode = settings.mode ?? 'endless'
     const duration = Math.max(1, (settings.duration ?? 30) * 60)
     const previousSpeed = this.speed
+    // Latch the path on placement so a menu change cannot teleport a log.
+    this.entry = settings.entry ?? defaults.entry
     this.speed = Number(settings.speed) === 10 ? 10 : 1
     // Below the normal low draft, closing the damper slows consumption.
     const damper = 0.63 + 0.37 * ease(airflow / 0.05)

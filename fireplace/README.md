@@ -17,7 +17,9 @@ Move the pointer, tap, or press A on a connected gamepad to show the controls. C
 | Sound | M | Select the speaker |
 | Performance overlay | D | Settings, Graphics |
 
-**Endless** drops a fresh log onto the grate when a piece burns away. **Realistic** consumes the wood on the grate. More air and higher intensity burn it faster. **Wind down** stretches the burn to fit a chosen duration, including the final glow. The sleep timer fades the screen and audio independently. Tap or press a key to wake.
+**Endless** adds a fresh log onto the grate when a piece burns away. **Realistic** consumes the wood on the grate. More air and higher intensity burn it faster. **Wind down** stretches the burn to fit a chosen duration, including the final glow. The sleep timer fades the screen and audio independently. Tap or press a key to wake.
+
+In **Settings → Fire → Add wood**, choose **Chimney drop** or **Gentle toss**. A toss comes from the viewer’s side, turns in the firelight and lands on the pile. Both manual additions and automatic refills use this setting. [Try a gentle toss](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&entry=toss) with **L** or **X** on a controller.
 
 Added wood varies in thickness and length. A thicker log takes longer to dry and lasts longer at the same draft. Endless spaces out automatic replacements to keep the fire going. Switching to Blocks preserves the fuel clock and fits the wood to the size of the round bricks.
 

@@ -694,11 +694,11 @@ void main() {
     // Mirror the scene across the tiled floor. Only the thin strip
     // below the fireplace can contribute to its reflection.
     vec2 q = vec2(world.x,-world.y+.5*(w-1.));
-    gl_Position = vec4(q.x/1.552,(q.y+.10*w)*5.,-world.z*.29,w);
+    gl_Position = vec4(q.x/1.552,(q.y+.10*w)*5.,-world.z*.18,w);
     return;
   }
   vec2 projected = world.xy + vec2(0.,.5*(w-1.));
-  gl_Position = vec4(2.*(projected-lens.zw*w)/lens.xy-w,-world.z*.29,w);
+  gl_Position = vec4(2.*(projected-lens.zw*w)/lens.xy-w,-world.z*.18,w);
 }`
 
 const fragment = `
