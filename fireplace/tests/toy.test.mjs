@@ -56,6 +56,19 @@ test('the three surrounds keep the same coals, logs and spares', () => {
   assert.equal(readSettings('https://example.org/?design=unknown').design,'lodge')
 })
 
+test('the renderer draws the six bows and both halves of each triangular tile pair', () => {
+  for (const [name, pairs] of [['lodge',0],['deco',16],['chateau',8]]) {
+    const [tiles,,arches] = model(name)
+    assert.equal(arches.length/16,name === 'deco' ? 0 : 6)
+    for (let i=0; i<arches.length; i+=16) {
+      assert.equal(Math.abs(arches[i]),7.5)
+      assert.deepEqual(arches.slice(i+4,i+7).map(n=>Math.round((n+.006)*20)),[50,48,10])
+    }
+    const halves = tiles.filter((v,i)=>i%16 === 12 && v === 10)
+    assert.equal(halves.length,pairs*2)
+  }
+})
+
 test('all piece indices stay within their vertex buffers', () => {
   const stride = 6
   for (let kind=0;kind<model().length;kind++) {

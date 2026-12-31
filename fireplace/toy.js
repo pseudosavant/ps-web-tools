@@ -94,7 +94,7 @@ export function shape(kind) {
     return vertices.length / 6 - 1
   }
   if (kind === 2) {
-    // Tessellate across the width so the lower lip can follow an ellipse.
+    // Twenty arc segments and four across the foot of a 2339 bow.
     const box = shape(0)
     const point = i => box.vertices.slice(6*i,6*i+6)
     for (let i=0; i<box.indices.length; i+=3) {
@@ -106,9 +106,8 @@ export function shape(kind) {
       while (tri[0][0] === tri[1][0] || tri[0][0] === tri[2][0]) tri.push(tri.shift())
       const [a,b,c] = tri
       let l = vertex(...a), r = l
-      // Use shorter spans near the steep ends of the arch.
-      for (let j=1; j<=10; j++) {
-        const t = .5-.5*Math.cos(Math.PI*j/10)
+      for (let j=1; j<=24; j++) {
+        const t = j/24
         const sample = v => vertex(...v.map((x,k)=>a[k]+(x-a[k])*t))
         const u = sample(b), v = sample(c)
         indices.push(l,u,v)
@@ -308,7 +307,7 @@ export function model(design = 'lodge') {
       axis,mirror ? 1 : 0,turn,kind)
   }
   // Boxes use a centered X, bottom Y and front Z. Axis 1 has top studs.
-  // Axis 8 is a diamond. Axis 9 rotates about a forward-facing stud.
+  // Axis 9 rotates a tile about a forward stud. Axis 10 cuts a diagonal.
   function box(x,y,z,w,h,d,color,axis=0,kind=0,roll=0) {
     const bevel = Math.min(.022,.14*h,.17*w,.14*d)
     add(kind,x,y+h*.5,z-d*.5,w*.5-.006,h*.5-.006,d*.5-.006,bevel,color,axis,0,roll)
@@ -579,7 +578,7 @@ vec3 orient(vec3 p) {
   if (mount.x == 8.) return vec3(p.x-p.y,p.y+p.x,0.)*.70710678 + vec3(0.,0.,p.z);
   if (mount.x == 3. || mount.x == 7.) p.xy = vec2(p.y,-p.x);
   float c = cos(mount.z), s = sin(mount.z);
-  if (mount.x == 9.) return vec3(mat2(c,s,-s,c)*p.xy,p.z);
+  if (mount.x >= 9.) return vec3(mat2(c,s,-s,c)*p.xy,p.z);
   p.xz = mat2(c,s,-s,c)*p.xz;
   return p;
 }
@@ -590,22 +589,32 @@ void main() {
   local = mount.w == 4. ? corner : corner * (size.xyz - size.w) + normal * size.w;
   vec3 p = center.xyz + orient(local);
   face = orient(normal);
-  if (mount.w == 2.) {
-    if (mount.x == 2.) {
-      // Build the trim between two concentric half ellipses. Each
-      // piece follows the curve, including its beveled radial joints.
-      float a = p.x*.174532925;
-      float s = sin(a), c = cos(a);
-      vec2 r = vec2(9.,3.12) + (p.y-9.6)*vec2(1.25,1.);
-      p.xy = vec2(0.,9.6) + r*vec2(s,c);
-      // Inverse transpose of the deformation at this vertex.
-      face.xy = (vec2(c,1.25*s)*(face.x/.174532925) + vec2(r.y*s,r.x*c)*face.y)
-        / (r.x*c*c + 1.25*r.y*s*s);
-    } else {
-      float part = sqrt(max(.0001,1.-sq(p.x/9.01)));
-      p.y += 3.12*part*(.5-.5*corner.y);
-      face.x += face.y * (3.12*p.x/(9.01*9.01*part));
+  if (mount.x == 10.) {
+    // Fold the two right corners into one point. The two halves of
+    // the 35787 mosaic each have their own bevel along the diagonal.
+    vec2 uv = .5+.5*corner.xy;
+    float r = halfSize.x-size.w;
+    float width = 2.*r-1.414214*(size.w+.006);
+    vec3 n = normal;
+    if (n.y > .5) n.xy = vec2(.70710678);
+    local.xy = width*vec2(uv.x,(1.-uv.x)*uv.y)-r+size.w*n.xy;
+    p = center.xyz + orient(local);
+    face = orient(n);
+  } else if (mount.w == 2.) {
+    // Quarter-round opening of a 1 x 5 x 4 arch. Preserve a flat
+    // top, a one-stud foot and the bevel where the curve meets it.
+    float side = sign(center.x);
+    float span = .6*(1.+side*corner.x);
+    float a = min(span,1.)*1.57079633;
+    float inset = .006+size.w;
+    p.x = side*(5.+inset+(4.-inset)*sin(a)+max(0.,span-1.)*5.*(1.-inset));
+    if (span < 1. && normal.y < -.5) {
+      face.xy = vec2(-side*sin(a),-cos(a));
+      p.y += size.w*(face.y-normal.y);
     }
+    p.x += size.w*face.x;
+    p.y += 2.*cos(a)*(1.-corner.y);
+    local = p-center.xyz;
   }
   world = .074 * p;
   dye = tint;
