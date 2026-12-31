@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { buildGeometry, fractureU, pile, Sections, Supports, tossLog } from '../geometry.js'
 import { architecture, insideOpening, rooms } from '../architecture.js'
 import { Renderer, packObstacles, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
-import { sliceBatches } from '../volume.js'
+import { gasVolume, sliceBatches } from '../volume.js'
+import { grids } from '../flow.js'
 import { Fire } from '../simulation.js'
 import { curlTexture } from '../flames.js'
 import { dimensions, defaults } from '../settings.js'
@@ -463,6 +464,23 @@ test('air and shadows share ordered log axes with a fresh stop after the last vi
   assert.equal(packed[3],0)
 })
 
+test('each four-plane gas draw fits the same four sampled wind rows', () => {
+  // Check the sample pairs used by the transport shader on every preset.
+  const gl = new Proxy({FRAMEBUFFER_COMPLETE:1,checkFramebufferStatus:()=>1},{get:(o,k)=>o[k]??(()=>{})})
+  for (const [detail,[,,rows]] of grids.entries()) {
+    const gas = gasVolume(gl,detail)
+    assert.equal(gas.depth%4,0)
+    for (let i=0; i<gas.depth; i+=4) {
+      const z = k=>rows*(k+.5)/gas.depth-.5
+      const base = Math.floor(z(i))
+      assert.equal(Math.floor(z(i+3))-base,2)
+      assert.ok([0,1].includes(Math.floor(z(i+1))-base))
+      assert.ok([1,2].includes(Math.floor(z(i+2))-base))
+    }
+    gas.release()
+  }
+})
+
 test('each gas slice retains only sections within reach, including broken ends', () => {
   const logs = new Sections()
   logs.axes[0].set([-.3,.1,-.39,.08,.3,.1,-.29,0])
@@ -484,13 +502,32 @@ test('each gas slice retains only sections within reach, including broken ends',
         assert.equal(parts.includes(i),reaches)
         if (!reaches) continue
         const reach = axis[3]+.116
-        assert.ok(boxes[j*4] < Math.min(axis[0],axis[4])-reach)
-        assert.ok(boxes[j*4+1] < Math.min(axis[1],axis[5])-reach)
-        assert.ok(boxes[j*4+2] > Math.max(axis[0],axis[4])+reach)
-        assert.ok(boxes[j*4+3] > Math.max(axis[1],axis[5])+reach)
+        // Test circles on the swept axis, including the spherical
+        // ends. Only the part intersecting the plane needs a wake.
+        for (let sample=0;sample<=128;sample++) {
+          const u = sample/128
+          const at = k=>axis[k]+u*(axis[k+4]-axis[k])
+          const distance = at(2)-z
+          if (Math.abs(distance)>reach) continue
+          const span = Math.sqrt(reach*reach-distance*distance)
+          assert.ok(boxes[j*4] < at(0)-span)
+          assert.ok(boxes[j*4+1] < at(1)-span)
+          assert.ok(boxes[j*4+2] > at(0)+span)
+          assert.ok(boxes[j*4+3] > at(1)+span)
+        }
       }
     }
   }
+})
+
+test('a sloped log narrows to just its supported end at the last affected slice', () => {
+  const logs = new Sections()
+  logs.axes[0].set([-.47,.25,-.31,.065,.48,.51,.23,0])
+  const boxes = new Float32Array(128), lists = new Int32Array(64)
+  sliceBatches(logs.data,32,boxes,lists)
+  // The distant tip of the first log has no influence on the other end.
+  assert.ok(boxes[28*4]>.25 && boxes[28*4+2]>.48)
+  assert.ok(boxes[4*4+2]<-.05 && boxes[4*4]<-.47)
 })
 
 test('a full gas slice keeps all fourteen indices in order and clears stale entries', () => {

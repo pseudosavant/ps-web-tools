@@ -19,11 +19,24 @@ export function sliceBatches(logs,depth,boxes,lists) {
     const z0 = logs[k+2], z1 = logs[k+6]
     const start = Math.max(0,Math.ceil((Math.min(z0,z1)-reach+.5)*depth-.5))
     const end = Math.min(depth-1,Math.floor((Math.max(z0,z1)+reach+.5)*depth-.5))
-    const left = Math.max(-.69,Math.min(logs[k],logs[k+4])-reach)
-    const right = Math.min(.69,Math.max(logs[k],logs[k+4])+reach)
-    const bottom = Math.min(logs[k+1],logs[k+5])-reach
-    const top = Math.min(.81,Math.max(logs[k+1],logs[k+5])+reach)
+    const x = logs[k], y = logs[k+1]
+    const dx = logs[k+4]-x, dy = logs[k+5]-y, dz = z1-z0
+    const low = Math.min(z0,z1), high = Math.max(z0,z1)
+    const invZ = Math.abs(dz) < 1e-6 ? 0 : 1/dz
+    const half = Math.abs(reach*invZ)
     for (let i = start; i <= end; i++) {
+      // Bound just the portion of the axis reaching this slice. A plane
+      // beyond an end cuts a smaller disk from its spherical wake.
+      const z = (i+.5)/depth-.5
+      const offset = Math.max(0,low-z,z-high)
+      const pad = Math.sqrt(Math.max(0,reach*reach-offset*offset))
+      const mid = (z-z0)*invZ
+      const from = invZ ? Math.max(0,mid-half) : 0
+      const to = invZ ? Math.min(1,mid+half) : 1
+      const left = Math.max(-.69,x+dx*(dx<0 ? to : from)-pad)
+      const right = Math.min(.69,x+dx*(dx<0 ? from : to)+pad)
+      const bottom = y+dy*(dy<0 ? to : from)-pad
+      const top = Math.min(.81,y+dy*(dy<0 ? from : to)+pad)
       const j = i*2, b = i*4
       const head = lists[j]
       lists[j+1] = (lists[j+1] << 4) | (head >>> 24)
@@ -131,12 +144,12 @@ vec4 sampleGas(vec3 back, out float mixing) {
   }
   return gas;
 }
-vec4 evolve(float plane,int row) {
+vec4 evolve(float plane,int row,vec4 wind) {
   vec4 bounds = region[row];
   vec3 q = vec3(uv,(plane+.5)*dz);
   vec3 p = ray(vec2((uv.x-.5)*1.6,uv.y),q.z-.5);
   vec4 g;
-  vec3 velocity = velocityAt(p,windAt(q),g);
+  vec3 velocity = velocityAt(p,wind,g);
   vec3 diversion = vec3(0.);
   float fuel = 0., mist = 0.;
   float solid = 0.;
@@ -306,12 +319,34 @@ vec4 evolve(float plane,int row) {
   float offset = fract(dot(gl_FragCoord.xy,vec2(.75487767,.5698403)) + plane*.37 + phase);
   return floor(result*255. + offset)/255.;
 }
+// Neighboring planes sample the same XY position in the wind atlas.
+// Keep the fractional layer coordinate so edge slices interpolate
+// between copies of the same clamped wind row.
+vec4 windRow(vec2 xy,float row) {
+  vec2 coord = vec2(xy.x,(xy.y+clamp(row,0.,cells.z-1.))/cells.z);
+  return textureLod(flowField,coord,0.);
+}
 void main() {
   float slice = float(batch);
-  a = evolve(slice,0);
-  b = evolve(slice+1.,1);
-  c = evolve(slice+2.,2);
-  d = evolve(slice+3.,3);
+  vec2 edge = .5/cells.xy;
+  vec2 xy = clamp(uv,edge,1.-edge);
+  vec4 z = cells.z*(slice+vec4(.5,1.5,2.5,3.5))*dz-.5;
+  float base = floor(z.x);
+  z -= base;
+  vec4 l = windRow(xy,base);
+  vec4 m = windRow(xy,base+1.);
+  vec4 n = windRow(xy,base+2.);
+  vec4 o = windRow(xy,base+3.);
+  // Wind / gas depth is 8/16, 12/24 or 20/32. The outer samples
+  // always use the first and last pairs. Only the middle two vary.
+  vec4 x = mix(l,m,z.x);
+  vec4 y = mix(z.y<1. ? l : m,z.y<1. ? m : n,fract(z.y));
+  vec4 u = mix(z.z<2. ? m : n,z.z<2. ? n : o,fract(z.z));
+  vec4 v = mix(n,o,z.w-2.);
+  a = evolve(slice,0,2.*(x-neutral));
+  b = evolve(slice+1.,1,2.*(y-neutral));
+  c = evolve(slice+2.,2,2.*(u-neutral));
+  d = evolve(slice+3.,3,2.*(v-neutral));
 }`
 
 export function gasVolume(gl,detail) {
