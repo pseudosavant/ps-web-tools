@@ -299,6 +299,10 @@ void main() {
   rear = vec4(${encoding}*sqrt(radiance[0]),center.r);
   middle = vec4(${encoding}*sqrt(radiance[1]),center.g);
   front = vec4(${encoding}*sqrt(radiance[2]),center.b);
+  // The broad plume includes heat behind the logs. Use extinction
+  // along the visible part of the ray as a proxy for intervening gas.
+  // A flame entirely behind a log must not distort its front face.
+  shimmer *= smoothstep(.005,.09,1.-transmission);
   optics = vec4(shimmer+.502,halo,transmission);
 }`
 
