@@ -100,19 +100,29 @@ uniform vec4 region[4];
 vec3 grid(vec3 p) {
   return vec3(toUV((p.xy-vec2(0.,.5))/(1.-p.z/3.1)+vec2(0.,.5)),p.z+.5);
 }
-vec4 sampleGas(vec3 back) {
+vec4 sampleGas(vec3 back, out float mixing) {
+  mixing = 0.;
   vec4 gas = textureLod(gases,back,0.);
   // Estimate the mixing introduced by linear interpolation. Limit the
   // curvature correction near steep fronts and the fuel bed.
   if (gas.r > .055 && detail > 0) {
     vec3 f = fract(back*vec3(textureSize(gases,0))-.5);
     vec3 weight = f*(1.-f);
-    vec3 sx = textureLodOffset(gases,back,0.,ivec3(-1,0,0)).rgb +
-              textureLodOffset(gases,back,0.,ivec3( 1,0,0)).rgb;
-    vec3 sy = textureLodOffset(gases,back,0.,ivec3(0,-1,0)).rgb +
-              textureLodOffset(gases,back,0.,ivec3(0, 1,0)).rgb;
-    vec3 sz = textureLodOffset(gases,back,0.,ivec3(0,0,-1)).rgb +
-              textureLodOffset(gases,back,0.,ivec3(0,0, 1)).rgb;
+    vec3 xm = textureLodOffset(gases,back,0.,ivec3(-1,0,0)).rgb;
+    vec3 xp = textureLodOffset(gases,back,0.,ivec3( 1,0,0)).rgb;
+    vec3 sx = xm + xp;
+    vec3 ym = textureLodOffset(gases,back,0.,ivec3(0,-1,0)).rgb;
+    vec3 yp = textureLodOffset(gases,back,0.,ivec3(0, 1,0)).rgb;
+    vec3 sy = ym + yp;
+    vec3 zm = textureLodOffset(gases,back,0.,ivec3(0,0,-1)).rgb;
+    vec3 zp = textureLodOffset(gases,back,0.,ivec3(0,0, 1)).rgb;
+    vec3 sz = zm + zp;
+    // The fuel changes fastest along the sides of a rising jet.
+    // Reuse the six curvature taps. Account for the wider spacing
+    // between depth slices when estimating the gradient.
+    vec3 gradient = vec3(xp.g-xm.g,yp.g-ym.g,zp.g-zm.g);
+    gradient *= .5*vec3(textureSize(gases,0))*vec3(.625,1.,1.);
+    mixing = smoothstep(.36,9.,dot(gradient,gradient));
     vec3 correction = .5*(gas.rgb*(2.*dot(weight,vec3(1.)))-mat3(sx,sy,sz)*weight);
     vec3 limit = min(.21*gas.rgb,vec3(.038,.018,.035));
     // Short steps resample the volume more often per second.
@@ -236,7 +246,8 @@ vec4 evolve(float plane,int row) {
   }
   velocity += limitBend(diversion);
   vec3 back = grid(p - dt * velocity);
-  vec4 gas = sampleGas(back);
+  float mixing;
+  vec4 gas = sampleGas(back,mixing);
   // Empty air cannot react, glow or leave smoke on this step.
   if (fuel == 0. && all(equal(gas,vec4(0.)))) return vec4(0.);
   // R is hot gas concentration, G unburned vapour, B luminous soot and
@@ -272,6 +283,12 @@ vec4 evolve(float plane,int row) {
   float midHeat = max(seedHeat,.5*(heat+gas.r));
   float activeGas = smoothstep(.002,.052,midFuel);
   float target = midHeat*(1.14-.88*smoothstep(.088,.38,midFuel));
+  if (detail > 0) {
+    // Shift soot production from a rich pocket toward its edges.
+    // Once the fuel is gone, let the remaining soot fade normally.
+    float richSide = smoothstep(.015,.11,midFuel);
+    target *= 1.+(.62*mixing-.27)*richSide;
+  }
   float grow = dt*21.*activeGas;
   float fade = dt*(1.4+air)*(1.-activeGas);
   float soot = max(0.,gas.b+(grow*(target-gas.b)-fade*(gas.b+.22))/(1.+.5*(grow+fade)));
