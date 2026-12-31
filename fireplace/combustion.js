@@ -235,6 +235,14 @@ layout(location=1) out vec4 outlet;
 // the eroding bark. A parcel of gas needs only one filtered lookup.
 vec4 releaseAt(vec4 skin, vec2 shape, vec4 plate, float edge, vec2 fracture) {
   float hot = sat(.25+.72*skin.r+.44*skin.a-.3*skin.b);
+  // Newly placed wood gives off gas first on the faces nearest the
+  // fire and coals. Once charred, the existing cracks stay open.
+  if (!blocks) {
+    float raw = 1.-smoothstep(.065,.39,skin.g);
+    float lit = smoothstep(.23,.76,skin.r+.22*skin.a);
+    // A lone log on a cold grate relies on its initial ignition.
+    hot *= 1.-.93*smoothstep(.44,.72,power)*raw*(1.-lit);
+  }
   float radius = barkRadius(plate,edge,skin.g,fracture.x,fracture.y);
   float vent = smoothstep(.115,.37,plate.r)*edge;
   // A fresh face releases gas over a broad area. As it chars, the

@@ -127,7 +127,7 @@ vec4 evolve(float plane,int row) {
   vec4 g;
   vec3 velocity = velocityAt(p,windAt(q),g);
   vec3 diversion = vec3(0.);
-  float fuel = 0.;
+  float fuel = 0., mist = 0.;
   float solid = 0.;
   if (all(greaterThan(p.xy,bounds.xy)) && all(lessThan(p.xy,bounds.zw))) {
     // Near the back, much of the flame is screened by the pile.
@@ -219,6 +219,10 @@ vec4 evolve(float plane,int row) {
         // Pyrolysis gas vents through the same heated fissures as the
         // luminous bark. Let bursts vary without sliding the cracks.
         float pulse = smoothstep(.21,.69,.63*streak+.37*pores.y);
+        // Uncharred wood can smoke on the cooler side of the
+        // ignition front. Carry that trail separately from heat.
+        float drying = (1.-outlet.a)*hot*(1.-hot)*shape;
+        mist = max(mist,drying*min(1.,5.*source[i].w)*(1.48+2.14*pulse));
         float vent = outlet.b*pulse;
         // Sustain the sheet between pulses, then let the strongest
         // jets come from cracks as the surface carbonizes.
@@ -273,7 +277,7 @@ vec4 evolve(float plane,int row) {
   float soot = max(0.,gas.b+(grow*(target-gas.b)-fade*(gas.b+.22))/(1.+.5*(grow+fade)));
   // Fine soot lingers and travels with the gas beyond the luminous
   // tip. The ray pass lets this smoke appear as the gas cools.
-  float smoke = max(gas.a-dt*.28,soot*(.53+.42*g.z));
+  float smoke = max(mist,max(gas.a-dt*.28,soot*(.53+.42*g.z)));
   float border = smoothstep(.0,.075,q.y)*smoothstep(.0,.07,min(q.z,1.-q.z));
   vec4 result = vec4(heat,vapour,soot,smoke) * (1.-solid) * border;
   // Round fractional changes across cells and steps. Otherwise a

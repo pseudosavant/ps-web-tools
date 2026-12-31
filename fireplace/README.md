@@ -39,7 +39,7 @@ On every preset the WebGL 2 renderer transports heat, wood gas, soot and smoke t
 
 Each viewing ray starts at the front of the fire and stops at the first solid surface. Each fold in the flame can obscure a brighter one behind it. The amount of soot affects how much light passes through. Its temperature controls the color of the light it emits. As the gas cools, thin wisps of smoke catch light from the flame below and dim the brickwork behind them. A faint blue component follows fresh gas near the reaction zone. These are visual approximations. The model does not calculate oxygen transport or physical temperatures.
 
-Each log tracks heat, charring and ash around its surface. Hot patches release gas. In turn the moving gas heats the wood, deepens scorch marks and lifts ash. As the core weakens the log breaks open. Both pieces settle independently. The airflow, shadows and sparks follow those moving surfaces.
+Each log tracks heat, charring and ash around its surface. On a fresh log the hot faces release gas first. Wisps rise from the cooler patches as the wood heats up. In turn the moving gas heats the wood, deepens scorch marks and lifts ash. As the core weakens the log breaks open. Both pieces settle independently. The airflow, shadows and sparks follow those moving surfaces.
 
 The coals respond to the flames directly above them and farther back in the firebox. Each hot patch casts light onto the grate, the lower faces of the logs and the hearthstone. It fades slowly as the core cools. Ash gathers on the surface until a burst of air or a falling log exposes fresh embers. [Watch the bed below the grate](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=227&frameY=21).
 
