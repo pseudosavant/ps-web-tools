@@ -348,13 +348,34 @@ void main() {
   vec4 c = textureLod(nearLight,q,0.);
   vec3 flux = energyAt(a,b,c,surface.a) + surface.rgb*surface.rgb;
   float hot = dot(flux,vec3(.36,.55,.09));
-  result = vec4(min(flux,vec3(2.)) * (.5*smoothstep(.21,.84,hot)),1.);
+  result = vec4(min(flux,vec3(2.)) * (.5*smoothstep(.21,.84,hot)),sqrt(hot));
 }`
 
 export const composite = optics + `
 uniform sampler2D scatter;
 uniform sampler2D opticsMap;
 uniform float exposure;
+uniform vec2 slab;
+
+// Trace the exposed top of the slab back into the light already visible
+// above it. The glare map includes silhouettes from logs and grate bars.
+vec3 hearth(vec2 p,vec3 surface) {
+  float y = -p.y;
+  float sheen = slab.y;
+  float portion = y/slab.x;
+  vec2 opposite = vec2(p.x*(1.01+.11*y),.106+y*(2.1-.57*sheen));
+  vec2 grain = noise4(p*vec2(1.3,4.5)).zw-.5;
+  opposite += grain*vec2(.011,.051)*(1.17-sheen);
+  vec2 screen = (opposite - lens.zw)/lens.xy;
+  vec2 margin = min(screen,1.-screen);
+  float visible = smoothstep(0.,.05,min(margin.x,margin.y));
+  vec4 blurred = textureLod(scatter,toUV(opposite),2.74-2.12*sheen+.67*portion);
+  vec3 reflected = sqrt(blurred.rgb)*vec3(.92,.61,.38)+blurred.a*vec3(.51,.23,.066);
+  float ends = smoothstep(.0,.018,y)*(1.-smoothstep(.93,1.,portion));
+  float edge = 1.-smoothstep(.46,.75,abs(p.x));
+  float weight = visible*edge*ends*(.19+.35*sheen);
+  return surface*(1.-weight*.395)+reflected*weight*(.67+.48*surface.r);
+}
 uniform int look;
 
 // The anti-aliasing pass sees the same contrast as the display. Once
@@ -388,7 +409,11 @@ void main() {
   // The room has its own dynamic light. Outside the fire volume
   // clamping a ray to the nearest texel would repeat it up the wall.
   if (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) {
-    result = tone(textureLod(solids,uv,0.).rgb,vec3(0.));
+    vec3 surface = textureLod(solids,uv,0.).rgb;
+    if (detail > 0 && q.y < 0. && q.y > -slab.x && abs(q.x-.5) < .47) {
+      surface = hearth(view(uv),surface);
+    }
+    result = tone(surface,vec3(0.));
     return;
   }
   vec2 coords = layer(q);

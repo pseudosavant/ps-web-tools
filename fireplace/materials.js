@@ -8,6 +8,7 @@ export const roomVertex = `
 out vec2 uv;
 flat out vec3 light;
 flat out vec3 glow;
+flat out vec3 bands;
 uniform vec4 plate;
 uniform float opening;
 uniform float arch;
@@ -31,6 +32,7 @@ void main() {
     uv = mix(strip.xy,strip.zw,vec2(i/2,i%2));
   }
   vec4 a = firelight(0), b = firelight(1), c = firelight(2);
+  bands = vec3(a.x,b.x,c.x);
   vec3 energy = vec3(a.w,b.w,c.w);
   light = .49*energy + .18*power + .091*coals;
   glow = (a.xyz*a.w + b.xyz*b.w + c.xyz*c.w) / max(.001,a.w+b.w+c.w);
@@ -56,6 +58,7 @@ export const room = soot + bedBounce + `
 in vec2 uv;
 flat in vec3 light;
 flat in vec3 glow;
+flat in vec3 bands;
 uniform highp sampler2DArray masonry;
 uniform float polish;
 out vec4 result;
@@ -118,6 +121,26 @@ vec3 roomColor(vec2 p) {
   lit += vec3(.93,.57,.26) * lighting.g * (.25 + .75 * key) * max(.04,1.+1.8*tilt);
   float spec = smoothstep(.45,.93,diffuse.g) * light.y;
   lit += vec3(.46,.29,.14) * spec * (.65 + 1.2 * lighting.b);
+  // A broad, stretched highlight on brushed steel and shorter, broken
+  // glints on the raised bronze trim. The source follows the real fire.
+  if (polish > .4 && detail > 0 && p.y > -.01) {
+    vec2 d = abs(p)-vec2(plate.w,opening);
+    float lintel = max(d.x,d.y);
+    vec2 tiltLight = incident.xy*.52 + normalize(vec3(-p.x,.5-p.y,3.)).xy*.5;
+    vec2 err = slope-tiltLight;
+    float shine = 1./(1.+24.*dot(err,err));
+    float flare = sq(shine);
+    float brass = smoothstep(.22,.55,diffuse.r)*(1.-smoothstep(.018,.06,lintel));
+    float mount = 1.-smoothstep(.18,.34,lintel);
+    float highlight = (.78*flare + .042*brass)*(light.y+.36*(light.x+light.z));
+    if (polish > .7) {
+      vec3 u = vec3(p.x-.34*slope.r)-1.77*bands;
+      float v = p.y-.47*glow.y-.73*slope.g;
+      vec3 reflection = 1./(1.+29.*u*u+1.46*v*v);
+      highlight += dot(light,reflection)*(.126+.35*tilt);
+    }
+    lit += vec3(1.,.61,.31) * mount * highlight * (.28+key);
+  }
   // A blurred, inverted reflection over the projecting hearthstone.
   if (lighting.a > .01 && abs(p.x) < .94) {
     vec2 reflected = vec2(p.x*(1.14 + .45*p.y),.23 - 3.55*p.y);
@@ -128,6 +151,7 @@ vec3 roomColor(vec2 p) {
     float glass = (dot(flame,vec3(.54,.41,.46)) + reflectedCoals*.158)
       * (.97 + .81*tilt + (skin.b-.5)*1.6) * (.74+.45*polish);
     float edge = 1. - smoothstep(.28,.88,abs(p.x));
+    if (detail > 0) glass *= .797-.316*polish;
     lit += lighting.a * edge * glass * vec3(1.,.42,.13) * (.57 + diffuse.r);
   }
   return lit * (1. - .34 * smoothstep(.28,.73,length(st - .5)));

@@ -934,6 +934,9 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.color?.fb ?? null)
     gl.activeTexture(gl.TEXTURE0)
     this.use(this.composite)
+    const room = rooms[this.scene]
+    const depth = this.scene === 'toy' ? 0 : (room.step[2]-room.floor)/room.unit
+    gl.uniform2f(this.composite.slab,depth,room.sheen)
     gl.uniform1f(this.composite.exposure,settings.brightness * .01 * state.fade)
     gl.uniform1i(this.composite.look,look)
     gl.drawArrays(gl.TRIANGLES,0,3)

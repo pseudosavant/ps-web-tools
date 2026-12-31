@@ -74,6 +74,19 @@ void main() {
   float pore = smoothstep(.67,.96,.65*grit.z+.35*chips.w);
   float rough = (.57+.49*wear.y+.55*joint+.39*crevice)*(1.-.82*polish);
   float grain = (.039*(chips.z-.5)+.034*(grit.z-grit.a)-.049*pore)*rough;
+  if (finish == 2) {
+    // The grain of the brushed fascia runs across the opening. The
+    // back panels are less polished and run vertically into the flue.
+    vec2 axis = face == 0 ? pixel : pixel.yx;
+    vec4 lines = noise4(axis*vec2(.0028,.102)+.011*wear.xy);
+    vec4 scratches = noise4(axis*vec2(.0015,.179)+.009*chips.xy);
+    grain += polish*((.041+.035*wear.g)*(lines.z-lines.w)+.033*(scratches.z-.5));
+    if (face == 0) {
+      vec2 inset = min(xy-vec2(460.,386.),vec2(1209.,718.)-xy);
+      float rim = min(inset.x,inset.y);
+      h += .19*smoothstep(0.,2.2,rim)*(1.-smoothstep(2.2,5.3,rim));
+    }
+  }
   h += grain;
   // Keep texture contrast out of broad shadows to avoid outlining them.
   float contrast = .52*fine+.10*ridge+2.83*grain-.151*joint;
