@@ -410,6 +410,7 @@ uniform vec4 wood; // fracture coordinate, temperature, settling, seed
 uniform sampler2D charcoal;
 uniform sampler2D timber;
 uniform sampler2D clinker;
+uniform sampler2D mineral;
 
 ${woodSurface}
 void main() {
@@ -480,23 +481,43 @@ void main() {
     return;
   }
   if (cutProfile.w > 2.5) {
-    vec3 grit = noise4(p * 13.).xyz;
-    float scale = noise4(p * 3.7).z;
+    // Keep pitting attached to the forged surface as the view moves.
+    // Turn the hammer marks off the axes and break up their edges.
+    vec2 metal = mat2(.8,-.6,.6,.8)*(world.xy+world.z*vec2(.57,.79));
+    vec4 marks = noise4(metal*2.71);
+    vec2 grainUV = metal*vec2(1.57,1.28)+.008*(marks.xy-.5);
+    float pits = texture(mineral,grainUV).r;
+    float pores = texture(mineral,grainUV*2.83).r;
+    float scale = .57*marks.z+.43*marks.x;
+    float grit = noise4(metal*14.7+.042*marks.xy).b;
+    vec3 face = n;
+    if (detail > 0) {
+      float height = .00048*pits+.000142*pores;
+      vec3 along = dFdx(world), across = dFdy(world);
+      vec3 a = cross(across,n), b = cross(n,along);
+      vec3 slope = (dFdx(height)*a+dFdy(height)*b)/max(1e-9,dot(along,a));
+      face = normalize(n-slope*inversesqrt(1.+28.*dot(slope,slope)));
+    }
     vec3 dir = normalize(vec3(-world.x, .42 - world.y, -.29) + 1.7 * toGas);
     float edge = 1. - abs(n.z);
-    float reflectance = .036 + .012 * scale + .38 * max(0.,dot(n,dir)) + .49 * edge;
+    float reflectance = .03 + .022 * scale + .33 * max(0.,dot(face,dir)) + .42 * edge;
     float bounce = .17 * max(0.,-n.y) + .24 * max(0.,n.y);
-    float dapple = .44 + .38 * scale + .59 * grit.z;
+    float dapple = .55 + .32 * scale + .16 * grit;
     float forge = (reflectance + bounce) * (lit * .61 + lamp * .69);
     vec3 eye = normalize(vec3(0.,.5,3.1) - world);
-    float gloss = pow(sat(dot(reflect(-dir,n),eye)),17.) * nearest.w;
-    float oxide = texture(charcoal,fract(world.xy*vec2(.76,1.44)+world.z+.5)).g;
-    vec3 iron = dapple * (vec3(.025,.021,.025) + forge * fireColor) * (.58+.91*oxide);
-    iron += vec3(.63,.39,.21) * gloss * (.51 + .76 * grit.x);
+    // Patches of iron oxide soften the glancing highlight.
+    float oxide = sat(.66*scale+.83*pits-.175);
+    float gloss = pow(sat(dot(reflect(-dir,face),eye)),21.) * nearest.w;
+    float fleck = sat(.02+.45*pits+.57*pores+.13*grit);
+    vec3 finish = mix(vec3(.034,.033,.036),vec3(.074,.04,.028),oxide);
+    vec3 iron = dapple * (finish + forge * fireColor) * (.21+1.09*fleck);
+    iron += vec3(.68,.44,.23) * gloss * (1.23-.77*oxide);
+    iron += vec3(.068,.044,.028)*fleck*lamp*edge;
     float rim = sat(dot(n,vec3(0.,-.73,.68)));
     float bedLight = fireSide.z*(.043+.455*sq(sq(rim)))*sat(.61-n.y);
-    iron += vec3(1.,.36,.095)*bedLight*(.41+grit.b);
-    iron += vec3(.17,.071,.029)*fireSide.z*(1.-st.x)*(.33+grit.b);
+    float worn = .24+.23*grit+.49*pits+.61*pores;
+    iron += vec3(1.,.36,.095)*bedLight*worn;
+    iron += vec3(.17,.071,.029)*fireSide.z*(1.-st.x)*(worn-.08);
     iron *= .42 + .58 * smoothstep(.12,.37,world.z);
     result = vec4(iron,(world.z+.65)/1.4);
     return;

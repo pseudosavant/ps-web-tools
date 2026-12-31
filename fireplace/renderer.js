@@ -29,7 +29,7 @@ const slots = {
   field: 0, turbulence: 1, charcoal: 2, masonry: 2, blockers: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
-  scatter: 18, gases: 19, mineral: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
+  scatter: 18, gases: 19, opticsMap: 20, mineral: 21, toyContact: 21, baseline: 22, activity: 23,
   travel: 24, deposits: 24, displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29,
   emberBed: 30, emberBase: 31
 }
@@ -351,6 +351,7 @@ export class Renderer {
     gl.uniform4fv(this.volume.planes,planes)
     gl.useProgram(this.scorch.handle)
     gl.uniform4fv(this.scorch.planes,planes)
+    gl.uniform1fv(this.scorch.fault,fractureU)
     this.models = buffers(gl, vertices, indices, gl.STATIC_DRAW, 3)
     this.points = particleBuffer(gl,this.vertices.byteLength)
     const noise = windTexture()
@@ -442,9 +443,9 @@ export class Renderer {
   buildRoom(mineral) {
     const gl = this.gl
     this.relief ??= new Relief(gl,program,mineral)
-    // Natural rooms can reuse the 2D slot of the Blocks floor mirror.
-    // The gas volume on the same unit uses the separate 3D binding.
-    gl.activeTexture(gl.TEXTURE19)
+    // Keep the mineral grain separate from the gas volume. Iron
+    // and wood share a program that samples both in the same draw.
+    gl.activeTexture(gl.TEXTURE0+slots.mineral)
     gl.bindTexture(gl.TEXTURE_2D,this.relief.grain)
     const mesh = architecture(this.scene)
     if (!this.walls) {
@@ -489,6 +490,8 @@ export class Renderer {
         // The relief atlas and the two shadow views share array unit 2.
         gl.activeTexture(gl.TEXTURE2)
         gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.toy.occluders)
+        gl.activeTexture(gl.TEXTURE0+slots.toyContact)
+        gl.bindTexture(gl.TEXTURE_2D,this.toy.contact)
         gl.activeTexture(gl.TEXTURE0)
       } else {
         this.toy?.releaseLayers()

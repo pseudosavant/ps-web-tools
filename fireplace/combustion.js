@@ -218,6 +218,7 @@ uniform sampler2D thermal;
 uniform highp sampler3D gases;
 uniform vec4 logs[28];
 uniform vec4 planes[7];
+uniform float fault[7];
 uniform float cuts[7];
 uniform int resetMask;
 uniform float dt;
@@ -233,7 +234,7 @@ layout(location=1) out vec4 outlet;
 
 // Cache the seam pattern at thermal update rate, in the same UVs as
 // the eroding bark. A parcel of gas needs only one filtered lookup.
-vec4 releaseAt(vec4 skin, vec2 shape, vec4 plate, float edge, vec2 fracture) {
+vec4 releaseAt(vec4 skin, vec2 shape, vec4 plate, float edge, vec3 fracture) {
   float hot = sat(.25+.72*skin.r+.44*skin.a-.3*skin.b);
   // Newly placed wood gives off gas first on the faces nearest the
   // fire and coals. Once charred, the existing cracks stay open.
@@ -245,6 +246,12 @@ vec4 releaseAt(vec4 skin, vec2 shape, vec4 plate, float edge, vec2 fracture) {
   }
   float radius = barkRadius(plate,edge,skin.g,fracture.x,fracture.y);
   float vent = smoothstep(.115,.37,plate.r)*edge;
+  if (!blocks) {
+    // Gas can escape along the hot check before the two ends part.
+    // Keep it narrow and let the fuel switch to the exposed faces.
+    float check = sq(sq(sq(fracture.y)))*fracture.z*smoothstep(.47,.85,skin.g);
+    vent = max(vent,check*(.34+.44*skin.r)*(1.-.47*fracture.x));
+  }
   // A fresh face releases gas over a broad area. As it chars, the
   // supply concentrates in the open checks between shrinking plates.
   float charred = smoothstep(.48,.91,skin.g);
@@ -274,7 +281,9 @@ void main() {
   float v = float(pixel.y%16%15)/15.;
   vec2 shape = texelFetch(profiles,pixel,0).rg;
   float seed = source[logIndex].y;
-  vec2 fracture = vec2(smoothstep(.245,.57,source[logIndex].z),1.-smoothstep(0.,.114,abs(u-cut)));
+  float settling = source[logIndex].z;
+  vec3 fracture = vec3(smoothstep(.245,.57,settling),
+    1.-smoothstep(0.,.114,abs(u-fault[logIndex])),smoothstep(.104,.18,settling));
   vec2 location = barkUV(timberUV(vec2(u,v),seed),seed);
   vec4 plate = textureLod(charcoal,location,4.);
   float edge = smoothstep(0.,.035,min(v,1.-v));

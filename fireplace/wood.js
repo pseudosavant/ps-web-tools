@@ -97,6 +97,16 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   if (cap > .5) bark.y = fract(atan(st.x - .5,.5 - st.y + .00001) * .15915494);
   vec2 sampleAt = vec2(thermalX, (float(piece)*16.+.5+15.*bark.y)/112.);
   vec4 skin = textureLod(thermal,sampleAt,0.);
+  if (cap > .5 && detail > 0 && radius < .8) {
+    // Heat at the rim varies around the bark. Toward the center of
+    // the cut it diffuses across the grain instead of making wedges.
+    vec3 rows = (16.*float(piece)+vec3(3.,8.,13.))/112.;
+    vec4 center = textureLod(thermal,vec2(thermalX,rows.x),0.)
+      + textureLod(thermal,vec2(thermalX,rows.y),0.)
+      + textureLod(thermal,vec2(thermalX,rows.z),0.);
+    vec4 mean = center*(1./3.)*vec4(.89,.89,.33,.72);
+    skin = mix(mean,skin,smoothstep(.04,.80,radius));
+  }
   // Rounded outer faces keep bark. The two flatter faces expose the
   // lighter fibres even before the log has been heated.
   float rind = smoothstep(.82,.99,dot(radial,radial)) * (1.-cap);
@@ -181,10 +191,19 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
     split *= mix(1.,smoothstep(.16,.44,radius),cap);
   }
   if (cap > .5) {
-    vec2 knot = (st.xy-.5) * vec2(1.,1.13) + .11 * (wood.w-.5);
-    float phase = 208. * (length(knot) + .019 * grain.x + .006 * fleck.z);
-    float rings = sin(phase) * (1.-smoothstep(1.4,3.3,fwidth(phase)));
-    raw = mix(raw,vec3(.56,.359,.196),.64) * (.86 + .21*rings);
+    // Eccentric growth, wide earlywood and a narrow darker stripe
+    // at the close of each year. Follow the offset heart of the log.
+    vec2 knot = (st.xy-.5)*vec2(1.,1.13)+vec2(.18,-.23)*(wood.w-.5);
+    knot += (grain.xy-.5)*.032+(fleck.zw-.5)*.007;
+    float ringRadius = length(knot);
+    float phase = 181.*ringRadius+2.41*sin(ringRadius*33.+7.8*wood.w)+2.13*grain.z;
+    float width = fwidth(phase);
+    float late = smoothstep(-.24,.97,sin(phase));
+    float band = (late-.34)*(1.-smoothstep(1.1,3.75,width));
+    float heart = 1.-smoothstep(.064,.25,ringRadius);
+    float pore = grain.z*fleck.w;
+    vec3 tint = mix(vec3(.642,.449,.262),vec3(.45,.248,.104),heart);
+    raw = mix(raw,tint,.66) * (.87-.355*band+.136*(pore-.2));
     split = max(split,endChecks);
     seam *= 1.-.58*saw;
   }
