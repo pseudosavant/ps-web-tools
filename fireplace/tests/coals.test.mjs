@@ -61,6 +61,25 @@ test('the fuel clock accelerates cooling and deposition without speeding up an i
   assert.ok(a.bed.heat[a.near] < c.bed.heat[c.near])
 })
 
+test('falling fragments expose a few chips and leave warmth after the flash', () => {
+  const {bed,advance} = setup()
+  const ash = bed.ash.slice(), heat = bed.heat.slice()
+  bed.deposit(.58,.35,1)
+  assert.ok(bed.flash.every(v=>v===0))
+  bed.deposit(0,.30,1)
+  const warmed = Array.from(bed.flash.keys()).filter(k=>bed.flash[k] > 0)
+  assert.equal(warmed.length,4)
+  for (const k of warmed) {
+    assert.ok(bed.ash[k]<ash[k] && bed.heat[k]>heat[k])
+    assert.ok(bed.flash[k]<=.53)
+    assert.ok(Math.abs(k%bed.width-15.5)<1 && Math.abs(Math.floor(k/bed.width)-5.5)<1)
+  }
+  advance(3)
+  assert.ok(bed.flash.every(v=>v<.01))
+  assert.ok(warmed.every(k=>bed.heat[k] > heat[k]))
+  assert.ok(bed.ash.every((v,k)=>warmed.includes(k) || v===ash[k]))
+})
+
 test('stoking sweeps away dust and restart leaves no stale hot spots', () => {
   const {bed,fire,axis,advance,near} = setup()
   const before = bed.data.slice()

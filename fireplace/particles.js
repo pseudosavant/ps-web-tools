@@ -132,7 +132,7 @@ function shed(r, index, pan, strength, type, heavy, ash = false, origin) {
     heat: ash ? .75 : (.78 + .66 * Math.random()) * (fine ? .66 : 1),
     flash: type === 'pop' ? strength : !ash && (type === 'log' || type === 'collapse') ? .28 + .72 * Math.random() : 0,
     weight: ash ? .78 : heavy ? 1.9 + Math.random() * 2.2 : 0,
-    bed: .049 + Math.random() * .064, settled: false,
+    bed: .049 + Math.random() * .064, settled: false, deposited: false,
     vx: (Math.random() - .5) * strength * (heavy ? 1.18 : .82),
     vy: ash ? .36 + launch * .42 : .13 + launch * (.29 + strength * .94),
     vz: (Math.random() - .46) * (.17 + .51 * strength) - Math.cos(angle)*impulse
@@ -232,7 +232,7 @@ function impact(e, logs, bars, dt, x, y, z) {
   }
 }
 
-function drift(e, dt, now, lift, logs, bars) {
+function drift(e, dt, now, lift, logs, bars, bed) {
   // A rising eddy is shared by nearby flakes. The lighter pieces turn
   // with it quickly. Chips of charcoal retain momentum and fall back.
   const column = Math.sin(13 * e.y - 5.3 * now + e.z * 7 + 5 * e.x)
@@ -259,6 +259,11 @@ function drift(e, dt, now, lift, logs, bars) {
   if (heavy && e.y <= e.bed) {
     e.y = e.bed
     e.flash = e.ash ? 0 : clamp(-e.vy * .91)
+    if (bars && bed && !e.ash && !e.deposited && e.vy < 0) {
+      const heat = e.heat*clamp(1.48*e.life/e.max)
+      bed.deposit(e.x*next,e.z,heat*540*e.size*(.24+.76*e.flash))
+      e.deposited = true
+    }
     e.vx *= .58
     e.vz *= .54
     e.vy *= -.26
@@ -309,7 +314,7 @@ export function stepParticles(r, dt, state) {
     const mid = h / (.48 * e.shutter + h)
     for (let j = 0; j < steps; j++) {
       e.flash *= decay
-      if (!e.settled) drift(e,h,r.time - dt + j * h,lift,r.sections?.axes ?? r.endpoints,r.scene !== 'toy')
+      if (!e.settled) drift(e,h,r.time - dt + j * h,lift,r.sections?.axes ?? r.endpoints,r.scene !== 'toy',r.bed)
       e.tx += (e.x - e.tx) * lag
       e.ty += (e.y - e.ty) * lag
       e.tz += (e.z - e.tz) * lag

@@ -64,6 +64,32 @@ test('a high speed crossing cannot tunnel through a thin bar or bounce in a grat
   assert.ok(toy.e.y < .17 && toy.e.vy < 0)
 })
 
+test('a hot chip transfers heat once at its world position even if it rebounds', () => {
+  for (const hz of [30,60,120]) {
+    const {r,e,tick} = scene(.075,.18,.25,{vy:-1},[])
+    const hits = []
+    r.bed = {deposit(...hit) { hits.push(hit) }}
+    for (let i=0;i<hz/2;i++) tick(1/hz)
+    assert.ok(e.settled)
+    assert.equal(hits.length,1)
+    const [x,z,heat] = hits[0]
+    assert.ok(Math.abs(x-.075)<.002 && Math.abs(z-.25)<.002)
+    assert.ok(heat>.32 && heat<.65)
+  }
+})
+
+test('ash, iron rebounds and Blocks leave the natural coal bed undisturbed', () => {
+  const ash = scene(.075,.153,.025,{vy:-1,ash:true},[])
+  const iron = scene(0,.196,0,{vy:-3},[])
+  const toy = scene(.075,.062,.025,{vy:-1},[])
+  toy.r.scene = 'toy'
+  for (const {r,tick,e} of [ash,iron,toy]) {
+    r.bed = {deposit() { assert.fail('unexpected heat transfer') }}
+    tick()
+    assert.ok(e.vy>=0)
+  }
+})
+
 test('a glancing impact retains some momentum along the wood grain', () => {
   const {e,tick} = scene(0,.465,0,{vx:.45,vy:-.9})
   tick()

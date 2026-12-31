@@ -94,6 +94,23 @@ export class CoalBed {
     }
   }
 
+  // A glowing fleck only disturbs the four nearest patches. The
+  // brief flash cools in real time while the uncovered core holds heat.
+  deposit(x,z,strength) {
+    if (!this.ready || (x/.609)**2 + ((z-.028)/.405)**2 >= 1) return
+    const energy = clamp(strength)
+    const u = width*(.5+x/1.29)-.5, v = height*(.55-z)-.5
+    const col = Math.floor(u), row = Math.floor(v)
+    for (let j=row; j<=row+1; j++) for (let i=col; i<=col+1; i++) {
+      const k = j*width+i
+      const share = (1-Math.abs(i-u))*(1-Math.abs(j-v))
+      const impact = energy*Math.sqrt(share)
+      this.flash[k] = Math.max(this.flash[k],.53*impact)
+      this.ash[k] *= 1-.29*impact
+      this.heat[k] += .092*impact*(1-this.heat[k])
+    }
+  }
+
   // Accumulate radiant heat at the mound from each resting section.
   // Reuse the wood solver's axes and only visit cells within reach.
   expose(source) {
