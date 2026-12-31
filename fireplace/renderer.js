@@ -229,15 +229,30 @@ export function rayWindow(out, lens, width, height, glare) {
   }
 }
 
-// All visible wood, iron and coals project into the gas volume's
-// footprint. Above the opening the lintel even covers a falling log.
-// Pad for sample locations and snap the four borders to whole pixels.
-export function hearthWindow(box,lens,width,height) {
+// Start with the grate and bed. Expand to contain every projected wood
+// section, including a falling log until the lintel hides it. The wall
+// beyond these bounds needs only one coverage sample.
+export function hearthWindow(box,lens,width,height,axes) {
   const x = width/lens[0], y = height/lens[1]
-  const left = Math.min(width,Math.max(0,Math.floor((-.8-lens[2])*x)-2))
+  let lo = -.65, hi = .65, ceiling = .5
+  for (const a of axes) {
+    if (!a[3]) continue
+    // Include the rough bark and tilted end caps. A saw cut can extend
+    // .112 of a section beyond its axis. Use the nearest possible depth
+    // for the largest magnification, then pad by two pixels for MSAA.
+    const reach = 1.37*a[3]
+    const high = Math.max(a[1],a[5])+.112*Math.abs(a[5]-a[1])+reach
+    const z = Math.max(a[2],a[6])+.112*Math.abs(a[6]-a[2])+reach
+    const w = 1-z/3.1
+    const pad = .112*Math.abs(a[4]-a[0])+reach
+    lo = Math.min(lo,(Math.min(a[0],a[4])-pad)/w)
+    hi = Math.max(hi,(Math.max(a[0],a[4])+pad)/w)
+    ceiling = Math.max(ceiling,.5+(high-.5)/w)
+  }
+  const left = Math.min(width,Math.max(0,Math.floor((lo-lens[2])*x)-2))
   const bottom = Math.min(height,Math.max(0,Math.floor(-lens[3]*y)-2))
-  const right = Math.max(0,Math.min(width,Math.ceil((.8-lens[2])*x)+2))
-  const top = Math.max(0,Math.min(height,Math.ceil((1-lens[3])*y)+2))
+  const right = Math.max(0,Math.min(width,Math.ceil((hi-lens[2])*x)+2))
+  const top = Math.max(0,Math.min(height,Math.ceil((Math.min(1,ceiling)-lens[3])*y)+2))
   box[0] = left
   box[1] = bottom
   box[2] = right
@@ -819,7 +834,7 @@ export class Renderer {
     const {width:w,height:h,resolve} = surface
     // Only triangle silhouettes need multiple coverage samples. Blocks
     // has geometry over the whole image, including the mantel and tiles.
-    const crop = resolve && this.scene !== 'toy' && hearthWindow(rays,lens,w,h)
+    const crop = resolve && this.scene !== 'toy' && hearthWindow(rays,lens,w,h,this.sections.axes)
     gl.viewport(0,0,w,h)
     gl.bindFramebuffer(gl.FRAMEBUFFER,surface.fb)
     if (this.scene === 'toy') this.toy.draw(this)

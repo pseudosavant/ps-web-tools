@@ -416,17 +416,34 @@ test('the camera stays inside the room from portrait through ultrawide', () => {
 
 test('the MSAA window clips to the viewport and leaves close views intact', () => {
   const box = new Int32Array(4)
-  const crop = lens => hearthWindow(box,lens,1920,1080)
+  const crop = lens => hearthWindow(box,lens,1920,1080,[])
   assert.equal(crop([3.2,2,-1.6,-.5]),true)
-  assert.deepEqual([...box.slice(0,2)],[478,268])
-  assert.ok(box[2] >= 1442 && box[2] <= 1443 && box[3] === 812)
-  assert.equal(crop([1.6,1,-.8,0]),false)
+  assert.deepEqual([...box.slice(0,2)],[568,268])
+  assert.ok(box[2] >= 1352 && box[2] <= 1353 && box[3] === 542)
+  assert.equal(crop([1.28,.5,-.64,0]),false)
   assert.deepEqual([...box],[0,0,1920,1080])
   assert.equal(crop([.5,1,-1,-.5]),true)
-  assert.ok(box[0] >= 765 && box[0] <= 766)
+  assert.ok(box[0] >= 1341 && box[0] <= 1342)
   assert.deepEqual([...box.slice(1)],[538,1920,1080])
   assert.equal(crop([1,1,1,1.1]),true)
   assert.deepEqual([...box],[0,0,0,0])
+})
+
+test('the MSAA window follows each end of falling and split wood', () => {
+  const lens = [2,1,-1,0]
+  const box = new Int32Array(4)
+  const low = [-.59,.52,.16,.09,.06,.34,.07,0]
+  const high = [.1,.36,.21,.09,.62,.74,.27,0]
+  const hidden = [.45,.98,0,0,.97,1,0,0]
+  hearthWindow(box,lens,2000,1000,[low,high,hidden])
+  assert.ok(box[0] < 200 && box[2] > 1860)
+  assert.ok(box[3] > 930 && box[3] < 980)
+  high[5] = 1.11
+  hearthWindow(box,lens,2000,1000,[low,high])
+  assert.equal(box[3],1000)
+  low[3] = high[3] = 0
+  hearthWindow(box,lens,2000,1000,[low,high])
+  assert.deepEqual([...box],[348,0,1652,502])
 })
 
 test('the grate, coal bed and largest split billets fit the multisampled area', () => {
@@ -444,14 +461,15 @@ test('the grate, coal bed and largest split billets fit the multisampled area', 
         const w = 1-z/3.1
         const edge = Math.max(0,Math.min(1,5*(vertices[p+5]-.8)))
         const lift = vertices[p+3] < -.5 ? .016*(1-edge*edge*(3-2*edge)) : 0
-        assert.ok(Math.abs(x/w) < .8)
+        assert.ok(Math.abs(x/w) < .65)
         assert.ok(.5+(y-.5-.58*lift)/w > 0)
-        assert.ok(.5+(y-.5+.42*lift)/w < 1)
+        assert.ok(.5+(y-.5+.42*lift)/w < .5)
       }
     }
   }
   // Include both signs of roll, bark relief and the two axial offsets.
   const reach = Math.hypot(1.151*1.153,.13+.14*1.151)
+  assert.ok(reach <= 1.37)
   for (const [x,y,z,a,b,c,r] of pile) {
     const radius = 1.08*r
     const w = 1-(Math.max(z,c)+.112*Math.abs(c-z)+reach*radius)/3.1
