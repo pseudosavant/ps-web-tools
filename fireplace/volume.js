@@ -122,25 +122,33 @@ vec4 sampleGas(vec3 back, out float mixing) {
   if (gas.r > .055 && detail > 0) {
     vec3 f = fract(back*vec3(textureSize(gases,0))-.5);
     vec3 weight = f*(1.-f);
-    vec3 xm = textureLodOffset(gases,back,0.,ivec3(-1,0,0)).rgb;
-    vec3 xp = textureLodOffset(gases,back,0.,ivec3( 1,0,0)).rgb;
-    vec3 sx = xm + xp;
-    vec3 ym = textureLodOffset(gases,back,0.,ivec3(0,-1,0)).rgb;
-    vec3 yp = textureLodOffset(gases,back,0.,ivec3(0, 1,0)).rgb;
-    vec3 sy = ym + yp;
-    vec3 zm = textureLodOffset(gases,back,0.,ivec3(0,0,-1)).rgb;
-    vec3 zp = textureLodOffset(gases,back,0.,ivec3(0,0, 1)).rgb;
-    vec3 sz = zm + zp;
+    vec4 xm = textureLodOffset(gases,back,0.,ivec3(-1,0,0));
+    vec4 xp = textureLodOffset(gases,back,0.,ivec3( 1,0,0));
+    vec4 sx = xm + xp;
+    vec4 ym = textureLodOffset(gases,back,0.,ivec3(0,-1,0));
+    vec4 yp = textureLodOffset(gases,back,0.,ivec3(0, 1,0));
+    vec4 sy = ym + yp;
+    vec4 zm = textureLodOffset(gases,back,0.,ivec3(0,0,-1));
+    vec4 zp = textureLodOffset(gases,back,0.,ivec3(0,0, 1));
+    vec4 sz = zm + zp;
     // The fuel changes fastest along the sides of a rising jet.
     // Reuse the six curvature taps. Account for the wider spacing
     // between depth slices when estimating the gradient.
     vec3 gradient = vec3(xp.g-xm.g,yp.g-ym.g,zp.g-zm.g);
     gradient *= .5*vec3(textureSize(gases,0))*vec3(.625,1.,1.);
+    // Convert the gradient in the projected grid to world space.
+    gradient.xy /= 1.-(back.z-.5)/3.1;
+    gradient.z += dot(gradient.xy,(back.xy-.5)*vec2(1.6,1.))/3.1;
     mixing = smoothstep(.36,9.,dot(gradient,gradient));
-    vec3 correction = .5*(gas.rgb*(2.*dot(weight,vec3(1.)))-mat3(sx,sy,sz)*weight);
+    vec3 correction = .5*(gas.rgb*(2.*dot(weight,vec3(1.)))-mat3(sx.rgb,sy.rgb,sz.rgb)*weight);
     vec3 limit = min(.21*gas.rgb,vec3(.038,.018,.035));
     // Short steps resample the volume more often per second.
     gas.rgb += clamp(correction,-limit,limit)*(.35+.14*sat(2.-120.*dt));
+    // Preserve small folds in the cooling plume with the same taps.
+    // Limit changes at the edge so an isolated wisp can still dissipate.
+    float ds = .5*dot(2.*gas.aaa-vec3(sx.a,sy.a,sz.a),weight);
+    float cap = min(.025,.18*min(gas.a,1.-gas.a));
+    gas.a += .32*clamp(ds,-cap,cap);
   }
   return gas;
 }

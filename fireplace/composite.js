@@ -125,13 +125,13 @@ vec3 folds(float tracer, float smoothTracer, float base, float variation) {
   float wrinkle = energy - base;
   // Keep weak, diffuse tracer wisps translucent. Recover the bright
   // sheet when enough fuel collects in one fold of the plume.
-  float sheet = smoothstep(.222,.373,energy + .39*wrinkle);
+  float sheet = smoothstep(.196,.377,energy + .327*wrinkle);
   float shell = sheet*(1.-smoothstep(.23,.66,energy));
   // Give a folded edge a narrow incandescent rim. Keep its peak
   // separate from the broad, hot center so they can overlap.
   float rim = 4.*sheet*(1.-sheet);
-  float veil = .78*shell+.31*rim;
-  return vec3(1.06*wrinkle+.207*sheet+.58*veil,sheet,veil);
+  float veil = .765*shell+.282*rim;
+  return vec3(1.01*wrinkle+.229*sheet+.566*veil,sheet,veil);
 }
 
 void main() {
@@ -168,7 +168,7 @@ void main() {
     int n = 6 + 3*detail;
     float stride = 1. / (3.*float(n));
     vec2 billow = noise4(vec2(1.2*p.x,.75*p.y-.56*t) + .04*(turbulenceMap.xy-.5)).xy-.5;
-    vec2 bend = (billow * .041 + ripple) * smoothstep(.18,.58,p.y);
+    vec2 bend = (billow * (.041-.0205*smoothstep(.48,.77,p.y)) + ripple) * smoothstep(.18,.58,p.y);
     vec2 scene = (p - lens.zw) / lens.xy;
     // End each ray at the first piece of wood or iron. The depth test
     // at output resolution still protects the silhouette on enlargement.
@@ -192,22 +192,32 @@ void main() {
     // Reject covered bands before evaluating the finer tracer.
     live *= step(vec3(stopAt),vec3(1./3.,2./3.,1.));
     if (any(greaterThan(live,vec3(0.)))) {
-      vec3 body = textureLod(field,q+ripple,3.3).rgb;
+      vec2 core = detail > 0 ? origin+.5*drift : q;
+      vec3 body = textureLod(field,core,3.3).rgb;
       vec3 edgeA,edgeB,foldTracer;
       float variation = 1.;
       float wisp;
+      vec2 ends;
       if (detail > 0) {
         vec2 path = .7*vec2(.004*(turbulenceMap.y-.5) + bend.x*.5 + .0024,.0035 + .003*air);
         float focus = detail > 1 ? .91 : .44;
-        vec4 mid = textureLod(field,q + ripple,focus);
+        vec4 mid = textureLod(field,core,focus);
+        // A fold spans only its own third of the bent ray. Reuse the
+        // three tracer samples to locate both endpoints in every band.
+        vec4 farEnd = textureLod(field,origin+path,focus);
+        vec4 nearEnd = textureLod(field,origin+drift-path,focus);
         wisp = mid.a;
-        edgeA = mix(mid.rgb,textureLod(field,q + ripple + path,focus).rgb,.72);
-        edgeB = mix(mid.rgb,textureLod(field,q + ripple - path,focus).rgb,.72);
-        foldTracer = textureLod(field,q + ripple,2.35).rgb;
+        ends = mix(vec2(mid.a),vec2(farEnd.a,nearEnd.a),.73);
+        vec3 lo = mix(mid.rgb,farEnd.rgb,1./3.);
+        vec3 hi = mix(mid.rgb,nearEnd.rgb,1./3.);
+        edgeA = vec3(farEnd.r,lo.g,hi.b);
+        edgeB = vec3(lo.r,hi.g,nearEnd.b);
+        foldTracer = textureLod(field,core,2.35).rgb;
         variation = .84 + .32*turbulenceMap.x;
       } else {
         vec4 mid = textureLod(field,q,0.);
         wisp = mix(spill.a,mid.a,.67);
+        ends = vec2(wisp);
         edgeA = mid.rgb;
         edgeB = edgeA;
         foldTracer = body;
@@ -218,8 +228,9 @@ void main() {
       vec3 scatterLight = .29*spill.rgb+.57*below;
       vec3 incoming = smoothstep(vec3(.028),vec3(.29),scatterLight+.23*dot(scatterLight,vec3(1.)));
       // Fine strands of cooling soot catch the light as they rise.
-      float strands = .19+.47*smoothstep(.025,.26,wisp)
-        + 1.48*smoothstep(.007,.11,wisp-spill.a);
+      // Let the fine smoke vary along the ray just as the hot folds do.
+      vec2 strands = .19+.47*smoothstep(.025,.26,wisp)
+        + 1.48*smoothstep(vec2(.007),vec2(.11),ends-spill.a);
       strands *= smokeAmount;
       // Keep zero for an empty layer. Fold the incident light into the
       // occupied channels before marching, once per ray.
@@ -253,7 +264,7 @@ void main() {
           float span = i+1 == count ? stepSize*lastFraction : stepSize;
           // Fresh vapour carries little hot soot. The brighter sheets
           // form as air mixes into the gas and the carbon incandesces.
-          float haze = max(0.,cell.a-.14)*(1.-smoothstep(.165,.48,cell.r))*strands;
+          float haze = max(0.,cell.a-.14)*(1.-smoothstep(.165,.48,cell.r))*mix(strands.x,strands.y,z);
           // Bound the optical depth even at the smokiest setting.
           haze = min(haze,2.16);
           // A fold can screen a hotter sheet behind it even before
