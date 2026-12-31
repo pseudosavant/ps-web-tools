@@ -628,7 +628,7 @@ test('a close crop skips room lighting only past the full width of the arch blen
 test('changing simulation detail releases all gas projection textures', () => {
   const textures = new Set(), attachments = []
   const gl = new Proxy({
-    FRAMEBUFFER_COMPLETE:1, COLOR_ATTACHMENT0:10, COLOR_ATTACHMENT1:11, COLOR_ATTACHMENT2:12,
+    FRAMEBUFFER_COMPLETE:1, COLOR_ATTACHMENT0:10, COLOR_ATTACHMENT1:11, COLOR_ATTACHMENT2:12, COLOR_ATTACHMENT3:13,
     drawingBufferWidth:1280, drawingBufferHeight:720,
     checkFramebufferStatus: () => 1,
     createTexture() {
@@ -644,8 +644,8 @@ test('changing simulation detail releases all gas projection textures', () => {
   r.resize()
   const count = textures.size
   for (const quality of ['performance','quality','balanced']) {
-    const maps = attachments.slice(-3)
-    assert.deepEqual(maps.map(([slot])=>slot),[10,11,12])
+    const maps = attachments.slice(-4)
+    assert.deepEqual(maps.map(([slot])=>slot),[10,11,12,13])
     settings.quality = quality
     r.resize()
     assert.ok(maps.every(([,map]) => !textures.has(map)))

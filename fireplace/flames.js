@@ -51,6 +51,7 @@ uniform float dt;
 uniform sampler2D freshGas;
 uniform sampler2D activity;
 uniform sampler2D projectedWind;
+uniform sampler2D travel;
 
 // The curl of a scalar field turns in on itself without compressing
 // the plume into solid blocks or pulling it apart at the lattice lines.
@@ -88,6 +89,14 @@ void main() {
   vec4 middle = textureLod(field, toUV(p - dt * v2), 0.);
   vec4 front = textureLod(field, toUV(p - dt * v3), 0.);
   vec3 body = vec3(rear.r, middle.g, front.b);
+  vec4 passage = textureLod(travel,uv,0.);
+  // The other channels of each upstream tap contain the neighboring
+  // layers at the same point. Backtrack by the axial velocity in layers
+  // per step. Clamp to the outer layers at the edges of the volume.
+  vec3 travelZ = 6.*dt*(passage.rgb-128./255.);
+  vec3 behind = vec3(body.r,middle.r,front.g);
+  vec3 ahead = vec3(rear.g,middle.b,body.b);
+  body += max(travelZ,0.)*(behind-body) + max(-travelZ,0.)*(ahead-body);
   vec4 eddies = noise4(1.45 * p + vec2(.03, -.91) * t);
   // Linear heat loss plus rapid cooling where fuel has mixed with air.
   float fade = 1.25 / (.46 + .75 * power);
@@ -110,7 +119,12 @@ void main() {
   fuel *= vec3(1.22,.91,.83) * (.19+.85*smoothstep(vec3(.27),vec3(.705),jets));
   body = max(body, fuel);
   // Smoke is a longer lived tracer that gathers above cooling flames.
-  float smoke = rear.a - dt * .44;
+  float layerZ = passage.a*3.-.5;
+  // Blend velocities before advection. Blending three resampled trails
+  // instead would blur thin wisps every time the wind changes.
+  vec2 velocityAtSmoke = mix(mix(v1,v2,sat(layerZ)),v3,sat(layerZ-1.));
+  float trail = textureLod(field,toUV(p-dt*velocityAtSmoke),0.).a;
+  float smoke = trail - dt * .44;
   smoke = max(smoke, dot(body, vec3(.68,.48,.19)) * eddies.y);
   result = vec4(body, smoke) * smoothstep(0.,.025,p.y);
 }`

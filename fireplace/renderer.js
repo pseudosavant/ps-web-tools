@@ -26,7 +26,8 @@ const slots = {
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
-  displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29, emberBed: 30, emberBase: 31
+  travel: 24, displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29,
+  emberBed: 30, emberBase: 31
 }
 
 function program(gl, vs, fs) {
@@ -141,27 +142,26 @@ function multisampleSurface(gl, width, height, samples) {
   return {width,height,fb,resolve:surface.fb,tex:surface.tex,release}
 }
 
-// The activity mask needs mips for conservative ray rejection. The fuel
-// map is sampled only at its original resolution by the fine tracers.
+// The activity mask needs mips for conservative ray rejection. The other
+// three maps are sampled at their original resolution by the fine tracers.
 function gasProjection(gl, width, height) {
   gl.activeTexture(gl.TEXTURE23)
   const mask = target(gl,width,height,false,null,1)
-  gl.activeTexture(gl.TEXTURE26)
-  const fuel = texture(gl,false,false)
-  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height)
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,fuel,0)
-  gl.activeTexture(gl.TEXTURE27)
-  const wind = texture(gl,false,false)
-  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height)
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT2,gl.TEXTURE_2D,wind,0)
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2])
+  const attachments = [gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]
+  const maps = [slots.freshGas,slots.projectedWind,slots.travel].map((unit,i) => {
+    gl.activeTexture(gl.TEXTURE0+unit)
+    const tex = texture(gl,false,false)
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,attachments[i+1],gl.TEXTURE_2D,tex,0)
+    return tex
+  })
+  gl.drawBuffers(attachments)
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
     throw Error('Could not allocate gas projection')
   }
   gl.activeTexture(gl.TEXTURE0)
   return {fb:mask.fb,width,height,release() {
-    gl.deleteTexture(wind)
-    gl.deleteTexture(fuel)
+    for (const tex of maps) gl.deleteTexture(tex)
     mask.release()
   }}
 }

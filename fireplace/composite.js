@@ -8,6 +8,7 @@ in vec2 uv;
 layout(location=0) out vec4 result;
 layout(location=1) out vec4 fuel;
 layout(location=2) out vec4 drift;
+layout(location=3) out vec4 travelMap;
 uniform highp sampler3D gases;
 uniform vec4 logs[28];
 
@@ -33,7 +34,7 @@ vec3 wakeAt(vec3 p,vec3 velocity) {
   return limitBend(delta);
 }
 
-vec3 layerVelocity(float z,float activeBand) {
+vec4 layerVelocity(float z,float activeBand) {
   vec2 screen = vec2((uv.x-.5)*1.6,uv.y);
   vec3 p = ray(screen,z-.5);
   vec4 flow = windAt(vec3(uv,z));
@@ -44,7 +45,7 @@ vec3 layerVelocity(float z,float activeBand) {
   // departure from the chimney draft to leave headroom in the atlas.
   vec2 projected = (velocity.xy + (screen-vec2(0.,.5))*(velocity.z/3.1))/(1.-p.z/3.1);
   projected.y -= draftSpeed();
-  return vec3(projected,flow.w);
+  return vec4(projected,flow.w,velocity.z);
 }
 
 void main() {
@@ -53,12 +54,16 @@ void main() {
   vec3 peak = vec3(0.);
   vec3 depth = vec3(.27,.52,.78)*.033;
   vec3 mass = vec3(.033);
+  // Smoke can linger at a different depth after the flame has cooled.
+  // Give an empty ray a weak bias to the middle of the firebox.
+  vec2 smoke = vec2(.015,.03);
   for (int i=0;i<layers;i++) {
     float z = (float(i)+.5)/float(layers);
     vec4 v = textureLod(gases,vec3(uv,z),0.);
     // A single smoke voxel at the .14 cutoff still clears .003
     // after averaging a 2 by 2 block and scaling by a tenth.
     float lit = max(v.b,.10*v.a);
+    smoke += vec2(z,1.) * max(0.,v.a-.069);
     vec3 distanceToBand = abs(vec3(1.,3.,5.)/6.-z);
     // Sample freshly released wood gas while these cells are in hand.
     // Overlap the three layers by a narrow margin across each boundary.
@@ -77,15 +82,17 @@ void main() {
   // Sample the 3D current at each plume's thermal centroid. Store
   // the near velocity in the two remaining alpha channels.
   depth /= mass;
-  vec3 rear = layerVelocity(depth.r,found.r);
-  vec3 middle = layerVelocity(depth.g,found.g);
-  vec3 front = layerVelocity(depth.b,found.b);
+  vec4 rear = layerVelocity(depth.r,found.r);
+  vec4 middle = layerVelocity(depth.g,found.g);
+  vec4 front = layerVelocity(depth.b,found.b);
   // Spare range in each occupied channel carries the strength of
   // the local curl. Even a still cell survives the mip filter.
   vec3 curl = vec3(rear.z,middle.z,front.z);
   result = vec4(found*(.25+.75*curl),neutral+.5*front.x);
   fuel = vec4(peak,neutral+.5*front.y);
   drift = neutral+.5*vec4(rear.xy,middle.xy);
+  // Axial velocities for the three fine tracers and mean smoke depth.
+  travelMap = vec4(neutral+.5*vec3(rear.w,middle.w,front.w),smoke.x/smoke.y);
 }`
 
 // Accumulate the volume into three depth ranges. Store their individual
