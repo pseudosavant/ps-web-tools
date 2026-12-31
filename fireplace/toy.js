@@ -86,7 +86,6 @@ export class BlockSupports extends Supports {
 // Separate batches for boxes, cylinders, arch segments, balls and glass.
 export function shape(kind) {
   const vertices = [], indices = []
-  let cap = 0
   function vertex(x,y,z,nx,ny,nz) {
     vertices.push(x,y,z,nx,ny,nz)
     return vertices.length / 6 - 1
@@ -124,9 +123,24 @@ export function shape(kind) {
         if (j) indices.push(u-sides,v-sides,v, u-sides,v,u)
       }
     }
+  } else if (kind === 4) {
+    // Revolve the entire plate and stud together. The two caps share
+    // the same draw, since a tilted stud can face either camera.
+    const rings = [
+      [.445,-.195,0,-1],[.485,-.153,1,0],[.485,.153,1,0],[.442,.195,0,1],
+      [.312,.195,0,1],[.295,.209,1,0],[.295,.343,1,0],[.267,.38,0,1]
+    ]
+    const sides = 18, last = rings.length-1
+    const top = vertex(0,.38,0,0,1,0), bottom = vertex(0,-.195,0,0,-1,0)
+    for (let i=0; i<sides; i++) {
+      const angle = -2*Math.PI*i/sides, x = Math.cos(angle), z = Math.sin(angle)
+      const a = vertices.length/6, b = 2+(i+1)%sides*rings.length
+      for (const [r,y,s,t] of rings) vertex(x*r,y,z*r,x*s,t,z*s)
+      indices.push(b,a,bottom,a+last,b+last,top)
+      for (let j=0; j<last; j++) indices.push(a+j,b+j,b+j+1, a+j,b+j+1,a+j+1)
+    }
   } else if (kind) {
-    const sides = kind === 4 ? 24 : 44
-    const lower = [], upper = []
+    const sides = 36
     const top = vertex(0,1,0,0,1,0), bottom = vertex(0,-1,0,0,-1,0)
     for (let i=0; i<sides; i++) {
       const angle = -2 * Math.PI * i / sides
@@ -136,19 +150,9 @@ export function shape(kind) {
       vertex(x,1,z,x,0,z)
       vertex(x,1,z,0,1,0)
       const b = 2 + (i+1) % sides * 4
-      if (kind === 4) {
-        lower.push(b,a,bottom)
-        upper.push(a+3,b+3,top)
-      } else indices.push(b,a,bottom,a+3,b+3,top)
-      // The clear studs are upright and stay close to the center.
-      // This rear arc faces away from both the eye and its mirror.
-      if (kind === 4 && Math.sin(angle-Math.PI/sides) < -.5) continue
+      indices.push(b,a,bottom,a+3,b+3,top)
       for (let j=0;j<3;j++) indices.push(a+j,b+j,b+j+1, a+j,b+j+1,a+j+1)
     }
-    // A draw range can omit the hidden cap of every clear stud.
-    indices.unshift(...lower)
-    indices.push(...upper)
-    cap = lower.length
   } else {
     // Three vertices per corner give each flat face its own normal.
     // Interpolate across the twelve bevels and eight corner triangles.
@@ -173,7 +177,111 @@ export function shape(kind) {
       }
     }
   }
-  return {vertices,indices,cap}
+  return {vertices,indices}
+}
+
+// Drop loose 1×1 plates onto a small height field once, when assembling
+// the model. Intersect each upright ray with both cylinders of a tilted
+// plate. A new piece can land on a rim, a stud or the floor between them.
+function pourCoals() {
+  const out = []
+  const density = 14, rows = 18*density
+  const height = new Float32Array(rows*rows)
+  const cells = new Uint32Array(17*17), tops = new Float32Array(cells.length)
+  const colors = [0xff0800,0xe31500,0xff3601,0xff6100,0xff8b02]
+  let seed = 1413
+  function random() {
+    seed = (Math.imul(seed,1664525) + 1013904223) >>> 0
+    return seed/4294967296
+  }
+
+  const gap = x => Math.abs(x-pitch*Math.round(x/pitch))
+  function drop(x,z,tilt,ceiling) {
+    const angle = random()*Math.PI*2
+    const s = Math.sin(tilt), c = Math.cos(tilt)
+    const nx = s*Math.cos(angle), nz = s*Math.sin(angle)
+    const cx = Math.floor((x+9)*density), cz = Math.floor((z+6)*density)
+    let y = .195*c+.485*s, count = 0
+    const floor = y
+    let near = 0
+    const rise = Math.max(y,.38*c+.295*s)
+    for (let j=cz-8; j<=cz+8; j++) {
+      const b = (j+.5)/density-6-z
+      for (let i=cx-8; i<=cx+8; i++) {
+        const a = (i+.5)/density-9-x
+        const r2 = a*a+b*b
+        if (r2 > .28) continue
+        let lo, hi
+        if (s === 0) {
+          if (r2 > .485*.485) continue
+          lo = -.195
+          hi = r2 < .295*.295 ? .38 : .195
+        } else {
+          // Project into the tilt plane. Each cylinder contributes the
+          // overlap of its end planes and the roots of its round wall.
+          const cross = a*nz-b*nx, along = a*nx+b*nz
+          const span = .485*.485*s*s-cross*cross
+          if (span < 0) continue
+          const d = Math.sqrt(span)
+          lo = Math.max((-.195-along)/c,(c*along-d)/(s*s))
+          hi = Math.min((.195-along)/c,(c*along+d)/(s*s))
+          const pin = .295*.295*s*s-cross*cross
+          if (pin >= 0) {
+            const r = Math.sqrt(pin)
+            const lower = Math.max((.195-along)/c,(c*along-r)/(s*s))
+            const upper = Math.min((.38-along)/c,(c*along+r)/(s*s))
+            if (upper > lower) {
+              lo = hi < lo ? lower : Math.min(lo,lower)
+              hi = Math.max(hi,upper)
+            }
+          }
+          if (hi < lo) continue
+        }
+        const k = j*rows+i
+        y = Math.max(y,height[k]-lo)
+        if (r2 < .10) near = Math.max(near,height[k]-lo)
+        if (y+rise > ceiling) return
+        cells[count] = k
+        tops[count++] = hi
+      }
+    }
+    // Avoid balancing a piece on one unsupported outer edge.
+    if (s && (y-floor < .035 || (y-floor > .12 && y-near > .075))) return
+    // Sink the ideal cylinders to the small bevel on the molded rim.
+    if (s) y -= .022
+    for (let i=0;i<count;i++) height[cells[i]] = y+tops[i]
+    const color = colors[Math.floor(random()*colors.length)]
+    const heat = (.66+.48*random())*(z > 6.5 ? 1.22 : 1.-.29*x*x/68)
+    out.push([x,y,z,0,.485,.195,.485,.04,
+      (color >> 16)/255,(color >> 8 & 255)/255,(color & 255)/255,heat,nx,1,nz,4])
+  }
+  for (let i=0;i<350;i++) {
+    const x = 16*random()-8, z = 11.7*random()-4.85
+    if (x*x/73 + (z-1.2)**2/51 < 1.) drop(x,z,0,.6)
+  }
+  for (let i=0;i<110;i++) {
+    const x = 14*random()-7, z = 7.3+2.35*random()
+    if (gap(x) > 1.125) drop(x,z,0,.6)
+  }
+  for (let i=0;i<425;i++) {
+    const x = 15.6*random()-7.8, z = 8.4*random()-1.95
+    const high = z > 4.98 && Math.abs(x) < 6.9
+    const ceiling = gap(x) < .81 ? 1.60 : high ? 3.10 : 1.74
+    drop(x,z,.13+1.17*random(),ceiling)
+  }
+  // A few pieces have spilled through the grate onto the polished tiles.
+  for (let i=0;i<70;i++) {
+    const x = 15.5*random()-7.75, z = 8.73+random()
+    if (z < 8.9 && gap(x) < 1.125) continue
+    drop(x,z,.32+random(),1.5)
+  }
+  // Keep the tall part of the mound between the rails, in front of the logs.
+  for (let i=0;i<198;i++) {
+    const x = 13.3*random()-6.65
+    if (gap(x) < .81) continue
+    drop(x,5.+1.5*random(),.20+1.12*random(),3.12)
+  }
+  return out.sort((a,b)=>a[2]-b[2]).flat()
 }
 
 export function model() {
@@ -191,7 +299,7 @@ export function model() {
   function add(kind,x,y,z,w,h,d,r,color,axis,heat,turn=0) {
     // The mirror only sees points below y = .30 - .8*z/3.1.
     // Use the lowest and farthest extents and always keep moving logs.
-    const low = y - (axis === 3 || axis === 7 ? w : h)
+    const low = y - (axis === 3 || axis === 4 || axis === 7 ? w : h)
     const far = z - d - (turn ? h : 0)
     const mirror = log || (axis !== 6 && y >= 0 && unit*(low+.8*far/3.1) <= .301)
     pieces[kind].push(x,y,z,log, w,h,d,r,
@@ -207,13 +315,13 @@ export function model() {
       for (let i=.5-w*.5; i<w*.5; i++) pin(x+i,y+h,z-j,color)
     }
   }
-  // Axes 1 and 3 point up and along X. Axis 7 has printed end caps.
-  function round(x,y,z,r,h,color,axis=1,turn=0,heat=0) {
+  // Axes 1, 3 and 4 point up, right and forward. Axis 7 has printed ends.
+  function round(x,y,z,r,h,color,axis=1,turn=0) {
     const bevel = Math.min(.055,.24*h,.13*r)
-    add(heat ? 4 : 1,x,y,z,r,h*.5,r,bevel,color,axis,heat,turn)
+    add(1,x,y,z,r,h*.5,r,bevel,color,axis,0,turn)
   }
-  function pin(x,y,z,color,heat=0) {
-    round(x,y+.09,z,.30,.2,color,1,0,heat)
+  function pin(x,y,z,color) {
+    round(x,y+.09,z,.30,.2,color)
   }
   function row(x,end,y,z,h,d,colors) {
     while (x < end) {
@@ -223,30 +331,65 @@ export function model() {
     }
   }
 
-  // Flat tiles surround the opening. Leave studs on the ends of the
-  // shelf and on the two smaller plates for the accessories.
+  const walnut = 0x401608, chestnut = 0x782908, copper = 0xb95a16, brass = 0xe4a748
+  // Recessed seams on a few masonry bricks break up the plain courses.
+  function facing(side,start,w,j,color) {
+    const x = (start+w*.5)*side, y = j*1.2
+    if (w < 2 || ![2,5,8].includes(j)) {
+      box(x,y,7.5,w,1.2,3,color)
+      return
+    }
+    box(x,y,7.42,w,1.2,2.92,color)
+    for (let k=0; k<2; k++) {
+      for (let i=0; i<w;) {
+        const span = Math.min(w-i,i || k ? 2 : 1)
+        box((start+i+span*.5)*side,y+.6*k,7.53,span,.6,.11,color)
+        i += span
+      }
+    }
+  }
+
+  // The upright trim, arch course and corbels are built out from
+  // the masonry. Small details are clipped to forward-facing studs.
   for (const side of [-1,1]) {
     const x = 12.5*side
     for (let j=0; j<11; j++) {
       const width = [6,4,6,2,4,6,3,6,5,3,4][j]
       const shift = side > 0 ? 3 : 0
-      box((9+.5*width)*side,j*1.2,7.5,width,1.2,3,reds[(j+shift)%6])
-      if (width < 6) box((12+.5*width)*side,j*1.2,7.5,6-width,1.2,3,pick(reds))
+      facing(side,9,width,j,reds[(j+shift)%6])
+      if (width < 6) facing(side,9+width,6-width,j,pick(reds))
       for (let k=0; k<3; k++) box(10*side,j*1.2,4.5-k*4,2,1.2,4,pick(firebox))
     }
-    // Curved underside, with a narrow return along the inside of each pier.
+    // Six radial joints fan out from the spring of each half arch.
     for (const [start,end,color] of [[0,3,wine],[3,6,clay],[6,9,ochre]]) {
       box((start+end)*.5*side,9.6,7.5,end-start,3.6,3,color,0,2)
     }
-    box(x,11.6,7.95,2.1,2.8,.45,mocha)
-    box(x,12.1,8.44,2.1,1.7,.5,mocha)
-    box(x,13.8,8.82,2.6,.4,1.32,mocha)
-    box(x,14.2,8.52,3.2,.6,1.02,0x431408)
-    box(x,14.8,8.82,4.4,.4,1.32,mocha)
+    for (let i=0; i<6; i++) {
+      const color = [wine,clay,0xe34d11,clay,0xd95312,clay][i]
+      box((.75+i*1.5)*side,9.6,8,1.5,.8,.5,color,2,2)
+    }
+    for (let i=0; i<7; i++) {
+      box(9.5*side,1.2*i,8,1,1.2,.50,[wine,clay,red,clay,0xb7160d,red,clay][i])
+    }
+    box(9.7*side,8.4,8,1.4,.4,.5,wine)
+    box(9.8*side,8.8,8.18,1.6,.4,.68,clay)
+    box(9.9*side,9.2,8.32,1.8,.4,.82,0xb4240b)
+
+    // Fluted supports, capped with a thin line of warm brass.
+    box(x,10.4,7.92,1.6,.4,.42,mocha)
+    box(x,10.8,8.20,2,.4,.70,walnut)
+    box(x,11.2,8.12,2,2.4,.62,mocha)
+    for (const j of [-1,0,1]) box(x+j*.62,11.2,8.41,.49,2.4,.3,chestnut)
+    box(x,13.6,8.52,2.38,.4,1.02,walnut)
+    box(x,14,8.47,2.4,.4,.97,copper)
+    box(x,14.4,8.72,3.15,.4,1.22,mocha)
+    box(x,14.8,8.92,4.4,.4,1.42,walnut)
+
+    // Low two-layer wood and iron stands on either side of the grate.
     const depth = side < 0 ? 6 : 4
-    box(11.8*side,0,7.5+depth,6,.6,depth,mocha)
+    box(11.8*side,0,7.5+depth,6,.23,depth-.5,walnut)
+    box(11.8*side,.23,7.5+depth,6,.37,depth-.5,mocha)
     for (let i=-2.5; i<=2.5; i++) {
-      // Smooth tiles under the front end of the wood stack.
       if (side < 0 && (i === .5 || i === 1.5)) continue
       pin(11.8*side+i,.6,7+depth,mocha)
     }
@@ -254,29 +397,48 @@ export function model() {
   }
   row(-15,15,13.2,7.5,1.2,3,reds)
   row(-15,15,14.4,7.5,.8,3,[red,wine])
-  box(0,12.94,7.93,4.98,2.26,.45,red)
-  box(0,15.2,8.55,30.4,.4,4,0x461808)
+  // A tiled keystone with a diamond-shaped inset and a round boss.
+  box(0,12.92,8.12,3,2.28,.62,wine)
+  box(0,13.15,8.35,3.95,1.82,.23,red)
+  box(0,13.46,8.55,1.2,1.2,.20,walnut,8)
+  box(0,13.58,8.73,.96,.96,.18,brass,8)
+  round(0,14.06,8.82,.3,.19,copper,4)
+  for (const side of [-1,1]) {
+    box(1.39*side,13.57,8.5,.86,.98,.15,wine)
+    round(1.39*side,14.06,8.59,.29,.19,red,4)
+    for (let i=0; i<5; i++) box((3+i*1.65)*side,14.6,8,.93,.6,.50,mocha)
+  }
+  box(0,15.2,8.55,30.4,.4,4,walnut)
   box(0,15.6,9.35,31,.76,5,mocha)
+  for (let i=-2; i<=2; i++) box(6*i,15.75,9.54,6,.4,.19,chestnut)
 
-  // Black fire irons, one shaft with two clips, a scoop and a brush.
+  // Black fire irons with jointed stands, grip collars and ferrules.
   const tx = 12.42, tz = 9.25, gap = .85
-  round(tx,.88,tz,1.38,.56,iron)
-  round(tx,1.43,tz,.225,.64,iron)
-  round(tx,4.22,tz,.19,5.45,iron)
+  round(tx,.79,tz,1.38,.38,iron)
+  round(tx,1.07,tz,1.18,.18,0x282224)
+  round(tx,1.30,tz,.48,.28,iron)
+  round(tx,1.55,tz,.33,.22,copper)
+  round(tx,4.26,tz,.19,5.38,iron)
   round(tx,6.65,tz,.24,2.2,iron,3)
   for (const side of [-1,1]) {
     const x = tx+gap*side
     round(x,5.8,tz+.29,.15,4.56,iron)
     round(x,6.65,tz+.23,.34,.23,iron,3)
+    round(x,7.17,tz+.29,.21,.42,iron)
+    round(x,7.5,tz+.29,.29,.24,copper)
     round(x,3.73,tz+.29,.29,.38,iron)
-    add(3,x,8.08,tz+.29,.43,.43,.43,0,iron,1,0)
+    round(x,3.99,tz+.29,.23,.14,copper)
+    add(3,x,8.05,tz+.29,.43,.43,.43,0,iron,1,0)
   }
   const shovel = tx-gap
   box(shovel,1.73,tz+.33,1.21,1.84,.27,iron)
   box(shovel,1.73,tz+.93,1.21,.16,.62,iron)
   for (const side of [-1,1]) box(shovel+.53*side,1.86,tz+.79,.15,1.59,.5,iron)
   box(tx+gap,3.04,tz+.66,1.24,.49,.74,iron)
-  for (let i=-4; i<=4; i++) round(tx+gap+i*.123,2.33,tz+.42,.057,1.51,iron)
+  for (let i=-4; i<=4; i++) {
+    const lift = .021*i*i
+    box(tx+gap+i*.13,1.58+lift,tz+.51,.13,1.46-lift,.43,0x241b18)
+  }
   // Three spare logs built from short round bricks.
   addSpareLogs(round,wood)
 
@@ -285,9 +447,19 @@ export function model() {
     row(-11,11,j*1.2,-7.5,1.2,1,firebox)
     row(-27,27,j*1.2,-8.5,1.2,1,[mocha,0x712511,0x843016])
   }
-  box(0,-3,-9.5,96,42,1,0x180905)
+  // Exclude the deep backing from the mirror so it stays last in the
+  // depth-sorted draw, filling only cracks between the wall pieces.
+  box(0,-3,-9.5,96,42,1,0x180905,6)
+  // Smooth staggered floor tiles. Change the bond and color at the apron.
   for (let j=0; j<10; j++) {
-    for (let i=-6; i<=6; i++) box(i*4,-.8,21-j*3,4,.8,3,mocha,6)
+    for (let i=-6; i<=6; i++) {
+      const x = i*4+(j%2)*2
+      if (j === 3) {
+        box(x,-.8,12,4,.8,.6,walnut,6)
+        box(x,-.8,11.4,4,.8,1.8,chestnut,6)
+        box(x,-.8,9.6,4,.8,.6,walnut,6)
+      } else box(x,-.8,21-j*3,4,.8,3,mocha,6)
+    }
   }
   box(0,-2,21,55,1.2,31,0x170905,6)
   round(0,1.45,7.67,.4,15,iron,3)
@@ -295,7 +467,9 @@ export function model() {
     const x = i*pitch
     box(x,grateTop-.4,7.5,.52,.4,13,iron)
     box(x,0,8.3,1.18,.47,1.18,iron)
-    box(x,.47,8.3,1.18,1.74,1.18,iron)
+    box(x,.47,8.21,1,1.34,1,iron)
+    box(x,1.81,8.3,1.18,.40,1.18,iron)
+    round(x,1.24,8.30,.31,.2,0x362928,4)
     pin(x,2.21,7.71,iron)
   }
 
@@ -308,35 +482,7 @@ export function model() {
     }
   }
 
-  // The last batch is translucent, ordered from the back of the bed.
-  function coal(x,z,h,heat) {
-    const color = pick([0xff3601,0xff8b02,0xff0600,0xd80200])
-    if (h>.4) round(x,(h-.4)*.5,z,.47,h-.41,0xda2901,1,0,heat*.64)
-    round(x,h-.2,z,.487,.399,color,1,0,heat)
-    pin(x,h,z,color,heat)
-  }
-  for (let z=-4; z<=8; z++) {
-    if (z === 5 || z === 6) {
-      // Taller stacks between the rails, clear of the front logs.
-      for (const side of [-1,1]) {
-        for (let i=0; i<6; i++) {
-          const x = side*(.82+pitch*Math.floor(i/3)+1.04*(i%3))
-          const h = .4*((z === 5 ? 5 : 3)+random(2)-(i>3 ? 1 : 0))
-          coal(x,z,h,(.68+random(8)/17)*1.18)
-        }
-      }
-      continue
-    }
-    for (let x=-7.5; x<8; x++) {
-      const r = x*x/68 + (z-1)**2/45
-      const gap = Math.abs(x - pitch*Math.round(x/pitch))
-      if (z >= 7 ? Math.abs(x)>6.5 || gap<1.1 : r>1.03 || (r>.66 && random(4)===0)) continue
-      const heat = (.6+random(8)/17)*(z >= 7 ? 1.33 : 1.07-.31*r)
-      // Keep even the stud caps below the iron.
-      const stack = z >= 7 ? 1 : Math.max(1,Math.round(4.04-3.13*r+random(3)*.20))
-      coal(x,z,.4*Math.min(gap < .55 ? 3 : 4,stack),heat)
-    }
-  }
+  pieces[4] = pourCoals()
 
   // Place the fracture at a joint between two equal round bricks.
   for (log=1; log<=blockPile.length; log++) {
@@ -379,9 +525,13 @@ function contacts(model) {
       for (let i = 0; i < list.length; i+=16) {
         if (list[i+3]) continue
         if (list[i+15] === 2) continue
-        const pin = list[i+15], horizontal = list[i+12] === 3 || list[i+12] === 7
+        const pin = list[i+15], axis = list[i+12]
         const x = list[i], y = list[i+1], z = list[i+2]
-        const rx = list[i+(horizontal ? 5 : 4)], ry = list[i+(horizontal ? 4 : 5)], rz = list[i+6]
+        const r = list[i+4], half = list[i+5], d = list[i+6]
+        const horizontal = axis === 3 || axis === 7, forward = axis === 4
+        const rx = axis === 7 ? .745*half+.667*r : horizontal ? half : r
+        const rz = axis === 7 ? .667*half+.745*r : forward ? half : d
+        const ry = horizontal || forward ? r : half
         if (!floor && z > 7.5 && y < 9 && Math.abs(x) > 8.8) {
           project(x,y,z,rx,ry)
           continue
@@ -391,7 +541,7 @@ function contacts(model) {
         const top = floor ? y+ry : z+rz
         for (let j=Math.max(0,Math.round(v-h)); j<Math.min(height,Math.round(v+h)); j++) {
           for (let k=Math.max(0,Math.round(u-w)); k<Math.min(width,Math.round(u+w)); k++) {
-            if (pin && !horizontal && floor && (k+.5-u)**2+(j+.5-v)**2>w*w) continue
+            if (pin && !horizontal && floor !== forward && (k+.5-u)**2+(j+.5-v)**2>w*w) continue
             const a = j*width+k
             if (top>depth[a]) depth[a] = top
           }
@@ -436,10 +586,10 @@ uniform sampler2D emberBed;
 out vec3 world;
 out vec3 face;
 out vec3 local;
-out vec3 halfSize;
+flat out vec3 halfSize;
 out vec4 dye;
-out vec4 partStyle;
-out vec4 flame;
+flat out vec4 style;
+flat out vec4 flame;
 out float shelter;
 // Shade each curved piece by the solid angle of neighboring logs.
 float shadow(vec3 p,vec3 n,int index) {
@@ -458,6 +608,15 @@ float shadow(vec3 p,vec3 n,int index) {
 }
 
 vec3 orient(vec3 p) {
+  if (mount.w == 4.) {
+    // Rotate up onto the stud axis without introducing twist.
+    vec2 tilt = mount.xz;
+    float up = sqrt(max(0.,1.-dot(tilt,tilt)));
+    float d = dot(tilt,p.xz);
+    return vec3(p.xz+tilt*(p.y-d/(1.+up)),up*p.y-d).xzy;
+  }
+  if (mount.x == 4.) return vec3(p.x,-p.z,p.y);
+  if (mount.x == 8.) return vec3(p.x-p.y,p.y+p.x,0.)*.70710678 + vec3(0.,0.,p.z);
   if (mount.x == 3. || mount.x == 7.) p.xy = vec2(p.y,-p.x);
   float c = cos(mount.z), s = sin(mount.z);
   p.xz = mat2(c,s,-s,c)*p.xz;
@@ -465,23 +624,31 @@ vec3 orient(vec3 p) {
 }
 
 void main() {
-  if (reflected && mount.y < .5) {
-    gl_Position = vec4(3.,3.,3.,1.);
-    return;
-  }
   shelter = 1.;
   halfSize = size.xyz;
-  local = corner * (size.xyz - size.w) + normal * size.w;
+  local = mount.w == 4. ? corner : corner * (size.xyz - size.w) + normal * size.w;
   vec3 p = center.xyz + orient(local);
   face = orient(normal);
   if (mount.w == 2.) {
-    float part = sqrt(max(.0001,1.-sq(p.x/9.01)));
-    p.y += 3.12*part*(.5-.5*corner.y);
-    face.x += face.y * (3.12*p.x/(9.01*9.01*part));
+    if (mount.x == 2.) {
+      // Build the trim between two concentric half ellipses. Each
+      // piece follows the curve, including its beveled radial joints.
+      float a = p.x*.174532925;
+      float s = sin(a), c = cos(a);
+      vec2 r = vec2(9.,3.12) + (p.y-9.6)*vec2(1.25,1.);
+      p.xy = vec2(0.,9.6) + r*vec2(s,c);
+      // Inverse transpose of the deformation at this vertex.
+      face.xy = (vec2(c,1.25*s)*(face.x/.174532925) + vec2(r.y*s,r.x*c)*face.y)
+        / (r.x*c*c + 1.25*r.y*s*s);
+    } else {
+      float part = sqrt(max(.0001,1.-sq(p.x/9.01)));
+      p.y += 3.12*part*(.5-.5*corner.y);
+      face.x += face.y * (3.12*p.x/(9.01*9.01*part));
+    }
   }
   world = .074 * p;
   dye = tint;
-  partStyle = vec4(mount.x,1.,mount.w,center.w);
+  style = vec4(mount.x,1.,mount.w,center.w);
   float x = .074*center.x;
   if (center.w > .5) {
     int index = int(center.w)-1;
@@ -510,11 +677,11 @@ void main() {
     x = mix(head.x,tail.x,(u-(second ? cut : 0.))/span);
     vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+8.)/112.),0.);
     dye.rgb *= 1. - .21*skin.g;
-    partStyle.y *= .91+.15*skin.r;
+    style.y *= .91+.15*skin.r;
   } else if (mount.w == 4.) {
     if (center.z < 6.5) {
-      // Less light reaches the bases of the stacked clear plates.
-      dye.a *= .32 + .68*smoothstep(.58,2.45,p.y);
+      // More of the light reaches the surface of the heap.
+      dye.a *= .56 + .44*smoothstep(.22,1.95,p.y);
     }
     vec2 bed = vec2(x/1.29+.5,.55-.019*center.z);
     vec4 ember = textureLod(emberBed,bed,0.);
@@ -538,11 +705,10 @@ const fragment = `
 in vec3 world;
 in vec3 face;
 in vec3 local;
-in vec3 halfSize;
+flat in vec3 halfSize;
 in vec4 dye;
-in vec4 partStyle;
-vec4 style;
-in vec4 flame;
+flat in vec4 style;
+flat in vec4 flame;
 in float shelter;
 uniform sampler2D irradianceMap;
 uniform sampler2D toyContact;
@@ -569,9 +735,6 @@ float contact() {
 }
 
 void main() {
-  // The material is constant across a piece. Round the IDs after
-  // interpolation to keep exact comparisons without flat varyings.
-  style = vec4(floor(partStyle.x+.5),partStyle.y,floor(partStyle.zw+.5));
   vec3 n = normalize(face);
   vec3 eye = normalize(vec3(0.,reflected ? -.5 : .5,3.1) - world);
   vec3 mirror = reflect(-eye,n);
@@ -582,8 +745,8 @@ void main() {
   float flux = flame.w / (.34+distance2);
   // Filter the thin studio reflection and printed rings at pixel scale.
   float bandWidth = max(.035,.62*fwidth(mirror.y));
-  float radial = length(local.xz)/halfSize.x;
-  float footprint = 27.2*fwidth(radial);
+  float radial = 0.;
+  if (style.x == 7. || style.z == 4.) radial = length(local.xz)/halfSize.x;
   float x = abs(world.x);
   float y = world.y;
   float z = world.z;
@@ -605,6 +768,7 @@ void main() {
   if (style.x == 7.) {
     // Concentric growth rings printed on the smooth round end tiles.
     float cap = smoothstep(halfSize.y-.045,halfSize.y-.008,abs(local.y));
+    float footprint = 27.2*fwidth(radial);
     float soft = max(.32,.57*footprint);
     float rings = smoothstep(-.1-soft,-.1+soft,-cos(27.2*radial));
     rings = mix(rings,.54,smoothstep(2.4,5.7,footprint));
@@ -631,36 +795,49 @@ void main() {
     vec2 hit = world.xy - mirror.xy*z/mirror.z;
     if (abs(hit.x) < .82 && hit.y > 0. && hit.y < 1.) {
       float hot = dot(textureLod(field,toUV(hit),3.6).rgb,vec3(.67,.76,.83));
-      shine += hot*vec3(.44,.189,.065)*(.58+rim);
+      float fade = smoothstep(.01,.08,z)*(1.-smoothstep(-.30,-.13,mirror.z));
+      shine += hot*vec3(.44,.189,.065)*(.58+rim)*fade;
     }
   }
   if (style.z == 4.) {
     // The thick lip catches more of the light inside a clear round plate.
-    float height = local.y/halfSize.y;
-    float r = radial;
+    float pin = smoothstep(.195,.209,local.y);
+    float height = mix(local.y/halfSize.y,(local.y-.287)/.093,pin);
+    float r = radial*mix(1.,1.644,pin);
     float band = smoothstep(.54,.92,abs(height));
     float lensing = .36 + .45*band + .51*rim + .16*smoothstep(.66,.97,r);
     // A longer path through tinted plastic turns the rim a deeper red.
     float depth = 1.-facing;
     vec3 lit = vec3(1.67,.039+1.19*dye.g,.002);
     lit *= vec3(1.-.31*depth,1.-.78*depth,1.);
-    vec3 color = base*.38 + shine*1.48 + lit*dye.a*lensing;
+    // Temper broad reflections when a flat cap faces the softbox.
+    float gloss = 1.-.86*smoothstep(.97,.999,abs(height));
+    vec3 color = base*.38 + shine*(1.42*gloss) + lit*dye.a*lensing;
     color += vec3(1.,.38,.018)*dye.a*pow(sat(dot(n,normalize(vec3(.42,.033,1.)))),56.);
-    color += vec3(1.,.68,.22)*dye.a*(.41*band*rim+.48*strip+.29*pow(r,10.)*band);
+    color += vec3(1.,.68,.22)*dye.a*(.41*band*rim+.48*strip*gloss+.29*pow(r,10.)*band);
     color += vec3(.9,.42,.07)*dye.a*pow(facing,6.)*max(.0,height)*band;
     color *= .52+.48*smoothstep(.0,.31,local.y+halfSize.y);
     result = vec4(color,sat((z+.65)/1.4));
     return;
   }
   float ao = style.y*contact();
-  if (style.w < .5) {
+  // The projected contact maps cover the facade and hearth. Sampling
+  // them on the distant wall would imprint the gaps in the grate.
+  if (style.w < .5 && z > -.54) {
     vec3 stud = world/.074;
-    vec2 uv = vec2((stud.x+24.)/48.,(stud.y+4.)/32.);
-    vec2 front = textureLod(toyContact,uv,0.).rg;
-    vec2 top = textureLod(toyContact,vec2(uv.x,(stud.z+12.)/32.),0.).ba;
-    vec2 gap = abs(vec2(front.y,top.y)*(255./7.)-12.-stud.zy);
-    vec2 fade = 1.-smoothstep(vec2(.12),vec2(.8),gap);
-    ao *= 1. - dot(vec2(1.-front.x,1.-top.x)*fade,max(vec2(0.),n.zy)*.88);
+    float u = (stud.x+24.)/48.;
+    float shade = .0;
+    if (n.z > .0) {
+      vec2 front = textureLod(toyContact,vec2(u,(stud.y+4.)/32.),0.).rg;
+      float gap = abs(front.y*(255./7.)-12.-stud.z);
+      shade += (1.-front.x)*(1.-smoothstep(.12,.8,gap))*n.z;
+    }
+    if (n.y > .0) {
+      vec2 top = textureLod(toyContact,vec2(u,(stud.z+12.)/32.),0.).ba;
+      float gap = abs(top.y*(255./7.)-12.-stud.y);
+      shade += (1.-top.x)*(1.-smoothstep(.12,.8,gap))*n.y;
+    }
+    ao *= 1.-shade*.88;
   }
   float crown = smoothstep(.02,.19,n.y)*(1.-smoothstep(.21,.49,n.y))*(style.z == 0. ? 1. : .0);
   shine += vec3(1.,.77,.59) * crown * (.3+.32*mirror.x*mirror.x);
@@ -672,7 +849,7 @@ void main() {
   color *= vec3(.92,.81,.72);
   if (style.x == 7.) {
     color *= .85+.40*smoothstep(-.46,.56,n.y);
-    color += vec3(.33,.073,.008)*flux*pow(1.-facing,3.);
+    color += vec3(.33,.073,.008)*flux*rim*(1.-facing);
   }
   if (style.z == 0. || style.z == 2.) {
     // A small bevel and a bright window reflection along the molded rim.
@@ -702,7 +879,14 @@ void main() {
 }`
 
 function upload(gl,round,instances) {
-  const {vertices,indices,cap} = shape(round)
+  const {vertices,indices} = shape(round)
+  // Pack reflected pieces first. The mirror can then skip all the
+  // high masonry without sending any of those vertices to the GPU.
+  const visible = [], high = []
+  for (let i=0; i<instances.length; i+=16) {
+    const list = instances[i+13] ? visible : high
+    list.push(...instances.slice(i,i+16))
+  }
   const vao = gl.createVertexArray()
   const mesh = gl.createBuffer(), elements = gl.createBuffer(), data = gl.createBuffer()
   gl.bindVertexArray(vao)
@@ -715,14 +899,14 @@ function upload(gl,round,instances) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements)
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW)
   gl.bindBuffer(gl.ARRAY_BUFFER,data)
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(instances),gl.STATIC_DRAW)
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(visible.concat(high)),gl.STATIC_DRAW)
   for (let i = 0; i < 4; i++) {
     gl.enableVertexAttribArray(i+2)
     gl.vertexAttribPointer(i+2,4,gl.FLOAT,false,64,i*16)
     gl.vertexAttribDivisor(i+2,1)
   }
   gl.bindVertexArray(null)
-  return {vao,count:indices.length-cap,offset:2*cap,instances:instances.length/16,release() {
+  return {vao,count:indices.length,mirror:visible.length/16,instances:instances.length/16,release() {
     gl.deleteVertexArray(vao)
     for (const b of [mesh,elements,data]) gl.deleteBuffer(b)
   }}
@@ -764,7 +948,9 @@ export class ToyHearth {
     gl.enable(gl.CULL_FACE)
     renderer.use(pass)
     gl.uniform4fv(pass.logs,renderer.sections.data)
-    if (renderer.lens[3] < .08) {
+    // A point on the floor at the rear wall projects to y = .0759.
+    // Once that is cropped away there is no floor reflection to draw.
+    if (renderer.lens[3] < .076) {
       gl.uniform1i(pass.reflected,1)
       gl.uniform1i(pass.floorMirror,0)
       gl.cullFace(gl.FRONT)
@@ -794,8 +980,9 @@ export class ToyHearth {
         gl.blendColor(0,0,0,.72)
         gl.blendFuncSeparate(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA,gl.ONE,gl.ZERO)
       }
+      if (reflected && !part.mirror) continue
       gl.bindVertexArray(part.vao)
-      gl.drawElementsInstanced(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,reflected ? 0 : part.offset,part.instances)
+      gl.drawElementsInstanced(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,0,reflected ? part.mirror : part.instances)
     }
     gl.disable(gl.BLEND)
   }

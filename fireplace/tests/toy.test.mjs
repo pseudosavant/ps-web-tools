@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { blockPile, BlockSupports, blockCuts, model, shape } from '../toy.js'
+import { blockPile, BlockSupports, blockCuts, model, shape, ToyHearth } from '../toy.js'
 import { Renderer } from '../renderer.js'
 import { Fire } from '../simulation.js'
 import { defaults, readSettings, sceneURL } from '../settings.js'
@@ -39,18 +39,57 @@ test('all piece indices stay within their vertex buffers', () => {
   }
 })
 
-test('the direct view and floor reflection each draw only the facing stud cap', () => {
-  const {vertices,indices,cap} = shape(4)
-  assert.ok(cap>0 && cap%3===0)
-  for (const i of indices.slice(0,cap)) assert.equal(vertices[i*6+4],-1)
-  for (const i of indices.slice(-cap)) assert.equal(vertices[i*6+4],1)
-  // The eye and its reflection see every clear piece from opposite sides.
-  const glass = model()[4]
-  for (let i=0; i<glass.length; i+=16) {
-    assert.equal(glass[i+12],1)
-    assert.ok(.074*(glass[i+1]+glass[i+5])<.5)
-    assert.ok(.074*(glass[i+1]-glass[i+5])>-.5)
+test('a single closed mesh forms the clear plate and its protruding stud', () => {
+  const {vertices,indices} = shape(4)
+  const edges = new Set()
+  const add = (a,b) => {
+    if (!edges.delete(b+','+a)) edges.add(a+','+b)
   }
+  for (let i=0; i<indices.length; i+=3) {
+    const [a,b,c] = indices.slice(i,i+3)
+    add(a,b)
+    add(b,c)
+    add(c,a)
+  }
+  assert.equal(edges.size,0)
+  let rim = 0, cap = 0
+  for (let i=0; i<vertices.length; i+=6) {
+    const [x,y,z,,ny] = vertices.slice(i,i+5)
+    const r = Math.hypot(x,z)
+    assert.ok(y>=-.195 && y<=.38 && r<.486)
+    if (y === .195 && r>.4 && ny === 1) rim++
+    if (y === .38 && r>.25 && r<.30 && ny === 1) cap++
+  }
+  assert.ok(rim>=16 && rim===cap)
+})
+
+test('the floor mirror draws only the visible prefix of each instance buffer', () => {
+  const uploaded = [], draws = []
+  let vao
+  const gl = new Proxy({
+    ARRAY_BUFFER:1,
+    createVertexArray() { return uploaded.length },
+    bindVertexArray(next) { vao = next },
+    bufferData(type,data) { if (type === 1) uploaded[vao] = data },
+    drawElementsInstanced(mode,count,type,offset,n) { draws.push([vao,n]) }
+  },{get(object,name) { return object[name] ?? (()=>{}) }})
+  const toy = new ToyHearth(gl,()=>({}),()=>({release(){}}))
+  const renderer = {use(){},sections:{},lens:[1,1,0,-.2],surface:{}}
+  toy.draw(renderer)
+  const direct = draws.splice(-5)
+  assert.equal(direct.length,5)
+  assert.ok(draws.length>0 && draws.length<direct.length)
+  const reflected = new Map(draws)
+  for (const [index,count] of direct) {
+    const data = uploaded[index], prefix = reflected.get(index) ?? 0
+    assert.equal(count,data.length/16)
+    for (let i=0; i<count; i++) assert.equal(data[16*i+13],Number(i<prefix))
+  }
+  draws.length = 0
+  renderer.lens[3] = .078
+  toy.draw(renderer)
+  assert.deepEqual(draws,direct)
+  toy.release()
 })
 
 test('every round log has a joint where its two sections separate', () => {
@@ -127,11 +166,16 @@ test('clear plates and their studs fit between or below the grate rails', () => 
     if (Math.abs(x)>8 || Math.abs(y+h-base)>.02) continue
     rails++
     for (let i=0;i<coals.length;i+=16) {
-      const [u,v,t,,r,a] = coals.slice(i,i+6)
-      if (v+a < y-h || v-a > y+h) continue
+      const [u,v,t] = coals.slice(i,i+3)
+      const tilt = Math.hypot(coals[i+12],coals[i+14])
+      const up = Math.sqrt(1-tilt*tilt)
+      const below = .195*up+.485*tilt
+      const above = Math.max(below,.38*up+.295*tilt)
+      assert.ok(v>=below-.00001)
+      if (v+above < y-h || v-below > y+h) continue
       const dx = Math.max(0,Math.abs(x-u)-w)
       const dz = Math.max(0,Math.abs(z-t)-d)
-      assert.ok(dx*dx+dz*dz >= r*r,`coal at ${u},${t} intersects iron at ${x},${z}`)
+      assert.ok(dx*dx+dz*dz >= .53**2,`coal at ${u},${t} intersects iron at ${x},${z}`)
     }
   }
   for (let i=0;i<coals.length;i+=16) if (coals[i+1]>base) above++
@@ -152,17 +196,24 @@ test('the outer ends of the lower round bricks have iron supports', () => {
   }
 })
 
-test('clear coals draw in depth order with a separate stud on each plate', () => {
+test('loose studs tumble into a repeatable heap and draw from back to front', () => {
   const coals = model()[4]
-  let z = -Infinity
-  for (let i=0;i<coals.length;i+=32) {
-    assert.ok(coals[i+2] >= z)
+  assert.deepEqual(model()[4],coals)
+  let z = -Infinity, tipped = 0, escaped = 0
+  const positions = new Set()
+  for (let i=0;i<coals.length;i+=16) {
+    assert.ok(coals[i+2] > z)
     z = coals[i+2]
-    if (coals[i+4] === .47) i += 16
-    assert.equal(coals[i+2],coals[i+18])
-    assert.ok(coals[i+4] > coals[i+20])
+    positions.add(coals[i]+','+z)
+    const tilt = Math.hypot(coals[i+12],coals[i+14])
+    assert.ok(tilt<1)
+    if (tilt>.25) tipped++
+    if (z>8.5) escaped++
     assert.ok(coals[i+11] > 0)
   }
+  assert.equal(positions.size,coals.length/16)
+  assert.ok(tipped>positions.size*.35)
+  assert.ok(escaped>3)
 })
 
 test('switching rooms preserves fuel and never resizes round bricks to a real wood variant', () => {
