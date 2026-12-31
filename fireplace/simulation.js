@@ -49,6 +49,14 @@ export class Fire {
     const seed = this.random()
     const fresh = fuel === 1
     const toss = fresh && this.entry === 'toss'
+    // A second press reserves the next log, but it should not fly
+    // through the first one. Let the first impact finish before launch.
+    let wait = 0
+    if (toss) {
+      for (const other of this.logs) {
+        if (other.drop && other.left) wait = Math.max(wait,other.wait+other.flight-other.age+.18)
+      }
+    }
     // Reuse the variation in drying and fracture to size the new wood.
     // Keep the starting pile calibrated and leave room under the lintel.
     const cut = this.random()
@@ -73,9 +81,9 @@ export class Fire {
       burnAge: fresh ? 0 : life * (1 - fuel),
       fracture: 0.24 + 0.12 * cut,
       drop: Number(fresh),
-      toss, flight: toss ? .72 + .08 * cut : DROP,
+      toss, wait, flight: toss ? .72 + .08 * cut : DROP,
       settle: 0,
-      visibility: Number(fuel > 0),
+      visibility: Number(fuel > 0 && !wait),
       heat: 0, char: 0
     })
     if (fuel > 0 && !fresh) this._wood(i, 0, 0, false, true)
@@ -117,6 +125,11 @@ export class Fire {
     const fuel = log.fuel
     // Keep the fall in real time. Once the log lands, ignition and
     // charring follow the burn clock even if speed changes mid-fire.
+    if (log.wait) {
+      const delay = Math.min(log.wait,dt)
+      dt -= delay
+      log.wait -= delay
+    }
     const falling = log.drop ? Math.min(dt,Math.max(0,log.flight-log.age)) : 0
     log.burnAge += (dt-falling)*this.speed
     log.age += dt
@@ -132,7 +145,7 @@ export class Fire {
     const glow = ease(log.left / GLOW)
     const caught = ease(log.burnAge / (12 + 22 * log.seed))
     log.heat = caught * glow * (0.8 + 0.2 * log.char)
-    log.visibility = ease(log.left / (0.7 * GLOW))
+    log.visibility = log.wait ? 0 : ease(log.left / (0.7 * GLOW))
 
     // A little continuous shrinkage, one sudden break, then a final slump.
     const broken = log.fuel <= log.fracture

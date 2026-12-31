@@ -582,7 +582,7 @@ export class Renderer {
       sections.supports.fit(out,sections.beneath,count,tilt)
       if (logs[i].toss) {
         if (drop) this.tossing = true
-        tossLog(out,logs[i],sections.supports.pivot)
+        tossLog(out,logs[i],sections.supports.pivot,blocks)
       } else if (drop) {
         const fall = drop * (.84 + .04 * i)
         out[1] += fall * 1.09

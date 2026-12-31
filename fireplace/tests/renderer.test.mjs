@@ -190,6 +190,23 @@ test('a toss crosses the foreground, clears the grate and settles without stretc
   }
 })
 
+test('a toss to the rear clears the front crosspiece and stays under the lintel', () => {
+  for (const [blocks,rest] of [
+    [false,[-.071,.295,-.306,.106,.531,.295,-.276,0]],
+    [true,[-.509,.224,-.316,.073,-.065,.224,-.316,0]]
+  ]) {
+    for (let frame=0;frame<=50;frame++) {
+      const a = rest.slice()
+      tossLog(a,{age:frame/50,flight:1,seed:.5},.1,blocks)
+      for (let u=0;u<=1;u+=.125) {
+        const y = a[1]+u*(a[5]-a[1]), z = a[2]+u*(a[6]-a[2])
+        if (Math.abs(z-.12)<.1) assert.ok(y-a[3]>.47)
+        assert.ok(.5+(y+a[3]-.5)/(1-z/3.1) < .87)
+      }
+    }
+  }
+})
+
 test('a level log can tip onto both ends of a sloping support', () => {
   const solver = new Supports()
   for (const side of [1,-1]) {

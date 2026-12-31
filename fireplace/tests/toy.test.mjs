@@ -89,7 +89,7 @@ test('the floor mirror draws only the visible prefix of each instance buffer', (
     drawElementsInstanced(mode,count,type,offset,n) { draws.push([vao,n]) }
   },{get(object,name) { return object[name] ?? (()=>{}) }})
   const toy = new ToyHearth(gl,()=>({}),()=>({release(){}}))
-  const renderer = {use(){},sections:{},lens:[1,1,0,-.2],surface:{}}
+  const renderer = {use(){},sections:{},lens:[20,20,-10,-10],surface:{}}
   toy.draw(renderer)
   const direct = draws.splice(-5)
   assert.equal(direct.length,5)
@@ -101,9 +101,17 @@ test('the floor mirror draws only the visible prefix of each instance buffer', (
     for (let i=0; i<count; i++) assert.equal(data[16*i+13],Number(i<prefix))
   }
   draws.length = 0
-  renderer.lens[3] = .078
+  renderer.lens = [1,.65,-.5,.16]
   toy.draw(renderer)
-  assert.deepEqual(draws,direct)
+  assert.ok(draws.length > 0 && draws.length <= direct.length)
+  for (const [index,count] of draws) assert.ok(count <= uploaded[index].length/16)
+  const total = items => items.reduce((n,[,count]) => n+count,0)
+  assert.ok(total(draws) < .7*total(direct))
+  assert.ok(draws.find(([i])=>i === 1)[1] >= 40)
+  draws.length = 0
+  renderer.lens = [20,20,-10,-10]
+  toy.draw(renderer)
+  assert.deepEqual(draws.slice(-5),direct)
   toy.release()
 })
 

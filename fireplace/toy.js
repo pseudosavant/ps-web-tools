@@ -897,6 +897,30 @@ void main() {
   result = vec4(color*shelter,sat((z+.65)/1.4));
 }`
 
+// Framing crops a fixed perspective. Store the projected extents once.
+// Rotated ornaments and studs fit inside the sphere of their local box.
+// Keep deformed arches and moving logs in every view.
+function bounds(pieces) {
+  const projected = new Float32Array(pieces.length/4)
+  for (let i=0; i<pieces.length; i+=16) {
+    const j = i/4, kind = pieces[i+15]
+    if (pieces[i+3] || kind === 2) {
+      projected[j] = projected[j+2] = -Infinity
+      projected[j+1] = projected[j+3] = Infinity
+      continue
+    }
+    const x = unit*pieces[i], y = unit*pieces[i+1]-.5, z = unit*pieces[i+2]
+    let w = pieces[i+4]*unit, h = pieces[i+5]*unit, d = pieces[i+6]*unit
+    if (kind !== 0 || pieces[i+12] === 8) w = h = d = Math.hypot(w,h,d)
+    const front = 1-(z+d)/3.1, back = 1-(z-d)/3.1
+    projected[j] = (x-w)/(x < w ? front : back)
+    projected[j+1] = (x+w)/(x > -w ? front : back)
+    projected[j+2] = .5+(y-h)/(y < h ? front : back)
+    projected[j+3] = .5+(y+h)/(y > -h ? front : back)
+  }
+  return projected
+}
+
 function upload(gl,round,instances) {
   const {vertices,indices,mirror} = shape(round)
   // Pack reflected pieces first. The mirror can then skip all the
@@ -918,7 +942,9 @@ function upload(gl,round,instances) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements)
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices.concat(mirror)),gl.STATIC_DRAW)
   gl.bindBuffer(gl.ARRAY_BUFFER,data)
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(visible.concat(high)),gl.STATIC_DRAW)
+  const all = new Float32Array(visible.concat(high)), list = new Float32Array(all.length)
+  const box = bounds(all)
+  gl.bufferData(gl.ARRAY_BUFFER,all,gl.DYNAMIC_DRAW)
   for (let i = 0; i < 4; i++) {
     gl.enableVertexAttribArray(i+2)
     gl.vertexAttribPointer(i+2,4,gl.FLOAT,false,64,i*16)
@@ -926,10 +952,29 @@ function upload(gl,round,instances) {
   }
   gl.bindVertexArray(null)
   return {vao,tile:round === 0 || round === 2, count:indices.length,proxy:mirror.length,
-    mirror:visible.length/16,instances:instances.length/16,release() {
-    gl.deleteVertexArray(vao)
-    for (const b of [mesh,elements,data]) gl.deleteBuffer(b)
-  }}
+    mirror:visible.length/16,instances:instances.length/16,
+    frame(lens) {
+      const [w,h,x,y] = lens
+      // Keep the extra pixels sampled by the blurred floor reflection.
+      let n=0, m=0
+      for (let i=0; i<all.length; i+=16) {
+        const j = i/4
+        if (box[j+1] < x-.015 || box[j] > x+w+.015) continue
+        const mirrored = all[i+13] && y < .076
+        if (!mirrored && (box[j+3] < y-.002 || box[j+2] > y+h+.002)) continue
+        for (let k=0; k<16; k++) list[n++] = all[i+k]
+        if (mirrored) m++
+      }
+      this.instances = n/16
+      this.mirror = m
+      gl.bindBuffer(gl.ARRAY_BUFFER,data)
+      if (n) gl.bufferSubData(gl.ARRAY_BUFFER,0,list,0,n)
+    },
+    release() {
+      gl.deleteVertexArray(vao)
+      for (const b of [mesh,elements,data]) gl.deleteBuffer(b)
+    }
+  }
 }
 
 export class ToyHearth {
@@ -946,6 +991,7 @@ export class ToyHearth {
     this.supports = new BlockSupports()
     this.sources = [1.95,1.95,1.31,1.31,1.48,1.31,1.31]
     this.gl = gl
+    this.lens = new Float32Array(4)
     const pieces = model()
     // Draw projecting pieces first so depth rejects hidden wall and floor pixels.
     const boxes = []
@@ -971,6 +1017,13 @@ export class ToyHearth {
 
   draw(renderer) {
     const {gl,pass,reflection} = this
+    const lens = renderer.lens
+    for (let j=0;j<4;j++) {
+      if (lens[j] === this.lens[j]) continue
+      this.lens.set(lens)
+      for (const part of this.parts) part.frame(lens)
+      break
+    }
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.CULL_FACE)
     renderer.use(this.tiles)
@@ -999,7 +1052,7 @@ export class ToyHearth {
     const {gl} = this
     let active
     for (const part of this.parts) {
-      if (reflected && !part.mirror) continue
+      if (!part.instances || (reflected && !part.mirror)) continue
       const pass = part.tile ? this.tiles : this.pass
       if (active !== pass) {
         active = pass

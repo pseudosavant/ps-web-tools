@@ -133,27 +133,33 @@ export class Supports {
 
 // Start with the fitted resting pose and move the whole billet from the
 // viewer's side. Work in world space so zooming never changes the throw.
-export function tossLog(a, log, pivot) {
+export function tossLog(a, log, pivot, blocks = false) {
   const elapsed = log.age-log.flight
   if (elapsed >= .16) return
   const t = Math.min(1,log.age/log.flight), q = 1-t
-  const side = log.seed < .5 ? -1 : 1
   const dx = a[4]-a[0], dy = a[5]-a[1], dz = a[6]-a[2]
   const span = Math.hypot(dx,dz)
   const length = Math.hypot(span,dy)
   const x = .5*(a[0]+a[4]), y = .5*(a[1]+a[5]), z = .5*(a[2]+a[6])
+  // For an off-center target, throw across the opening from the other
+  // side. This keeps the sideways velocity constant until impact.
+  const side = Math.abs(x) > .12 ? -Math.sign(x) : log.seed < .5 ? -1 : 1
   const yaw = Math.atan2(dz,dx)*t + side*1.32*q
   // A shallow ballistic arc above the grate. Leave headroom for the
   // lintel on a full pile. The trailing end starts closest to the eye.
-  const apex = Math.max(y+.045,Math.min(.735,y+.205))
+  const apex = Math.max(y+.018,blocks ? .725 : .65)
   const lift = (Math.sqrt(apex+.32) + Math.sqrt(apex-y))**2
-  const px = x*t + side*(.61+.31*Math.abs(log.seed-.5))*q
-  const py = y*t - .32*q + lift*t*q
-  const pz = z*t + 1.42*q
+  const px = x*t + side*(.57+.17*Math.abs(log.seed-.5))*q
+  // A little extra lift before release clears the near edge of the pile.
+  const py = y*t - .32*q + (lift+.51*q*q)*t*q
+  // Let the log level out as it clears the opening. For a low resting
+  // position behind other logs, get over the stack before descending.
+  const low = Math.min(1,Math.max(0,(.57-y)*4))
+  const pz = z + (1.42-z)*q*(1-low*t*t*(blocks ? 1+1.5*q : 1))
   // One short rebound tips the free end up more than the contact end.
   const bounce = Math.max(0,elapsed/.16)
   const rock = 4*bounce*(1-bounce)
-  const pitch = Math.atan2(dy,span)*t - side*.48*q + (.5-pivot)*.114*rock
+  const pitch = Math.atan2(dy,span)*t*t*t - side*.48*q*q + (.5-pivot)*.114*rock
   const horizontal = .5*length*Math.cos(pitch)
   const ax = horizontal*Math.cos(yaw), az = horizontal*Math.sin(yaw)
   const ay = .5*length*Math.sin(pitch)
