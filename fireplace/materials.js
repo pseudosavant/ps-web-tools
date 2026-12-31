@@ -1,3 +1,4 @@
+import { soot } from './deposits.js'
 import { woodSurface, barkCoordinates } from './wood.js'
 
 // Two screen-spanning strips meet along the lintel. Below it the room
@@ -48,7 +49,7 @@ float fromBed(vec2 xz) {
 // The opaque pass writes lit surface color and the actual surface depth.
 // Sampling the live temperature map lights the walls and billet edges without
 // baking the brightness of any scene into the fire itself.
-export const room = bedBounce + `
+export const room = soot + bedBounce + `
 in vec2 uv;
 flat in vec3 light;
 out vec4 result;
@@ -117,6 +118,12 @@ void main() {
   float edgeDist = min(min(p.y,lintel - p.y),plate.w - abs(p.x));
   float interior = smoothstep(.0,.052,edgeDist);
   float ground = groundShade(p);
+  // A film of charcoal mutes the warm reflected light above the fire.
+  // The upper jamb and the underside of the arch share one history.
+  if (p.y > .04 && edgeDist > -.18) {
+    float film = sootAt(p);
+    ground *= 1. - .43*film;
+  }
   vec3 room = interior < 1. ? roomColor(p)*ground : vec3(0.);
   if (interior <= 0.) {
     result = vec4(room,0.);

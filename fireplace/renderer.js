@@ -7,6 +7,7 @@ import { occupied, radiance, highlights, composite, antialias } from './composit
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, fractureU, pile, Sections, skinProfiles } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
+import { Deposits } from './deposits.js'
 import { CoalBed, coalLight } from './coals.js'
 import { illumination, lightField, measure } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, insideOpening, rooms } from './architecture.js'
@@ -26,7 +27,7 @@ const slots = {
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
-  travel: 24, displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29,
+  travel: 24, deposits: 24, displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29,
   emberBed: 30, emberBase: 31
 }
 
@@ -321,6 +322,7 @@ export class Renderer {
     this.coalLight = program(gl,vertex,coalLight)
     this.accelerate = program(gl,vertex,accelerate)
     this.project = program(gl,vertex,project)
+    this.deposits = new Deposits(gl,program)
     this.room = program(gl, roomVertex, room)
     this.bounce = program(gl, architectureVertex, bounce)
     this.lightField = program(gl, vertex, lightField)
@@ -789,6 +791,7 @@ export class Renderer {
 
   event(...args) {
     if (args[0] === 'restart') {
+      this.deposits?.restart()
       this.bed.ready = false
       this.bedScene = null
     }
@@ -880,6 +883,7 @@ export class Renderer {
     this.heatWood(dt,state)
     this.emitSparks()
     this.simulate(dt)
+    this.deposits.update(this,dt,state)
     this.lightCoals(dt)
     gl.viewport(0,0,24,16)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.glare.fb)

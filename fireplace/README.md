@@ -21,7 +21,7 @@ Move the pointer, tap, or press A on a connected gamepad to show the controls. C
 
 Added wood varies in thickness and length. A thicker log takes longer to dry and lasts longer at the same draft. Endless spaces out automatic replacements to keep the fire going. Switching to Blocks preserves the fuel clock and fits the wood to the size of the round bricks.
 
-In **Settings → Fire**, move **Smoke** from **Clean** to **Smoky** to change how much light the wisps catch and how long they linger. The default is 35%. [Compare a clean fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=0) with [a smoky fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=90).
+In **Settings → Fire**, move **Smoke** from **Clean** to **Smoky** to change how much light the wisps catch and how long they linger. The default is 35%. Smoke gradually leaves a faint film on the firebox and under the arch. Clean stops further buildup. Restart the fire or change scenes to start with clean surfaces. [Compare a clean fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=0) with [a smoky fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=90).
 
 Switch **Burn speed** from **1×** to **10×** to watch the wood deteriorate faster. A five-minute Wind down takes 30 seconds at 10×. Flames, falling logs, sound and the sleep timer keep their usual pace. [Try a fast burn](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&mode=realistic&speed=10).
 
