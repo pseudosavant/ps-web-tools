@@ -485,7 +485,7 @@ export function grateBars(bar) {
     bar([x, .166, .375], [x * 1.054, y, .418], .0115)
     if (Math.abs(i) === 3) {
       bar([x, .18, .378], [x * 1.04, .094, .405], .016)
-      bar([x * 1.04, .095, .386], [x * 1.04, .095, .43], .009, .025)
+      bar([x * 1.04, .090, .386], [x * 1.04, .090, .43], .009, .025)
     }
   }
   bar([-.494, .172, .397], [.494, .172, .397], .0115, .011)
@@ -609,6 +609,29 @@ function fragments(vertices, indices) {
     }
   }
   mound(vertices,indices,random,chips)
+  // Small, dark chips at the foot of the mound. Scatter them in
+  // groups with bare stone between. Each needs just five triangles.
+  for (let i=0; i<42; i++) {
+    const x = (random()-.5)*.954
+    const z = .028+.405*Math.sqrt(1-(x/.609)**2) + .051*random()**2
+    const width = .0018+.0051*random()
+    for (let j=0; j<5; j++) {
+      const size = width/(1+.42*j)
+      const cx = x+.021*j*(random()-.5)
+      const cz = z+.013*j*(random()-.5)
+      if (cz>.478 || Math.abs(cx)>.513) continue
+      const v = vertices.length/6
+      const heat = .12*random()
+      const angle = 6.28*random()
+      for (let k=0; k<5; k++) {
+        const a = angle+k*2*Math.PI/5, c = Math.cos(a), s = Math.sin(a)
+        const r = size*(.77+.54*random())
+        vertices.push(cx+1.31*r*c,.081,cz+r*s,heat,.87*c,.87*s)
+        indices.push(v+k,v+5,v+(k+1)%5)
+      }
+      vertices.push(cx,.081+size*(.43+.55*random()),cz,heat,0,0)
+    }
+  }
 }
 
 export function buildGeometry() {

@@ -89,6 +89,19 @@ test('loose coals have outward-facing caps and fit between the hearth and grate'
   assert.ok(crowns > 0)
 })
 
+test('the front feet of the grate touch the stone at the edge of the ash', () => {
+  const {vertices,indices,parts} = buildGeometry()
+  const {offset,count} = parts.at(-2)
+  const lowest = [Infinity,Infinity]
+  for (let k=offset/2; k<offset/2+count; k++) {
+    const p = indices[k]*6
+    if (vertices[p+2] < .38 || Math.abs(vertices[p]) < .45) continue
+    const side = vertices[p] < 0 ? 0 : 1
+    lowest[side] = Math.min(lowest[side],vertices[p+1])
+  }
+  for (const y of lowest) assert.ok(Math.abs(y-.081)<.001)
+})
+
 test('the rear bank of coals reaches each opening in the grate', () => {
   const {vertices,indices,parts} = buildGeometry()
   const {offset,count} = parts.at(-1)

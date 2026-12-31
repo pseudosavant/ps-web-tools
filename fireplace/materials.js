@@ -51,6 +51,20 @@ float fromBed(vec2 xz) {
 }
 `
 
+// Scatter a thin apron of ash across the stone, with the same grains
+// on the lip of the mound and the floor immediately below it.
+const ashMargin = `
+vec3 ashTone(vec2 xz, vec4 dust, out float grit) {
+  vec2 p = mat2(.74,-.67,.67,.74)*xz + .011*dust.rb;
+  float lod = clamp(log2(2.61*lens.y),0.,4.);
+  float sand = textureLod(mineral,p*.81,lod).r;
+  grit = sat(.32*dust.y + 1.27*sand + .24*dust.a - .38);
+  float heat = .42*power+.58*coals;
+  vec3 tint = vec3(.054,.049,.047)+heat*vec3(.224,.109,.041);
+  return tint*(.078+.34*grit+1.24*sq(grit));
+}
+`
+
 // The opaque pass writes lit surface color and the actual surface depth.
 // Sampling the live temperature map lights the walls and billet edges without
 // baking the brightness of any scene into the fire itself.
@@ -72,10 +86,11 @@ uniform float opening;
 uniform float lining;
 uniform float arch;
 
+${ashMargin}
 // Intersect the viewing ray with the floor at the edge of the ash.
 // A tightly shaded contact merges into a wider penumbra on the hearth.
-float groundShade(vec2 p) {
-  if (p.y < -.09 || p.y > .15 || abs(p.x) > .83) return 1.;
+vec4 groundShade(vec2 p) {
+  if (p.y < -.09 || p.y > .15 || abs(p.x) > .83) return vec4(0.,0.,0.,1.);
   float w = .419 / (.5-p.y);
   vec2 floorXZ = vec2(p.x*w,3.1*(1.-w));
   float radius = length((floorXZ-vec2(0.,.028))/vec2(.609,.405));
@@ -83,8 +98,13 @@ float groundShade(vec2 p) {
   float edge = smoothstep(.91,1.26,radius+.12*(dust.g-.5));
   float grit = smoothstep(.62,.885,dust.z+.25*(dust.r-.5));
   edge *= 1.-.34*grit*(1.-smoothstep(1.06,1.37,radius));
-  float foot = length((abs(floorXZ-vec2(0.,.405))-vec2(.49,0.))*vec2(18.,11.));
-  return (.31+.69*edge)*(.31+.69*smoothstep(.2,1.15,foot));
+  float foot = length((abs(floorXZ-vec2(0.,.408))-vec2(.494,0.))*vec2(19.,16.));
+  float shade = (.31+.69*edge)*(.085+.915*smoothstep(.31,1.06,foot));
+  if (radius>1.37 || detail==0) return vec4(0.,0.,0.,shade);
+  float ash;
+  vec3 tint = ashTone(floorXZ,dust,ash);
+  float mask = 1.-smoothstep(1.045,1.156,radius+.165*(ash-.45)+.088*(dust.z-.5));
+  return vec4(tint*mask,shade*(1.-mask));
 }
 
 // Local horizon along the firelight direction. At a low lighting angle
@@ -206,7 +226,8 @@ void main() {
   float lintel = opening - arch * sq(p.x / plate.w);
   float edgeDist = min(min(p.y,lintel - p.y),plate.w - abs(p.x));
   float interior = smoothstep(.0,.052,edgeDist);
-  float ground = groundShade(p);
+  vec4 floorLight = groundShade(p);
+  float ground = floorLight.a;
   // A film of charcoal mutes the warm reflected light above the fire.
   // The upper jamb and the underside of the arch share one history.
   if (p.y > .04 && edgeDist > -.18) {
@@ -216,7 +237,7 @@ void main() {
   vec2 pitch = fwidth(p);
   vec3 room = interior < 1. ? roomColor(p,pitch)*ground : vec3(0.);
   if (interior <= 0.) {
-    result = vec4(room,0.);
+    result = vec4(room+floorLight.rgb,0.);
     return;
   }
   vec2 st = vec2(p.x * .482 / plate.w + .5, p.y * lining / opening);
@@ -241,7 +262,7 @@ void main() {
   color += base * sides * vec3(.92,.51,.21) * lamp * (1. - smoothstep(.22,.68,p.y));
   // The entire bed now has depth, including the bank behind the bars.
   color *= ground;
-  result = vec4(mix(room,color,interior),0.);
+  result = vec4(mix(room,color,interior)+floorLight.rgb,0.);
 }`
 
 export const solidVertex = barkCoordinates + bedBounce + `
@@ -412,6 +433,7 @@ uniform sampler2D timber;
 uniform sampler2D clinker;
 uniform sampler2D mineral;
 
+${ashMargin}
 ${woodSurface}
 void main() {
   vec3 n = normalize(cross(dFdx(world), dFdy(world)));
@@ -449,7 +471,13 @@ void main() {
       color = mix(color,gray,.84*crust);
       color += .084*c*(.43+lamp);
       color *= 1.+.39*(st.x+1.);
-      color = mix(color,vec3(.10,.055,.032)*lamp,smoothstep(.90,1.,st.z));
+      vec3 lip = vec3(.10,.055,.032)*lamp;
+      if (st.z > .82 && detail > 0) {
+        float ash;
+        vec4 dust = noise4(world.xz*vec2(5.,2.5));
+        lip = ashTone(world.xz,dust,ash)*(.84+.14*(st.x+1.));
+      }
+      color = mix(color,lip,smoothstep(detail > 0 ? .825 : .90,1.,st.z));
       result = vec4(color,(world.z+.65)/1.4);
       return;
     }
@@ -477,6 +505,9 @@ void main() {
     vec3 glow = vec3(1.28,.37,.064)*vec3(1.,scar,scar*scar);
     color += glow*scar*scar*recess;
     color *= (.46 + .54*smoothstep(.0,.62,st.y)) * mix(1.,.74,rim) + rear*.26;
+    // A residue of powder covers the lower edges of loose fragments.
+    float buried = (1.-smoothstep(.081,.086,world.y))*rim;
+    color = mix(color,vec3(.095,.056,.035)*lamp*(.54+.75*grain),.75*buried);
     result = vec4(color,(world.z+.65)/1.4);
     return;
   }
@@ -519,6 +550,7 @@ void main() {
     iron += vec3(1.,.36,.095)*bedLight*worn;
     iron += vec3(.17,.071,.029)*fireSide.z*(1.-st.x)*(worn-.08);
     iron *= .42 + .58 * smoothstep(.12,.37,world.z);
+    iron *= .26+.74*smoothstep(.081,.088,world.y);
     result = vec4(iron,(world.z+.65)/1.4);
     return;
   }

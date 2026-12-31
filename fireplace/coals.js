@@ -97,6 +97,7 @@ export class CoalBed {
     const cx = axis[0]+along*(axis[4]-axis[0])
     const cz = axis[2]+along*(axis[6]-axis[2])
     const radius = .072+.154*strength
+    let first = -1, second = -1, most = .07, next = .07
     for (let z=0; z<height; z++) {
       const dz = centerZ(z)-cz
       if (Math.abs(dz)>radius) continue
@@ -106,9 +107,25 @@ export class CoalBed {
         if (w <= 0) continue
         const k = z*width+x
         this.flash[k] = Math.max(this.flash[k],strength*w*w)
-        this.ash[k] *= 1-strength*w
+        const removed = this.ash[k]*strength*w
+        this.ash[k] -= removed
+        // Keep the two largest releases on the mound. Skip bare stone
+        // and traces of dust left by a previous impact.
+        if (removed <= next || this.surface[k] <= .082) continue
+        if (removed > most) {
+          second = first
+          next = most
+          first = k
+          most = removed
+        } else {
+          second = k
+          next = removed
+        }
       }
     }
+    return [first,second].filter(k=>k>=0).map(k=>({
+      x:centerX(k%width), y:this.surface[k]+.005, z:centerZ(Math.floor(k/width))
+    }))
   }
 
   // A glowing fleck only disturbs the four nearest patches. The

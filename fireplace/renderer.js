@@ -757,8 +757,9 @@ export class Renderer {
     const blocks = this.scene === 'toy'
     if (blocks) bed.ready = false
     else if (bed.ready && this.bursts.length) {
-      for (const {type,index,strength} of this.bursts) {
-        if (type === 'log') bed.scatter(this.endpoints[index],this.source[index*4],strength)
+      for (const burst of this.bursts) {
+        const {type,index,strength} = burst
+        if (type === 'log') burst.dust = bed.scatter(this.endpoints[index],this.source[index*4],strength)
         if (type === 'collapse') bed.scatter(this.endpoints[index],fractureU[index],strength)
       }
     }

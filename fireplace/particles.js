@@ -45,25 +45,25 @@ export function queueBurst(r, type, strength, pan, index = 2) {
   if (count > 0 && r.bursts.length < 32) r.bursts.push({type,count,index,pan,strength})
 }
 
-// Choose a hot, exposed patch in the unrolled wood texture. Sample a few
-// nearby candidates only when a spark leaves, without a GPU readback.
-export function hotPatch(burn, index, count, along, reach, random = Math.random) {
+// Sample the unrolled wood only when a fleck leaves. Sparks favor
+// exposed carbon. Cool flakes lift from the ash on the upper faces.
+export function hotPatch(burn, index, count, along, reach, random = Math.random, ash = false) {
   const {width, height, data} = burn
   const rows = height / count
-  let best = -1, angle = 0, u = along
+  let best = -Infinity, angle = 0, u = along
   for (let i=0; i<7; i++) {
-    const a = .23 + .39 * random()
+    const a = ash ? .1 + .34 * random() : .23 + .39 * random()
     const s = clamp(along + reach * (random()-.5))
     const row = index * rows + Math.round(a * (rows-1))
     const k = 4 * (row * width + Math.round(s * (width-1)))
-    const score = data[k] + .29 * data[k+3] + .15 * data[k+1] - .38 * data[k+2]
+    const score = ash ? data[k+2] : data[k] + .29 * data[k+3] + .15 * data[k+1] - .38 * data[k+2]
     if (score > best) {
       best = score
       angle = a * 2 * Math.PI
       u = s
     }
   }
-  return {angle, u}
+  return ash && best <= 0 ? null : {angle, u}
 }
 
 // Only a few hot flecks need the CPU copy of the gas profile.
@@ -82,8 +82,7 @@ function launchRadius(r,index,angle,u) {
   return ((1-fy)*lo+fy*hi)/204*(1.024-.09*char*char)+.035
 }
 
-// Project the launch point on the rolled wood in the same coordinate
-// frame as the wood shader. Store camera-plane X/Y and world-space depth.
+// Locate the launch point in the same rolled frame as the wood shader.
 function shed(r, index, pan, strength, type, heavy, ash = false, origin) {
   if (r.particles.length >= limit) return
   const cut = r.sections?.cuts[index] ?? 1
@@ -96,15 +95,20 @@ function shed(r, index, pan, strength, type, heavy, ash = false, origin) {
     along = lo+(clamp(pivot+.115)-lo)*Math.random()
   } else if (type === 'collapse') {
     const broken = cut < 1 ? cut : (r.sections?.supports?.cuts?.[index] ?? fractureU[index])
-    along = clamp(broken + .085*(Math.random()-.5))
+    if (ash && r.burn) {
+      patch = hotPatch(r.burn,index,r.endpoints.length,broken,.085,Math.random,true)
+      if (!patch) ash = false
+    }
+    along = patch ? patch.u : clamp(broken + .085*(Math.random()-.5))
   } else if (origin) {
     along = clamp(origin.u+.018*(Math.random()-.5))
     patch = origin
   } else {
     along = .05+.9*clamp(.5+.5*pan+.76*(Math.random()-.5))
     if (r.burn) {
-      patch = hotPatch(r.burn,index,r.endpoints.length,along,.29)
-      along = patch.u
+      patch = hotPatch(r.burn,index,r.endpoints.length,along,.29,Math.random,ash)
+      if (patch) along = patch.u
+      else ash = false
     }
   }
   const u = along > cut ? (along - cut)/(1-cut) : along/cut
@@ -116,16 +120,22 @@ function shed(r, index, pan, strength, type, heavy, ash = false, origin) {
   const radius = r.profiles && r.scene !== 'toy' ? launchRadius(r,index,angle-beam[7],along) : 1.04
   const up = Math.sin(angle)*beam[3]*radius, front = -Math.cos(angle)*beam[3]*radius
   const z = beam[2] + u*dz + (dx*front - dz*up*dy/length)/horizontal
+  const x = beam[0] + u*dx - (dz*front + dx*up*dy/length)/horizontal
+  const y = beam[1] + u*dy + horizontal*up/length
+  launch(r,x,y,z,type,strength,heavy,ash,angle)
+}
+
+// Both the bed and the wood supply world coordinates. Store camera-plane
+// X/Y and world-space depth for the exposure and collision steps.
+function launch(r,x,y,z,type,strength,heavy,ash,angle) {
   const w = 1-z/3.1
-  const x = (beam[0] + u*dx - (dz*front + dx*up*dy/length)/horizontal)/w
-  const y = .5+(beam[1] + u*dy + horizontal*up/length - .5)/w
   const fine = !heavy && !ash && Math.random() < .112
-  const kick = type === 'log' ? .26 : origin ? .19 : .056
+  const kick = type === 'log' ? .26 : type === 'pop' && r.burn ? .19 : .056
   const impulse = kick*strength*(.3+Math.random())
   const life = (ash ? 1.32 : heavy ? .88 : .37) + Math.random() * 1.14
-  const launch = Math.random()
+  const rise = Math.random()
   r.particles.push({
-    x, y, z, ash,
+    x:x/w, y:.5+(y-.5)/w, z, ash,
     life, max: life, phase: Math.random() * 6.283,
     size: ash ? .00145 + Math.random() * .0011 : fine ? .00051 : (heavy ? .00113 : .00061) + Math.random() ** 2 * .0011,
     shutter: ash ? .007 : fine ? .062 + Math.random() * .048 : .006 + Math.random() ** 2 * .023,
@@ -134,14 +144,14 @@ function shed(r, index, pan, strength, type, heavy, ash = false, origin) {
     weight: ash ? .78 : heavy ? 1.9 + Math.random() * 2.2 : 0,
     bed: .049 + Math.random() * .064, settled: false, deposited: false,
     vx: (Math.random() - .5) * strength * (heavy ? 1.18 : .82),
-    vy: ash ? .36 + launch * .42 : .13 + launch * (.29 + strength * .94),
+    vy: ash ? .36 + rise * .42 : .13 + rise * (.29 + strength * .94),
     vz: (Math.random() - .46) * (.17 + .51 * strength) - Math.cos(angle)*impulse
   })
 }
 
 export function emitSparks(r) {
   // Defer bursts until the supports and projected sources have settled.
-  for (const {type,count,index,pan,strength} of r.bursts) {
+  for (const {type,count,index,pan,strength,dust} of r.bursts) {
     const debris = type === 'collapse' ? .76 : type === 'log' ? .53 : .16
     // A single snap breaks one patch of carbon. Share its origin
     // across the spray, then let the individual fragments diverge.
@@ -152,6 +162,13 @@ export function emitSparks(r) {
       for (let k = 3; k < r.source.length; k += 4) heat += r.source[k]
     }
     for (let i = 0; i < count && r.particles.length < limit; i++) {
+      // A landing can dislodge ash from the coals beneath the grate.
+      // Replace sparks in the burst to keep the draw budget unchanged.
+      if (dust?.[i] && r.scene !== 'toy') {
+        const {x,y,z} = dust[i]
+        launch(r,x,y,z,type,strength,false,true,Math.PI)
+        continue
+      }
       // A fresh draft lifts flecks from several hot faces at once.
       let from = index
       if (heat) {
