@@ -196,6 +196,35 @@ test('the head steadies while the nose sniffs and one ear flicks during eye cont
   }
 })
 
+test('only a stationary glance tilts the head and breathing leaves the feet planted', () => {
+  const lens = camera('brick')
+  for (const behavior of [.1,.48,.9]) for (const direction of [.25,.75]) {
+    const picks = [direction,.43,.49,behavior,.26]
+    const visitor = new Visitor(()=>picks.shift() ?? .5)
+    const tick = dt => visitor.update(dt,true,rooms.brick,lens)
+    let peak = 0, inhale = 0, exhale = 0
+    for (let p=tick(5);p;p=tick(1/60)) {
+      if (p.tilt) {
+        assert.equal(p.speed,0)
+        assert.ok(p.look>0 && p.dir*p.tilt>0)
+        peak = Math.max(peak,Math.abs(p.tilt))
+      }
+      if (p.speed === 0) {
+        assert.ok(p.paws.every(x=>Math.abs(x)<1e-6))
+        inhale = Math.max(inhale,p.breath)
+        exhale = Math.min(exhale,p.breath)
+      }
+      if (p.speed === 1) assert.ok(p.breath===0)
+      const {tilt,breath} = p
+      tick(0)
+      assert.equal(p.tilt,tilt)
+      assert.equal(p.breath,breath)
+    }
+    assert.ok(behavior < .3 ? peak>.11 && peak<.14 : peak===0)
+    assert.ok(behavior < .75 ? inhale>.95 && exhale<-.95 : inhale===0 && exhale===0)
+  }
+})
+
 test('off-center phone views preserve the stop and allow the neck to face the camera', () => {
   for (const side of [-1,1]) for (const zoom of [100,450]) {
     const lens = new Float32Array(4)

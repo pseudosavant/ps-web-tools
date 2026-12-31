@@ -80,15 +80,30 @@ export function mouseMesh() {
   return {vertices:new Float32Array(vertices),indices:new Uint16Array(indices)}
 }
 
-const vertex = `
+// Use the same centerline for the tail and its shadow. The tip
+// follows the changing gait after the hind feet have come to rest.
+const carriage = `
+uniform vec4 gait;
+uniform vec4 paws;
+uniform vec4 flick;
+
+vec3 tailAt(float lag) {
+  float wave = 7.4*lag-1.27*gait.x;
+  float curl = lag*lag;
+  float lift = .5+.5*sin(wave-.61);
+  float bounce = 2.93*gait.y-325.*(paws.y+paws.w);
+  return vec3(curl*(3.5+6.*flick.y),
+    bounce*(1.-lag) + (lag-curl)*lift*lift*(22.+13.*gait.y)+curl*(2.+7.*flick.y),
+    lag*(gait.w*16.+sin(wave)*11.));
+}
+`
+
+const vertex = carriage + `
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 part;
 uniform vec4 root;
-uniform vec4 gait;
-uniform vec4 paws;
 uniform vec4 gesture;
-uniform vec2 flick;
 out vec3 n;
 out vec3 local;
 out vec3 p;
@@ -105,8 +120,6 @@ void main() {
   kind = part.x;
   vec3 q = position;
   vec3 facing = normal;
-  float phase = gait.x;
-  float flickTail = flick.y;
   float speed = gait.y;
   float look = gesture.x, yaw = gesture.y, sniff = gesture.z, lean = gesture.w;
   // The spine dips at mid-stance as the other pair reaches full lift.
@@ -132,17 +145,7 @@ void main() {
       q.y += mix(paw.y,bounce+1.45*speed,follow);
       q.z += sign(part.y)*flex*(.5*paw.y+.06*abs(paw.x));
     } else if (kind == 1.) {
-      // Loose S curve with a delayed response at the tip.
-      float lag = sat((-q.x-51.)/121.);
-      float wave = 7.4*lag-1.27*phase;
-      float curl = lag*lag;
-      q.z += lag*(gait.w*16.+sin(wave)*11.);
-      q.y += (bounce+1.45*speed)*(1.-lag);
-      // A small arch follows the hind foot. The tip lifts as the
-      // mouse brakes, then settles onto the floor after the paws.
-      float lift = .5+.5*sin(wave-.61);
-      q.y += (lag-curl)*lift*lift*(22.+13.*speed)+curl*(2.+7.*flickTail);
-      q.x += curl*(3.5+6.*flickTail);
+      q += tailAt(sat((-q.x-51.)/121.));
     } else {
       float tip = smoothstep(10.,59.,q.x);
       // The shoulders and hips travel with opposite diagonal pairs.
@@ -183,6 +186,16 @@ void main() {
         float twitch = kind == 2. ? 1. : kind == 6. ? .6 : smoothstep(54.,64.,q.x);
         q.xy += twitch*sniff*vec2(.24,.68);
         float head = rigid ? 1. : smoothstep(7.,33.,q.x);
+        // Breathe through the ribs and roll the skull, including the
+        // nose, whiskers and ears, around its own long axis.
+        if (kind == 0.) {
+          float ribs = (1.-smoothstep(0.,27.,abs(q.x+7.)))*flick.w;
+          q.z *= 1.+.023*ribs;
+          q.y += .52*ribs*smoothstep(18.,36.,q.y);
+        }
+        mat2 cant = swivel(flick.z*head);
+        q.yz = vec2(24.,0.)+cant*(q.yz-vec2(24.,0.));
+        facing.yz = cant*facing.yz;
         mat2 raise = swivel(head*(.216*gait.z+.12*look));
         vec2 pivot = vec2(16.,24.);
         q.xy = pivot+raise*(q.xy-pivot);
@@ -209,7 +222,7 @@ void main() {
   gl_Position = vec4(2.*(proj-lens.zw*w)/lens.xy-w,-p.z*.18,w);
 }`
 
-const fragment = `
+const fragment = carriage + `
 uniform vec4 root;
 in vec3 n;
 in vec3 local;
@@ -227,7 +240,31 @@ void main() {
     vec2 spot = u-28.*ray/height;
     float pool = exp2(-sq((u.x+6.)/42.)-sq(u.y/17.));
     float shade = exp2(-sq(spot.x/53.)-sq(spot.y/56.));
-    result = vec4(.008,.004,.003,min(.86,.64*pool+.36*shade*sat(flame.w*1.55)));
+    float contact = .57*pool+.39*shade*sat(flame.w*1.55);
+    if (u.x < -43. && u.x > -188.) {
+      // Follow the curled tip across the stone. Soften the contact
+      // as it lifts, displacing the shadow away from the fire.
+      float lag = sat((-u.x-51.)/121.);
+      lag = sat((-u.x-51.+lag*lag*(3.5+6.*flick.y))/121.);
+      vec3 arc = tailAt(lag);
+      float h = max(1.,1.62+2.2*(1.-lag)+15.*sq(sq(sq(1.-lag)))+arc.y);
+      vec2 foot = vec2(-51.-121.*lag+arc.x,arc.z)+.44*h*ray/height;
+      float width = 2.1+1.7*(1.-lag)+.41*h;
+      vec2 d = (u-foot)/width;
+      contact += .616*exp2(-dot(d,d))/(1.+.11*h);
+    }
+    if (abs(u.x) < 76. && abs(u.y)<42.) {
+      // Diagonal paws travel together. Shift the darkest spot with
+      // each foot and spread it while that paw is in the air.
+      vec2 offset = u.x>0. ? vec2(26.,8.) : vec2(-26.,-10.);
+      vec2 left = u-offset-vec2(1000.*paws.x,0.);
+      vec2 right = u-vec2(offset.x,-offset.y)-vec2(1000.*paws.z,0.);
+      vec2 fade = 1./(1.+173.*paws.yw);
+      vec2 scale = vec2(.125,.235);
+      vec2 a = left*scale, b = right*scale;
+      contact += .423*dot(fade,exp2(-vec2(dot(a,a),dot(b,b))*fade));
+    }
+    result = vec4(.008,.004,.003,min(.91,contact));
     return;
   }
   vec3 eye = normalize(vec3(0.,.5,3.1)-p);
@@ -245,10 +282,16 @@ void main() {
     vec2 fiber = local.xy+vec2(.38,.9)*local.z;
     fiber.y -= local.x*(.0037*local.x-.11);
     vec4 noise = noise4(fiber*vec2(.0128,.0303));
-    float fur = .71+.35*noise.z+.26*noise.w+.072*noise.y;
+    vec2 tufts = fiber*vec2(.022,.073)+.019*(noise.xy-.5);
+    float fiberContrast = 1.-smoothstep(.57,1.56,fwidth(fiber.y));
+    vec2 hair = noise4(tufts).zw;
+    float fur = .76+.29*noise.z+.18*noise.w+.072*noise.y;
+    fur += (.36*hair.x+.234*hair.y-.297)*fiberContrast;
     pigment *= fur;
     pigment = mix(pigment,vec3(.56,.469,.365),.7*pale);
     pigment += .17*edge*fur;
+    float cheek = smoothstep(26.,47.,local.x)*(1.-smoothstep(15.,24.,local.y));
+    pigment += vec3(.12,.102,.077)*cheek;
   } else if (kind == 5.) {
     pigment = vec3(.039,.023,.017);
     gloss = 1.;
@@ -300,7 +343,7 @@ export class Mouse {
     gl.uniform4f(pass.gait,pose.phase,pose.speed,pose.curiosity,pose.bend)
     gl.uniform4fv(pass.paws,pose.paws)
     gl.uniform4f(pass.gesture,pose.look,pose.yaw,pose.sniff,pose.lean)
-    gl.uniform2f(pass.flick,pose.flick,pose.tail)
+    gl.uniform4f(pass.flick,pose.flick,pose.tail,pose.tilt,pose.breath)
     gl.bindVertexArray(this.vao)
     gl.enable(gl.BLEND)
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)

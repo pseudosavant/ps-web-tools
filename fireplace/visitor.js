@@ -51,7 +51,7 @@ export class Visitor {
     this.start = w*(lens[2]+(dir < 0 ? lens[0] : 0))-dir*.065
     this.stop = dir*(halt-this.start)
     this.pose = {x:this.start,y,z:3.1*(1-w),dir,phase:0,speed:1,curiosity:0,bend:0,
-      look:0,yaw:0,sniff:0,flick:0,tail:0,lean:0,paws:new Float32Array(4)}
+      look:0,yaw:0,sniff:0,flick:0,tail:0,lean:0,tilt:0,breath:0,paws:new Float32Array(4)}
   }
 
   // Advance in unscaled playback seconds. Only allocate a pose on entry.
@@ -94,13 +94,18 @@ export class Visitor {
       pose.tail = ease(Math.max(0,1-Math.abs(delay)/(delay < 0 ? .19 : .34)))
         + .48*ease(Math.max(0,1-Math.abs(t-hold*.5-.18)/.17))
       pose.sniff = (1-pose.speed)*Math.sin(2*Math.PI*9.5*t)
+      pose.breath = (1-pose.speed)*Math.sin(2*Math.PI*3.7*t+.83)
       if (this.turn) {
         // Finish planting the feet before turning, look back down the
         // route before pushing off again. Only one glance per crossing.
         pose.look = ease(Math.min(1,Math.max(0,(hold*.5-.045-Math.abs(t))/.26)))
         pose.yaw = pose.look*this.turn
-        // One ear catches a sound just after the gaze settles. It
-        // pricks up quickly, then takes a little longer to relax.
+        // A small tilt follows the ear. Level the head again before
+        // turning away. Short pauses still leave time to look straight.
+        const tiltIn = Math.min(1,Math.max(0,(t+hold*.5-.34)/.18))
+        const tiltOut = Math.min(1,Math.max(0,(hold*.5-.155-t)/.19))
+        pose.tilt = .128*pose.dir*ease(tiltIn)*ease(tiltOut)
+        // Prick up one ear quickly, then relax it more slowly.
         const beat = t+hold*.5-.39
         pose.flick = ease(Math.max(0,1-Math.abs(beat)/(beat < 0 ? .06 : .11)))
       }
