@@ -111,6 +111,10 @@ function markup(canExpand) {
             <div data-row id="reset-frame">${button('frame', 'Reset framing', 'restart')}</div>
             ${slider('brightness', 'Brightness', 50, 150)}
             <p>Pinch or scroll to zoom. Drag to frame the fire.${canExpand ? ' Double-click for full screen.' : ''}</p>
+            <div>
+              ${toggle('mouse', 'Mouse visits')}
+              <p>Watch the floor in Mantel view. A mouse visits after a few seconds, then every 5 to 10 minutes.</p>
+            </div>
           </div>
           <div id="panel-sound" role="tabpanel" aria-labelledby="tab-sound">
             ${toggle('muted', 'Sound')}

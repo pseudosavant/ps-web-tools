@@ -39,6 +39,8 @@ Bookmark the address bar at any time or use **Copy link** to send the same confi
 
 Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=stone&zoom=195&frameY=34&ambience=rain). The `preset=1` parameter supplies a baseline, so only changes need to appear in the URL. Opening the plain address uses your last local settings without a sleep timer. The same framing values work on different displays. The visible area depends on the aspect ratio.
 
+In **Settings → View**, turn on **Mouse visits** for an occasional visitor. [Watch a crossing](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&mouse=true). The first visit starts after five seconds of playback, then the mouse returns every five to ten minutes while the fire burns. Visits wait until enough floor is visible. Choose **Mantel** if the hearth fills the screen. Accelerating the burn leaves the mouse at normal speed.
+
 ## Graphics
 
 On every preset the WebGL 2 renderer transports heat, wood gas, soot and smoke through a three-dimensional grid. Fresh gas starts cooler than the flame. Its concentration helps estimate where it mixes with air. The reaction releases heat and produces soot, which gradually burns away as the fuel runs out. Balanced and Quality compensate for detail lost when gas moves between grid cells. They also use differences in fuel concentration to form brighter folds around the sides of a rising jet. On all three presets, fine curls of flame can move between depth layers. Wisps of smoke drift with the air at the depth where the smoke collects.

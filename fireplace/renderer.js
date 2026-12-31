@@ -8,6 +8,8 @@ import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emi
 import { buildGeometry, fractureU, pile, Sections, skinProfiles, tossLog } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
 import { Relief } from './relief.js'
+import { Visitor } from './visitor.js'
+import { Mouse } from './mouse.js'
 import { Deposits } from './deposits.js'
 import { CoalBed, coalLight } from './coals.js'
 import { illumination, lightField, measure } from './illumination.js'
@@ -300,6 +302,7 @@ export class Renderer {
     this.obstacles = new Float32Array(this.sections.data.length)
     this.woodSupports = this.sections.supports
     this.burn = new Combustion()
+    this.visitor = new Visitor()
     this.bed = new CoalBed()
     this.order = pile.map((_,i) => i)
     this.particles = []
@@ -886,12 +889,13 @@ export class Renderer {
     // Only triangle silhouettes need multiple coverage samples. Blocks
     // has geometry over the whole image, including the mantel and tiles.
     // A tossed log crosses the foreground below the hearth.
-    const crop = resolve && !this.tossing && this.scene !== 'toy' && hearthWindow(rays,lens,w,h,this.sections.axes)
+    const crop = resolve && !this.tossing && !this.crossing && this.scene !== 'toy' && hearthWindow(rays,lens,w,h,this.sections.axes)
     gl.viewport(0,0,w,h)
     gl.bindFramebuffer(gl.FRAMEBUFFER,surface.fb)
     if (this.scene === 'toy') this.toy.draw(this)
     else this.drawWood(state,crop)
     if (crop) gl.disable(gl.SCISSOR_TEST)
+    if (this.crossing) this.mouse.draw(this,this.crossing)
     // Surface alpha already contains optical depth for the later passes.
     gl.invalidateFramebuffer(gl.FRAMEBUFFER,this.depthAttachment)
     if (resolve) {
@@ -943,6 +947,11 @@ export class Renderer {
     gl.uniform4fv(this.illumination.logs,this.obstacles)
     gl.drawArrays(gl.TRIANGLES,0,3)
     if (this.scene !== 'toy' && !insideOpening(this.lens,this.plate,this.opening,this.scene)) this.lightRoom()
+    if (settings.mouse && !this.mouse) this.mouse = new Mouse(gl,program)
+    if (this.mouse) {
+      const active = settings.mouse && (state.remaining > 0 || this.crossing)
+      this.crossing = this.visitor.update(dt,active,rooms[this.scene],this.lens)
+    }
     const look = looks.indexOf(settings.look)
     this.drawSurfaces(state)
     gl.activeTexture(gl.TEXTURE6)
