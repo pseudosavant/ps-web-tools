@@ -34,7 +34,7 @@ const slots = {
   emberBed: 30, emberBase: 31
 }
 
-function program(gl, vs, fs) {
+function program(gl, vs, fs, pending) {
   const handle = gl.createProgram()
   const shaders = [vs, fs].map((src, i) => {
     const shader = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER)
@@ -43,13 +43,23 @@ function program(gl, vs, fs) {
     gl.attachShader(handle, shader)
     return shader
   })
-  gl.linkProgram(handle)
+  const uniforms = { handle }
+  const job = { shaders, uniforms }
+  if (pending) pending.push(job)
+  else {
+    gl.linkProgram(handle)
+    finishProgram(gl,job)
+  }
+  return uniforms
+}
+
+function finishProgram(gl,{shaders,uniforms}) {
+  const {handle} = uniforms
   if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) {
     throw Error(shaders.map(s => gl.getShaderInfoLog(s)).join('\n') + gl.getProgramInfoLog(handle))
   }
   for (const shader of shaders) gl.deleteShader(shader)
   gl.useProgram(handle)
-  const uniforms = { handle }
   const count = gl.getProgramParameter(handle, gl.ACTIVE_UNIFORMS)
   for (let i = 0; i < count; i++) {
     const name = gl.getActiveUniform(handle,i).name.replace('[0]', '')
@@ -57,7 +67,6 @@ function program(gl, vs, fs) {
     uniforms[name] = location
     if (name in slots) gl.uniform1i(location, slots[name])
   }
-  return uniforms
 }
 
 function texture(gl, wrap = false, mip = true) {
@@ -324,35 +333,42 @@ export class Renderer {
     const bitmaps = Promise.all([image('char'), image('wood'), image('coals'),
       blocks ? null : image(this.scene), blocks ? null : image(this.scene+'-wide'),
       blocks ? null : image('mineral')])
-    this.plume = program(gl, vertex, advect)
-    this.volume = program(gl,vertex,volume)
-    this.scorch = program(gl,vertex,scorch)
-    this.coalLight = program(gl,vertex,coalLight)
-    this.accelerate = program(gl,vertex,accelerate)
-    this.project = program(gl,vertex,project)
-    this.deposits = new Deposits(gl,program)
-    this.room = program(gl, roomVertex, room)
-    this.bounce = program(gl, architectureVertex, bounce)
-    this.lightField = program(gl, vertex, lightField)
-    this.measure = program(gl, vertex, measure)
-    this.illumination = program(gl, vertex, illumination)
+    // Queue all the independent passes before the first blocking link
+    // query. The browser can work on several shaders at the same time.
+    const pending = []
+    const link = (vs, fs) => program(gl, vs, fs, pending)
+    this.plume = link(vertex, advect)
+    this.volume = link(vertex, volume)
+    this.scorch = link(vertex, scorch)
+    this.coalLight = link(vertex, coalLight)
+    this.accelerate = link(vertex, accelerate)
+    this.project = link(vertex, project)
+    this.room = link(roomVertex, room)
+    this.bounce = link(architectureVertex, bounce)
+    this.lightField = link(vertex, lightField)
+    this.measure = link(vertex, measure)
+    this.illumination = link(vertex, illumination)
     // Fix the material at link time. Iron and coals can then drop the
     // wood's gas probes, contact loop and bark texture calculations.
     const surface = kind => {
       const flags = `const bool isWood = ${kind === 'wood'};\n`
         + `const bool isCoal = ${kind === 'coal'};\n`
-      return program(gl,flags+solidVertex,flags+solid)
+      return link(flags+solidVertex, flags+solid)
     }
     this.solid = surface('wood')
     this.iron = surface('iron')
     this.cinders = surface('coal')
-    this.radiance = program(gl, vertex, radiance)
-    this.occupied = program(gl,vertex,occupied)
-    this.highlights = program(gl, vertex, highlights)
-    this.composite = program(gl, vertex, composite)
-    this.antialias = program(gl, vertex, antialias)
-    this.sparks = program(gl, sparksVertex, sparks)
+    this.radiance = link(vertex, radiance)
+    this.occupied = link(vertex, occupied)
+    this.highlights = link(vertex, highlights)
+    this.composite = link(vertex, composite)
+    this.antialias = link(vertex, antialias)
+    this.sparks = link(sparksVertex, sparks)
+    for (const job of pending) gl.linkProgram(job.uniforms.handle)
+    gl.flush()
     const { vertices, indices, parts } = buildGeometry()
+    for (const job of pending) finishProgram(gl,job)
+    this.deposits = new Deposits(gl,program)
     this.parts = parts
     // Cut angles stay fixed in wood coordinates through every refill.
     const planes = new Float32Array(parts.slice(0,pile.length).flatMap(part => part.planes))

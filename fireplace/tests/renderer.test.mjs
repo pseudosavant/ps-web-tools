@@ -9,6 +9,35 @@ import { Fire } from '../simulation.js'
 import { curlTexture } from '../flames.js'
 import { dimensions, defaults } from '../settings.js'
 
+test('the startup passes link together and report a failed shader before drawing', async t => {
+  const original = globalThis.Image
+  t.after(() => {
+    if (original) globalThis.Image = original
+    else delete globalThis.Image
+  })
+  globalThis.Image = class { async decode() {} }
+  const linked = new Set()
+  const gl = {
+    getInternalformatParameter: () => [],
+    getExtension: () => null,
+    createProgram: () => ({}),
+    createShader: () => ({}),
+    shaderSource() {}, compileShader() {}, attachShader() {}, flush() {},
+    linkProgram: handle => linked.add(handle),
+    getProgramParameter(handle) {
+      for (const pass of [r.plume,r.solid,r.cinders,r.radiance,r.sparks]) {
+        assert.ok(linked.has(pass.handle))
+      }
+      assert.ok(linked.has(handle))
+      return false
+    },
+    getShaderInfoLog: () => 'shader error',
+    getProgramInfoLog: () => 'link error'
+  }
+  const r = new Renderer(gl,defaults)
+  await assert.rejects(r.init(),/shader error[\s\S]*link error/)
+})
+
 test('stale and failed image loads preserve the last displayed hearth and allow retry', async t => {
   const loads = {}
   const original = globalThis.Image
