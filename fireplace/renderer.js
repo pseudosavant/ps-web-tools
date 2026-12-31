@@ -631,7 +631,7 @@ export class Renderer {
     if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
     if (pass.blocks) gl.uniform1i(pass.blocks,this.scene === 'toy')
     if (pass.detail) gl.uniform1i(pass.detail, this.detail)
-    if (pass.smokeAmount) gl.uniform1f(pass.smokeAmount,(this.settings.smoke ?? 35)/35)
+    if (pass.smokeAmount) gl.uniform1f(pass.smokeAmount,(this.settings.smoke ?? 50)/35)
     if (pass.cells) gl.uniform3fv(pass.cells,grids[this.detail])
     if (pass.cuts) gl.uniform1fv(pass.cuts,this.sections.cuts)
     if (pass.coverage) gl.uniform1f(pass.coverage,this.coverage)

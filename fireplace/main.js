@@ -3,7 +3,7 @@ import { Renderer } from './renderer.js'
 import { createControls, fullscreenAPI } from './controls.js'
 import { HearthAudio } from './audio.js'
 import { FrameTest } from './frame-test.js'
-import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, pixelRatio, Resolution, FrameMeter } from './settings.js'
+import { defaults, readSettings, sceneURL, saveSettings, bookmark, dimensions, Resolution, FrameMeter } from './settings.js'
 
 const version = document.querySelector('meta[name="fireplace-version"]').content
 const settings = readSettings()
@@ -45,7 +45,7 @@ function report(message, time = 2400) {
 }
 
 function resize(target = renderer) {
-  const dpr = pixelRatio(devicePixelRatio,settings.hidpi)
+  const dpr = devicePixelRatio || 1
   const [width,height] = dimensions(innerWidth,innerHeight,dpr,resolution.scale,maxSide)
   const [maxWidth,maxHeight] = dimensions(innerWidth,innerHeight,dpr,settings.scale,maxSide)
   if (target) target.pixelCeiling = maxWidth * maxHeight
@@ -88,8 +88,8 @@ function updateUI() {
     maxSide, smoothing: renderer.smoothing,
     fps: fire.paused || lost || atRest() ? 0 : meter.fps, p95: meter.p95, width, height,
     testing: test.running, measurement: test.message,
-    scale: 100 * width * height / (innerWidth * innerHeight * pixelRatio(devicePixelRatio,settings.hidpi) ** 2),
-    renderer: 'WebGL 2 · ' + settings.quality + (settings.hidpi ? ' · HiDPI' : '') + ' · v' + version,
+    scale: 100 * width * height / (innerWidth * innerHeight * (devicePixelRatio || 1) ** 2),
+    renderer: 'WebGL 2 · ' + settings.quality + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, channels: sound.channels, full: !!fullscreen?.active,
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
   })
@@ -149,12 +149,12 @@ function action(name,key,flush = false) {
       break
     case 'change':
     case 'reset':
-      if (name === 'reset' || ['scene','look','zoom','frameX','frameY','quality','aa','auto','scale','hidpi','smoke'].includes(key)) stopTest()
+      if (name === 'reset' || ['scene','look','zoom','frameX','frameY','quality','aa','auto','scale','smoke'].includes(key)) stopTest()
       if (name === 'reset') Object.assign(settings,defaults)
       if (name === 'reset' || key === 'timer') {
         bedtime = settings.timer ? Date.now() + settings.timer * 60000 : 0
       }
-      if (name === 'reset' || ['auto','scale','quality','aa','hidpi'].includes(key)) {
+      if (name === 'reset' || ['auto','scale','quality','aa'].includes(key)) {
         meter.reset()
         resolution.reset()
         resize()

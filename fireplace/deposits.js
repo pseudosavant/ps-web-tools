@@ -121,7 +121,7 @@ export class Deposits {
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.current.fb)
       gl.clear(gl.COLOR_BUFFER_BIT)
     }
-    const smoke = settings.smoke ?? 35
+    const smoke = settings.smoke ?? 50
     if (scene === 'toy' || !smoke || state.paused || !(dt > 0)) return
     // Integrate changes in both controls during each sampling interval.
     // Keep the GPU cadence independent of the accelerated burn clock.

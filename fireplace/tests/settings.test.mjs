@@ -1,13 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { defaults, dimensions, pixelRatio, readSettings, sceneURL, Resolution, FrameMeter } from '../settings.js'
+import { defaults, dimensions, readSettings, sceneURL, Resolution, FrameMeter } from '../settings.js'
 
 const address = 'https://example.org/tools/fireplace/?unrelated=1#old'
 const custom = {
   scene: 'stone', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
   intensity: 32, airflow: 94, smoke: 76, zoom: 171, frameX: 29, frameY: 81, brightness: 89,
   muted: true, volume: 32, ambience: 'storm', ambientVolume: 48,
-  quality: 'quality', scale: 45, hidpi: true, auto: false, aa: 'off', diagnostics: true, timer: 30
+  quality: 'quality', scale: 45, auto: false, aa: 'off', diagnostics: true, timer: 30
 }
 
 test('links restore every setting and preserve the host and tool path', () => {
@@ -41,19 +41,15 @@ test('unknown choices and nonfinite numbers are ignored and ranges are clamped',
   assert.deepEqual(readSettings(url),{...defaults, scale:25, auto:false, brightness:150})
 })
 
-test('clean burning and 2x rendering survive a bookmark without changing the defaults', () => {
-  assert.equal(defaults.smoke,35)
-  assert.equal(defaults.hidpi,false)
-  const view = {...defaults,smoke:0,hidpi:true}
+test('the fire starts at full intensity with a gentle draft and medium smoke', () => {
+  assert.equal(defaults.intensity,100)
+  assert.equal(defaults.airflow,5)
+  assert.equal(defaults.smoke,50)
+  const view = {...defaults,smoke:0,airflow:0}
   assert.deepEqual(readSettings(sceneURL(view,address)),view)
   assert.equal(readSettings('https://example.org/?smoke=137').smoke,100)
   assert.equal(readSettings('https://example.org/?smoke=-22').smoke,0)
-  assert.deepEqual(dimensions(1920,1080,pixelRatio(1,true),100),[3840,2160])
-  assert.deepEqual(dimensions(1920,1080,pixelRatio(1,true),25),[1920,1080])
-  assert.equal(pixelRatio(1,false),1)
-  assert.equal(pixelRatio(3,true),3)
-  assert.equal(pixelRatio(1.25,true),2)
-  assert.deepEqual(dimensions(1920,1080,pixelRatio(1,true),100,2048),[2048,1152])
+  assert.deepEqual(dimensions(1920,1080,2,100,2048),[2048,1152])
 })
 
 test('pixel count, DPR and independent adaptive limits', () => {

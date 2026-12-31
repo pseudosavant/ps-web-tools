@@ -278,6 +278,21 @@ test('adjusting the draft while paused updates the estimate without consuming fu
   assert.deepEqual(left,f.logs.map(log => log.left))
 })
 
+test('closing the damper below the default draft reduces both height and fuel use', () => {
+  const fire = airflow => fireplace().update(12,{ intensity:100, airflow })
+  const normal = fire(5)
+  assert.equal(normal.rate,1)
+  for (const airflow of [4,3,2,1,0]) {
+    const next = fire(airflow)
+    assert.ok(next.fire < fire(airflow+1).fire)
+    assert.ok(next.rate < fire(airflow+1).rate)
+  }
+  const low = fire(0)
+  assert.ok(low.fire > 0 && low.fire < normal.fire*.6)
+  assert.ok(low.logs[2].fuel > normal.logs[2].fuel)
+  assert.ok(Math.abs(fire(100).rate / fire(10).rate - 1.315/.685) < 1e-9)
+})
+
 test('airflow, intensity and stoking affect combustion', () => {
   const low = fireplace().update(5, { ...realistic, intensity: 0, airflow: 0 })
   const high = fireplace().update(5, { ...realistic, intensity: 100, airflow: 100 })

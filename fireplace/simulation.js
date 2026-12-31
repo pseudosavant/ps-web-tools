@@ -1,5 +1,9 @@
+import { defaults } from './settings.js'
+
 // Each log has its own supply of wood, then a much slower carbon glow.
-// These times are seconds at the default draft and fire setting.
+// The fuel clock counts seconds at the reference burn rate.
+const burnRate = (intensity,airflow) => (0.545 + 0.7 * intensity) * (0.615 + 0.7 * airflow)
+const reference = burnRate(defaults.intensity / 100,defaults.airflow / 100)
 const BURN = 50 * 60
 const GLOW = 10 * 60
 const DROP = 0.55
@@ -21,7 +25,7 @@ export class Fire {
     this.duration = 30 * 60
     this.speed = 1
     this.rate = 1
-    this.air = 0.55
+    this.air = defaults.airflow / 100
     this.logs = PAN.map(() => ({}))
     this.sequence = 0
     this._light()
@@ -114,7 +118,7 @@ export class Fire {
     const falling = log.drop ? Math.min(dt,Math.max(0,DROP-log.age)) : 0
     log.burnAge += (dt-falling)*this.speed
     log.age += dt
-    log.left = Math.max(0, log.left - burn)
+    log.left = log.left - burn < 1e-7 ? 0 : log.left - burn
     log.fuel = clamp((log.left - GLOW) / log.life)
     if (log.drop) {
       log.drop = clamp(1 - (log.age / DROP) ** 2)
@@ -190,7 +194,8 @@ export class Fire {
       this.fire = this.coals = this.boost = 0
       return
     }
-    const heat = (0.25 + 1.04 * intensity) * (0.63 + 0.67 * this.air) * this.draft
+    const damper = 0.56 + 0.44 * ease(this.air / 0.05)
+    const heat = (0.25 + 1.04 * intensity) * (0.63 + 0.67 * this.air) * this.draft * damper
     const target = Math.sqrt(flames / 4.2) * (heat + 0.5 * this.boost) + 0.16 * this.coals * this.boost
     const glow = Math.sqrt(embers / 5) * (0.82 + 0.32 * this.air + 0.26 * this.boost)
     this.fire = follow(this.fire, Math.min(1.5, target), dt, 0.42)
@@ -200,13 +205,15 @@ export class Fire {
   }
 
   update(dt, settings = {}) {
-    const intensity = clamp((settings.intensity ?? 65) / 100)
-    const airflow = clamp((settings.airflow ?? 55) / 100)
+    const intensity = clamp((settings.intensity ?? defaults.intensity) / 100)
+    const airflow = clamp((settings.airflow ?? defaults.airflow) / 100)
     const mode = settings.mode ?? 'endless'
     const duration = Math.max(1, (settings.duration ?? 30) * 60)
     const previousSpeed = this.speed
     this.speed = Number(settings.speed) === 10 ? 10 : 1
-    this.rate = this.speed * (0.545 + 0.7 * intensity) * (0.615 + 0.7 * airflow)
+    // Below the normal low draft, closing the damper slows consumption.
+    const damper = 0.63 + 0.37 * ease(airflow / 0.05)
+    this.rate = this.speed * (burnRate(intensity,airflow) / reference) * damper
     if (mode !== this.mode || duration !== this.duration || (dt === 0 && mode === 'realistic')) {
       this.mode = mode
       this.duration = duration

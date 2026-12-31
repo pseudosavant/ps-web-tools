@@ -34,7 +34,8 @@ float timberColumn(float u,float cut,bool second) {
   return second ? max(x,last+1.) : min(x,last);
 }
 
-float draftSpeed() { return .465+.29*air+.125*power; }
+float draftScale() { return .69+.31*smoothstep(0.,.05,air); }
+float draftSpeed() { return (.465+.29*air+.125*power)*draftScale(); }
 // Three area lights share the same center of emission across the room,
 // firebox, grate and timber passes. The map never leaves the GPU.
 vec4 firelight(int zone) {

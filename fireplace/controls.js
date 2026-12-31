@@ -1,4 +1,4 @@
-import { defaults, dimensions, pixelRatio, framePercent } from './settings.js'
+import { defaults, dimensions, framePercent } from './settings.js'
 
 const paths = {
   log: 'M10 4 4 10.5C.4 14 5.5 23 10 20l10-9c.7-.7 1-1.6 1-2.5M4 10.5c4-3 10 5 6 9.5m-4-6c1.1-.9 3 2 2 2.9M10 12l3-3m4-7v6m-3-3h6',
@@ -129,10 +129,6 @@ function markup(canExpand) {
             <div>
               ${choices('aa', 'Anti-aliasing', {auto:'Auto', fxaa:'FXAA', msaa:'MSAA', off:'Off'})}
               <p id="aa-help"></p>
-            </div>
-            <div>
-              ${toggle('hidpi', '2× high DPI')}
-              <p id="dpi-help"></p>
             </div>
             <div>
               ${toggle('auto', 'Adaptive resolution')}
@@ -395,10 +391,8 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     }
     if (shade.hidden) return
     if (page === 'graphics') {
-      const dpr = pixelRatio(devicePixelRatio,settings.hidpi)
+      const dpr = devicePixelRatio || 1
       const [w,h] = dimensions(innerWidth,innerHeight,dpr,settings.scale,status.maxSide)
-      setText(find('#dpi-help'), devicePixelRatio >= 2 ? 'This display already uses at least 2× density.'
-        : 'Renders twice the width and height at 100%. The browser controls display output.')
       setText(find('#scale-help'), settings.auto ? `Up to ${w} × ${h} in this browser.` : `Fixed at ${w} × ${h} in this browser.`)
       setText(find('#aa-help'), status.smoothing === 'off' ? 'Edge smoothing is off.'
         : status.smoothing === 'fxaa' ? (settings.aa === 'msaa' ? 'MSAA unavailable. Using FXAA.' : 'FXAA smooths edges with less memory.')
