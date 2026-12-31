@@ -167,7 +167,10 @@ void main() {
     float stopAt = textureLod(solids,scene,0.).a * 1.4 - .15;
     // One cell may straddle the wood. Skip only whole cells behind
     // it and keep the fractional visibility for that last sample.
-    int covered = int(floor(stopAt*(3.*float(n))));
+    float boundary = stopAt * (3.*float(n));
+    int covered = int(floor(boundary));
+    float stepSize = stride * clearance;
+    float lastFraction = 1.-fract(boundary);
     vec3 exposed = smoothstep(vec3(stopAt-.1),vec3(stopAt+.08),vec3(.24,.52,.78));
     halo = dot(spillLight,.16+.84*exposed)*clearance*smoothstep(.0,.1,p.y);
     float sn = sin(16.*stride), cs = cos(16.*stride);
@@ -225,7 +228,8 @@ void main() {
         vec3 end = detail > 0 ? folds(edgeB[band],foldTracer[band],body[band],variation) : start;
         vec3 color = vec3(0.);
         float moment = 0.;
-        int steps = min(n,(band+1)*n-covered);
+        int count = (band+1)*n-covered;
+        int steps = min(n,count);
         for(int i=0; i<steps; i++) {
           float z = (float((band+1)*n-i)-.5)*stride;
           vec2 address = origin + drift*z
@@ -236,11 +240,14 @@ void main() {
           vec4 cell = textureLod(gases,vec3(address,z),0.);
           if (cell.b <= .021 && cell.a <= .14) continue;
           vec3 fold = mix(start,end,3.*z-float(band));
-          float visible = sat((z-stopAt)/stride+.5);
+          float span = i+1 == count ? stepSize*lastFraction : stepSize;
           // Fresh vapour carries little hot soot. The brighter sheets
           // form as air mixes into the gas and the carbon incandesces.
           float haze = max(0.,cell.a-.14)*(1.-smoothstep(.165,.48,cell.r))*strands;
-          float carbon = max(.0,cell.b-.021)*(1.-smoothstep(.105,.41,cell.g));
+          // A fold can screen a hotter sheet behind it even before
+          // all of its soot is bright enough to emit visible light.
+          float sootMass = max(0.,cell.b-.021)*(.64+.12*fold.y+.93*fold.z);
+          float carbon = sootMass*(1.-smoothstep(.105,.41,cell.g));
           float hot = .8*cell.r+.255*cell.b-.5*cell.g-.05+fold.x*smoothstep(.026,.35,cell.b);
           // Compress the hottest folds before converting to color so
           // that neighboring sheets keep structure during a flare.
@@ -259,8 +266,7 @@ void main() {
           // Integrate from the viewer into the hearth. The midpoint
           // approximation to Beer extinction is (1 - tau/2)/(1 + tau/2).
           // Even a full cell at maximum density has tau below 1.
-          float span = stride*clearance*visible;
-          float tau = span*(6.12*carbon+3.8*haze);
+          float tau = span*(6.12*sootMass+3.8*haze);
           float stepVisibility = transmission/(1.+.5*tau);
           float glow = 37.*carbon*(.040+.3*fold.y+1.44*fold.z);
           // Retain amber in translucent folds without tinting the
