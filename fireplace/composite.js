@@ -125,7 +125,7 @@ vec3 folds(float tracer, float smoothTracer, float base, float variation) {
   float wrinkle = energy - base;
   // Keep weak, diffuse tracer wisps translucent. Recover the bright
   // sheet when enough fuel collects in one fold of the plume.
-  float sheet = smoothstep(.196,.377,energy + .327*wrinkle);
+  float sheet = smoothstep(.204,.373,energy + .40*wrinkle);
   float shell = sheet*(1.-smoothstep(.23,.66,energy));
   // Give a folded edge a narrow incandescent rim. Keep its peak
   // separate from the broad, hot center so they can overlap.
@@ -238,6 +238,9 @@ void main() {
       vec3 smokeLight = sign(live)*(.003+.077*incident+.61*incoming*(.56+1.03*incident));
       // Carry each channel's near and far profile through the layer.
       float lookBlue = look == 2 ? 12. : .61;
+      // Balance cooler amber folds and nearly white hot soot separately.
+      // Keep the existing palette for the artistic looks.
+      vec4 balance = look == 0 ? vec4(.293,.092,.205,.33) : vec4(.302,.076,.117,.091);
       // Expand just the three depth bands. Constant channel and matrix
       // indices keep the GPU from selecting among all three at each
       // step. Preserve front-to-back transmission and per-ray lengths.
@@ -294,11 +297,11 @@ ${[2,1,0].map(band => `      if (smokeLight[${band}]>0.) {
           // Even a full cell at maximum density has tau below 1.
           float tau = span*(6.12*sootMass+3.8*haze);
           float stepVisibility = transmission/(1.+.5*tau);
-          float glow = 37.*carbon*(.040+.3*fold.y+1.44*fold.z);
+          float glow = 35.*carbon*(.021+.305*fold.y+1.49*fold.z);
           // Retain amber in translucent folds without tinting the
           // near-white highlights at the hottest part of a sheet.
           float white = sat((temperature-1850.)*.0028);
-          vec3 luminous = glow*spectrum*vec3(1.,.302+.117*white,.076+.091*white);
+          vec3 luminous = glow*spectrum*vec3(1.,balance.xy+white*balance.zw);
           luminous += vec3(.26,4.27,9.24)*root*lookBlue;
           luminous += vec3(1.,.601,.357)*(smokeLight[band]*haze);
           luminous *= span*stepVisibility;
@@ -486,7 +489,7 @@ void main() {
     // Taper the blur at the edge of the scatter map.
     vec2 rim = abs(q-.5);
     float fade = smoothstep(0.,.045,.5-max(rim.x,rim.y));
-    color += (.155 * soft + .213 * wide) * vec3(1.,.77,.55)*fade;
+    color += (.142 * soft + .182 * wide) * vec3(1.,.765,.6)*fade;
     halo *= .48;
   }
   color += vec3(.71,.255,.072) * halo;
