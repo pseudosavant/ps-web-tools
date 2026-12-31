@@ -96,7 +96,14 @@ export class Fire {
 
   _timeLeft(count = this.logs.length) {
     let left = 0
-    for (let i = 0; i < count; i++) left = Math.max(left, this.logs[i].left)
+    for (let i = 0; i < count; i++) {
+      const log = this.logs[i]
+      // The natural burn estimate includes waiting and flight in real
+      // seconds. Wind down has a fixed deadline and Endless uses fuel.
+      const delay = this.mode === 'realistic' && log.drop && log.left
+        ? log.wait + log.flight - log.age : 0
+      left = Math.max(left, log.left + delay * this.rate)
+    }
     return left
   }
 
@@ -128,6 +135,7 @@ export class Fire {
   _wood(i, dt, burn, audible, initial = false) {
     const log = this.logs[i]
     const fuel = log.fuel
+    const elapsed = dt
     // Keep the toss in real time. Once the log lands, ignition and
     // charring follow the burn clock even if speed changes mid-fire.
     if (log.wait) {
@@ -136,10 +144,14 @@ export class Fire {
       log.wait -= delay
     }
     const airborne = log.drop ? Math.min(dt,Math.max(0,log.flight-log.age)) : 0
-    log.burnAge += (dt-airborne)*this.speed
+    const resting = dt-airborne
+    log.burnAge += resting*this.speed
+    // Only spend the part of the step after impact. Wind down still
+    // clears every slot at its deadline, including a last-second toss.
+    if (log.drop && elapsed && this.remaining) burn *= resting/elapsed
     log.age += dt
     log.left = log.left - burn < 1e-7 ? 0 : log.left - burn
-    log.fuel = clamp((log.left - GLOW) / log.life)
+    if (burn) log.fuel = clamp((log.left - GLOW) / log.life)
     if (log.drop) {
       log.drop = clamp(1 - (log.age / log.flight) ** 2)
       if (!log.drop && audible) this.emit('log', 0.85, PAN[i], i)
@@ -158,7 +170,7 @@ export class Fire {
     // Track both configurations so changing rooms never replays a
     // break or spends more fuel. Only the visible joint makes a sound.
     const joint = this.blocks ? log.joint : log.fracture
-    if (log.fuel <= joint && fuel > joint && audible) this.emit('collapse', 0.7, PAN[i], i)
+    if (!log.drop && log.fuel <= joint && fuel > joint && audible) this.emit('collapse', 0.7, PAN[i], i)
     log.settle = initial ? target : follow(log.settle, target, dt, 0.16)
     const loose = spent*.21 + (log.fuel <= log.joint ? .5 : 0) + .29*ease(1-log.fuel/.18)
     log.blockSettle = initial ? loose : follow(log.blockSettle,loose,dt,.16)

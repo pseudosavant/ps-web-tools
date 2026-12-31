@@ -884,8 +884,9 @@ test('thicker refills last longer and a new cut changes length around a fixed mi
     f.random = () => choices.shift() ?? .5
     f.update(0,{mode:'realistic'})
     assert.ok(f.addLog())
-    // Compare at the same fuel age after both throws have settled.
-    f.update(1,{mode:'realistic'})
+    // The flight time depends on the cut. Compare both logs a quarter
+    // of a second after their own impact so the fuel age is identical.
+    f.update(f.logs[5].flight+.25,{mode:'realistic'})
     r.position(f)
     const a = r.endpoints[5]
     assert.equal(f.remaining,Math.max(...f.logs.map(log => log.left)) / f.rate)

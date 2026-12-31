@@ -147,10 +147,55 @@ test('10× advances fuel, char and embers while keeping motion on the real clock
     assert.equal(f.logs[5].age, normal.logs[5].age)
     assert.equal(f.boost, normal.boost)
   }
+  assert.equal(f.logs[5].fuel, 1)
+  assert.equal(normal.logs[5].fuel, 1)
+  f.update(.5, fast)
+  normal.update(.5, realistic)
   assert.ok(f.logs[5].fuel < normal.logs[5].fuel)
   f.update(f.remaining + 1, fast)
   assert.equal(f.remaining, 0)
   assert.equal(f.fire + f.coals, 0)
+})
+
+test('queued wood stays fresh until impact and only the landed interval burns', () => {
+  for (const mode of ['endless','realistic','wind']) for (const speed of ['1','10']) {
+    const settings = { mode, speed, duration:5 }
+    const f = new Fire(undefined,()=>.5).update(0,settings)
+    f.addLog()
+    f.addLog()
+    const [a,b] = f.logs.slice(-2)
+    const initial = b.left
+    const remaining = f.remaining
+    const end = b.wait + b.flight
+    f.update(.6,settings)
+    assert.ok(a.drop && b.wait)
+    for (const log of [a,b]) {
+      assert.equal(log.left,initial)
+      assert.equal(log.fuel,1)
+      assert.equal(log.char,0)
+      assert.equal(log.settle,0)
+    }
+    f.update(end-.63,settings)
+    assert.ok(a.char>0 && a.fuel<1 && !a.drop)
+    assert.ok(b.drop && !b.wait)
+    assert.equal(b.left,initial)
+    assert.equal(b.char,0)
+    f.update(.13,settings)
+    assert.ok(b.char>0 && b.fuel<1 && !b.drop)
+    if (mode !== 'wind') assert.ok(Math.abs(b.left-(initial-.1*Number(speed)))<1e-7)
+    if (mode !== 'endless') assert.ok(Math.abs(f.remaining-(remaining-end-.1))<1e-7)
+  }
+})
+
+test('a last-second toss cannot extend wind down or split in midair', () => {
+  const events = []
+  const f = fireplace(name=>events.push(name)).update(299.8,wind)
+  assert.ok(f.addLog())
+  events.length=0
+  f.update(.2,wind)
+  assert.equal(f.remaining,0)
+  assert.ok(f.logs.every(log=>!log.left && !log.visibility))
+  assert.ok(!events.includes('collapse'))
 })
 
 test('a 10× fire ignites fresh wood promptly after it lands, even in a short wind down', () => {

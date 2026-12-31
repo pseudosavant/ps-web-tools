@@ -21,7 +21,7 @@ Move the pointer, tap, or press A on a connected gamepad to show the controls. C
 
 When you add wood or Endless replenishes the fire, each log comes from the viewer’s side. Its arc, spin and rebound vary with the throw and the pile. When you request several logs, each lands before the next enters. [Try a toss at Hearth zoom](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162) with **L** or **X** on a controller.
 
-Added wood varies in thickness and length. A thicker log takes longer to dry and lasts longer at the same draft. Endless spaces out automatic replacements to keep the fire going. Switching to Blocks preserves the fuel clock and fits the wood to the size of the round bricks.
+Added wood varies in thickness and length. A log starts using its fuel when it lands. A thicker log takes longer to dry and lasts longer at the same draft. Endless spaces out automatic replacements to keep the fire going. Switching to Blocks preserves the fuel clock and fits the wood to the size of the round bricks.
 
 In **Settings → Fire**, move **Smoke** from **Clean** to **Smoky** to change how much light the wisps catch and how long they linger. A new fire starts at 100% intensity, 5% airflow and 50% smoke. Lowering airflow below 5% closes the damper further, slowing the rise of the flames and the burn. Smoke gradually leaves a faint film on the firebox and under the arch. Clean stops further buildup. Restart the fire or change scenes to start with clean surfaces. [Compare a clean fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=0) with [a smoky fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=90).
 
