@@ -558,7 +558,8 @@ export class Renderer {
       const out = endpoints[i]
       const wobble = (seed - .5) * .043
       const scale = blocks ? 1 : logs[i].thickness * (.67 + .33 * Math.sqrt(fuel))
-      const radius = r * scale * Math.sqrt(visibility)
+      const remaining = Math.sqrt(visibility)
+      const radius = r * scale * remaining
       // Trim both ends equally to keep the midpoint and draw order fixed.
       const trim = blocks ? 0 : logs[i].trim
       const dx = (x1-x0)*trim, dz = (z1-z0)*trim
@@ -581,7 +582,10 @@ export class Renderer {
       source[k] = sections.supports.pivot
       source[k + 1] = seed
       source[k + 2] = settle
-      count = sections.place(i,out,tilt,count,settle,visibility > 0 && !drop)
+      // Once the fuel is spent, the charcoal shortens as it loses
+      // thickness. Keep a nonzero axis for the last visible sliver.
+      const length = !blocks && fuel === 0 ? .1+.9*remaining : 1
+      count = sections.place(i,out,tilt,count,settle,visibility > 0 && !drop,length)
       source[k + 3] = heat * (blocks ? this.toy.sources[i] : sources[i]) * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
     }
   }

@@ -17,6 +17,8 @@ in vec2 uv;
 out vec4 result;
 uniform sampler2D emberBed;
 uniform sampler2D emberBase;
+uniform sampler2D projectedWind;
+uniform sampler2D freshGas;
 uniform highp sampler3D gases;
 uniform float dt;
 uniform float rounding;
@@ -41,6 +43,20 @@ void main() {
   float light = .49*low+.48*above+.22*side+.29*high;
   float flame = 1.-exp(-1.49*light);
   vec4 base = blocks ? vec4(.57,.4,0.,.5) : textureLod(emberBase,uv,0.);
+  if (!blocks && power < .36) {
+    // Charcoal still glows after the flames die. Sample the draft
+    // just above each patch and fade out as the last carbon cools.
+    vec2 q = toUV(vec2(x,-.31)/(1.-z/3.1)+vec2(0.,.5));
+    vec2 wind = textureLod(projectedWind,q,0.).yw;
+    // The front layer stores its vertical velocity alongside the fuel.
+    float front = textureLod(freshGas,q,0.).a;
+    float layer = 1.+3.*z;
+    float draft = mix(mix(wind.x,wind.y,sat(layer)),front,sat(layer-1.));
+    float flow = smoothstep(-.176,.20,2.*(draft-128./255.));
+    float live = smoothstep(.126,.324,base.r)*(1.-.405*base.g)*smoothstep(.028,.227,coals);
+    float exposed = live*(.26+.633*flow)*(.6+.65*air);
+    flame = max(flame,exposed*(1.-smoothstep(.02,.36,power)));
+  }
   vec4 last = textureLod(emberBed,uv,0.);
   // The carbon core warms faster than it cools. The exposed face
   // responds to a passing tongue on a shorter time scale.

@@ -141,6 +141,17 @@ const rings = 72, sides = 56
 const breakRing = index => 24 + (index * 7) % 23
 export const fractureU = pile.map((_, index) => breakRing(index) / rings)
 
+// Shrink each charcoal fragment about its own center before finding
+// the supports beneath it. The fragment can settle between two rails.
+function trimEnds(axis,fraction) {
+  const x = (axis[4]-axis[0])*fraction
+  const z = (axis[6]-axis[2])*fraction
+  axis[0] += x
+  axis[2] += z
+  axis[4] -= x
+  axis[6] -= z
+}
+
 // The whole billet keeps a single fuel clock. The two sides of a broken
 // billet land independently. Store the second seven axes after the first
 // seven so a surface sample keeps its original log number and grain.
@@ -153,7 +164,7 @@ export class Sections {
     this.supports = new Supports()
   }
 
-  place(i, beam, tilt, count, settle, resting) {
+  place(i, beam, tilt, count, settle, resting, length = 1) {
     const left = this.axes[i], right = this.axes[i+pile.length]
     left.set(beam)
     right[3] = 0
@@ -180,8 +191,13 @@ export class Sections {
     // before adding either to the support list to avoid stacking siblings.
     if (!this.supports.rigid) left[3] = right[3] = beam[3]*(1-.078*split)
     const y = beam[1] + (beam[5]-beam[1])*u
-    this.supports.fit(left,this.beneath,count,tilt*u-.034)
-    this.supports.fit(right,this.beneath,count,tilt*(1-u)+.034)
+    if (length < 1) {
+      const trim = .5*(1-length)
+      trimEnds(left,trim)
+      trimEnds(right,trim)
+    }
+    this.supports.fit(left,this.beneath,count,length*(tilt*u-.034))
+    this.supports.fit(right,this.beneath,count,length*(tilt*(1-u)+.034))
     left[1] = beam[1] + (left[1]-beam[1])*split
     left[5] = y + (left[5]-y)*split
     right[1] = y + (right[1]-y)*split

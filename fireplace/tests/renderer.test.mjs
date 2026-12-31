@@ -186,6 +186,50 @@ test('after a fracture only the supported half stays elevated', () => {
   assert.equal(right[3],0)
 })
 
+test('each charred fragment loses length from both ends before settling', () => {
+  const stack = new Sections()
+  function measure(length) {
+    const beam = new Float32Array([-.45,.27,.22,.035,.24,.28,-.15,0])
+    stack.place(2,beam,0,0,1,true,length)
+    return [stack.axes[2],stack.axes[9]].map(axis => ({
+      x:axis[0]+axis[4], z:axis[2]+axis[6],
+      size:Math.hypot(axis[4]-axis[0],axis[6]-axis[2])
+    }))
+  }
+  const large = measure(1)
+  const small = measure(.32)
+  for (let i=0; i<2; i++) {
+    assert.ok(Math.abs(large[i].x-small[i].x) < 1e-6)
+    assert.ok(Math.abs(large[i].z-small[i].z) < 1e-6)
+    assert.ok(Math.abs(.32*large[i].size-small[i].size) < 1e-6)
+  }
+})
+
+test('the final charcoal shortens without emitting fresh gas or collapsing to a point', () => {
+  const f = new Fire(undefined,() => .5)
+  const r = new Renderer(null,defaults)
+  const settings = {...defaults,mode:'realistic',speed:'10'}
+  f.update(0,settings)
+  f.update(f.remaining-44,settings)
+  const sizes = [Infinity,Infinity]
+  for (let j = 0; j < 44; j++) {
+    r.position(f)
+    assert.equal(f.logs[2].fuel,0)
+    assert.equal(r.source[11],0)
+    for (const [i,axis] of [r.sections.axes[2],r.sections.axes[9]].entries()) {
+      const size = Math.hypot(axis[4]-axis[0],axis[6]-axis[2])
+      assert.ok(size > 0 && size <= sizes[i]+.0002)
+      assert.ok(axis.every(Number.isFinite))
+      sizes[i] = size
+    }
+    f.update(1,settings)
+  }
+  assert.ok(sizes.every(x => x < .05))
+  r.position(f)
+  assert.equal(r.sections.axes[2][3],0)
+  assert.equal(r.sections.axes[9][3],0)
+})
+
 test('heavy sparks fall and settle while light sparks rise without invalid trail vertices', () => {
   const gl = new Proxy({ drawingBufferHeight: 2160 }, {
     get(object,name) { return object[name] ?? (() => {}) }
