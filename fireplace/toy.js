@@ -85,7 +85,7 @@ export class BlockSupports extends Supports {
 // Dimensions are in studs. One full-height brick is three plates high.
 // Separate batches for boxes, cylinders, arch segments, balls and glass.
 export function shape(kind) {
-  const vertices = [], indices = []
+  const vertices = [], indices = [], mirror = []
   function vertex(x,y,z,nx,ny,nz) {
     vertices.push(x,y,z,nx,ny,nz)
     return vertices.length / 6 - 1
@@ -103,8 +103,10 @@ export function shape(kind) {
       while (tri[0][0] === tri[1][0] || tri[0][0] === tri[2][0]) tri.push(tri.shift())
       const [a,b,c] = tri
       let l = vertex(...a), r = l
-      for (let j=1; j<=18; j++) {
-        const sample = v => vertex(...v.map((x,k)=>a[k]+(x-a[k])*j/18))
+      // Use shorter spans near the steep ends of the arch.
+      for (let j=1; j<=10; j++) {
+        const t = .5-.5*Math.cos(Math.PI*j/10)
+        const sample = v => vertex(...v.map((x,k)=>a[k]+(x-a[k])*t))
         const u = sample(b), v = sample(c)
         indices.push(l,u,v)
         if (l !== r) indices.push(l,v,r)
@@ -113,9 +115,9 @@ export function shape(kind) {
       }
     }
   } else if (kind === 3) {
-    const sides = 24
-    for (let j=0; j<=16; j++) {
-      const y = -Math.cos(j*Math.PI/16), r = Math.sin(j*Math.PI/16)
+    const sides = 20, rows = 12
+    for (let j=0; j<=rows; j++) {
+      const y = -Math.cos(j*Math.PI/rows), r = Math.sin(j*Math.PI/rows)
       for (let i=0; i<sides; i++) {
         const a = -2*Math.PI*i/sides
         const x = r*Math.cos(a), z = r*Math.sin(a)
@@ -123,35 +125,30 @@ export function shape(kind) {
         if (j) indices.push(u-sides,v-sides,v, u-sides,v,u)
       }
     }
-  } else if (kind === 4) {
-    // Revolve the entire plate and stud together. The two caps share
-    // the same draw, since a tilted stud can face either camera.
-    const rings = [
+  } else if (kind) {
+    // Revolve a clear plate with its stud or a beveled cylinder.
+    const plate = kind === 4
+    const rings = plate ? [
       [.445,-.195,0,-1],[.485,-.153,1,0],[.485,.153,1,0],[.442,.195,0,1],
       [.312,.195,0,1],[.295,.209,1,0],[.295,.343,1,0],[.267,.38,0,1]
+    ] : [
+      [1,-1,0,-1],[1,-1,1,0],[1,1,1,0],[1,1,0,1]
     ]
-    const sides = 18, last = rings.length-1
-    const top = vertex(0,.38,0,0,1,0), bottom = vertex(0,-.195,0,0,-1,0)
+    const sides = plate ? 16 : 32, last = rings.length-1
+    const top = vertex(0,rings[last][1],0,0,1,0)
+    const bottom = vertex(0,rings[0][1],0,0,-1,0)
     for (let i=0; i<sides; i++) {
       const angle = -2*Math.PI*i/sides, x = Math.cos(angle), z = Math.sin(angle)
-      const a = vertices.length/6, b = 2+(i+1)%sides*rings.length
       for (const [r,y,s,t] of rings) vertex(x*r,y,z*r,x*s,t,z*s)
-      indices.push(b,a,bottom,a+last,b+last,top)
-      for (let j=0; j<last; j++) indices.push(a+j,b+j,b+j+1, a+j,b+j+1,a+j+1)
     }
-  } else if (kind) {
-    const sides = 36
-    const top = vertex(0,1,0,0,1,0), bottom = vertex(0,-1,0,0,-1,0)
-    for (let i=0; i<sides; i++) {
-      const angle = -2 * Math.PI * i / sides
-      const x = Math.cos(angle), z = Math.sin(angle)
-      const a = vertex(x,-1,z,0,-1,0)
-      vertex(x,-1,z,x,0,z)
-      vertex(x,1,z,x,0,z)
-      vertex(x,1,z,0,1,0)
-      const b = 2 + (i+1) % sides * 4
-      indices.push(b,a,bottom,a+3,b+3,top)
-      for (let j=0;j<3;j++) indices.push(a+j,b+j,b+j+1, a+j,b+j+1,a+j+1)
+    // The 96-pixel-tall blurred reflection can reuse eight spokes of
+    // the same mesh. Both end caps and the tilted studs stay closed.
+    for (const [list,step] of [[indices,1],[mirror,sides/8]]) {
+      for (let i=0; i<sides; i+=step) {
+        const a = 2+i*rings.length, b = 2+(i+step)%sides*rings.length
+        list.push(b,a,bottom,a+last,b+last,top)
+        for (let j=0; j<last; j++) list.push(a+j,b+j,b+j+1, a+j,b+j+1,a+j+1)
+      }
     }
   } else {
     // Three vertices per corner give each flat face its own normal.
@@ -177,7 +174,7 @@ export function shape(kind) {
       }
     }
   }
-  return {vertices,indices}
+  return {vertices,indices,mirror}
 }
 
 // Drop loose 1×1 plates onto a small height field once, when assembling
@@ -294,7 +291,7 @@ export function model() {
   const pick = colors => colors[random(colors.length)]
   const red = 0xcb090a, wine = 0x88120d, ochre = 0xff5908, clay = 0xc53e10
   const reds = [red,red,wine,ochre,clay,0xb4140c]
-  const firebox = [0x511c10,0x3f1510,0x381711,0x531d17]
+  const firebox = [0x341508,0x28100a,0x2f150f,0x39150c]
   const iron = 0x141114, mocha = 0x5b1c0b, wood = 0x862e0e
   function add(kind,x,y,z,w,h,d,r,color,axis,heat,turn=0) {
     // The mirror only sees points below y = .30 - .8*z/3.1.
@@ -308,7 +305,7 @@ export function model() {
   }
   // Boxes use a centered X, bottom Y and front Z. Axis 1 has top studs.
   function box(x,y,z,w,h,d,color,axis=0,kind=0) {
-    const bevel = Math.min(.048,.18*h,.19*w,.17*d)
+    const bevel = Math.min(.032,.16*h,.17*w,.16*d)
     add(kind,x,y+h*.5,z-d*.5,w*.5-.01,h*.5-.01,d*.5-.01,bevel,color,axis,0)
     if (axis !== 1) return
     for (let j=.5; j<d; j++) {
@@ -317,7 +314,7 @@ export function model() {
   }
   // Axes 1, 3 and 4 point up, right and forward. Axis 7 has printed ends.
   function round(x,y,z,r,h,color,axis=1,turn=0) {
-    const bevel = Math.min(.055,.24*h,.13*r)
+    const bevel = Math.min(.043,.22*h,.12*r)
     add(1,x,y,z,r,h*.5,r,bevel,color,axis,0,turn)
   }
   function pin(x,y,z,color) {
@@ -648,9 +645,13 @@ void main() {
   }
   world = .074 * p;
   dye = tint;
+  // Mold marks stay fixed on each tile as the light moves.
+  if (tile) {
+    dye.a = fract(dot(center.xyz,vec3(.397,.811,.517)));
+  }
   style = vec4(mount.x,1.,mount.w,center.w);
   float x = .074*center.x;
-  if (center.w > .5) {
+  if (!tile && center.w > .5) {
     int index = int(center.w)-1;
     float u = center.x*.125;
     float cut = cuts[index];
@@ -735,7 +736,14 @@ float contact() {
 }
 
 void main() {
-  vec3 n = normalize(face);
+  vec3 normal = face;
+  if (tile) {
+    // Slight dish in the mold and small changes in how the pieces seat.
+    vec2 curve = local.xy/halfSize.xy;
+    vec2 slope = curve*(.006+.010*dye.a) + (dye.a-.5)*vec2(.038,-.025);
+    normal.xy += slope * face.z;
+  }
+  vec3 n = normalize(normal);
   vec3 eye = normalize(vec3(0.,reflected ? -.5 : .5,3.1) - world);
   vec3 mirror = reflect(-eye,n);
   vec3 toFire = flame.xyz - world;
@@ -761,11 +769,21 @@ void main() {
   }
   float fill = sat(dot(n,vec3(-.49,.72,.47)));
   float facing = sat(dot(n,eye));
-  float ambient = dark*(.179+.554*fill+.22*facing);
+  float ambient = dark*(.15+.50*fill+.18*facing);
   ambient *= 1. - .47*smoothstep(1.18,2.37,length(vec2(x,.69*(y-.65))));
-  vec3 key = vec3(1.,.57,.25)*(bounce + (.13+.44*firebox)*flux*incidence);
+  vec3 key = vec3(1.,.57,.25)*(bounce + (.09+.38*firebox)*flux*incidence);
+  if (tile) {
+    // The lip of the mantel shades the upper courses. Falloff into the
+    // recesses makes the opening the main source of light on the jambs.
+    float recess = smoothstep(.49,.73,x) * (1.-smoothstep(1.04,1.45,x));
+    float shadow = 1.-.49*smoothstep(.79,1.16,y)*recess*(1.-smoothstep(.55,.655,z));
+    float spill = 1.-smoothstep(.7,1.08,x);
+    ambient *= shadow*(.96+.079*dye.a)*(.84+.19*spill);
+    key *= .49+.41*spill;
+    key += vec3(.022,.012,.004)*flux*spill;
+  }
   vec3 albedo = dye.rgb;
-  if (style.x == 7.) {
+  if (!tile && style.x == 7.) {
     // Concentric growth rings printed on the smooth round end tiles.
     float cap = smoothstep(halfSize.y-.045,halfSize.y-.008,abs(local.y));
     float footprint = 27.2*fwidth(radial);
@@ -787,8 +805,18 @@ void main() {
     * (1.-smoothstep(.25,.54,mirror.y-.14*mirror.x)) * (1.-smoothstep(-.32,.16,mirror.x));
   float strip = smoothstep(.355-bandWidth,.355+bandWidth,mirror.y)
     - smoothstep(.4725-bandWidth,.4725+bandWidth,mirror.y);
-  float spec = (.09*stripe+.35*left+.105*rim+.069*panel+1.04*strip)*dark;
-  if (style.x == 7.) spec *= .29+.71*smoothstep(-.9,.1,mirror.z);
+  float spec = (.075*stripe+.23*left+.097*rim+.058*panel+.66*strip)*dark;
+  if (!tile && style.x == 7.) spec *= .29+.71*smoothstep(-.9,.1,mirror.z);
+  if (tile) {
+    // A warm window above and to the side of the camera. Dark plastic
+    // reflects only a few percent head-on and more at grazing angles.
+    float fresnel = .044+.22*rim*rim*(1.-facing);
+    float polish = .78+.39*dye.a;
+    float high = mirror.y + .17*mirror.x;
+    float window = smoothstep(.04,.16,high)*(1.-smoothstep(.23,.53,high))
+      * (1.-smoothstep(.06,.50,abs(mirror.x+.29)));
+    spec = dark * fresnel * (1.01+polish*(1.72*window+2.22*left+1.82*stripe));
+  }
   vec3 shine = vec3(1.,.90,.86)*spec*min(1.,.43+1.5*ambient);
   shine += vec3(.18,.058,.009)*flux*pow(sat(dot(mirror,incident)),24.);
   if (mirror.z < -.13 && z > .01) {
@@ -796,10 +824,10 @@ void main() {
     if (abs(hit.x) < .82 && hit.y > 0. && hit.y < 1.) {
       float hot = dot(textureLod(field,toUV(hit),3.6).rgb,vec3(.67,.76,.83));
       float fade = smoothstep(.01,.08,z)*(1.-smoothstep(-.30,-.13,mirror.z));
-      shine += hot*vec3(.44,.189,.065)*(.58+rim)*fade;
+      shine += hot*vec3(.36,.149,.045)*(.51+rim*.5)*fade;
     }
   }
-  if (style.z == 4.) {
+  if (!tile && style.z == 4.) {
     // The thick lip catches more of the light inside a clear round plate.
     float pin = smoothstep(.195,.209,local.y);
     float height = mix(local.y/halfSize.y,(local.y-.287)/.093,pin);
@@ -839,32 +867,23 @@ void main() {
     }
     ao *= 1.-shade*.88;
   }
-  float crown = smoothstep(.02,.19,n.y)*(1.-smoothstep(.21,.49,n.y))*(style.z == 0. ? 1. : .0);
-  shine += vec3(1.,.77,.59) * crown * (.3+.32*mirror.x*mirror.x);
   vec3 color = (base+shine)*ao;
   // The grate and shelf reflect thin strips of the brighter room.
   float glint = smoothstep(.62,.78,abs(mirror.x))*(1.-smoothstep(.78,.89,abs(mirror.x)));
-  if (dye.r < .15 && style.z != 3.) color += (.19*glint+.17*stripe+.18*rim)*vec3(.98,.99,1.)*ao;
-  if (style.z == 3.) color = base + vec3(1.,.98,.94)*(.73*left+.16*stripe+.23*rim);
+  if (dye.r < .15 && style.z != 3.) color += ((tile ? .116 : .145)*glint+.14*stripe+.085*rim)*vec3(.98,.99,1.)*ao;
+  if (!tile && style.z == 3.) color = base + vec3(1.,.98,.94)*(.73*left+.16*stripe+.23*rim);
   color *= vec3(.92,.81,.72);
-  if (style.x == 7.) {
+  if (!tile && style.x == 7.) {
     color *= .85+.40*smoothstep(-.46,.56,n.y);
     color += vec3(.33,.073,.008)*flux*rim*(1.-facing);
   }
-  if (style.z == 0. || style.z == 2.) {
-    // A small bevel and a bright window reflection along the molded rim.
-    vec3 d = halfSize-abs(local);
-    float bevel = 1.-smoothstep(.0,.058,min(d.x,d.y));
-    float softbox = .16+.71*smoothstep(.0,.11,local.y);
-    float edge = smoothstep(.0,.024,d.y) * (1.-smoothstep(.032,.072,d.y));
-    color += vec3(1.,.77,.58)*(.72*edge*softbox+.045*bevel)*max(.0,n.z)*dark;
-    float side = (1.-smoothstep(.0,.019,abs(x-.666))) * smoothstep(.50,.56,z) * (1.-smoothstep(.56,.59,z)) * (1.-smoothstep(.61,.76,y));
-    color += vec3(1.,.29,.049)*flux*side*(.06+.46*bevel);
-    color *= 1.-.29*smoothstep(.67,1.22,y)*(1.-smoothstep(.17,.55,abs(x-.92)));
-    color += vec3(1.,.66,.55)*smoothstep(.25,.73,abs(n.x))*max(n.z,0.)*.32;
-    color += vec3(.16,.038,.014)*smoothstep(1.13,1.28,x)*(1.-smoothstep(-.64,-.33,z));
+  if (tile) {
+    // Light grazing the inside return of the arch.
+    float jamb = (1.-smoothstep(.0,.025,abs(x-.666))) * smoothstep(.42,.55,z)
+      * (1.-smoothstep(.56,.59,z)) * (1.-smoothstep(.61,.76,y));
+    color += vec3(1.,.29,.049)*flux*jamb*.068;
   }
-  if (style.x == 6. && n.y > .15) {
+  if (tile && style.x == 6. && n.y > .15) {
     float w = 1.-z/3.1;
     vec2 p = (world.xy+vec2(0.,.5*(w-1.)))/w;
     vec2 q = vec2(.5+p.x/3.104,.75+2.5*p.y);
@@ -879,7 +898,7 @@ void main() {
 }`
 
 function upload(gl,round,instances) {
-  const {vertices,indices} = shape(round)
+  const {vertices,indices,mirror} = shape(round)
   // Pack reflected pieces first. The mirror can then skip all the
   // high masonry without sending any of those vertices to the GPU.
   const visible = [], high = []
@@ -897,7 +916,7 @@ function upload(gl,round,instances) {
     gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12)
   }
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements)
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW)
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices.concat(mirror)),gl.STATIC_DRAW)
   gl.bindBuffer(gl.ARRAY_BUFFER,data)
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(visible.concat(high)),gl.STATIC_DRAW)
   for (let i = 0; i < 4; i++) {
@@ -906,7 +925,8 @@ function upload(gl,round,instances) {
     gl.vertexAttribDivisor(i+2,1)
   }
   gl.bindVertexArray(null)
-  return {vao,count:indices.length,mirror:visible.length/16,instances:instances.length/16,release() {
+  return {vao,tile:round === 0 || round === 2, count:indices.length,proxy:mirror.length,
+    mirror:visible.length/16,instances:instances.length/16,release() {
     gl.deleteVertexArray(vao)
     for (const b of [mesh,elements,data]) gl.deleteBuffer(b)
   }}
@@ -914,7 +934,14 @@ function upload(gl,round,instances) {
 
 export class ToyHearth {
   constructor(gl,program,target) {
-    this.pass = program(gl,vertex,fragment)
+    // Tile faces cover most of the frame. Specialize their shaders so
+    // they never carry the thermal, glass or moving-log calculations.
+    const material = tile => {
+      const define = 'const bool tile = ' + tile + ';\n'
+      return program(gl,define+vertex,define+fragment)
+    }
+    this.pass = material(false)
+    this.tiles = material(true)
     this.pile = blockPile
     this.supports = new BlockSupports()
     this.sources = [1.95,1.95,1.31,1.31,1.48,1.31,1.31]
@@ -923,9 +950,9 @@ export class ToyHearth {
     // Draw projecting pieces first so depth rejects hidden wall and floor pixels.
     const boxes = []
     for (let i=0; i<pieces[0].length; i+=16) boxes.push(pieces[0].slice(i,i+16))
-    pieces[0] = boxes.sort((a,b)=>(b[2]+b[6])-(a[2]+a[6])).flat()
+    pieces[0] = boxes.sort((a,b)=>b[2]-a[2]).flat()
     const parts = pieces.map((list,i)=>upload(gl,i,list))
-    this.parts = [parts[1],parts[2],parts[3],parts[0],parts[4]]
+    this.parts = [parts[1],parts[3],parts[2],parts[0],parts[4]]
     this.contact = gl.createTexture()
     gl.activeTexture(gl.TEXTURE21)
     gl.bindTexture(gl.TEXTURE_2D,this.contact)
@@ -946,13 +973,12 @@ export class ToyHearth {
     const {gl,pass,reflection} = this
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.CULL_FACE)
+    renderer.use(this.tiles)
     renderer.use(pass)
     gl.uniform4fv(pass.logs,renderer.sections.data)
     // A point on the floor at the rear wall projects to y = .0759.
     // Once that is cropped away there is no floor reflection to draw.
     if (renderer.lens[3] < .076) {
-      gl.uniform1i(pass.reflected,1)
-      gl.uniform1i(pass.floorMirror,0)
       gl.cullFace(gl.FRONT)
       gl.bindFramebuffer(gl.FRAMEBUFFER,reflection.fb)
       gl.viewport(0,0,reflection.width,reflection.height)
@@ -962,8 +988,6 @@ export class ToyHearth {
       gl.viewport(0,0,renderer.surface.width,renderer.surface.height)
       gl.bindFramebuffer(gl.FRAMEBUFFER,renderer.surface.fb)
     }
-    gl.uniform1i(pass.reflected,0)
-    gl.uniform1i(pass.floorMirror,19)
     gl.clear(gl.DEPTH_BUFFER_BIT)
     this.drawPieces()
     gl.bindVertexArray(null)
@@ -973,16 +997,26 @@ export class ToyHearth {
 
   drawPieces(reflected=false) {
     const {gl} = this
+    let active
     for (const part of this.parts) {
+      if (reflected && !part.mirror) continue
+      const pass = part.tile ? this.tiles : this.pass
+      if (active !== pass) {
+        active = pass
+        gl.useProgram(pass.handle)
+        gl.uniform1i(pass.reflected,reflected)
+        if (pass.floorMirror) gl.uniform1i(pass.floorMirror,reflected ? 0 : 19)
+      }
       if (part === this.parts[4]) {
         // Preserve the nearest surface depth in alpha for the gas pass.
         gl.enable(gl.BLEND)
         gl.blendColor(0,0,0,.72)
         gl.blendFuncSeparate(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA,gl.ONE,gl.ZERO)
       }
-      if (reflected && !part.mirror) continue
       gl.bindVertexArray(part.vao)
-      gl.drawElementsInstanced(gl.TRIANGLES,part.count,gl.UNSIGNED_SHORT,0,reflected ? part.mirror : part.instances)
+      const proxy = reflected && part.proxy
+      gl.drawElementsInstanced(gl.TRIANGLES,proxy || part.count,gl.UNSIGNED_SHORT,
+        proxy ? 2*part.count : 0,reflected ? part.mirror : part.instances)
     }
     gl.disable(gl.BLEND)
   }
@@ -992,5 +1026,6 @@ export class ToyHearth {
     for (const part of this.parts) part.release()
     this.gl.deleteTexture(this.contact)
     this.gl.deleteProgram(this.pass.handle)
+    this.gl.deleteProgram(this.tiles.handle)
   }
 }

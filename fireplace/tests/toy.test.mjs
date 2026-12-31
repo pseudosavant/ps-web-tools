@@ -39,6 +39,21 @@ test('all piece indices stay within their vertex buffers', () => {
   }
 })
 
+test('the blurred floor uses fewer triangles while keeping both caps closed', () => {
+  for (const kind of [1,4]) {
+    const {vertices,indices,mirror} = shape(kind)
+    assert.ok(mirror.length > 0 && mirror.length <= indices.length/2)
+    const edges = new Map()
+    for (let i=0; i<mirror.length; i++) {
+      const a = mirror[i], b = mirror[i%3 === 2 ? i-2 : i+1]
+      assert.ok(a>=0 && a<vertices.length/6 && a!==b)
+      const key = Math.min(a,b)*65536+Math.max(a,b)
+      edges.set(key,(edges.get(key) || 0)+1)
+    }
+    for (const count of edges.values()) assert.equal(count,2)
+  }
+})
+
 test('a single closed mesh forms the clear plate and its protruding stud', () => {
   const {vertices,indices} = shape(4)
   const edges = new Set()
