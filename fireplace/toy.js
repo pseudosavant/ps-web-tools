@@ -579,7 +579,6 @@ uniform vec4 logs[28];
 uniform float cuts[7];
 uniform bool reflected;
 uniform sampler2D thermal;
-uniform sampler2D emberBed;
 out vec3 world;
 out vec3 face;
 out vec3 local;
@@ -684,9 +683,6 @@ void main() {
       // More of the light reaches the surface of the heap.
       dye.a *= .56 + .44*smoothstep(.22,1.95,p.y);
     }
-    vec2 bed = vec2(x/1.29+.5,.55-.019*center.z);
-    vec4 ember = textureLod(emberBed,bed,0.);
-    dye.a *= coals * (.2+.62*ember.r+.99*smoothstep(.087,.55,ember.a));
   }
   // One moving key light per piece.
   flame = mix(firelight(1),firelight(x < 0. ? 0 : 2),sat(abs(x)*2.9));
@@ -702,6 +698,111 @@ void main() {
   gl_Position = vec4(2.*(projected-lens.zw*w)/lens.xy-w,-world.z*.18,w);
 }`
 
+// Apply the changing part of the illumination. Both a freshly projected
+// piece and one reconstructed from the stationary surfaces use this light.
+const lighting = `
+uniform sampler2D irradianceMap;
+uniform sampler2D floorMirror;
+uniform sampler2D emberBed;
+uniform bool reflected;
+
+vec3 illuminate(vec3 world, vec3 n, vec3 base, vec4 paint, float ao,
+                vec4 flame, vec3 mirror, float rim) {
+  float x = abs(world.x), y = world.y, z = world.z;
+  vec3 ray = flame.xyz-world;
+  float distance2 = max(dot(ray,ray),.0001);
+  vec3 incident = ray*inversesqrt(distance2);
+  float flux = flame.w/(.34+distance2);
+  vec3 color = base;
+  float firebox = (1.-smoothstep(.67,.84,max(x,1.47*abs(y-.48))))*(1.-smoothstep(.52,.61,z));
+  float bounce = .079*flux+.012*power+.006*coals;
+  if (z < -.5 && firebox > 0.) {
+    vec2 p = (world.xy-vec2(0.,.5))/(1.-z/3.1)+vec2(0.,.5);
+    bounce += .35*textureLod(irradianceMap,vec2(.5625*p.x+.5,p.y),0.).r;
+  }
+  float spill = 1.-smoothstep(.7,1.08,x);
+  float key = bounce+(.09+.38*firebox)*flux*sat(dot(n,incident));
+  key = key*(.49+.41*spill)+.022*flux*spill;
+  vec3 direct = vec3(1.,.57,.25)*key;
+  if (paint.a>.01) {
+    // The upper layers of the heap take their heat from the live coals.
+    vec2 bed = vec2(world.x/1.29+.5,.55-.019*z/.074);
+    vec4 ember = textureLod(emberBed,bed,0.);
+    float heat = coals*(.20+.62*ember.r+.99*smoothstep(.087,.55,ember.a));
+    direct = mix(direct,vec3(heat*2.),paint.a);
+  }
+  color += paint.rgb*direct;
+  color += vec3(.17,.05,.007)*flux*pow(sat(dot(mirror,incident)),24.)*ao;
+  if (mirror.z < -.13 && z > .01) {
+    vec2 hit = world.xy-mirror.xy*z/mirror.z;
+    if (abs(hit.x) < .82 && hit.y > 0. && hit.y < 1.) {
+      float hot = dot(textureLod(field,toUV(hit),3.6).rgb,vec3(.67,.76,.83));
+      float fade = smoothstep(.01,.08,z)*(1.-smoothstep(-.30,-.13,mirror.z));
+      color += hot*vec3(.33,.121,.032)*(.51+rim*.50)*fade*ao;
+    }
+  }
+  // Light grazing the inside return of the arch and the polished floor.
+  float jamb = (1.-smoothstep(.0,.025,abs(x-.666))) * smoothstep(.42,.55,z)
+    * (1.-smoothstep(.56,.59,z)) * (1.-smoothstep(.61,.76,y));
+  color += vec3(1.,.29,.049)*flux*jamb*.068;
+  if (!reflected && y<.008 && n.y>.15) {
+    float w = 1.-z/3.1;
+    vec2 p = (world.xy+vec2(0.,.5*(w-1.)))/w;
+    vec2 q = vec2(.5+p.x/3.104,.75+2.5*p.y);
+    vec2 blur = vec2(.0015,.01+.023*sat(-p.y*3.));
+    vec3 image = .46*textureLod(floorMirror,q,0.).rgb +
+      .27*(textureLod(floorMirror,q+blur,0.).rgb+textureLod(floorMirror,q-blur,0.).rgb);
+    float gloss = .25+.45*rim;
+    color = .29*color + gloss*image*vec3(1.,.75,.58)*ao;
+    color += vec3(1.,.48,.09)*image.r*image.g*.79;
+  }
+  return color;
+}`
+
+const screenVertex = `
+out vec2 uv;
+flat out vec4 a;
+flat out vec4 b;
+flat out vec4 c;
+void main() {
+  uv = vec2((gl_VertexID << 1) & 2,gl_VertexID & 2);
+  gl_Position = vec4(uv*2.-1.,0.,1.);
+  a = firelight(0);
+  b = firelight(1);
+  c = firelight(2);
+}`
+
+const lightStatic = `
+in vec2 uv;
+flat in vec4 a;
+flat in vec4 b;
+flat in vec4 c;
+uniform sampler2D stillColor;
+uniform sampler2D stillPaint;
+uniform sampler2D stillNormal;
+${lighting}
+out vec4 result;
+void main() {
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  vec4 base = texelFetch(stillColor,pixel,0);
+  vec4 paint = texelFetch(stillPaint,pixel,0);
+  vec4 normal = texelFetch(stillNormal,pixel,0);
+  // Reconstruct the same position and clip depth as the original mesh,
+  // including the virtual camera under the floor for the reflection.
+  float z = 2.5*base.a-.85;
+  float w = 1.-z/3.1;
+  vec2 p = reflected ? (uv-vec2(.5,.75))*vec2(3.104,.4) : view(uv);
+  vec3 world = vec3(p.x*w,(reflected ? -1. : 1.)*((p.y-.5)*w+.5),z);
+  vec3 n = normalize(normal.rgb*2.-1.);
+  vec3 eye = normalize(vec3(0.,reflected ? -.5 : .5,3.1)-world);
+  vec3 mirror = reflect(-eye,n);
+  float rim = sq(1.-sat(dot(n,eye)));
+  vec4 flame = mix(b,world.x < 0. ? a : c,sat(abs(world.x)*2.9));
+  vec3 color = illuminate(world,n,base.rgb,paint,normal.a,flame,mirror,rim);
+  gl_FragDepth = .5-.09*z/w;
+  result = vec4(color,sat((z+.65)/1.4));
+}`
+
 const fragment = `
 in vec3 world;
 in vec3 face;
@@ -711,11 +812,22 @@ in vec4 dye;
 flat in vec4 style;
 flat in vec4 flame;
 in float shelter;
-uniform sampler2D irradianceMap;
 uniform sampler2D toyContact;
-uniform sampler2D floorMirror;
-uniform bool reflected;
+uniform int layer;
+${lighting}
 out vec4 result;
+
+// Only stationary pieces enter the three layers. Keep the ambient
+// appearance, light response and true surface orientation separately.
+void surface(vec3 base, vec4 paint, vec3 n, float ao, vec3 mirror, float rim) {
+  if (layer == 1) result = vec4(base,(world.z+.85)/2.5);
+  else if (layer == 2) result = paint;
+  else if (layer == 3) result = vec4(.5*n+.5,ao);
+  else {
+    vec3 color = illuminate(world,n,base,paint,ao,flame,mirror,rim);
+    result = vec4(color*shelter,sat((world.z+.65)/1.4));
+  }
+}
 
 float contact() {
   if (style.z == 1. && style.x == 7.) {
@@ -746,11 +858,6 @@ void main() {
   vec3 n = normalize(normal);
   vec3 eye = normalize(vec3(0.,reflected ? -.5 : .5,3.1) - world);
   vec3 mirror = reflect(-eye,n);
-  vec3 toFire = flame.xyz - world;
-  float distance2 = dot(toFire,toFire);
-  vec3 incident = toFire * inversesqrt(max(distance2,.0001));
-  float incidence = sat(dot(n,incident));
-  float flux = flame.w / (.34+distance2);
   // Filter the thin studio reflection and printed rings at pixel scale.
   float bandWidth = max(.035,.62*fwidth(mirror.y));
   float radial = 0.;
@@ -758,20 +865,11 @@ void main() {
   float x = abs(world.x);
   float y = world.y;
   float z = world.z;
-  float opening = 1. - smoothstep(.67,.84,max(x,1.47*abs(y-.48)));
-  float firebox = opening * (1. - smoothstep(.52,.61,z));
   float dark = .093+.91*smoothstep(-.62,.56,z);
-  // The surrounding masonry gets a softer wash from the opening.
-  float bounce = .079*flux + .012*power + .006*coals;
-  if (z < -.5 && firebox > 0.) {
-    vec2 p = (world.xy-vec2(0.,.5))/(1.-z/3.1)+vec2(0.,.5);
-    bounce += .35*textureLod(irradianceMap,vec2(.5625*p.x+.5,p.y),0.).r;
-  }
   float fill = sat(dot(n,vec3(-.49,.72,.47)));
   float facing = sat(dot(n,eye));
   float ambient = dark*(.15+.50*fill+.18*facing);
   ambient *= 1. - .47*smoothstep(1.18,2.37,length(vec2(x,.69*(y-.65))));
-  vec3 key = vec3(1.,.57,.25)*(bounce + (.09+.38*firebox)*flux*incidence);
   if (tile) {
     // The lip of the mantel shades the upper courses. Falloff into the
     // recesses makes the opening the main source of light on the jambs.
@@ -779,8 +877,6 @@ void main() {
     float shadow = 1.-.49*smoothstep(.79,1.16,y)*recess*(1.-smoothstep(.55,.655,z));
     float spill = 1.-smoothstep(.7,1.08,x);
     ambient *= shadow*(.96+.079*dye.a)*(.84+.19*spill);
-    key *= .49+.41*spill;
-    key += vec3(.022,.012,.004)*flux*spill;
   }
   vec3 albedo = dye.rgb;
   if (!tile && style.x == 7.) {
@@ -795,7 +891,7 @@ void main() {
     ambient += .08 + .465*cap;
     albedo *= mix(vec3(.72,.64,.56),vec3(1.,1.,1.),cap);
   }
-  vec3 base = albedo * (ambient * vec3(1.,1.02,1.09) + key);
+  vec3 base = albedo*ambient*vec3(1.,1.02,1.09);
   // Two softbox reflections define the gloss of the molded plastic.
   // Use the live flame field for highlights along the floor and edges.
   float rim = sq(1.-facing);
@@ -818,15 +914,6 @@ void main() {
     spec = dark * fresnel * (1.01+polish*(1.72*window+2.22*left+1.82*stripe));
   }
   vec3 shine = vec3(1.,.90,.86)*spec*min(1.,.43+1.5*ambient);
-  shine += vec3(.18,.058,.009)*flux*pow(sat(dot(mirror,incident)),24.);
-  if (mirror.z < -.13 && z > .01) {
-    vec2 hit = world.xy - mirror.xy*z/mirror.z;
-    if (abs(hit.x) < .82 && hit.y > 0. && hit.y < 1.) {
-      float hot = dot(textureLod(field,toUV(hit),3.6).rgb,vec3(.67,.76,.83));
-      float fade = smoothstep(.01,.08,z)*(1.-smoothstep(-.30,-.13,mirror.z));
-      shine += hot*vec3(.36,.149,.045)*(.51+rim*.5)*fade;
-    }
-  }
   if (!tile && style.z == 4.) {
     // The thick lip catches more of the light inside a clear round plate.
     float pin = smoothstep(.195,.209,local.y);
@@ -840,12 +927,12 @@ void main() {
     lit *= vec3(1.-.31*depth,1.-.78*depth,1.);
     // Temper broad reflections when a flat cap faces the softbox.
     float gloss = 1.-.86*smoothstep(.97,.999,abs(height));
-    vec3 color = base*.38 + shine*(1.42*gloss) + lit*dye.a*lensing;
+    vec3 color = lit*dye.a*lensing;
     color += vec3(1.,.38,.018)*dye.a*pow(sat(dot(n,normalize(vec3(.42,.033,1.)))),56.);
     color += vec3(1.,.68,.22)*dye.a*(.41*band*rim+.48*strip*gloss+.29*pow(r,10.)*band);
     color += vec3(.9,.42,.07)*dye.a*pow(facing,6.)*max(.0,height)*band;
-    color *= .52+.48*smoothstep(.0,.31,local.y+halfSize.y);
-    result = vec4(color,sat((z+.65)/1.4));
+    float strength = .52+.48*smoothstep(.0,.31,local.y+halfSize.y);
+    surface((base*.38 + shine*(1.42*gloss))*strength,vec4(.5*color*strength,1.),n,1.,mirror,rim);
     return;
   }
   float ao = style.y*contact();
@@ -875,26 +962,8 @@ void main() {
   color *= vec3(.92,.81,.72);
   if (!tile && style.x == 7.) {
     color *= .85+.40*smoothstep(-.46,.56,n.y);
-    color += vec3(.33,.073,.008)*flux*rim*(1.-facing);
   }
-  if (tile) {
-    // Light grazing the inside return of the arch.
-    float jamb = (1.-smoothstep(.0,.025,abs(x-.666))) * smoothstep(.42,.55,z)
-      * (1.-smoothstep(.56,.59,z)) * (1.-smoothstep(.61,.76,y));
-    color += vec3(1.,.29,.049)*flux*jamb*.068;
-  }
-  if (tile && style.x == 6. && n.y > .15) {
-    float w = 1.-z/3.1;
-    vec2 p = (world.xy+vec2(0.,.5*(w-1.)))/w;
-    vec2 q = vec2(.5+p.x/3.104,.75+2.5*p.y);
-    vec2 blur = vec2(.0015,.01+.023*sat(-p.y*3.));
-    vec3 image = .46*textureLod(floorMirror,q,0.).rgb +
-      .27*(textureLod(floorMirror,q+blur,0.).rgb+textureLod(floorMirror,q-blur,0.).rgb);
-    float gloss = .25+.45*rim;
-    color = .29*color + gloss*image*vec3(1.,.75,.58)*ao;
-    color += vec3(1.,.48,.09)*image.r*image.g*.79;
-  }
-  result = vec4(color*shelter,sat((z+.65)/1.4));
+  surface(color,vec4(albedo*ao*vec3(.92,.81,.72),0.),n,ao,mirror,rim);
 }`
 
 // Framing crops a fixed perspective. Store the projected extents once.
@@ -990,6 +1059,15 @@ export class ToyHearth {
     this.pile = blockPile
     this.supports = new BlockSupports()
     this.sources = [1.95,1.95,1.31,1.31,1.48,1.31,1.31]
+    this.relight = program(gl,screenVertex,lightStatic)
+    // The brick rooms use these same texture units for their surfaces.
+    this.units = [5,12,14]
+    gl.useProgram(this.relight.handle)
+    gl.uniform1i(this.relight.stillColor,this.units[0])
+    gl.uniform1i(this.relight.stillPaint,this.units[1])
+    gl.uniform1i(this.relight.stillNormal,this.units[2])
+    this.allocate = target
+    this.layers = [[],[]]
     this.gl = gl
     this.lens = new Float32Array(4)
     const pieces = model()
@@ -997,6 +1075,13 @@ export class ToyHearth {
     const boxes = []
     for (let i=0; i<pieces[0].length; i+=16) boxes.push(pieces[0].slice(i,i+16))
     pieces[0] = boxes.sort((a,b)=>b[2]-a[2]).flat()
+    const logs = [], rounds = []
+    for (let i=0; i<pieces[1].length; i+=16) {
+      const list = pieces[1][i+3] ? logs : rounds
+      list.push(...pieces[1].slice(i,i+16))
+    }
+    this.moving = upload(gl,1,logs)
+    pieces[1] = rounds
     const parts = pieces.map((list,i)=>upload(gl,i,list))
     this.parts = [parts[1],parts[3],parts[2],parts[0],parts[4]]
     this.contact = gl.createTexture()
@@ -1020,13 +1105,24 @@ export class ToyHearth {
     const lens = renderer.lens
     for (let j=0;j<4;j++) {
       if (lens[j] === this.lens[j]) continue
+      this.still = 0
       this.lens.set(lens)
       for (const part of this.parts) part.frame(lens)
       break
     }
+    if (renderer.surface !== this.surface) {
+      this.releaseLayers()
+      this.surface = renderer.surface
+      this.direct = this.surface.width*this.surface.height > 4194304
+    }
+    // Keep drawing directly through a pan or zoom. Once the camera rests,
+    // capture one layer per frame, using the same MSAA as the visible mesh.
+    // In a tight crop the logs fill the screen and the few remaining parts
+    // are cheaper to draw than a full-screen light pass.
+    if (!this.direct && lens[0]*lens[1] > .91 && this.still < 6) this.still++
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.CULL_FACE)
-    renderer.use(this.tiles)
+    if (this.still < 6) renderer.use(this.tiles)
     renderer.use(pass)
     gl.uniform4fv(pass.logs,renderer.sections.data)
     // A point on the floor at the rear wall projects to y = .0759.
@@ -1035,20 +1131,78 @@ export class ToyHearth {
       gl.cullFace(gl.FRONT)
       gl.bindFramebuffer(gl.FRAMEBUFFER,reflection.fb)
       gl.viewport(0,0,reflection.width,reflection.height)
-      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
-      this.drawPieces(true)
+      this.lit(renderer,true)
       gl.cullFace(gl.BACK)
       gl.viewport(0,0,renderer.surface.width,renderer.surface.height)
       gl.bindFramebuffer(gl.FRAMEBUFFER,renderer.surface.fb)
     }
-    gl.clear(gl.DEPTH_BUFFER_BIT)
-    this.drawPieces()
+    this.lit(renderer,false)
     gl.bindVertexArray(null)
     gl.disable(gl.CULL_FACE)
     gl.disable(gl.DEPTH_TEST)
   }
 
-  drawPieces(reflected=false) {
+  lit(renderer,reflected) {
+    const {gl,pass,relight,moving,units} = this
+    const dst = reflected ? this.reflection : renderer.surface
+    const {width,height} = dst
+    const cache = this.layers[Number(reflected)]
+    if (this.still >= 3 && this.still <= 5) {
+      const index = this.still-3
+      if (!cache[index]) {
+        gl.activeTexture(gl.TEXTURE5)
+        try {
+          cache[index] = this.allocate(gl,width,height,false,gl.RGBA8)
+        } catch {
+          this.releaseLayers()
+          this.direct = true
+        }
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindFramebuffer(gl.FRAMEBUFFER,dst.fb)
+      }
+      if (cache[index]) {
+        gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+        this.drawPieces(reflected,index+1)
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,cache[index].fb)
+        gl.blitFramebuffer(0,0,width,height,0,0,width,height,gl.COLOR_BUFFER_BIT,gl.NEAREST)
+        gl.bindFramebuffer(gl.FRAMEBUFFER,dst.fb)
+      }
+    }
+
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+    if (this.still >= 5) {
+      for (let i=0; i<3; i++) {
+        gl.activeTexture(gl.TEXTURE0+units[i])
+        gl.bindTexture(gl.TEXTURE_2D,cache[i].tex)
+      }
+      gl.activeTexture(gl.TEXTURE0)
+      renderer.use(relight)
+      gl.uniform1i(relight.reflected,reflected)
+      gl.uniform1i(relight.floorMirror,reflected ? 0 : 19)
+      gl.bindVertexArray(null)
+      if (reflected) gl.cullFace(gl.BACK)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+      if (reflected) gl.cullFace(gl.FRONT)
+    }
+
+    // Logs still move, split, cast contact shadows and darken independently.
+    gl.useProgram(pass.handle)
+    gl.uniform1i(pass.reflected,reflected)
+    gl.uniform1i(pass.layer,0)
+    gl.uniform1i(pass.floorMirror,reflected ? 0 : 19)
+    this.drawPart(moving,reflected)
+    if (this.still < 5) this.drawPieces(reflected,0)
+  }
+
+  drawPart(part,reflected) {
+    const gl = this.gl
+    gl.bindVertexArray(part.vao)
+    const proxy = reflected && part.proxy
+    gl.drawElementsInstanced(gl.TRIANGLES,proxy || part.count,gl.UNSIGNED_SHORT,
+      proxy ? 2*part.count : 0,reflected ? part.mirror : part.instances)
+  }
+
+  drawPieces(reflected,layer) {
     const {gl} = this
     let active
     for (const part of this.parts) {
@@ -1058,7 +1212,8 @@ export class ToyHearth {
         active = pass
         gl.useProgram(pass.handle)
         gl.uniform1i(pass.reflected,reflected)
-        if (pass.floorMirror) gl.uniform1i(pass.floorMirror,reflected ? 0 : 19)
+        gl.uniform1i(pass.layer,layer)
+        gl.uniform1i(pass.floorMirror,reflected ? 0 : 19)
       }
       if (part === this.parts[4]) {
         // Preserve the nearest surface depth in alpha for the gas pass.
@@ -1066,15 +1221,23 @@ export class ToyHearth {
         gl.blendColor(0,0,0,.72)
         gl.blendFuncSeparate(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA,gl.ONE,gl.ZERO)
       }
-      gl.bindVertexArray(part.vao)
-      const proxy = reflected && part.proxy
-      gl.drawElementsInstanced(gl.TRIANGLES,proxy || part.count,gl.UNSIGNED_SHORT,
-        proxy ? 2*part.count : 0,reflected ? part.mirror : part.instances)
+      this.drawPart(part,reflected)
     }
     gl.disable(gl.BLEND)
   }
 
+  releaseLayers() {
+    this.still = 0
+    for (const cache of this.layers) {
+      for (const layer of cache) layer.release()
+      cache.length = 0
+    }
+  }
+
   release() {
+    this.releaseLayers()
+    this.moving.release()
+    this.gl.deleteProgram(this.relight.handle)
     this.reflection.release()
     for (const part of this.parts) part.release()
     this.gl.deleteTexture(this.contact)

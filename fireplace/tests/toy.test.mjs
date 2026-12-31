@@ -91,8 +91,8 @@ test('the floor mirror draws only the visible prefix of each instance buffer', (
   const toy = new ToyHearth(gl,()=>({}),()=>({release(){}}))
   const renderer = {use(){},sections:{},lens:[20,20,-10,-10],surface:{}}
   toy.draw(renderer)
-  const direct = draws.splice(-5)
-  assert.equal(direct.length,5)
+  const direct = draws.splice(-6)
+  assert.equal(direct.length,6)
   assert.ok(draws.length>0 && draws.length<direct.length)
   const reflected = new Map(draws)
   for (const [index,count] of direct) {
@@ -107,12 +107,56 @@ test('the floor mirror draws only the visible prefix of each instance buffer', (
   for (const [index,count] of draws) assert.ok(count <= uploaded[index].length/16)
   const total = items => items.reduce((n,[,count]) => n+count,0)
   assert.ok(total(draws) < .7*total(direct))
-  assert.ok(draws.find(([i])=>i === 1)[1] >= 40)
+  assert.ok(draws.find(([i])=>i === 0)[1] === 40)
   draws.length = 0
   renderer.lens = [20,20,-10,-10]
   toy.draw(renderer)
-  assert.deepEqual(draws.slice(-5),direct)
+  assert.deepEqual(draws.slice(-6),direct)
   toy.release()
+})
+
+test('stationary Blocks reuse geometry and keep lighting and logs live in both views', () => {
+  let meshes = 0, lights = 0, copies = 0, live = 0, fail = false
+  const gl = new Proxy({
+    drawElementsInstanced() { meshes++ },
+    drawArrays() { lights++ },
+    blitFramebuffer() { copies++ }
+  },{get(object,name) { return object[name] ?? (()=>{}) }})
+  const toy = new ToyHearth(gl,()=>({}),(gl,width,height)=>{
+    if (fail) throw Error('No more render targets')
+    live++
+    return {width,height,release(){live--}}
+  })
+  const r = {use(){},sections:{},lens:new Float32Array([3,1.75,-1.5,-.25]),surface:{width:1920,height:1080}}
+  const draw = n => {
+    meshes = lights = copies = 0
+    for (let i=0; i<n; i++) toy.draw(r)
+    return [meshes,lights,copies]
+  }
+  draw(2)
+  assert.equal(live,1)
+  draw(3)
+  assert.equal(copies,6)
+  assert.equal(live,7)
+  assert.deepEqual(draw(4),[8,8,0])
+  r.lens[2] += .01
+  assert.ok(draw(1)[0] > 2)
+  assert.equal(lights,0)
+  draw(4)
+  assert.equal(copies,6)
+  assert.equal(live,7)
+  assert.deepEqual(draw(1),[2,2,0])
+  r.surface = {width:960,height:540}
+  draw(1)
+  assert.equal(live,1)
+  draw(2)
+  assert.equal(live,3)
+  fail = true
+  assert.ok(draw(8)[0] > 16)
+  assert.equal(copies,0)
+  assert.equal(live,1)
+  toy.release()
+  assert.equal(live,0)
 })
 
 test('every round log has a joint where its two sections separate', () => {

@@ -89,6 +89,9 @@ function target(gl, width, height, depth, flatFormat, maxLevel) {
     gl.generateMipmap(gl.TEXTURE_2D)
   }
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.deleteFramebuffer(fb)
+    if (rb) gl.deleteRenderbuffer(rb)
+    gl.deleteTexture(tex)
     throw Error('Could not allocate a render target')
   }
   return {
@@ -446,7 +449,8 @@ export class Renderer {
     }
     this.walls.count = mesh.indices.length
     gl.activeTexture(gl.TEXTURE14)
-    this.depthMap ??= texture(gl,false,false)
+    if (this.depthMap) gl.bindTexture(gl.TEXTURE_2D,this.depthMap)
+    else this.depthMap = texture(gl,false,false)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,mesh.width,mesh.height,0,gl.RED,gl.UNSIGNED_BYTE,mesh.heights)
@@ -472,6 +476,7 @@ export class Renderer {
         this.toy ??= new assets.ToyHearth(gl,program,target)
         this.relief?.release(gl)
       } else {
+        this.toy?.releaseLayers()
         gl.activeTexture(gl.TEXTURE5)
         gl.bindTexture(gl.TEXTURE_2D, this.surround)
         this.upload(assets[0])
@@ -498,6 +503,7 @@ export class Renderer {
       this.color = null
     }
     if (w !== this.surface?.width || h !== this.surface.height || !!this.surface.resolve !== (mode === 'msaa')) {
+      this.toy?.releaseLayers()
       this.surface?.release()
       this.surface = mode === 'msaa' ? multisampleSurface(gl,w,h,this.samples) : null
       if (!this.surface) {
