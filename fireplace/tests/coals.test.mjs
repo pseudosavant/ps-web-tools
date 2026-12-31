@@ -80,6 +80,37 @@ test('falling fragments expose a few chips and leave warmth after the flash', ()
   assert.ok(bed.ash.every((v,k)=>warmed.includes(k) || v===ash[k]))
 })
 
+test('chips burn down faster under a hot log and fresh debris refills only the impact site', () => {
+  const {bed,near,far,axis,advance} = setup()
+  const before = bed.data.slice()
+  assert.ok(bed.loss.every(v=>v===0))
+  advance(45)
+  const warm = bed.loss[near]
+  assert.ok(warm>bed.loss[far] && bed.loss[far]>0)
+  assert.equal(bed.data[near*4+3],Math.round(255*warm))
+  const undisturbed = bed.loss[far]
+  bed.scatter(axis,.5,.85)
+  assert.equal(bed.loss[near],warm)
+  advance(.5)
+  assert.ok(bed.loss[near] < warm*.72)
+  assert.ok(bed.loss[far]>=undisturbed)
+  bed.ready = false
+  advance(0)
+  assert.deepEqual(bed.data,before)
+})
+
+test('consumption follows burn time and stops on a cold hearth', () => {
+  const a = setup(), b = setup()
+  a.advance(9,10)
+  b.advance(90)
+  assert.deepEqual(a.bed.loss,b.bed.loss)
+  b.fire.coals = 0
+  b.advance(300)
+  assert.deepEqual(a.bed.loss,b.bed.loss)
+  a.advance(60000)
+  assert.ok(a.bed.loss.every(v=>v>=0 && v<=1))
+})
+
 test('stoking sweeps away dust and restart leaves no stale hot spots', () => {
   const {bed,fire,axis,advance,near} = setup()
   const before = bed.data.slice()

@@ -147,6 +147,7 @@ uniform vec4 cutProfile; // check angles and lengths for wood, w = 3 for iron, 4
 uniform vec4 wood;
 uniform sampler2D charcoal;
 uniform sampler2D clinker;
+uniform sampler2D emberBase;
 uniform vec4 logs[28];
 uniform float cuts[7];
 uniform int piece;
@@ -207,12 +208,24 @@ void main() {
     st = tex;
     radial = vec3(0.);
     occlusion = 1.;
-    if (tex.x < -.5) {
-      float shade = textureLod(clinker,vec2(pos.x/1.29+.5,.55-pos.z),3.).g;
-      world.y += .016*(.42-shade)*(1.-smoothstep(.8,1.,tex.z));
-    } else if (cutProfile.w > 3.5) {
-      radial = vec3(tex.y,sqrt(max(0.,1.-dot(tex.yz,tex.yz))),tex.z);
-      st.y = radial.y;
+    if (cutProfile.w > 3.5) {
+      vec2 bed = vec2(pos.x/1.29+.5,.55-pos.z);
+      float loss = textureLod(emberBase,bed,0.).a;
+      if (tex.x < -.5) {
+        // Let more light out of the seams as the chips above recede.
+        float shade = textureLod(clinker,bed,3.).g;
+        st.x += (-1.-st.x)*.49*loss;
+        world.y += .016*(.42-shade)*(1.-smoothstep(.8,1.,tex.z));
+      } else {
+        radial = vec3(tex.y,sqrt(max(0.,1.-dot(tex.yz,tex.yz))),tex.z);
+        st.y = radial.y;
+        // Keep the original height for the chip's charred surface.
+        // Stagger the settling and leave some crowns above the ash.
+        st.z = pos.y;
+        float delay = 1.37*fract(tex.x*47.1);
+        float sink = smoothstep(delay,delay+.255,loss);
+        world.y = max(.080,pos.y-(.005+.011*fract(tex.x*83.27))*sink);
+      }
     }
   } else {
     float cut = cuts[piece];
@@ -344,7 +357,7 @@ void main() {
     // These chips have the same cracked skin as the parent wood.
     // Tilt the grain to leave a continuous pattern over the crown.
     float bias = (fract(st.x*47.1)-.5)*2.1;
-    vec2 face = mat2(1.,bias,-bias,1.)*(world.xz*vec2(.97,1.72) + world.y*vec2(.67,-1.77));
+    vec2 face = mat2(1.,bias,-bias,1.)*(world.xz*vec2(.97,1.72) + st.z*vec2(.67,-1.77));
     vec2 crustUV = face + st.x*vec2(.87,.19) + .012*ash.zw + .004*grain;
     vec4 plate = textureGrad(charcoal,fract(crustUV),dFdx(face),dFdy(face));
     float recess = 1.-.86*dust*top;

@@ -64,6 +64,7 @@ export class CoalBed {
     this.height = height
     this.data = new Uint8Array(size*4)
     this.heat = new Float32Array(size)
+    this.loss = new Float32Array(size)
     this.ash = new Float32Array(size)
     this.flash = new Float32Array(size)
     this.flux = new Float32Array(size)
@@ -144,6 +145,7 @@ export class CoalBed {
     const warm = follow(burn.burnStep,8)
     const cool = follow(burn.burnStep,29)
     const settle = follow(burn.burnStep,68)
+    const erosion = follow(burn.burnStep,165)*fire.coals
     const clear = follow(dt,.8)*fire.boost
     const fade = Math.exp(-dt*1.57)
     for (let k=0; k<size; k++) {
@@ -151,11 +153,18 @@ export class CoalBed {
       const target = clamp(.13+.15*fire.fire+.82*exposed+.24*fire.boost)
       const dust = clamp(.19+.58*(1-target)+.09*fire.coals)
       if (!this.ready) {
+        this.loss[k] = 0
         heat[k] = target
         ash[k] = dust
         flash[k] = 0
       } else {
         heat[k] += (target-heat[k])*(target>heat[k] ? warm : cool)
+        // Slow consumption follows the core. The fast glow of
+        // a passing flame never moves the surface.
+        const burnRate = clamp(1.64*(heat[k]-.14))
+        this.loss[k] += (1-this.loss[k])*erosion*burnRate
+        // New debris gradually covers a sunken patch on landing.
+        this.loss[k] *= 1-flash[k]*(1-fade)
         ash[k] += (dust-ash[k])*settle
         ash[k] *= 1-clear*(.16+.48*exposed)
         flash[k] *= fade
@@ -163,7 +172,7 @@ export class CoalBed {
       data[k*4] = Math.round(255*heat[k])
       data[k*4+1] = Math.round(255*ash[k])
       data[k*4+2] = Math.round(255*flash[k])
-      data[k*4+3] = Math.round(255*exposed)
+      data[k*4+3] = Math.round(255*this.loss[k])
     }
     this.ready = true
   }
