@@ -336,7 +336,16 @@ export class Renderer {
     this.lightField = program(gl, vertex, lightField)
     this.measure = program(gl, vertex, measure)
     this.illumination = program(gl, vertex, illumination)
-    this.solid = program(gl, solidVertex, solid)
+    // Fix the material at link time. Iron and coals can then drop the
+    // wood's gas probes, contact loop and bark texture calculations.
+    const surface = kind => {
+      const flags = `const bool isWood = ${kind === 'wood'};\n`
+        + `const bool isCoal = ${kind === 'coal'};\n`
+      return program(gl,flags+solidVertex,flags+solid)
+    }
+    this.solid = surface('wood')
+    this.iron = surface('iron')
+    this.cinders = surface('coal')
     this.radiance = program(gl, vertex, radiance)
     this.occupied = program(gl,vertex,occupied)
     this.highlights = program(gl, vertex, highlights)
@@ -443,8 +452,8 @@ export class Renderer {
   buildRoom(mineral) {
     const gl = this.gl
     this.relief ??= new Relief(gl,program,mineral)
-    // Keep the mineral grain separate from the gas volume. Iron
-    // and wood share a program that samples both in the same draw.
+    // The room and grate share this texture. Blocks reuses its slot
+    // for the contact shadows between the plastic pieces.
     gl.activeTexture(gl.TEXTURE0+slots.mineral)
     gl.bindTexture(gl.TEXTURE_2D,this.relief.grain)
     const mesh = architecture(this.scene)
@@ -870,13 +879,13 @@ export class Renderer {
     }
     gl.enable(gl.DEPTH_TEST)
     gl.bindVertexArray(this.models.vao)
-    this.use(solid)
-    gl.uniform4fv(solid.logs,this.sections.data)
     // Draw the grate and visible wood before shading the bed beneath it.
     const bars = this.parts[pile.length], bed = this.parts[pile.length+1]
-    gl.uniform4f(solid.cutProfile,0,0,0,3)
+    this.use(this.iron)
     gl.enable(gl.CULL_FACE)
     gl.drawElements(gl.TRIANGLES,bars.count,gl.UNSIGNED_SHORT,bars.offset)
+    this.use(solid)
+    gl.uniform4fv(solid.logs,this.sections.data)
     for (const i of woodOrder) {
       const part = this.parts[i]
       const log = state.logs[i]
@@ -887,7 +896,7 @@ export class Renderer {
       const count = this.sections.cuts[i] === 1 ? part.intact : part.count
       gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,part.offset)
     }
-    gl.uniform4f(solid.cutProfile,0,0,0,4)
+    this.use(this.cinders)
     gl.drawElements(gl.TRIANGLES,bed.count,gl.UNSIGNED_SHORT,bed.offset)
     gl.disable(gl.CULL_FACE)
     gl.bindVertexArray(null)

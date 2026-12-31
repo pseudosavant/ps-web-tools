@@ -268,7 +268,7 @@ void main() {
 export const solidVertex = barkCoordinates + bedBounce + `
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 tex;
-uniform vec4 cutProfile; // check angles and lengths for wood, w = 3 for iron, 4 for the bed
+uniform vec4 cutProfile; // angles and lengths of drying checks in the wood
 uniform vec4 wood;
 uniform sampler2D charcoal;
 uniform sampler2D clinker;
@@ -327,13 +327,13 @@ float contact(vec3 p,vec3 normal,int id,float broken) {
 void main() {
   fireSide = vec3(0.);
   thermalX = 0.;
-  if (cutProfile.w > 2.5) {
+  if (!isWood) {
     world = pos;
     local = vec2(0.);
     st = tex;
     radial = vec3(0.);
     occlusion = 1.;
-    if (cutProfile.w > 3.5) {
+    if (isCoal) {
       vec2 bed = vec2(pos.x/1.29+.5,.55-pos.z);
       float loss = textureLod(emberBase,bed,0.).a;
       if (tex.x < -.5) {
@@ -401,7 +401,7 @@ void main() {
   }
   // Interpolate the coal light over the metal and wood. Higher
   // faces receive light from a much larger area of the bed.
-  if (cutProfile.w < 3.5) {
+  if (!isCoal) {
     float weight = 1.-smoothstep(.18,.51,world.y);
     fireSide.z = mix(coals,fromBed(world.xz*vec2(.96,.82)),weight);
   }
@@ -426,7 +426,7 @@ in float occlusion;
 in vec3 fireSide;
 in vec4 nearest;
 out vec4 result;
-uniform vec4 cutProfile; // check angles and lengths for wood, w = 3 for iron, 4 for the bed
+uniform vec4 cutProfile; // angles and lengths of drying checks in the wood
 uniform vec4 wood; // fracture coordinate, temperature, settling, seed
 uniform sampler2D charcoal;
 uniform sampler2D timber;
@@ -446,7 +446,7 @@ void main() {
   vec3 direction = toGas * inversesqrt(max(.0001,dot(toGas,toGas)));
   float lamp = .22 * power + .103 * coals + .55 * nearest.w;
   vec3 fireColor = vec3(1.,.49,.19);
-  if (cutProfile.w > 3.5) {
+  if (isCoal) {
     // Anchor the changing light to the topography of the bed.
     vec2 bed = vec2(world.x/1.29+.5,.55-world.z);
     vec4 ash = noise4(world.xz * vec2(5.,6.));
@@ -511,7 +511,7 @@ void main() {
     result = vec4(color,(world.z+.65)/1.4);
     return;
   }
-  if (cutProfile.w > 2.5) {
+  if (!isWood) {
     // Keep pitting attached to the forged surface as the view moves.
     // Turn the hammer marks off the axes and break up their edges.
     vec2 metal = mat2(.8,-.6,.6,.8)*(world.xy+world.z*vec2(.57,.79));
