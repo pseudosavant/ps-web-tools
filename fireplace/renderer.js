@@ -319,7 +319,8 @@ export class Renderer {
     this.requested = this.scene = this.settings.scene
     const blocks = this.scene === 'toy'
     const bitmaps = Promise.all([image('char'), image('wood'), image('coals'),
-      blocks ? null : image(this.scene), blocks ? null : image(this.scene+'-wide')])
+      blocks ? null : image(this.scene), blocks ? null : image(this.scene+'-wide'),
+      blocks ? null : image('mineral')])
     this.plume = program(gl, vertex, advect)
     this.volume = program(gl,vertex,volume)
     this.scorch = program(gl,vertex,scorch)
@@ -360,6 +361,7 @@ export class Renderer {
     const loaded = await bitmaps
     // A restore during image decoding invalidates every previous binding.
     if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
+    const mineral = loaded.pop()
     loaded.forEach((img,i) => {
       gl.activeTexture(i === 4 ? gl.TEXTURE12 : gl.TEXTURE2 + i)
       const handle = texture(gl)
@@ -406,7 +408,7 @@ export class Renderer {
       const { ToyHearth } = await import('./toy.js')
       if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
       this.toy = new ToyHearth(gl,program,target)
-    } else this.buildRoom()
+    } else this.buildRoom(mineral)
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false,null,4)
     gl.activeTexture(gl.TEXTURE16)
@@ -434,9 +436,9 @@ export class Renderer {
     gl.deleteTexture(source)
   }
 
-  buildRoom() {
+  buildRoom(mineral) {
     const gl = this.gl
-    this.relief ??= new Relief(gl,program)
+    this.relief ??= new Relief(gl,program,mineral)
     const mesh = architecture(this.scene)
     if (!this.walls) {
       this.walls = buffers(gl,mesh.vertices,mesh.indices,gl.STATIC_DRAW,3)
@@ -469,7 +471,9 @@ export class Renderer {
     const name = this.requested = this.settings.scene
     if (name === this.scene) return
     const gl = this.gl
-    const load = name === 'toy' ? import('./toy.js') : Promise.all([image(name),image(name+'-wide')])
+    const load = name === 'toy' ? import('./toy.js') : Promise.all([
+      image(name),image(name+'-wide'),this.relief ? null : image('mineral')
+    ])
     return load.then(assets => {
       if (this.settings.scene !== name || this.requested !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
       if (name === 'toy') {
@@ -485,7 +489,7 @@ export class Renderer {
         this.upload(assets[1])
       }
       this.scene = name
-      if (name !== 'toy') this.buildRoom()
+      if (name !== 'toy') this.buildRoom(assets[2])
       this.dirty = true
     }).catch(() => {
       if (this.requested !== name || gl.isContextLost()) return

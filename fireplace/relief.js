@@ -3,7 +3,7 @@ import { vertex } from './flames.js'
 // Exterior and firebox maps share a calibrated 16:9 field. Bake the
 // fine relief on the GPU when the surface changes, never as the fire moves.
 export function atlasSize(quality,maxSize) {
-  const scale = Math.min(maxSize/1672,quality === 'quality' ? 2 : quality === 'balanced' ? 1.5 : .75)
+  const scale = Math.min(maxSize/1672,quality === 'quality' ? 2.4 : quality === 'balanced' ? 2 : .75)
   return [Math.floor(1672*scale),Math.floor(941*scale)]
 }
 
@@ -12,6 +12,7 @@ in vec2 uv;
 out vec4 result;
 uniform sampler2D surround;
 uniform sampler2D exterior;
+uniform sampler2D timber;
 uniform int face;
 uniform int finish;
 uniform vec4 shelf;
@@ -50,7 +51,7 @@ void main() {
   // A narrow profile recovers edges, a wider one picks up rounded faces.
   float ridge = (mid-area)/(.175+area);
   float fine = (luma-mid)/(.175+mid);
-  float h = .56 + .27*clamp(ridge,-.9,.9) + .17*clamp(fine,-.7,.7);
+  float h = .56 + .241*clamp(ridge,-.9,.9) + .12*clamp(fine,-.7,.7);
   float crevice = 1.-smoothstep(-.49,-.085,ridge+.63*fine);
   float joint = 0.;
   if (finish == 0 && face == 0) {
@@ -61,26 +62,58 @@ void main() {
     joint = wall*smoothstep(.537,.68,lime/max(.03,clay))*smoothstep(.14,.48,clay);
     joint *= 1.-within(xy,vec4(265.,377.,230.,432.));
     joint *= 1.-within(xy,vec4(1292.,1403.,230.,432.));
-    h -= joint*.394;
+    joint = mix(joint,smoothstep(.04,.87,joint),.28);
+    h -= joint*.374;
   }
   h -= crevice*.134;
   // Grain follows the beam and foreshortens across the slab. Broken
   // aggregate along a spalled edge has much more relief than smooth iron.
-  vec2 scale = vec2(1.-board*.81,1.+.82*hearth);
-  vec2 rock = pixel*scale;
-  vec4 wear = noise4(rock*.01447);
-  vec4 chips = noise4(rock*.0403+.083*wear.xy);
-  vec4 grit = noise4(mat2(.093,.063,-.063,.093)*rock+.037*chips.zw);
-  float pore = smoothstep(.67,.96,.65*grit.z+.35*chips.w);
-  float rough = (.57+.49*wear.y+.55*joint+.39*crevice)*(1.-.82*polish);
-  float grain = (.039*(chips.z-.5)+.034*(grit.z-grit.a)-.049*pore)*rough;
+  // Unit zero holds the single-channel mineral detail during this pass.
+  // Mix a low-frequency variation into the grain without importing the
+  // direction of the light used to create the texture.
+  vec4 wear = noise4(pixel*.0029);
+  vec4 chips = noise4(pixel*.0103+.021*wear.xy);
+  // Work across the slab and up the jambs in their own coordinates.
+  vec2 slab = vec2(pixel.x,pixel.y*(1.+.76*hearth));
+  vec2 tile = mat2(.92,.39,-.39,.92)*slab*(face == 0 ? .00142 : .00089);
+  tile += .004*wear.xy;
+  float scan = textureLod(field,tile,0.).r;
+  float cluster = textureLod(field,tile,2.65).r;
+  float fleck = scan-cluster + .41*(cluster-.54);
+  float pit = 1.-smoothstep(.20,.415,scan);
+  float rough = (.63+.57*wear.y+.32*joint+.32*crevice)*(1.-.93*polish);
+  float grain = (.037*(chips.z-.5)+.47*fleck-.036*pit)*rough;
+  if (finish == 1) grain *= .78;
+  if (face == 0 && finish == 0) {
+    // Sand in the lime joint has a finer grain than the fired clay.
+    vec2 sandUV = mat2(.63,-1.21,1.21,.63)*tile;
+    float sand = textureLod(field,sandUV,0.).r-textureLod(field,sandUV,2.).r;
+    grain = mix(grain,.39*sand,joint);
+  }
+  if (face == 0) {
+    float beam = board;
+    float brace = 0.;
+    if (finish == 0) {
+      brace = within(xy,vec4(266.,375.,241.,430.))+within(xy,vec4(1293.,1406.,241.,433.));
+      beam += brace;
+    }
+    if (beam > .001) {
+      vec2 along = xy;
+      if (brace > .5) along = xy.yx-vec2(0.,xy.x > 836. ? 1244. : 220.);
+      vec2 uvWood = vec2(.039,.032)+along*vec2(.00059,.00228);
+      float fibre = textureLod(timber,uvWood,0.).g-textureLod(timber,uvWood,2.74).g;
+      grain = mix(grain,.345*fibre,sat(beam));
+    }
+  }
   if (finish == 2) {
     // The grain of the brushed fascia runs across the opening. The
     // back panels are less polished and run vertically into the flue.
     vec2 axis = face == 0 ? pixel : pixel.yx;
-    vec4 lines = noise4(axis*vec2(.0028,.102)+.011*wear.xy);
-    vec4 scratches = noise4(axis*vec2(.0015,.179)+.009*chips.xy);
-    grain += polish*((.041+.035*wear.g)*(lines.z-lines.w)+.033*(scratches.z-.5));
+    vec4 lines = noise4(axis*vec2(.00155,.0217)+.004*wear.xy);
+    vec4 scratches = noise4(axis*vec2(.00074,.0182)+.002*chips.xy);
+    float brushed = textureLod(field,axis*vec2(.000024,.00139),0.).r;
+    grain += polish*((.035+.038*wear.g)*(lines.z-lines.w)+.035*(scratches.z-.5)
+      + .172*(brushed-.54));
     if (face == 0) {
       vec2 inset = min(xy-vec2(460.,386.),vec2(1209.,718.)-xy);
       float rim = min(inset.x,inset.y);
@@ -89,7 +122,13 @@ void main() {
   }
   h += grain;
   // Keep texture contrast out of broad shadows to avoid outlining them.
-  float contrast = .52*fine+.10*ridge+2.83*grain-.151*joint;
+  vec2 dx = vec2(1./1672.,0.);
+  vec2 dy = vec2(0.,1./941.);
+  float band = .25*value(sampleColor(uv-dx,0.)+sampleColor(uv+dx,0.)
+    + sampleColor(uv-dy,0.)+sampleColor(uv+dy,0.));
+  float crisp = clamp((luma-band)/(.13+band),-.17,.18);
+  float contrast = .57*fine+.12*ridge+3.27*grain-.218*joint+(finish == 1 ? .53 : 1.03)*crisp;
+  h += .035*crisp;
   result = vec4(h,.5+clamp(contrast,-.47,.47),polish,.0);
 }`
 
@@ -116,7 +155,16 @@ const finishes = ['brick','stone','steel','stove']
 // The two faces share one mip chain. This array uses unit 2 while the
 // wood shader uses the same unit's independent 2D charcoal binding.
 export class Relief {
-  constructor(gl,program) {
+  constructor(gl,program,mineral) {
+    gl.activeTexture(gl.TEXTURE0)
+    // Keep the small shared detail map bound only during surface builds.
+    this.grain = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D,this.grain)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.MIRRORED_REPEAT)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.MIRRORED_REPEAT)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,gl.RED,gl.UNSIGNED_BYTE,mineral)
+    gl.generateMipmap(gl.TEXTURE_2D)
     this.max = gl.getParameter(gl.MAX_TEXTURE_SIZE)
     this.shape = program(gl,vertex,shape)
     this.normals = program(gl,vertex,normals)
@@ -160,10 +208,12 @@ export class Relief {
     gl.uniform4f(shape.stepBox,room.step[0],room.step[1],room.floor,room.step[2])
     for (let face=0;face<2;face++) {
       gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,heights,0)
+      gl.bindTexture(gl.TEXTURE_2D,this.grain)
       gl.useProgram(shape.handle)
       gl.uniform1i(shape.face,face)
       gl.drawArrays(gl.TRIANGLES,0,3)
       gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,this.atlas,0,face)
+      gl.bindTexture(gl.TEXTURE_2D,heights)
       gl.useProgram(normals.handle)
       gl.drawArrays(gl.TRIANGLES,0,3)
     }

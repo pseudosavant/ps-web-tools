@@ -97,13 +97,21 @@ float reliefShadow(vec2 st, float side, vec3 incident, float h) {
   return smoothstep(.017,.091,slope-.087*incident.z);
 }
 
-vec3 roomColor(vec2 p) {
+vec3 roomColor(vec2 p,vec2 pitch) {
   vec2 st = plate.xy + p * vec2(.5625,1.) * plate.z;
-  vec3 diffuse = texture(exterior,st).rgb;
   vec4 lighting = textureLod(roomLight,st,0.);
   vec3 soft = textureLod(roomLight,st,3.1).rgb;
   lighting.rgb = mix(lighting.rgb,soft,vec3(.79,.34,.52));
-  vec4 skin = texture(masonry,vec3(st,0.));
+  // Keep the texture footprint fixed as the view ray moves into a joint.
+  vec2 dx = vec2(pitch.x*.5625,0.)*(.75*plate.z);
+  vec2 dy = vec2(0.,pitch.y)*(.75*plate.z);
+  vec4 skin = textureGrad(masonry,vec3(st,0.),dx,dy);
+  if (detail == 2) {
+    vec2 stepUV = plate.z*vec2(.5625,1.)*(p-vec2(0.,.5))*.0036*(1.-lighting.a);
+    st += stepUV*clamp(.585-skin.a,-.064,.36);
+    skin = textureGrad(masonry,vec3(st,0.),dx,dy);
+  }
+  vec3 diffuse = textureGrad(exterior,st,dx,dy).rgb;
   vec2 slope = skin.rg*2.-1.;
   float ledge = lighting.a;
   vec3 incident = normalize(vec3(2.1*glow.x-p.x,mix(.06+.47*glow.y-p.y,.81,ledge),.52));
@@ -114,11 +122,16 @@ vec3 roomColor(vec2 p) {
   float key = smoothstep(.06,.34,diffuse.r);
   float side = .5 + .5 * clamp(p.x,-1.,1.);
   float ambient = mix(light.x,light.z,side) * .215;
-  float shade = clamp(1.+1.28*relief,.23,1.79);
+  float shade = clamp(1.+1.36*relief,.22,1.83);
   vec3 indirect = vec3(.142,.147,.186) + ambient * vec3(1.,.78,.66)
     + lighting.b * vec3(1.52,1.09,.83);
   vec3 lit = diffuse * (indirect * (.6+.4*shade) + shade * vec3(1.45,.94,.54) * lighting.r);
-  lit += vec3(.93,.57,.26) * lighting.g * (.25 + .75 * key) * max(.04,1.+1.8*tilt);
+  lit += vec3(.93,.57,.26) * lighting.g * (.25 + .75 * key) * max(.04,1.+2.15*tilt);
+  if (polish < .2 && detail > 0) {
+    vec2 error = slope - .48*incident.xy;
+    float flash = 1./(1.+19.*dot(error,error));
+    lit += vec3(1.,.64,.33)*sq(flash)*(.029*light.y+.17*lighting.r+.26*lighting.g);
+  }
   float spec = smoothstep(.45,.93,diffuse.g) * light.y;
   lit += vec3(.46,.29,.14) * spec * (.65 + 1.2 * lighting.b);
   // A broad, stretched highlight on brushed steel and shorter, broken
@@ -168,17 +181,20 @@ void main() {
     float film = sootAt(p);
     ground *= 1. - .43*film;
   }
-  vec3 room = interior < 1. ? roomColor(p)*ground : vec3(0.);
+  vec2 pitch = fwidth(p);
+  vec3 room = interior < 1. ? roomColor(p,pitch)*ground : vec3(0.);
   if (interior <= 0.) {
     result = vec4(room,0.);
     return;
   }
   vec2 st = vec2(p.x * .482 / plate.w + .5, p.y * lining / opening);
-  vec4 skin = texture(masonry,vec3(st,1.));
+  vec2 dx = vec2(pitch.x*.482/plate.w,0.)*.75;
+  vec2 dy = vec2(0.,pitch.y*lining/opening)*.75;
+  vec4 skin = textureGrad(masonry,vec3(st,1.),dx,dy);
   vec2 slope = 2.*skin.rg-1.;
   vec3 l = normalize(vec3(glow.xy-p,.51+glow.z));
   float shade = clamp(1.+dot(l.xy,slope)-.32*dot(slope,slope),.34,1.58);
-  vec3 base = texture(surround, st).rgb * (.5+skin.b)*shade;
+  vec3 base = textureGrad(surround,st,dx,dy).rgb * (.5+skin.b)*shade;
   if (detail == 2) base *= 1.-.27*reliefShadow(st,1.,l,skin.a);
   vec3 hot = textureLod(field, toUV(p), 5.).rgb;
   float plume = dot(hot, vec3(.86,.6,.43));

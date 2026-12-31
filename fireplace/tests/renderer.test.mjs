@@ -29,6 +29,7 @@ test('stale and failed image loads preserve the last displayed hearth and allow 
   let uploads = 0
   r.upload = () => { uploads++ }
   r.buildRoom = () => {}
+  r.relief = {} // The starting room has loaded the shared mineral texture.
   settings.scene = 'steel'
   const old = r.changeScene()
   settings.scene = 'stone'

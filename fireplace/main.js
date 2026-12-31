@@ -314,6 +314,9 @@ async function startGL() {
   document.getElementById('notice').classList.remove('visible')
   document.getElementById('ui').hidden = false
   if (!ui) {
+    // Remember even a linked scene opened without changing a control.
+    // Wait for a successful first frame before replacing a working setup.
+    saveSettings(settings)
     ui = createControls(settings,action,!!fullscreen)
     requestAnimationFrame(tick)
   }

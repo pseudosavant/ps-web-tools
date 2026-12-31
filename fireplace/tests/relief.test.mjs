@@ -4,8 +4,8 @@ import { atlasSize, Relief } from '../relief.js'
 import { rooms } from '../architecture.js'
 
 test('the relief atlas scales with surface quality and respects texture limits', () => {
-  assert.deepEqual(atlasSize('quality',4096),[3344,1882])
-  assert.deepEqual(atlasSize('balanced',4096),[2508,1411])
+  assert.deepEqual(atlasSize('quality',4096),[4012,2258])
+  assert.deepEqual(atlasSize('balanced',4096),[3344,1882])
   assert.deepEqual(atlasSize('performance',4096),[1254,705])
   for (const limit of [2048,4096,8192]) {
     for (const quality of ['performance','balanced','quality']) {
@@ -18,7 +18,7 @@ test('the relief atlas scales with surface quality and respects texture limits',
 
 test('relief reuses the two faces across frames, resizing and room changes', () => {
   const textures = new Set(), faces = []
-  let active, pyramids = 0
+  let active, pyramids = 0, grainUploads = 0
   const gl = new Proxy({
     TEXTURE0:0, TEXTURE2:2,
     getParameter() { return 4096 },
@@ -34,15 +34,20 @@ test('relief reuses the two faces across frames, resizing and room changes', () 
       faces.push(face)
     },
     generateMipmap() {
+      if (active === 0) {
+        grainUploads++
+        return
+      }
       assert.equal(active,2)
       pyramids++
     }
   },{get(object,name) { return object[name] ?? (() => {}) }})
-  const bake = new Relief(gl,()=>({}))
+  const bake = new Relief(gl,()=>({}),{})
   function draw(scene,quality) {
     bake.update(gl,scene,rooms[scene],quality)
     assert.equal(active,0)
-    assert.equal(textures.size,1)
+    assert.equal(textures.size,2)
+    assert.equal(grainUploads,1)
   }
   draw('brick','quality')
   const initial = bake.atlas
@@ -56,7 +61,8 @@ test('relief reuses the two faces across frames, resizing and room changes', () 
   assert.equal(pyramids,3)
   assert.notEqual(bake.atlas,initial)
   bake.release(gl)
-  assert.equal(textures.size,0)
+  assert.equal(textures.size,1)
+  assert.ok(textures.has(bake.grain))
   draw('steel','balanced')
   assert.equal(pyramids,4)
   assert.deepEqual(faces,[0,1,0,1,0,1,0,1])

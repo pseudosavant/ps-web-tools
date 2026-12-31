@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { defaults, dimensions, readSettings, sceneURL, Resolution, FrameMeter } from '../settings.js'
+import { defaults, dimensions, readSettings, saveSettings, sceneURL, Resolution, FrameMeter } from '../settings.js'
 
-const address = 'https://example.org/tools/fireplace/?unrelated=1#old'
+const bare = 'https://example.org/tools/fireplace/'
+const address = bare + '?unrelated=1#old'
 const custom = {
   scene: 'stone', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
   intensity: 32, airflow: 94, smoke: 76, zoom: 171, frameX: 29, frameY: 81, brightness: 89,
@@ -28,19 +29,61 @@ test('links restore every setting and preserve the host and tool path', () => {
   assert.equal(sceneURL(defaults,address),'https://example.org/tools/fireplace/?preset=1')
 })
 
-test('URL settings take precedence over saved preferences including omitted defaults', () => {
+function useStorage(t,storage) {
   const local = Object.getOwnPropertyDescriptor(globalThis,'localStorage')
-  Object.defineProperty(globalThis,'localStorage',{configurable:true,get: () => ({getItem: () => JSON.stringify(custom)})})
-  try {
-    assert.deepEqual(readSettings(address),custom)
-    assert.deepEqual(readSettings(address + '&scene=brick'),custom)
-    assert.deepEqual(readSettings(sceneURL(defaults,address)),defaults)
-    const mixed = { ...defaults, zoom: 149, ambience: 'rain' }
-    assert.deepEqual(readSettings(sceneURL(mixed,address)),mixed)
-  } finally {
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:storage})
+  t.after(() => {
     if (local) Object.defineProperty(globalThis,'localStorage',local)
     else delete globalThis.localStorage
-  }
+  })
+}
+
+test('plain visits remember the last linked or edited scene without restarting a timer', t => {
+  const stored = new Map()
+  useStorage(t, {
+    setItem: (key,value) => stored.set(key,value),
+    getItem: key => stored.get(key) ?? null
+  })
+  assert.deepEqual(readSettings(bare),defaults)
+  const linked = readSettings(sceneURL(custom,address))
+  saveSettings(linked)
+  assert.equal(linked.timer,30)
+  const local = {...custom,timer:0}
+  assert.deepEqual(readSettings(bare),local)
+  const edit = {...local, zoom:162, ambience:'rain'}
+  saveSettings(edit)
+  assert.deepEqual(readSettings(bare),edit)
+  const next = readSettings(bare + '?preset=1&scene=steel')
+  assert.deepEqual(next,{...defaults,scene:'steel'})
+  saveSettings(next)
+  assert.deepEqual(readSettings(bare),next)
+  saveSettings(readSettings(bare + '?preset=1'))
+  assert.deepEqual(readSettings(bare),defaults)
+})
+
+test('valid partial overrides win while omitted and invalid fields keep saved preferences', t => {
+  useStorage(t,{getItem: () => JSON.stringify(custom)})
+  const local = {...custom,timer:0}
+  assert.deepEqual(readSettings(address),local)
+  const url = bare + '?scene=brick&zoom=162&volume=0&muted=false&auto=1&timer=15'
+  assert.deepEqual(readSettings(url),{...local,scene:'brick',zoom:162,volume:0,muted:false,auto:true,timer:15})
+  assert.deepEqual(readSettings(bare + '?preset=bad&quality=unknown&auto=&zoom=NaN&scale=+'),local)
+  assert.deepEqual(readSettings(sceneURL(defaults,address)),defaults)
+})
+
+test('invalid or blocked storage leaves the URL usable', t => {
+  let raw = '{'
+  const denied = () => { throw Error('Storage unavailable') }
+  const storage = {getItem: () => raw, setItem: denied}
+  useStorage(t,storage)
+  const url = bare + '?zoom=162'
+  assert.deepEqual(readSettings(url),{...defaults,zoom:162})
+  raw = JSON.stringify({scene:'steel',muted:[true],volume:false,quality:'bad',brightness:{},timer:99})
+  assert.deepEqual(readSettings(url),{...defaults,zoom:162,scene:'steel'})
+  storage.getItem = denied
+  assert.doesNotThrow(() => saveSettings(custom))
+  assert.deepEqual(readSettings(url),{...defaults,zoom:162})
+  assert.deepEqual(readSettings(sceneURL(custom,address)),custom)
 })
 
 test('unknown choices and nonfinite numbers are ignored and ranges are clamped', () => {

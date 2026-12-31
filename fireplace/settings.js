@@ -33,27 +33,32 @@ export function framePercent(value) {
 
 const isFraming = key => key === 'frameX' || key === 'frameY'
 
+function settingValue(key, value) {
+  if (ranges[key]) {
+    if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return
+    const [min, max] = ranges[key]
+    const number = Number(value)
+    if (!Number.isFinite(number)) return
+    return isFraming(key) ? framePercent(number) : Math.min(max, Math.max(min, Math.round(number)))
+  }
+  if (choices[key]) return choices[key].includes(value) ? value : undefined
+  if (value === true || value === 'true' || value === '1' || value === 1) return true
+  if (value === false || value === 'false' || value === '0' || value === 0) return false
+}
+
 export function readSettings(url = location.href) {
   const params = new URL(url).searchParams
-  const result = { ...defaults, ...(params.has('preset') ? preset1 : {}) }
+  const complete = params.get('preset') === '1'
+  const result = { ...defaults, ...(complete ? preset1 : {}) }
   let saved
-  // Shared links represent complete scenes, including values left at their defaults.
-  if (!params.has('preset')) {
+  // Complete bookmarks define every setting. Short queries override only
+  // the valid fields they supply. Never resume a timer from local storage.
+  if (!complete) {
     try { saved = JSON.parse(localStorage.getItem(storageKey)) } catch {}
   }
   for (const key of Object.keys(defaults)) {
-    const value = params.get(key) ?? saved?.[key]
-    if (value == null || value === '') continue
-    if (ranges[key]) {
-      const [min, max] = ranges[key]
-      const number = Number(value)
-      if (!Number.isFinite(number)) continue
-      result[key] = isFraming(key) ? framePercent(number) : Math.min(max, Math.max(min, Math.round(number)))
-    } else if (choices[key]) {
-      if (choices[key].includes(value)) result[key] = value
-    } else if (['true','false','1','0'].includes(String(value))) {
-      result[key] = String(value) === 'true' || String(value) === '1'
-    }
+    const local = key === 'timer' ? undefined : saved?.[key]
+    result[key] = settingValue(key,params.get(key)) ?? settingValue(key,local) ?? result[key]
   }
   return result
 }
