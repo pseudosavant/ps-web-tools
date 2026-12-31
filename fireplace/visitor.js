@@ -51,7 +51,7 @@ export class Visitor {
     this.start = w*(lens[2]+(dir < 0 ? lens[0] : 0))-dir*.065
     this.stop = dir*(halt-this.start)
     this.pose = {x:this.start,y,z:3.1*(1-w),dir,phase:0,speed:1,curiosity:0,bend:0,
-      look:0,yaw:0,sniff:0,flick:0,lean:0,paws:new Float32Array(4)}
+      look:0,yaw:0,sniff:0,flick:0,tail:0,lean:0,paws:new Float32Array(4)}
   }
 
   // Advance in unscaled playback seconds. Only allocate a pose on entry.
@@ -88,6 +88,11 @@ export class Visitor {
       const travel = moving < brake ? moving*u*u*(1-.5*u) : moving-brake*.5
       distance = stop+Math.sign(t)*cruise*travel
       pose.lean = Math.sign(t)*16*u*u*(1-u)*(1-u)
+      // The flexible tip trails the hindquarters on either change
+      // of pace. Keep the follow-through independent of frame rate.
+      const delay = t+hold*.5-.025
+      pose.tail = ease(Math.max(0,1-Math.abs(delay)/(delay < 0 ? .19 : .34)))
+        + .48*ease(Math.max(0,1-Math.abs(t-hold*.5-.18)/.17))
       pose.sniff = (1-pose.speed)*Math.sin(2*Math.PI*9.5*t)
       if (this.turn) {
         // Finish planting the feet before turning, look back down the

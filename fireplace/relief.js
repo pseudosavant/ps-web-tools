@@ -157,7 +157,7 @@ const finishes = ['brick','stone','steel','stove']
 export class Relief {
   constructor(gl,program,mineral) {
     gl.activeTexture(gl.TEXTURE0)
-    // Keep the small shared detail map bound only during surface builds.
+    // Build one shared tiled surface for the relief and close views.
     this.grain = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D,this.grain)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.MIRRORED_REPEAT)

@@ -88,7 +88,7 @@ uniform vec4 root;
 uniform vec4 gait;
 uniform vec4 paws;
 uniform vec4 gesture;
-uniform float flick;
+uniform vec2 flick;
 out vec3 n;
 out vec3 local;
 out vec3 p;
@@ -106,6 +106,7 @@ void main() {
   vec3 q = position;
   vec3 facing = normal;
   float phase = gait.x;
+  float flickTail = flick.y;
   float speed = gait.y;
   float look = gesture.x, yaw = gesture.y, sniff = gesture.z, lean = gesture.w;
   // The spine dips at mid-stance as the other pair reaches full lift.
@@ -118,17 +119,47 @@ void main() {
       // entirely on their own trajectory through the weight transfer.
       vec2 paw = 1000.*((part.y == 1. || part.y == -2.) ? paws.xy : paws.zw);
       follow = smoothstep(4.1,23.,q.y);
-      q.x += mix(paw.x,.16*paw.x-1.6*lean,follow);
-      q.y += mix(paw.y,bounce,follow);
+      // Rock the toes just off the ground, then roll back onto the
+      // pads. The hind ankle folds forward while the elbow folds back.
+      float fore = abs(part.y) == 1. ? 1. : -1.;
+      float flex = (1.-follow)*follow;
+      float roll = paw.y*(.003*fore+.00185*paw.x);
+      vec2 ankle = vec2(fore > 0. ? 22. : -30.,4.);
+      mat2 toe = swivel(roll*(1.-follow));
+      q.xy = ankle+toe*(q.xy-ankle);
+      facing.xy = toe*facing.xy;
+      q.x += mix(paw.x,.19*paw.x-1.65*lean,follow) - fore*flex*(3.5+1.09*paw.y);
+      q.y += mix(paw.y,bounce+1.45*speed,follow);
+      q.z += sign(part.y)*flex*(.5*paw.y+.06*abs(paw.x));
     } else if (kind == 1.) {
       // Loose S curve with a delayed response at the tip.
       float lag = sat((-q.x-51.)/121.);
-      q.z += lag*(gait.w*16.+sin(5.7*lag-1.2*phase)*8.);
-      q.y += bounce*(1.-lag) + lag*2.*(1.+sin(5.1*lag-phase));
+      float wave = 7.4*lag-1.27*phase;
+      float curl = lag*lag;
+      q.z += lag*(gait.w*16.+sin(wave)*11.);
+      q.y += (bounce+1.45*speed)*(1.-lag);
+      // A small arch follows the hind foot. The tip lifts as the
+      // mouse brakes, then settles onto the floor after the paws.
+      float lift = .5+.5*sin(wave-.61);
+      q.y += (lag-curl)*lift*lift*(22.+13.*speed)+curl*(2.+7.*flickTail);
+      q.x += curl*(3.5+6.*flickTail);
     } else {
       float tip = smoothstep(10.,59.,q.x);
-      q.x -= 1.6*lean;
-      q.y += bounce*(1.-.62*tip)+tip*lean;
+      // The shoulders and hips travel with opposite diagonal pairs.
+      // Keep part of the head motion independent of the moving spine.
+      float hip = 1.-smoothstep(-37.,-9.,q.x);
+      float reach = (paws.x-paws.z)*(.5-hip);
+      float weight = (paws.y-paws.w)*(.5-hip);
+      float flank = 1.-smoothstep(10.,37.,q.x);
+      float sway = (1.-tip)*.065*reach;
+      q.x += 170.*reach*flank*clamp(.064*q.z,-1.,1.)-1.65*lean;
+      q.z -= 1000.*sway;
+      q.y += bounce*(1.-.70*tip)+1.52*tip*lean;
+      q.y += 31.*weight*q.z*flank;
+      q.y += (1.-.62*tip)*(1.45*speed+.83*gait.z);
+      // Settle back onto the haunches before pushing off again.
+      q.y -= hip*(1.4*gait.z+1.55*max(lean,0.));
+      q.x += hip*(.85*abs(lean)-1.25*gait.z);
       // Fan the whiskers slightly while sniffing. Each ear swivels
       // toward the nose so both inner faces follow the gaze.
       if (kind == 6. || (look > 0. && (kind == 3. || kind == 4.))) {
@@ -138,10 +169,10 @@ void main() {
         mat2 turn = swivel(side*angle);
         q.xz = hinge+turn*(q.xz-hinge);
         facing.xz = turn*facing.xz;
-        if (kind != 6. && side == root.w && flick > 0.) {
+        if (kind != 6. && side == root.w && flick.x > 0.) {
           // Pivot the outer and inner ear together at the scalp.
           vec2 base = vec2(29.,side*9.);
-          mat2 tilt = swivel(side*.21*flick);
+          mat2 tilt = swivel(side*.21*flick.x);
           q.yz = base+tilt*(q.yz-base);
           facing.yz = tilt*facing.yz;
         }
@@ -225,7 +256,10 @@ void main() {
   else if (kind == 3.) pigment = vec3(.49,.315,.228);
   else if (kind == 4.) pigment = vec3(.58,.265,.177);
   else if (kind == 6.) pigment = vec3(.34,.28,.22);
-  else pigment = vec3(.61,.338,.24);
+  else {
+    pigment = vec3(.71,.394,.29);
+    gloss = .095;
+  }
 
   vec3 warm = vec3(1.,.52,.21);
   vec3 color = pigment*(.12+.218*line+.017*coals);
@@ -237,7 +271,7 @@ void main() {
   }
   vec3 halfLight = normalize(eye+vec3(-.61,.74,.65));
   color += gloss*pow(sat(dot(normal,halfLight)),24.);
-  color *= .49+.51*smoothstep(0.,.021,p.y-root.y);
+  color *= .59+.41*smoothstep(0.,.021,p.y-root.y);
   result = vec4(color,1.);
 }`
 
@@ -266,7 +300,7 @@ export class Mouse {
     gl.uniform4f(pass.gait,pose.phase,pose.speed,pose.curiosity,pose.bend)
     gl.uniform4fv(pass.paws,pose.paws)
     gl.uniform4f(pass.gesture,pose.look,pose.yaw,pose.sniff,pose.lean)
-    gl.uniform1f(pass.flick,pose.flick)
+    gl.uniform2f(pass.flick,pose.flick,pose.tail)
     gl.bindVertexArray(this.vao)
     gl.enable(gl.BLEND)
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)

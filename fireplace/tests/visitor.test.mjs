@@ -215,6 +215,25 @@ test('off-center phone views preserve the stop and allow the neck to face the ca
   }
 })
 
+test('the tail settles after the paws and follows the next push-off', () => {
+  const lens = camera('brick')
+  for (const seed of [.12,.54]) {
+    const v = new Visitor(()=>seed)
+    const tick = dt=>v.update(dt,true,rooms.brick,lens)
+    tick(5)
+    const stop = v.stop/v.cruise+.12
+    assert.equal(tick(stop-.22).tail,0)
+    const planted = tick(.245)
+    assert.equal(planted.speed,0)
+    assert.ok(planted.tail>.999)
+    assert.ok(tick(.34).tail<.001)
+    tick(v.hold+.18-.365)
+    assert.ok(planted.tail>.47 && planted.tail<.49)
+    assert.ok(planted.speed>0)
+    assert.equal(tick(.18).tail,0)
+  }
+})
+
 test('subsequent visits wait five to ten minutes of playback', () => {
   for (const seed of [0,.5,.99]) {
     const visitor = new Visitor(() => seed)

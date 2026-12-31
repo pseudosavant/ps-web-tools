@@ -65,6 +65,7 @@ out vec4 result;
 uniform sampler2D surround;
 uniform sampler2D irradianceMap;
 uniform sampler2D exterior;
+uniform sampler2D mineral;
 uniform sampler2D roomLight;
 uniform vec4 plate;
 uniform float opening;
@@ -97,6 +98,33 @@ float reliefShadow(vec2 st, float side, vec3 incident, float h) {
   return smoothstep(.017,.091,slope-.087*incident.z);
 }
 
+// Match the finer texture pitch of the firebox when the exterior
+// color texels cover several screen pixels. The extra band follows
+// the parallax-adjusted surface and the direction of the firelight.
+void closeStone(vec2 st, float amount, inout vec3 diffuse, inout vec2 slope) {
+  vec2 px = st*vec2(1672.,941.);
+  float row = 941.-px.y;
+  float side = abs(px.x-836.);
+  float mask = smoothstep(236.,246.,row)*(1.-smoothstep(878.,888.,row));
+  if (polish > .1) {
+    mask *= 1.-smoothstep(577.,608.,side);
+    float brace = smoothstep(450.,470.,side)*(1.-smoothstep(555.,576.,side));
+    mask *= 1.-brace*(1.-smoothstep(421.,432.,row));
+  } else {
+    mask *= smoothstep(271.,282.,row)*(1.-smoothstep(681.,712.,side));
+  }
+  if (mask < .005) return;
+  vec2 tile = mat2(.8,-.6,.6,.8)*px*.00356;
+  const vec2 e = vec2(.00083,0.);
+  float height = textureLod(mineral,tile,0.).r;
+  float mean = textureLod(mineral,tile,2.35).r;
+  float x = textureLod(mineral,tile-e.xy,0.).r-textureLod(mineral,tile+e.xy,0.).r;
+  float y = textureLod(mineral,tile-e.yx,0.).r-textureLod(mineral,tile+e.yx,0.).r;
+  float strength = mask*amount*(polish > .1 ? 1. : .74);
+  diffuse *= 1.+strength*clamp(1.81*(height-mean),-.38,.30);
+  slope += mat2(.8,.6,-.6,.8)*vec2(x,y)*(.79*strength);
+}
+
 vec3 roomColor(vec2 p,vec2 pitch) {
   vec2 st = plate.xy + p * vec2(.5625,1.) * plate.z;
   vec4 lighting = textureLod(roomLight,st,0.);
@@ -113,6 +141,10 @@ vec3 roomColor(vec2 p,vec2 pitch) {
   }
   vec3 diffuse = textureGrad(exterior,st,dx,dy).rgb;
   vec2 slope = skin.rg*2.-1.;
+  if (detail == 2 && polish < .2) {
+    float stepSize = pitch.y*plate.z*941.;
+    if (stepSize < .519) closeStone(st,1.-smoothstep(.248,.519,stepSize),diffuse,slope);
+  }
   float ledge = lighting.a;
   vec3 incident = normalize(vec3(2.1*glow.x-p.x,mix(.06+.47*glow.y-p.y,.81,ledge),.52));
   float tilt = dot(slope,incident.xy);
