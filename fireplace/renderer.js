@@ -7,6 +7,7 @@ import { occupied, radiance, highlights, composite, antialias } from './composit
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, fractureU, pile, Sections, skinProfiles } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
+import { Relief } from './relief.js'
 import { Deposits } from './deposits.js'
 import { CoalBed, coalLight } from './coals.js'
 import { illumination, lightField, measure } from './illumination.js'
@@ -23,7 +24,7 @@ const sources = [1.28, 1.26, .99, 1.02, .995, .77, .76]
 // Sort once by the midpoint of the intact log.
 const woodOrder = pile.map((_,i)=>i).sort((a,b)=>pile[b][2]+pile[b][5]-pile[a][2]-pile[a][5])
 const slots = {
-  field: 0, turbulence: 1, charcoal: 2, timber: 3, clinker: 4, surround: 5,
+  field: 0, turbulence: 1, charcoal: 2, masonry: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
@@ -432,6 +433,7 @@ export class Renderer {
 
   buildRoom() {
     const gl = this.gl
+    this.relief ??= new Relief(gl,program)
     const mesh = architecture(this.scene)
     if (!this.walls) {
       this.walls = buffers(gl,mesh.vertices,mesh.indices,gl.STATIC_DRAW,3)
@@ -468,6 +470,7 @@ export class Renderer {
       if (this.settings.scene !== name || this.requested !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
       if (name === 'toy') {
         this.toy ??= new assets.ToyHearth(gl,program,target)
+        this.relief?.release(gl)
       } else {
         gl.activeTexture(gl.TEXTURE5)
         gl.bindTexture(gl.TEXTURE_2D, this.surround)
@@ -536,6 +539,7 @@ export class Renderer {
       this.activity = gasProjection(gl,this.gas.width/2,this.gas.height/2)
       this.warm = true
     }
+    if (this.scene !== 'toy') this.relief?.update(gl,this.scene,rooms[this.scene],this.quality)
     this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
     // Shade at least one sample per simulation cell. In a wide view, cap
     // the oversampling at the next rung above 125% of projected height.
@@ -623,6 +627,7 @@ export class Renderer {
     if (pass.plate) gl.uniform4fv(pass.plate,this.plate)
     if (pass.opening) gl.uniform1f(pass.opening,this.opening)
     if (pass.lining) gl.uniform1f(pass.lining,rooms[this.scene].lining)
+    if (pass.polish) gl.uniform1f(pass.polish,rooms[this.scene].sheen)
     if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
     if (pass.blocks) gl.uniform1i(pass.blocks,this.scene === 'toy')
     if (pass.detail) gl.uniform1i(pass.detail, this.detail)

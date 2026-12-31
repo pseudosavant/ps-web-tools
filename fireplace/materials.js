@@ -7,6 +7,7 @@ import { woodSurface, barkCoordinates } from './wood.js'
 export const roomVertex = `
 out vec2 uv;
 flat out vec3 light;
+flat out vec3 glow;
 uniform vec4 plate;
 uniform float opening;
 uniform float arch;
@@ -29,8 +30,10 @@ void main() {
     int i = gl_VertexID-130;
     uv = mix(strip.xy,strip.zw,vec2(i/2,i%2));
   }
-  light = .49*vec3(firelight(0).w,firelight(1).w,firelight(2).w)
-    + .18*power + .091*coals;
+  vec4 a = firelight(0), b = firelight(1), c = firelight(2);
+  vec3 energy = vec3(a.w,b.w,c.w);
+  light = .49*energy + .18*power + .091*coals;
+  glow = (a.xyz*a.w + b.xyz*b.w + c.xyz*c.w) / max(.001,a.w+b.w+c.w);
   gl_Position = vec4(2.*uv-1.,above ? -.999 : .999,1.);
 }`
 
@@ -52,6 +55,9 @@ float fromBed(vec2 xz) {
 export const room = soot + bedBounce + `
 in vec2 uv;
 flat in vec3 light;
+flat in vec3 glow;
+uniform highp sampler2DArray masonry;
+uniform float polish;
 out vec4 result;
 uniform sampler2D surround;
 uniform sampler2D irradianceMap;
@@ -77,36 +83,50 @@ float groundShade(vec2 p) {
   return (.31+.69*edge)*(.31+.69*smoothstep(.2,1.15,foot));
 }
 
+// Local horizon along the firelight direction. At a low lighting angle
+// raised edges interrupt the light reaching mortar and shallow cavities.
+float reliefShadow(vec2 st, float side, vec3 incident, float h) {
+  vec2 stepUV = incident.xy / vec2(1672.,941.);
+  float near = textureLod(masonry,vec3(st+1.56*stepUV,side),0.).a;
+  float mid = textureLod(masonry,vec3(st+3.81*stepUV,side),1.).a;
+  float far = textureLod(masonry,vec3(st+7.93*stepUV,side),2.).a;
+  float slope = max(max((near-h)*.641,(mid-h)*.262),(far-h)*.126);
+  return smoothstep(.017,.091,slope-.087*incident.z);
+}
+
 vec3 roomColor(vec2 p) {
   vec2 st = plate.xy + p * vec2(.5625,1.) * plate.z;
   vec3 diffuse = texture(exterior,st).rgb;
   vec4 lighting = textureLod(roomLight,st,0.);
   vec3 soft = textureLod(roomLight,st,3.1).rgb;
   lighting.rgb = mix(lighting.rgb,soft,vec3(.79,.34,.52));
-  // Microrelief on mortar joints, stone and polished iron. Keep the bevels
-  // sharp even though the room's indirect light is solved on a coarser grid.
-  vec2 texel = vec2(1./1672.,1./941.);
-  vec2 slope = vec2(texture(exterior,st + texel * vec2(1.,0.)).g,
-                    texture(exterior,st + texel * vec2(0.,1.)).g) - diffuse.g;
-  float relief = dot(slope,normalize(vec2(-p.x+.1,.14-p.y))) * 1.5;
+  vec4 skin = texture(masonry,vec3(st,0.));
+  vec2 slope = skin.rg*2.-1.;
+  float ledge = lighting.a;
+  vec3 incident = normalize(vec3(2.1*glow.x-p.x,mix(.06+.47*glow.y-p.y,.81,ledge),.52));
+  float tilt = dot(slope,incident.xy);
+  float relief = tilt - .29*dot(slope,slope);
+  diffuse *= skin.b+.5;
+  if (detail == 2) diffuse *= 1.-.34*reliefShadow(st,0.,incident,skin.a);
   float key = smoothstep(.06,.34,diffuse.r);
   float side = .5 + .5 * clamp(p.x,-1.,1.);
   float ambient = mix(light.x,light.z,side) * .215;
-  float shade = clamp(1.+relief,.65,1.32);
+  float shade = clamp(1.+1.28*relief,.23,1.79);
   vec3 indirect = vec3(.142,.147,.186) + ambient * vec3(1.,.78,.66)
     + lighting.b * vec3(1.52,1.09,.83);
-  vec3 lit = diffuse * (indirect + shade * vec3(1.45,.94,.54) * lighting.r);
-  lit += vec3(.93,.57,.26) * lighting.g * (.25 + .75 * key);
+  vec3 lit = diffuse * (indirect * (.6+.4*shade) + shade * vec3(1.45,.94,.54) * lighting.r);
+  lit += vec3(.93,.57,.26) * lighting.g * (.25 + .75 * key) * max(.04,1.+1.8*tilt);
   float spec = smoothstep(.45,.93,diffuse.g) * light.y;
   lit += vec3(.46,.29,.14) * spec * (.65 + 1.2 * lighting.b);
   // A blurred, inverted reflection over the projecting hearthstone.
   if (lighting.a > .01 && abs(p.x) < .94) {
     vec2 reflected = vec2(p.x*(1.14 + .45*p.y),.23 - 3.55*p.y);
-    reflected += slope*.17;
+    reflected += slope*.068;
     vec3 flame = textureLod(field,toUV(reflected),detail == 0 ? 4. : 5.).rgb;
     vec2 bed = vec2(p.x*.94,.305+.63*p.y) + .038*slope;
     float reflectedCoals = fromBed(bed);
-    float glass = dot(flame,vec3(.54,.41,.46)) + reflectedCoals*.158;
+    float glass = (dot(flame,vec3(.54,.41,.46)) + reflectedCoals*.158)
+      * (.97 + .81*tilt + (skin.b-.5)*1.6) * (.74+.45*polish);
     float edge = 1. - smoothstep(.28,.88,abs(p.x));
     lit += lighting.a * edge * glass * vec3(1.,.42,.13) * (.57 + diffuse.r);
   }
@@ -130,7 +150,12 @@ void main() {
     return;
   }
   vec2 st = vec2(p.x * .482 / plate.w + .5, p.y * lining / opening);
-  vec3 base = texture(surround, st).rgb;
+  vec4 skin = texture(masonry,vec3(st,1.));
+  vec2 slope = 2.*skin.rg-1.;
+  vec3 l = normalize(vec3(glow.xy-p,.51+glow.z));
+  float shade = clamp(1.+dot(l.xy,slope)-.32*dot(slope,slope),.34,1.58);
+  vec3 base = texture(surround, st).rgb * (.5+skin.b)*shade;
+  if (detail == 2) base *= 1.-.27*reliefShadow(st,1.,l,skin.a);
   vec3 hot = textureLod(field, toUV(p), 5.).rgb;
   float plume = dot(hot, vec3(.86,.6,.43));
   float lamp = mix(light.x, light.z, st.x) + light.y * .28;
