@@ -4,6 +4,7 @@ const clamp = (x, min = 0, max = 1) => Math.min(max, Math.max(min, x))
 const pole = (hz, rate) => 1 - Math.exp(-2 * Math.PI * hz / rate)
 const between = (a, b) => a + Math.random() * (b - a)
 const interval = () => Math.max(0.001, -Math.log(1 - Math.random()))
+const limit = x => x / Math.sqrt(1 + x * x)
 
 // A short pressure impulse excites both a noisy fracture and a damped wood
 // resonance. A deeper resonance with a softer attack makes a log settling.
@@ -95,13 +96,19 @@ class Reflection {
 }
 
 class Soundscape {
-  constructor(rate) {
+  constructor(rate, channels) {
     this.rate = rate
     this.normalize = Math.sqrt(rate / 48000)
     this.fL = new Air(rate)
     this.fR = new Air(rate)
     this.aL = new Air(rate)
     this.aR = new Air(rate)
+    this.surround = channels === 6
+    if (this.surround) {
+      this.sL = new Air(rate)
+      this.sR = new Air(rate)
+      this.lowPass = pole(74, rate)
+    }
     this.wall = [0.0131, 0.0217, 0.0274, 0.0373].map(t => new Reflection(rate, t))
     this.cut = pole(26, rate)
     this.voices = Array.from({length: 48}, () => new Impact())
@@ -123,6 +130,8 @@ class Soundscape {
     this.fire = this.coals = this.air = this.boost = this.gain = this.env = 0
     this.quiet = this.wind = this.rain = this.roll = this.surge = this.flare = 0
     this.sizzle = this.sizzleL = this.sizzleR = this.thunder = 0
+    this.dcSL = this.dcSR = this.dcCenter = this.rearRoll = 0
+    this.dcBass = this.bass = this.lfe = 0
     for (const wall of this.wall) {
       wall.line.fill(0)
       wall.out = 0
@@ -133,6 +142,8 @@ class Soundscape {
     if (this.count >= this.voices.length) return
     const voice = this.voices[this.count++]
     voice.fire = channel === 'fire'
+    // Place each drop in one part of the room. Keep the wood in front.
+    voice.behind = this.surround && !voice.fire && Math.random() < 0.42
     voice.start(this.rate, delay, clamp(pan, -1, 1),
       level, pitch, seconds, cutoff, ring, soft)
   }
@@ -228,6 +239,7 @@ class Soundscape {
     }
     this.storm = t.ambience === 'storm'
     this.roll += (this.thunder * this.env * clamp(1 + 0.54 * this.flicker, 0.16, 2.35) - this.roll) * 0.057
+    if (this.surround) this.rearRoll += (this.roll - this.rearRoll) * 0.024
 
     this.crackIn -= dt * burn * clamp(62 + 19 * this.flicker + 14 * this.gust, 8, 135)
     while (this.crackIn <= 0) {
@@ -247,16 +259,17 @@ class Soundscape {
     }
   }
 
-  render(left, right) {
+  render(output) {
     const target = this.target.master
     if (!target && this.volume < 0.00001) {
       // Settings can change while the audio clock is idle. Discard the old
       // envelopes and reflections once, after the fade has reached silence.
       if (this.volume || this.count) this.clearMix()
-      left.fill(0)
-      right.fill(0)
+      for (let n = 0; n < output.length; n++) output[n].fill(0)
       return
     }
+    const left = output[0], right = output[1]
+    const frontGain = this.surround ? 0.87 : 1
     const [a, b, c, d] = this.wall
     for (let i = 0; i < left.length; i++) {
       if (--this.controlIn <= 0) {
@@ -265,19 +278,53 @@ class Soundscape {
       }
       const x = this.fL.flame(this.low, this.mid, this.high + this.sizzleL)
       const y = this.fR.flame(this.low, this.mid, this.high + this.sizzleR)
-      let l = 0.89 * x + 0.45 * y + this.aL.outside(this.breeze, this.shower, this.roll)
-      let r = 0.89 * y + 0.45 * x + this.aR.outside(this.breeze, this.shower, this.roll)
+      const weatherL = this.aL.outside(this.breeze, this.shower, this.roll)
+      const weatherR = this.aR.outside(this.breeze, this.shower, this.roll)
+      let l = 0.89 * x + 0.45 * y + weatherL
+      let r = 0.89 * y + 0.45 * x + weatherR
+      let sl = 0, sr = 0
       for (let j = this.count - 1; j >= 0; j--) {
         const v = this.voices[j]
         // A burst can last over half a second. Follow the current fire
         // level even on cracks scheduled before the slider moved.
         const sound = v.sample() * (v.fire ? this.gain : 1)
-        l += sound * v.l
-        r += sound * v.r
+        if (v.behind) {
+          sl += sound * v.l
+          sr += sound * v.r
+        } else {
+          l += sound * v.l
+          r += sound * v.r
+        }
         if (v.remaining === 0) {
           this.voices[j] = this.voices[--this.count]
           this.voices[this.count] = v
         }
+      }
+      this.volume += (target - this.volume) * this.slew
+      if (this.surround) {
+        // Web Audio speaker order is L, R, C, LFE, SL, SR. Keep the
+        // direct hearth anchored to the screen and the weather wide.
+        const level = this.volume * this.normalize
+        const center = 0.36 * (l + r) - 0.25 * (weatherL + weatherR)
+        this.dcCenter += this.cut * (center - this.dcCenter)
+        output[2][i] = limit((center - this.dcCenter) * level)
+
+        // A little band-limited thunder for the sub. The main channels
+        // keep the full roll even when the output omits LFE.
+        const rumble = 0.18 * this.roll * (this.aL.deep + this.aR.deep)
+        this.dcBass += this.cut * (rumble - this.dcBass)
+        this.bass += this.lowPass * (rumble - this.dcBass - this.bass)
+        this.lfe += this.lowPass * (this.bass - this.lfe)
+        output[3][i] = limit(this.lfe * level)
+
+        // The rear weather shares the gusts but has its own noise and
+        // drops. Thunder swells more slowly as it rolls behind the listener.
+        sl += 0.62 * this.sL.outside(this.breeze, this.shower, this.rearRoll)
+        sr += 0.62 * this.sR.outside(this.breeze, this.shower, this.rearRoll)
+        this.dcSL += this.cut * (sl - this.dcSL)
+        this.dcSR += this.cut * (sr - this.dcSR)
+        output[4][i] = limit((sl - this.dcSL) * level)
+        output[5][i] = limit((sr - this.dcSR) * level)
       }
       const sum = a.out + b.out
       const diff = a.out - b.out
@@ -291,24 +338,21 @@ class Soundscape {
       r += 0.23 * (b.out + c.out + d.out)
       this.dcL += this.cut * (l - this.dcL)
       this.dcR += this.cut * (r - this.dcR)
-      this.volume += (target - this.volume) * this.slew
-      l = (l - this.dcL) * this.volume * this.normalize
-      r = (r - this.dcR) * this.volume * this.normalize
-      left[i] = l / Math.sqrt(1 + l * l)
-      right[i] = r / Math.sqrt(1 + r * r)
+      left[i] = limit((l - this.dcL) * this.volume * this.normalize * frontGain)
+      right[i] = limit((r - this.dcR) * this.volume * this.normalize * frontGain)
     }
   }
 }
 
 if (typeof AudioWorkletProcessor !== 'undefined') {
   registerProcessor('hearth', class extends AudioWorkletProcessor {
-    constructor() {
+    constructor(options) {
       super()
-      this.synth = new Soundscape(sampleRate)
+      this.synth = new Soundscape(sampleRate, options?.outputChannelCount?.[0])
       this.port.onmessage = e => this.synth.receive(e.data)
     }
     process(_inputs, outputs) {
-      this.synth.render(outputs[0][0], outputs[0][1])
+      this.synth.render(outputs[0])
       return true
     }
   })
@@ -319,32 +363,64 @@ export class HearthAudio {
     return Boolean(this.node && this.ctx.state === 'running' && !this.hidden)
   }
 
+  get channels() {
+    return this.node && this.ctx.state !== 'closed' ? this.outputChannels : 0
+  }
+
   async setup(ctx) {
     if (ctx.audioWorklet) {
       try {
         await ctx.audioWorklet.addModule(import.meta.url)
-        const node = new AudioWorkletNode(ctx, 'hearth', {
-          numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2]
-        })
-        return {node, send: data => node.port.postMessage(data)}
+        return true
       } catch {
         // Older browsers and insecure LAN previews may lack worklet support.
       }
     }
-    const node = ctx.createScriptProcessor(2048, 0, 2)
-    const synth = new Soundscape(ctx.sampleRate)
-    node.onaudioprocess = ({outputBuffer}) =>
-      synth.render(outputBuffer.getChannelData(0), outputBuffer.getChannelData(1))
-    return {node, send: data => synth.receive(data)}
+    return false
+  }
+
+  attach(ctx, channels, worklet) {
+    let node, send
+    if (worklet) {
+      node = new AudioWorkletNode(ctx, 'hearth', {
+        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [channels]
+      })
+      send = data => node.port.postMessage(data)
+    } else {
+      node = ctx.createScriptProcessor(2048, 0, channels)
+      const synth = new Soundscape(ctx.sampleRate, channels)
+      const output = new Array(channels)
+      node.onaudioprocess = ({outputBuffer}) => {
+        for (let n = 0; n < channels; n++) output[n] = outputBuffer.getChannelData(n)
+        synth.render(output)
+      }
+      send = data => synth.receive(data)
+    }
+    node.connect(ctx.destination)
+    this.node = node
+    this.send = send
+    this.outputChannels = channels
   }
 
   async connect(ctx) {
     try {
-      const {node, send} = await this.setup(ctx)
+      const worklet = await this.setup(ctx)
       if (this.ctx !== ctx) return
-      node.connect(ctx.destination)
-      this.node = node
-      this.send = send
+      // Ask only when advertised. A browser can still reject the change,
+      // ignore it, or fail to connect a six-channel source.
+      const out = ctx.destination
+      if (out?.maxChannelCount >= 6) {
+        try {
+          if (out.channelCount !== 6) out.channelCount = 6
+          if (out.channelCount === 6) return this.attach(ctx, 6, worklet)
+        } catch {
+          try { if (out.channelCount !== 2) out.channelCount = 2 } catch {}
+        }
+      }
+      if (worklet) {
+        try { return this.attach(ctx, 2, true) } catch {}
+      }
+      this.attach(ctx, 2, false)
     } catch (error) {
       // A broken graph needs a new context. A blocked resume only needs
       // another gesture and can keep its existing graph.

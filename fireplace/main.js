@@ -90,7 +90,7 @@ function updateUI() {
     testing: test.running, measurement: test.message,
     scale: 100 * width * height / (innerWidth * innerHeight * pixelRatio(devicePixelRatio,settings.hidpi) ** 2),
     renderer: 'WebGL 2 · ' + settings.quality + (settings.hidpi ? ' · HiDPI' : '') + ' · v' + version,
-    remaining: fire.remaining, paused: fire.paused, sound: sound.active, full: !!fullscreen?.active,
+    remaining: fire.remaining, paused: fire.paused, sound: sound.active, channels: sound.channels, full: !!fullscreen?.active,
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
   })
 }

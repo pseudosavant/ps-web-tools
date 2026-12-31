@@ -119,6 +119,7 @@ function markup(canExpand) {
               <p id="soundscape"></p>
             </div>
             ${slider('ambientVolume', 'Ambience volume')}
+            <p id="audio-mix" hidden></p>
             <p id="audio-info" hidden>This browser can’t play audio. The Sound switch still sets your preference for shared links.</p>
           </div>
           <div id="panel-graphics" role="tabpanel" aria-labelledby="tab-graphics">
@@ -283,6 +284,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
   const dockFocus = expand || find('[data-cmd=settings]')
   const audio = find('[data-cmd=sound]')
   const audioInfo = find('#audio-info')
+  const mix = find('#audio-mix')
   const soundSupported = !!(window.AudioContext || window.webkitAudioContext)
   if (soundSupported) setText(audioInfo, 'Use the speaker button to start sound on this device.')
   const pause = find('[data-cmd=pause]')
@@ -402,6 +404,8 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
         : status.smoothing === 'fxaa' ? (settings.aa === 'msaa' ? 'MSAA unavailable. Using FXAA.' : 'FXAA smooths edges with less memory.')
         : `${status.smoothing} smooths the edges of solid objects.`)
     }
+    mix.hidden = !status.channels
+    if (status.channels) setText(mix, status.channels === 6 ? 'Browser mix · 5.1 surround' : 'Browser mix · Stereo')
     audioInfo.hidden = soundSupported && (settings.muted || !!sound)
     const timeLeft = !Number.isFinite(remaining) ? '' : remaining > 0
       ? `About ${duration(remaining, settings.speed === '10')} left.` : 'The fire is out.'
