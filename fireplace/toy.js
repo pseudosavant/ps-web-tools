@@ -1079,14 +1079,14 @@ function upload(gl,round,instances) {
   gl.bindVertexArray(null)
   return {vao,tile:round === 0 || round === 2, count:indices.length,proxy:mirror.length,
     mirror:visible.length/16,instances:instances.length/16,
-    frame(lens) {
+    frame(lens,wholeMirror) {
       const [w,h,x,y] = lens
       // Keep the extra pixels sampled by the blurred floor reflection.
       let n=0, m=0
       for (let i=0; i<all.length; i+=16) {
         const j = i/4
-        if (box[j+1] < x-.015 || box[j] > x+w+.015) continue
         const mirrored = all[i+13] && y < .076
+        if ((!wholeMirror || !mirrored) && (box[j+1] < x-.015 || box[j] > x+w+.015)) continue
         if (!mirrored && (box[j+3] < y-.002 || box[j+2] > y+h+.002)) continue
         for (let k=0; k<16; k++) list[n++] = all[i+k]
         if (mirrored) m++
@@ -1156,6 +1156,7 @@ export class ToyHearth {
     const gl = this.gl
     this.design = design
     this.castShadows = true
+    this.mirrorStill = 0
     this.lens.fill(NaN)
     if (this.parts) {
       for (const part of this.parts) part.release()
@@ -1210,18 +1211,23 @@ export class ToyHearth {
     if (design !== this.design) this.build(design)
     if (this.castShadows) this.shadows(renderer)
     const lens = renderer.lens
-    for (let j=0;j<4;j++) {
-      if (lens[j] === this.lens[j]) continue
-      this.still = 0
-      this.lens.set(lens)
-      for (const part of this.parts) part.frame(lens)
-      break
-    }
     if (renderer.surface !== this.surface) {
       this.releaseLayers()
       this.surface = renderer.surface
       this.direct = this.surface.width*this.surface.height > 4194304
+      this.lowMemory = false
     }
+    // The virtual camera under the floor is fixed. Capture its full
+    // strip once, then relight it through every change of framing.
+    const mirror = lens[3] < .076
+    for (let j=0;j<4;j++) {
+      if (lens[j] === this.lens[j]) continue
+      this.still = 0
+      this.lens.set(lens)
+      for (const part of this.parts) part.frame(lens,this.mirrorStill < 5)
+      break
+    }
+    if (mirror && !this.lowMemory && this.mirrorStill < 6) this.mirrorStill++
     // Keep drawing directly through a pan or zoom. Once the camera rests,
     // capture one layer per frame, using the same MSAA as the visible mesh.
     // In a tight crop the logs fill the screen and the few remaining parts
@@ -1229,12 +1235,12 @@ export class ToyHearth {
     if (!this.direct && lens[0]*lens[1] > .91 && this.still < 6) this.still++
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.CULL_FACE)
-    if (this.still < 6) renderer.use(this.tiles)
+    if (this.still < 6 || (mirror && this.mirrorStill < 6)) renderer.use(this.tiles)
     renderer.use(pass)
     gl.uniform4fv(pass.logs,renderer.sections.data)
     // A point on the floor at the rear wall projects to y = .0759.
     // Once that is cropped away there is no floor reflection to draw.
-    if (renderer.lens[3] < .076) {
+    if (mirror) {
       gl.cullFace(gl.FRONT)
       gl.bindFramebuffer(gl.FRAMEBUFFER,reflection.fb)
       gl.viewport(0,0,reflection.width,reflection.height)
@@ -1254,15 +1260,17 @@ export class ToyHearth {
     const dst = reflected ? this.reflection : renderer.surface
     const {width,height} = dst
     const cache = this.layers[Number(reflected)]
-    if (this.still >= 3 && this.still <= 5) {
-      const index = this.still-3
+    let age = reflected ? this.mirrorStill : this.still
+    if (age >= 3 && age <= 5) {
+      const index = age-3
       if (!cache[index]) {
         gl.activeTexture(gl.TEXTURE5)
         try {
           cache[index] = this.allocate(gl,width,height,false,gl.RGBA8)
         } catch {
           this.releaseLayers()
-          this.direct = true
+          this.lowMemory = this.direct = true
+          age = 0
         }
         gl.activeTexture(gl.TEXTURE0)
         gl.bindFramebuffer(gl.FRAMEBUFFER,dst.fb)
@@ -1277,7 +1285,7 @@ export class ToyHearth {
     }
 
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
-    if (this.still >= 5) {
+    if (age >= 5) {
       for (let i=0; i<3; i++) {
         gl.activeTexture(gl.TEXTURE0+units[i])
         gl.bindTexture(gl.TEXTURE_2D,cache[i].tex)
@@ -1298,7 +1306,7 @@ export class ToyHearth {
     gl.uniform1i(pass.layer,0)
     gl.uniform1i(pass.floorMirror,reflected ? 0 : 19)
     this.drawPart(moving,reflected)
-    if (this.still < 5) this.drawPieces(reflected,0)
+    if (age < 5) this.drawPieces(reflected,0)
   }
 
   drawPart(part,reflected) {
@@ -1334,7 +1342,8 @@ export class ToyHearth {
   }
 
   releaseLayers() {
-    this.still = 0
+    this.still = this.mirrorStill = 0
+    this.lens.fill(NaN)
     for (const cache of this.layers) {
       for (const layer of cache) layer.release()
       cache.length = 0

@@ -182,24 +182,29 @@ in vec3 position;
 in vec2 atlas;
 in float sheen;
 uniform sampler2D roomHeight;
+uniform float opening;
+uniform float arch;
 uniform sampler2D exterior;
 uniform vec4 plate;
 out vec4 result;
 
-vec2 projectRoom(vec3 pos) {
-  vec2 p = (pos.xy - vec2(0.,.5)) / (1. - pos.z / 3.1) + vec2(0.,.5);
-  return plate.xy + plate.z * p * vec2(.5625,1.);
+// Interpolate a homogeneous ray so only the final division remains
+// inside each shadow test. Store world depth in z and perspective divisor in w.
+vec4 projectRoom(vec3 pos) {
+  float w = 1.-pos.z/3.1;
+  vec2 st = (plate.xy+vec2(0.,.5*plate.z))*w + plate.z*vec2(.5625,1.)*(pos.xy-vec2(0.,.5));
+  return vec4(st,pos.z,w);
 }
 
-float occluder(vec3 origin,vec3 lamp,float k) {
+float occluder(vec4 origin,vec4 lamp,float k) {
   float u = .65*k*k + .13*k;
-  vec3 q = mix(origin,lamp,u);
-  vec2 uv = projectRoom(q);
-  float z = textureLod(roomHeight,uv,0.).r * 2.5 - .7;
-  return smoothstep(.03,.085 + u*.47,z - q.z);
+  vec4 q = mix(origin,lamp,u);
+  float z = textureLod(roomHeight,q.xy/q.w,0.).r * 2.5 - .7;
+  return smoothstep(.03,.085+u*.47,z-q.z);
 }
 
-float visibility(vec3 origin, vec3 lamp) {
+float visibility(vec3 from, vec3 to) {
+  vec4 origin = projectRoom(from), lamp = projectRoom(to);
   float obscured = 0.;
   // The fixed bounds let the GPU precompute sample distances.
   if (detail == 0) {
@@ -214,7 +219,17 @@ float visibility(vec3 origin, vec3 lamp) {
 
 void main() {
   vec3 n = normalize(cross(dFdx(position),dFdy(position)));
+  // The firebox has its own lighting. Leave the edge blend and the
+  // widest mip footprint intact. No point farther in reads roomLight.
+  vec2 q = (atlas-plate.xy)/(plate.z*vec2(.5625,1.));
+  float pad = .053+24./(432.*plate.z);
+  float x = abs(q.x)+pad;
+  if (x < plate.w && q.y > pad && q.y+pad < opening-arch*sq(x/plate.w)) {
+    result = vec4(0.);
+    return;
+  }
   vec3 eye = normalize(vec3(0.,.5,3.1) - position);
+  vec3 mirror = reflect(-eye,n);
   vec3 p = position;
   vec3 reflected = vec3(0.);
   vec3 weighted = vec3(0.);
@@ -231,8 +246,7 @@ void main() {
     float d2 = max(.01,dot(d,d));
     vec3 l = d * inversesqrt(d2);
     float direct = max(0.,dot(n,l)) * intensity / (.45 + d2);
-    vec3 mirror = reflect(-l,n);
-    float spec = pow(max(0.,dot(mirror,eye)),mix(18.,58.,sheen));
+    float spec = pow(max(0.,dot(mirror,l)),mix(18.,58.,sheen));
     reflected += vec3(direct, intensity * spec * (.35 + .75 * rough), high * intensity);
     total += intensity;
     weighted += source * intensity;
@@ -244,7 +258,7 @@ void main() {
   vec3 l = d * inversesqrt(max(.001,d2));
   float shade = visibility(p + n * .016,bouncePos);
   float irradiance = max(0.,dot(n,l)) * total * shade / (.88 + d2);
-  float glint = pow(sat(dot(eye,reflect(-l,n))),20.) * total * shade;
+  float glint = pow(sat(dot(mirror,l)),20.) * total * shade;
   float diffuse = .54 * irradiance + .34 * reflected.x;
   float specular = (sheen * .8 + .16) * (reflected.y + .33 * glint);
   float spill = total * .04 + reflected.z * .024;

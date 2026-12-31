@@ -172,9 +172,11 @@ test('stationary Blocks reuse geometry and keep lighting and logs live in both v
   assert.deepEqual(draw(4),[8,8,0])
   r.lens[2] += .01
   assert.ok(draw(1)[0] > 2)
-  assert.equal(lights,0)
+  // A pan changes the directly visible surfaces. The reflection is
+  // independent of that crop and needs only its normal lighting pass.
+  assert.equal(lights,1)
   draw(4)
-  assert.equal(copies,6)
+  assert.equal(copies,3)
   assert.equal(live,7)
   assert.deepEqual(draw(1),[2,2,0])
   r.surface = {width:960,height:540}
@@ -188,6 +190,33 @@ test('stationary Blocks reuse geometry and keep lighting and logs live in both v
   assert.equal(live,1)
   toy.release()
   assert.equal(live,0)
+})
+
+test('panning and tight crops reuse the whole floor mirror when it returns', () => {
+  let copies = 0, lights = 0
+  const gl = new Proxy({
+    drawArrays() { lights++ },
+    blitFramebuffer() { copies++ }
+  },{get(object,name) { return object[name] ?? (()=>{}) }})
+  const toy = new ToyHearth(gl,()=>({}),()=>({release(){}}))
+  const r = {use(){},sections:{},lens:new Float32Array([.8,.65,-1.5,-.25]),surface:{width:1920,height:1080}}
+  const reflected = toy.parts.map(part=>part.mirror)
+  for (let j=0;j<8;j++) {
+    r.lens[2] += .01
+    toy.draw(r)
+    if (j<5) assert.deepEqual(toy.parts.map(part=>part.mirror),reflected)
+  }
+  assert.equal(copies,3)
+  assert.equal(lights,4)
+  r.lens[3] = .12
+  toy.draw(r)
+  assert.equal(lights,4)
+  r.lens[2] = .7
+  r.lens[3] = -.25
+  toy.draw(r)
+  assert.equal(copies,3)
+  assert.equal(lights,5)
+  toy.release()
 })
 
 test('changing surrounds replaces the mesh and bakes shadows once without recompiling', () => {
