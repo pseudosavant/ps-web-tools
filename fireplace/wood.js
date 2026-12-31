@@ -235,7 +235,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   float incidence = sat(dot(normal,direction));
   float bed = sat(dot(normal,vec3(-.19,-.94,.29)));
   float rake = sat(.23 + dot(normal,vec3(.31,.85,.37)));
-  float uplight = coals * (.39 * lower + .81 * bed * lower);
+  float uplight = fireSide.z * (.39 * lower + .81 * bed * lower);
   float soot = (.023 + .12 * plateHeight + .107 * scale + .12 * lifted + .14 * chips)
     * (1.-.58*weathering*(1.-plate.a));
   vec3 timberColor = raw * vec3(.87,.81,.73);
@@ -299,7 +299,7 @@ vec3 billetColor(vec3 geometric, vec3 direction, float lamp, float lit) {
   vec3 ember = core * vec3(1.18,.16 + .38 * amber,.023 + .091 * amber);
   ember += vec3(.53,.113,.023) * heat * heat * (.16 * groove + .44 * lifted + .63 * rim);
   ember += vec3(.33,.12,.036) * heat * frost * (.21 + .81 * edge);
-  ember += vec3(.31,.093,.019) * lower * lower * (rim + .24) * coals * (.49 + .7 * fleck.y) * temp;
+  ember += vec3(.31,.093,.019) * lower * lower * (rim + .24) * fireSide.z * (.49 + .7 * fleck.y) * temp;
   ember += vec3(.83,.095,.007)*seam*opening*heat*heat*(.06+.51*exposed);
   return color + ember * emberGain;
 }`

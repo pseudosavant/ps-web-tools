@@ -191,17 +191,23 @@ vec2 projectRoom(vec3 pos) {
   return plate.xy + plate.z * p * vec2(.5625,1.);
 }
 
+float occluder(vec3 origin,vec3 lamp,float k) {
+  float u = .65*k*k + .13*k;
+  vec3 q = mix(origin,lamp,u);
+  vec2 uv = projectRoom(q);
+  float z = textureLod(roomHeight,uv,0.).r * 2.5 - .7;
+  return smoothstep(.03,.085 + u*.47,z - q.z);
+}
+
 float visibility(vec3 origin, vec3 lamp) {
   float obscured = 0.;
-  int count = detail == 0 ? 4 : detail == 1 ? 7 : 10;
-  for (int i=1; i<=10; i++) {
-    if (i > count) break;
-    float k = float(i)/(float(count)+1.);
-    float u = .65*k*k + .13*k;
-    vec3 q = mix(origin,lamp,u);
-    vec2 uv = projectRoom(q);
-    float z = textureLod(roomHeight,uv,0.).r * 2.5 - .7;
-    obscured = max(obscured, smoothstep(.03,.085 + u*.47,z - q.z));
+  // The fixed bounds let the GPU precompute sample distances.
+  if (detail == 0) {
+    for (int i=1; i<=4; i++) obscured = max(obscured,occluder(origin,lamp,float(i)/5.));
+  } else if (detail == 1) {
+    for (int i=1; i<=7; i++) obscured = max(obscured,occluder(origin,lamp,float(i)/8.));
+  } else {
+    for (int i=1; i<=10; i++) obscured = max(obscured,occluder(origin,lamp,float(i)/11.));
   }
   return 1. - .78 * obscured;
 }

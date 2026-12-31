@@ -33,10 +33,22 @@ void main() {
   gl_Position = vec4(2.*uv-1.,above ? -.999 : .999,1.);
 }`
 
+const bedBounce = `
+uniform sampler2D emberBed;
+
+// Sample the core and the faster glow of the exposed crust. The lower
+// face of a log and the bevel of the rail both see these same patches.
+float fromBed(vec2 xz) {
+  vec4 heat = textureLod(emberBed,vec2(xz.x/1.29+.5,.55-xz.y),0.);
+  float glow = .16+.85*heat.r+.97*smoothstep(.105,.65,heat.a)+.61*heat.b;
+  return coals*glow*(1.-.29*heat.g);
+}
+`
+
 // The opaque pass writes lit surface color and the actual surface depth.
 // Sampling the live temperature map lights the walls and billet edges without
 // baking the brightness of any scene into the fire itself.
-export const room = `
+export const room = bedBounce + `
 in vec2 uv;
 flat in vec3 light;
 out vec4 result;
@@ -91,7 +103,9 @@ vec3 roomColor(vec2 p) {
     vec2 reflected = vec2(p.x*(1.14 + .45*p.y),.23 - 3.55*p.y);
     reflected += slope*.17;
     vec3 flame = textureLod(field,toUV(reflected),detail == 0 ? 4. : 5.).rgb;
-    float glass = dot(flame,vec3(.54,.41,.46)) + coals * .13;
+    vec2 bed = vec2(p.x*.94,.305+.63*p.y) + .038*slope;
+    float reflectedCoals = fromBed(bed);
+    float glass = dot(flame,vec3(.54,.41,.46)) + reflectedCoals*.158;
     float edge = 1. - smoothstep(.28,.88,abs(p.x));
     lit += lighting.a * edge * glass * vec3(1.,.42,.13) * (.57 + diffuse.r);
   }
@@ -126,7 +140,7 @@ void main() {
   result = vec4(mix(room,color,interior),0.);
 }`
 
-export const solidVertex = barkCoordinates + `
+export const solidVertex = barkCoordinates + bedBounce + `
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 tex;
 uniform vec4 cutProfile; // check angles and lengths for wood, w = 3 for iron, 4 for the bed
@@ -143,7 +157,7 @@ out vec3 st;
 uniform sampler2D thermal;
 out vec3 radial;
 out float occlusion;
-out vec2 fireSide;
+out vec3 fireSide;
 out vec4 nearest;
 uniform highp sampler3D gases;
 
@@ -185,7 +199,7 @@ float contact(vec3 p,vec3 normal,int id,float broken) {
 }
 
 void main() {
-  fireSide = vec2(0.);
+  fireSide = vec3(0.);
   thermalX = 0.;
   if (cutProfile.w > 2.5) {
     world = pos;
@@ -245,7 +259,13 @@ void main() {
     world += head.w * broken * lever * axis * side * .14*pos.z;
     vec3 normal = normalize(radial);
     occlusion = contact(world,normal,id,broken);
-    fireSide = detail > 0 ? nearby(world,normal,axis) : vec2(radiated(world + .044*normal));
+    fireSide.xy = detail > 0 ? nearby(world,normal,axis) : vec2(radiated(world + .044*normal));
+  }
+  // Interpolate the coal light over the metal and wood. Higher
+  // faces receive light from a much larger area of the bed.
+  if (cutProfile.w < 3.5) {
+    float weight = 1.-smoothstep(.18,.51,world.y);
+    fireSide.z = mix(coals,fromBed(world.xz*vec2(.96,.82)),weight);
   }
   float w = 1. - world.z / 3.1;
   vec2 p = (world.xy - vec2(0.,.5)) + vec2(0.,.5) * w;
@@ -264,7 +284,7 @@ uniform sampler2D emberBed;
 uniform int piece;
 in vec3 radial;
 in float occlusion;
-in vec2 fireSide;
+in vec3 fireSide;
 in vec4 nearest;
 out vec4 result;
 uniform vec4 cutProfile; // check angles and lengths for wood, w = 3 for iron, 4 for the bed
@@ -355,7 +375,10 @@ void main() {
     float oxide = texture(charcoal,fract(world.xy*vec2(.76,1.44)+world.z+.5)).g;
     vec3 iron = dapple * (vec3(.025,.021,.025) + forge * fireColor) * (.58+.91*oxide);
     iron += vec3(.63,.39,.21) * gloss * (.51 + .76 * grit.x);
-    iron += vec3(.17,.071,.029)*coals*(1.-st.x)*(.33+grit.b);
+    float rim = sat(dot(n,vec3(0.,-.73,.68)));
+    float bedLight = fireSide.z*(.043+.455*sq(sq(rim)))*sat(.61-n.y);
+    iron += vec3(1.,.36,.095)*bedLight*(.41+grit.b);
+    iron += vec3(.17,.071,.029)*fireSide.z*(1.-st.x)*(.33+grit.b);
     iron *= .42 + .58 * smoothstep(.12,.37,world.z);
     result = vec4(iron,(world.z+.65)/1.4);
     return;
