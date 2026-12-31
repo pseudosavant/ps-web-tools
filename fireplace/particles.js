@@ -381,6 +381,8 @@ layout(location=1) in vec4 ember;
 layout(location=2) in vec4 path;
 layout(location=3) in vec4 glow;
 uniform float pixels;
+uniform highp sampler3D gases;
+uniform float smokeAmount;
 out vec2 local;
 flat out vec4 shape;
 flat out vec4 energy;
@@ -401,6 +403,28 @@ void main() {
   shape = vec4(max(.0001,span),1./width,bend,width);
   energy = vec4(glow.x * min(1.,1.57*radius/width),glow.yzw);
   depths = vec2(ember.z,path.z);
+
+  // The surface test hides a spark behind solid wood. Measure how much
+  // soot and smoke lie between that spark and the eye as well. Do this
+  // for the quad's center, outside the per-pixel halo calculations.
+  vec2 uv = toUV(ember.xy);
+  float start = sat(ember.z+.5);
+  float interval = (1.-start)/6.;
+  float density = 0.;
+  for (int i=0;i<6;i++) {
+    float z = start+(float(i)+.5)*interval;
+    vec4 cell = textureLod(gases,vec3(uv,z),0.);
+    float mist = max(0.,cell.a-.14)*(1.-smoothstep(.165,.48,cell.r));
+    density += 5.9*max(0.,cell.b-.021)+2.1*smokeAmount*mist;
+  }
+  energy.x *= exp(-interval*density);
+  if (glow.w < 0.) {
+    // Ash reflects the moving fire instead of producing its own light.
+    vec4 lamp = mix(firelight(1),firelight(ember.x<0. ? 0 : 2),sat(abs(ember.x)*3.3));
+    vec3 center = vec3((ember.xy-vec2(0.,.5))*(1.-ember.z/3.1)+vec2(0.,.5),ember.z);
+    vec3 delta = lamp.xyz-center;
+    energy.y = sat(.26*coals+.27*lamp.w/(.14+dot(delta,delta)));
+  }
 }`
 
 export const sparks = `
@@ -422,9 +446,11 @@ void main() {
   visibility *= smoothstep(0.,.048,edge);
   vec2 d = (local - vec2(u * shape.x,4.*u*(1.-u)*shape.z)) * shape.y;
   if (energy.w < 0.) {
-    vec2 flake = vec2(d.x, d.y / -energy.w);
+    vec2 flake = vec2(d.x+.33*d.y, d.y / -energy.w);
+    flake.y += .23*abs(flake.x);
     float alpha = sat(visibility * energy.x * (1.-smoothstep(.15,1.,dot(flake,flake))));
-    vec3 dust = mix(vec3(.21,.16,.14),vec3(.83,.67,.48),smoothstep(-.52,1.42,-energy.w));
+    float tilt = smoothstep(.24,1.49,-energy.w);
+    vec3 dust = vec3(.093,.083,.078)+energy.y*mix(vec3(.33,.19,.12),vec3(.79,.58,.34),tilt);
     result = vec4(dust * alpha,alpha);
     return;
   }
