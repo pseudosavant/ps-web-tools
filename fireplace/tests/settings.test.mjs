@@ -5,7 +5,7 @@ import { defaults, dimensions, readSettings, saveSettings, sceneURL, Resolution,
 const bare = 'https://example.org/tools/fireplace/'
 const address = bare + '?unrelated=1#old'
 const custom = {
-  scene: 'stone', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
+  scene: 'stone', design: 'deco', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
   intensity: 32, airflow: 94, smoke: 76, zoom: 171, frameX: 29, frameY: 81, brightness: 89,
   muted: true, volume: 32, output: 'surround', ambience: 'storm', ambientVolume: 48,
   quality: 'quality', scale: 45, auto: false, aa: 'off', diagnostics: true, timer: 30

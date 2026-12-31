@@ -75,7 +75,9 @@ For Xbox Edge, start at 100% with Balanced. The browser may supply a 1920 × 108
 
 ## Toy bricks
 
-Choose **Settings → View → Blocks** or [open the interlocking-brick fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy). The mantel, firebox, grate, logs and coals are built from individual pieces. Translucent round studs brighten with the flames and reflect in the glossy floor. The logs on the fire and the shorter spares use the same diameter of round brick. The same volumetric flames flow around them as in the other scenes. When a log breaks at a joint, each half settles against the remaining wood or the grate. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
+Choose **Settings → View → Blocks** and pick a surround. [Lodge](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy&design=lodge) has a red arch with timber brackets. [Art Deco](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy&design=deco) has dark teal tiles, gold chevrons and a rising sun. [Château](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy&design=chateau) has fluted columns and a laurel frieze. Try the Mantel framing to see the whole build. Switching surrounds keeps the same fire burning.
+
+The mantel, firebox, grate, logs and coals are built from individual pieces. Translucent round studs brighten with the flames and reflect in the glossy floor. The logs on the fire and the shorter spares use the same diameter of round brick. The same volumetric flames flow around them as in the other scenes. When a log breaks at a joint, each half settles against the remaining wood or the grate. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
 
 ## Local checks
 

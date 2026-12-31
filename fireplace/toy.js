@@ -1,4 +1,7 @@
 import { fractureU, Supports } from './geometry.js'
+import { lodge } from './lodge.js'
+import { deco } from './deco.js'
+import { chateau } from './chateau.js'
 
 const piecesPerLog = [5,5,6,6,6,6,6]
 export const blockCuts = fractureU.map((u,i) => Math.round(u*piecesPerLog[i])/piecesPerLog[i])
@@ -281,7 +284,7 @@ function pourCoals() {
   return out.sort((a,b)=>a[2]-b[2]).flat()
 }
 
-export function model() {
+export function model(design = 'lodge') {
   const pieces = [[],[],[],[],[]]
   let seed = 61, log = 0
   const random = n => {
@@ -289,14 +292,15 @@ export function model() {
     return Math.floor(n * seed / 4294967296)
   }
   const pick = colors => colors[random(colors.length)]
-  const red = 0xcb090a, wine = 0x88120d, ochre = 0xff5908, clay = 0xc53e10
-  const reds = [red,red,wine,ochre,clay,0xb4140c]
   const firebox = [0x341508,0x28100a,0x2f150f,0x39150c]
-  const iron = 0x141114, mocha = 0x5b1c0b, wood = 0x862e0e
+  const iron = 0x141114, wood = 0x862e0e, copper = 0xb95a16
+  const [walnut,mocha,chestnut] = design === 'deco' ? [0x10151c,0x1e2e33,0x87512c]
+    : design === 'chateau' ? [0x462417,0x673423,0x8a502e] : [0x401608,0x5b1c0b,0x782908]
   function add(kind,x,y,z,w,h,d,r,color,axis,heat,turn=0) {
     // The mirror only sees points below y = .30 - .8*z/3.1.
     // Use the lowest and farthest extents and always keep moving logs.
-    const low = y - (axis === 3 || axis === 4 || axis === 7 ? w : h)
+    const low = y - (axis >= 8 ? Math.hypot(w,h)
+      : axis === 3 || axis === 4 || axis === 7 ? w : h)
     const far = z - d - (turn ? h : 0)
     const mirror = log || (axis !== 6 && y >= 0 && unit*(low+.8*far/3.1) <= .301)
     pieces[kind].push(x,y,z,log, w,h,d,r,
@@ -304,9 +308,10 @@ export function model() {
       axis,mirror ? 1 : 0,turn,kind)
   }
   // Boxes use a centered X, bottom Y and front Z. Axis 1 has top studs.
-  function box(x,y,z,w,h,d,color,axis=0,kind=0) {
-    const bevel = Math.min(.032,.16*h,.17*w,.16*d)
-    add(kind,x,y+h*.5,z-d*.5,w*.5-.01,h*.5-.01,d*.5-.01,bevel,color,axis,0)
+  // Axis 8 is a diamond. Axis 9 rotates about a forward-facing stud.
+  function box(x,y,z,w,h,d,color,axis=0,kind=0,roll=0) {
+    const bevel = Math.min(.022,.14*h,.17*w,.14*d)
+    add(kind,x,y+h*.5,z-d*.5,w*.5-.006,h*.5-.006,d*.5-.006,bevel,color,axis,0,roll)
     if (axis !== 1) return
     for (let j=.5; j<d; j++) {
       for (let i=.5-w*.5; i<w*.5; i++) pin(x+i,y+h,z-j,color)
@@ -328,60 +333,15 @@ export function model() {
     }
   }
 
-  const walnut = 0x401608, chestnut = 0x782908, copper = 0xb95a16, brass = 0xe4a748
-  // Recessed seams on a few masonry bricks break up the plain courses.
-  function facing(side,start,w,j,color) {
-    const x = (start+w*.5)*side, y = j*1.2
-    if (w < 2 || ![2,5,8].includes(j)) {
-      box(x,y,7.5,w,1.2,3,color)
-      return
-    }
-    box(x,y,7.42,w,1.2,2.92,color)
-    for (let k=0; k<2; k++) {
-      for (let i=0; i<w;) {
-        const span = Math.min(w-i,i || k ? 2 : 1)
-        box((start+i+span*.5)*side,y+.6*k,7.53,span,.6,.11,color)
-        i += span
-      }
-    }
-  }
+  const build = design === 'deco' ? deco : design === 'chateau' ? chateau : lodge
+  build({box,round,pin,pick})
 
-  // The upright trim, arch course and corbels are built out from
-  // the masonry. Small details are clipped to forward-facing studs.
+  // Use the same firebox, spares, tools and plinths under each mantel.
+  seed = 937
   for (const side of [-1,1]) {
-    const x = 12.5*side
     for (let j=0; j<11; j++) {
-      const width = [6,4,6,2,4,6,3,6,5,3,4][j]
-      const shift = side > 0 ? 3 : 0
-      facing(side,9,width,j,reds[(j+shift)%6])
-      if (width < 6) facing(side,9+width,6-width,j,pick(reds))
       for (let k=0; k<3; k++) box(10*side,j*1.2,4.5-k*4,2,1.2,4,pick(firebox))
     }
-    // Six radial joints fan out from the spring of each half arch.
-    for (const [start,end,color] of [[0,3,wine],[3,6,clay],[6,9,ochre]]) {
-      box((start+end)*.5*side,9.6,7.5,end-start,3.6,3,color,0,2)
-    }
-    for (let i=0; i<6; i++) {
-      const color = [wine,clay,0xe34d11,clay,0xd95312,clay][i]
-      box((.75+i*1.5)*side,9.6,8,1.5,.8,.5,color,2,2)
-    }
-    for (let i=0; i<7; i++) {
-      box(9.5*side,1.2*i,8,1,1.2,.50,[wine,clay,red,clay,0xb7160d,red,clay][i])
-    }
-    box(9.7*side,8.4,8,1.4,.4,.5,wine)
-    box(9.8*side,8.8,8.18,1.6,.4,.68,clay)
-    box(9.9*side,9.2,8.32,1.8,.4,.82,0xb4240b)
-
-    // Fluted supports, capped with a thin line of warm brass.
-    box(x,10.4,7.92,1.6,.4,.42,mocha)
-    box(x,10.8,8.20,2,.4,.70,walnut)
-    box(x,11.2,8.12,2,2.4,.62,mocha)
-    for (const j of [-1,0,1]) box(x+j*.62,11.2,8.41,.49,2.4,.3,chestnut)
-    box(x,13.6,8.52,2.38,.4,1.02,walnut)
-    box(x,14,8.47,2.4,.4,.97,copper)
-    box(x,14.4,8.72,3.15,.4,1.22,mocha)
-    box(x,14.8,8.92,4.4,.4,1.42,walnut)
-
     // Low two-layer wood and iron stands on either side of the grate.
     const depth = side < 0 ? 6 : 4
     box(11.8*side,0,7.5+depth,6,.23,depth-.5,walnut)
@@ -390,24 +350,7 @@ export function model() {
       if (side < 0 && (i === .5 || i === 1.5)) continue
       pin(11.8*side+i,.6,7+depth,mocha)
     }
-    for (let i=0; i<5; i++) pin(side*(10.5+i),16.36,8.85,mocha)
   }
-  row(-15,15,13.2,7.5,1.2,3,reds)
-  row(-15,15,14.4,7.5,.8,3,[red,wine])
-  // A tiled keystone with a diamond-shaped inset and a round boss.
-  box(0,12.92,8.12,3,2.28,.62,wine)
-  box(0,13.15,8.35,3.95,1.82,.23,red)
-  box(0,13.46,8.55,1.2,1.2,.20,walnut,8)
-  box(0,13.58,8.73,.96,.96,.18,brass,8)
-  round(0,14.06,8.82,.3,.19,copper,4)
-  for (const side of [-1,1]) {
-    box(1.39*side,13.57,8.5,.86,.98,.15,wine)
-    round(1.39*side,14.06,8.59,.29,.19,red,4)
-    for (let i=0; i<5; i++) box((3+i*1.65)*side,14.6,8,.93,.6,.50,mocha)
-  }
-  box(0,15.2,8.55,30.4,.4,4,walnut)
-  box(0,15.6,9.35,31,.76,5,mocha)
-  for (let i=-2; i<=2; i++) box(6*i,15.75,9.54,6,.4,.19,chestnut)
 
   // Black fire irons with jointed stands, grip collars and ferrules.
   const tx = 12.42, tz = 9.25, gap = .85
@@ -442,7 +385,11 @@ export function model() {
   // Firebox, tiled floor and the unbroken backing seen in narrow seams.
   for (let j=0; j<16; j++) {
     row(-11,11,j*1.2,-7.5,1.2,1,firebox)
-    row(-27,27,j*1.2,-8.5,1.2,1,[mocha,0x712511,0x843016])
+  }
+  const panel = design === 'chateau' ? [0x52645b,0x425248] :
+    design === 'deco' ? [0x131e2e,0x1c2a3b] : [0x793d28,0x71412b,0x864329]
+  for (let j=0; j<22; j++) {
+    row(-27,27,j*1.2,-8.5,1.2,1,panel)
   }
   // Exclude the deep backing from the mirror so it stays last in the
   // depth-sorted draw, filling only cracks between the wall pieces.
@@ -526,9 +473,12 @@ function contacts(model) {
         const x = list[i], y = list[i+1], z = list[i+2]
         const r = list[i+4], half = list[i+5], d = list[i+6]
         const horizontal = axis === 3 || axis === 7, forward = axis === 4
-        const rx = axis === 7 ? .745*half+.667*r : horizontal ? half : r
+        const angle = axis === 9 ? list[i+14] : axis === 8 ? Math.PI/4 : 0
+        const c = Math.cos(angle), s = Math.sin(angle)
+        const rx = angle ? Math.abs(c)*r+Math.abs(s)*half
+          : axis === 7 ? .745*half+.667*r : horizontal ? half : r
         const rz = axis === 7 ? .667*half+.745*r : forward ? half : d
-        const ry = horizontal || forward ? r : half
+        const ry = angle ? Math.abs(s)*r+Math.abs(c)*half : horizontal || forward ? r : half
         if (!floor && z > 7.5 && y < 9 && Math.abs(x) > 8.8) {
           project(x,y,z,rx,ry)
           continue
@@ -539,6 +489,10 @@ function contacts(model) {
         for (let j=Math.max(0,Math.round(v-h)); j<Math.min(height,Math.round(v+h)); j++) {
           for (let k=Math.max(0,Math.round(u-w)); k<Math.min(width,Math.round(u+w)); k++) {
             if (pin && !horizontal && floor !== forward && (k+.5-u)**2+(j+.5-v)**2>w*w) continue
+            if (angle && !floor) {
+              const dx = k+.5-u, dy = j+.5-v
+              if (Math.abs(c*dx+s*dy)>8*r || Math.abs(c*dy-s*dx)>8*half) continue
+            }
             const a = j*width+k
             if (top>depth[a]) depth[a] = top
           }
@@ -568,7 +522,17 @@ function contacts(model) {
   return map
 }
 
+// Orthographic views from the key and fill lights for the molded parts.
+// The fire inside the grate remains a separate, constantly moving light.
+const softbox = `
+const vec2 keyRay = vec2(-.61,.91), fillRay = vec2(.65,.46);
+vec2 projectLight(vec3 p, vec2 ray) {
+  return (p.xy-ray*p.z-vec2(0.,.40))*vec2(.238,.31)+.5;
+}`
+
 const vertex = `
+${softbox}
+uniform bool fillView;
 layout(location=0) in vec3 corner;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 center;
@@ -615,6 +579,7 @@ vec3 orient(vec3 p) {
   if (mount.x == 8.) return vec3(p.x-p.y,p.y+p.x,0.)*.70710678 + vec3(0.,0.,p.z);
   if (mount.x == 3. || mount.x == 7.) p.xy = vec2(p.y,-p.x);
   float c = cos(mount.z), s = sin(mount.z);
+  if (mount.x == 9.) return vec3(mat2(c,s,-s,c)*p.xy,p.z);
   p.xz = mat2(c,s,-s,c)*p.xz;
   return p;
 }
@@ -647,6 +612,16 @@ void main() {
   // Mold marks stay fixed on each tile as the light moves.
   if (tile) {
     dye.a = fract(dot(center.xyz,vec3(.397,.811,.517)));
+    if (mount.w == 0. && mount.x != 6.) {
+      // Small seating differences at the seam of two interlocking parts.
+      vec2 offset = fract(center.xy*vec2(.367,.671)+center.z*.571)-.5;
+      world.xy += offset*.00057;
+      world.z += (dye.a-.5)*.00138;
+    }
+  }
+  if (casting) {
+    gl_Position = vec4(2.*projectLight(world,fillView ? fillRay : keyRay)-1.,-.55*world.z,1.);
+    return;
   }
   style = vec4(mount.x,1.,mount.w,center.w);
   float x = .074*center.x;
@@ -804,6 +779,28 @@ void main() {
 }`
 
 const fragment = `
+${softbox}
+uniform highp sampler2DArrayShadow blockers;
+uniform int layer;
+float visibility(vec3 p, vec2 ray, float side) {
+  vec2 st = projectLight(p,ray);
+  float depth = .5-.275*p.z-.002;
+  vec2 a = vec2(.00135,.00072);
+  float occ = texture(blockers,vec4(st,side,depth));
+  // Keep a small filter while the camera moves. Use the full disk
+  // once when capturing the stationary material.
+  if (layer == 0) {
+    vec2 b = vec2(-a.y,a.x)*1.37;
+    return .25*(occ+texture(blockers,vec4(st+a,side,depth))
+      +texture(blockers,vec4(st-a+b,side,depth))
+      +texture(blockers,vec4(st-b,side,depth)));
+  }
+  for (int i=0; i<12; i++) {
+    occ += texture(blockers,vec4(st+a*vec2(1.,1.34),side,depth-.00027*float(i)));
+    a = (mat2(-.737,.676,-.676,-.737)*a)*1.16;
+  }
+  return occ/13.;
+}
 in vec3 world;
 in vec3 face;
 in vec3 local;
@@ -813,7 +810,6 @@ flat in vec4 style;
 flat in vec4 flame;
 in float shelter;
 uniform sampler2D toyContact;
-uniform int layer;
 ${lighting}
 out vec4 result;
 
@@ -837,7 +833,7 @@ float contact() {
   if (style.z > .5) return .71+.29*smoothstep(-halfSize.y,halfSize.y,local.y);
   vec3 d = halfSize - abs(local);
   float edge = max(min(d.x,d.y),min(d.z,max(d.x,d.y)));
-  float ao = .64+.36*smoothstep(.0,.15,edge);
+  float ao = .84+.16*smoothstep(.0,.085,edge);
   // A short, dark shadow at the foot of each circular stud.
   if (style.x == 1. && local.y > halfSize.y-.05) {
     vec2 coord = local.xz+halfSize.xz;
@@ -847,13 +843,39 @@ float contact() {
   return ao;
 }
 
+// The pressure marks span several tiles. Fade their ridges when they
+// get too fine for a pixel, retaining just the wider change in polish.
+float smudge(vec2 p, vec2 direction, float feather) {
+  vec2 q = vec2(dot(p,direction),dot(p,vec2(-direction.y,direction.x)));
+  q *= vec2(.82,1.13);
+  float area = 1.-smoothstep(.28,1.22,dot(q,q));
+  float pattern = q.y+.53*q.x*q.x+.14*q.x*q.y;
+  return area*(.62+.38*feather*cos(111.*pattern));
+}
+
 void main() {
   vec3 normal = face;
+  float oil = 0., scratch = 0., polish = 1.;
   if (tile) {
-    // Slight dish in the mold and small changes in how the pieces seat.
-    vec2 curve = local.xy/halfSize.xy;
-    vec2 slope = curve*(.006+.010*dye.a) + (dye.a-.5)*vec2(.038,-.025);
-    normal.xy += slope * face.z;
+    vec2 st = (style.x == 6. ? world.xz : world.xy)/.074;
+    vec2 shape = local.xy/halfSize.xy;
+    vec4 haze = noise4(st*.042);
+    vec4 grain = noise4(st*.683+.065*dye.a);
+    vec2 line = mat2(.051,.55,-.027,.93)*st;
+    float feather = 1.-smoothstep(.014,.031,max(fwidth(st.x),fwidth(st.y)));
+    float swipe = smudge(st-vec2(-10.72,12.33),vec2(.64,.77),feather)
+      +smudge(st-vec2(-7.22,11.8),vec2(.98,.19),feather)
+      +smudge(st-vec2(11.18,6.15),vec2(.54,-.84),feather);
+    oil = sat(.90*swipe + .94*smoothstep(.41,.92,haze.x)*haze.g);
+    scratch = smoothstep(.84,.978,noise4(line).b)*smoothstep(.57,.82,haze.z);
+    polish = (.83+.38*dye.a)*(1.-.42*oil);
+    vec2 slope = shape*(.002+.007*dye.a)+(dye.a-.5)*vec2(.028,-.019);
+    slope += (haze.zw-.5)*.006+(grain.zw-.5)*.0025;
+    // A molded tile starts to roll over just before the corner.
+    // Small changes in slope break up long straight reflections.
+    vec2 rollover = 1.-smoothstep(vec2(.023),vec2(.083),halfSize.xy-abs(local.xy));
+    slope += (.018+.019*dye.a)*shape*rollover*rollover;
+    normal.xy += slope*face.z;
   }
   vec3 n = normalize(normal);
   vec3 eye = normalize(vec3(0.,reflected ? -.5 : .5,3.1) - world);
@@ -876,7 +898,9 @@ void main() {
     float recess = smoothstep(.49,.73,x) * (1.-smoothstep(1.04,1.45,x));
     float shadow = 1.-.49*smoothstep(.79,1.16,y)*recess*(1.-smoothstep(.55,.655,z));
     float spill = 1.-smoothstep(.7,1.08,x);
-    ambient *= shadow*(.96+.079*dye.a)*(.84+.19*spill);
+    ambient *= shadow*(.95+.10*dye.a)*(.84+.19*spill);
+    if (z < -.62) ambient += (.203+.14*fill)*smoothstep(.54,1.55,x+.38*y);
+    if (z > .48) ambient *= .80+.43*sat(.52-.61*world.x+.29*y);
   }
   vec3 albedo = dye.rgb;
   if (!tile && style.x == 7.) {
@@ -891,7 +915,15 @@ void main() {
     ambient += .08 + .465*cap;
     albedo *= mix(vec3(.72,.64,.56),vec3(1.,1.,1.),cap);
   }
+  float sky = 1., reflectedFill = 1.;
+  if (layer < 2 && style.w < .5 && style.z != 4.) {
+    vec3 pos = world + .006*n;
+    sky = visibility(pos,keyRay,0.);
+    reflectedFill = visibility(pos,fillRay,1.);
+    ambient *= .39+.455*sky+.155*reflectedFill;
+  }
   vec3 base = albedo*ambient*vec3(1.,1.02,1.09);
+  if (tile) base *= vec3(1.)+.42*(albedo-.36);
   // Two softbox reflections define the gloss of the molded plastic.
   // Use the live flame field for highlights along the floor and edges.
   float rim = sq(1.-facing);
@@ -904,16 +936,33 @@ void main() {
   float spec = (.075*stripe+.23*left+.097*rim+.058*panel+.66*strip)*dark;
   if (!tile && style.x == 7.) spec *= .29+.71*smoothstep(-.9,.1,mirror.z);
   if (tile) {
-    // A warm window above and to the side of the camera. Dark plastic
-    // reflects only a few percent head-on and more at grazing angles.
-    float fresnel = .044+.22*rim*rim*(1.-facing);
-    float polish = .78+.39*dye.a;
-    float high = mirror.y + .17*mirror.x;
-    float window = smoothstep(.04,.16,high)*(1.-smoothstep(.23,.53,high))
-      * (1.-smoothstep(.06,.50,abs(mirror.x+.29)));
-    spec = dark * fresnel * (1.01+polish*(1.72*window+2.22*left+1.82*stripe));
+    // Reflect a soft light on the left of the display and a slim
+    // strip on the right. The curved corners catch the same panels.
+    vec2 m = mirror.xy;
+    float v = m.y+.12*m.x;
+    float fresnel = .042+.36*rim*rim*(1.-facing);
+    float pane = 1.-smoothstep(.048,.092+.054*oil,abs(m.x+.345));
+    pane *= smoothstep(-.17,.103,v)*(1.-smoothstep(.145,.202+.08*oil,v));
+    float led = 1.-smoothstep(.003,.042+.041*oil,abs(m.x-.361+.036*m.y));
+    led *= 1.-smoothstep(.104,.25,abs(v-.088));
+    float glint = 1.-smoothstep(.007,.046+.030*oil,abs(v-.249));
+    glint *= 1.-smoothstep(.12,.44,abs(m.x+.147));
+    float lamp = 1.-smoothstep(.002,.020+.021*oil,abs(m.y-.106*m.x-.018));
+    lamp *= smoothstep(.17,.39,abs(m.x));
+    float bar = 1.-smoothstep(.001,.014+.022*oil,abs(v-.183));
+    bar *= smoothstep(.086,.228,abs(m.x+.087))*(1.-smoothstep(.32,.54,abs(m.x+.087)));
+    float studio = (5.2*pane+6.52*led+6.75*glint+4.8*lamp+5.3*bar)*smoothstep(.52,.87,mirror.z);
+    float film = .68*oil+.04+.29*(1.-facing) + 1.24*scratch;
+    spec = dark*fresnel*(film+polish*(studio+7.1*stripe+3.37*left));
   }
-  vec3 shine = vec3(1.,.90,.86)*spec*min(1.,.43+1.5*ambient);
+  if (!tile && style.x != 7. && style.z != 4.) {
+    // A rounded bevel above each outward-facing stud picks up a sliver
+    // of the same light as the flat face below it.
+    float rolled = pow(sat(dot(mirror,normalize(vec3(-.27,.17,1.)))),64.);
+    spec = .77*spec + dark*(.15*rolled+.53*stripe+.123*left);
+  }
+  vec3 shine = mix(vec3(1.,.91,.84),vec3(.85,.94,1.),sat(-mirror.x*2.7))
+    *spec*min(1.,.44+1.64*ambient)*(.24+.76*mix(sky,reflectedFill,smoothstep(-.15,.15,mirror.x)));
   if (!tile && style.z == 4.) {
     // The thick lip catches more of the light inside a clear round plate.
     float pin = smoothstep(.195,.209,local.y);
@@ -934,6 +983,14 @@ void main() {
     float strength = .52+.48*smoothstep(.0,.31,local.y+halfSize.y);
     surface((base*.38 + shine*(1.42*gloss))*strength,vec4(.5*color*strength,1.),n,1.,mirror,rim);
     return;
+  }
+  // Pearl-gold tiles have a satin metallic pigment. A broad lobe
+  // follows the contours of the individual pieces.
+  if (style.w == 0. && dye.r > .79 && dye.g > .483 && dye.b < .42) {
+    vec3 glimmer = vec3(1.,.74,.35);
+    float wave = 1.-smoothstep(.006,.152,abs(mirror.y+.36*mirror.x-.168));
+    float gleam = pow(sat(dot(mirror,normalize(vec3(-.27,.13,1.)))),19.);
+    shine = (.34+.66*sky)*glimmer*(.21*wave+.31*gleam+.41*stripe+.22*left+.24*rim)+shine*.5;
   }
   float ao = style.y*contact();
   // The projected contact maps cover the facade and hearth. Sampling
@@ -957,13 +1014,13 @@ void main() {
   vec3 color = (base+shine)*ao;
   // The grate and shelf reflect thin strips of the brighter room.
   float glint = smoothstep(.62,.78,abs(mirror.x))*(1.-smoothstep(.78,.89,abs(mirror.x)));
-  if (dye.r < .15 && style.z != 3.) color += ((tile ? .116 : .145)*glint+.14*stripe+.085*rim)*vec3(.98,.99,1.)*ao;
+  if (max(dye.r,max(dye.g,dye.b)) < .15 && style.z != 3.) color += ((tile ? .116 : .145)*glint+.14*stripe+.085*rim)*vec3(.98,.99,1.)*ao;
   if (!tile && style.z == 3.) color = base + vec3(1.,.98,.94)*(.73*left+.16*stripe+.23*rim);
-  color *= vec3(.92,.81,.72);
+  color *= tile ? vec3(1.,.94,.89) : vec3(.96,.87,.80);
   if (!tile && style.x == 7.) {
     color *= .85+.40*smoothstep(-.46,.56,n.y);
   }
-  surface(color,vec4(albedo*ao*vec3(.92,.81,.72),0.),n,ao,mirror,rim);
+  surface(color,vec4(albedo*ao*vec3(.95,.86,.79),0.),n,ao*(1.-.29*oil),mirror,rim);
 }`
 
 // Framing crops a fixed perspective. Store the projected extents once.
@@ -980,7 +1037,7 @@ function bounds(pieces) {
     }
     const x = unit*pieces[i], y = unit*pieces[i+1]-.5, z = unit*pieces[i+2]
     let w = pieces[i+4]*unit, h = pieces[i+5]*unit, d = pieces[i+6]*unit
-    if (kind !== 0 || pieces[i+12] === 8) w = h = d = Math.hypot(w,h,d)
+    if (kind !== 0 || pieces[i+12] >= 8) w = h = d = Math.hypot(w,h,d)
     const front = 1-(z+d)/3.1, back = 1-(z-d)/3.1
     projected[j] = (x-w)/(x < w ? front : back)
     projected[j+1] = (x+w)/(x > -w ? front : back)
@@ -1047,13 +1104,24 @@ function upload(gl,round,instances) {
 }
 
 export class ToyHearth {
-  constructor(gl,program,target) {
+  constructor(gl,program,target,design) {
     // Tile faces cover most of the frame. Specialize their shaders so
     // they never carry the thermal, glass or moving-log calculations.
     const material = tile => {
       const define = 'const bool tile = ' + tile + ';\n'
-      return program(gl,define+vertex,define+fragment)
+      return program(gl,'const bool casting = false;\n'+define+vertex,define+fragment)
     }
+    this.cast = program(gl,'const bool casting = true, tile = true;\n'+vertex,'void main() {}')
+    this.occluders = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE2)
+    const type = gl.TEXTURE_2D_ARRAY
+    gl.bindTexture(type,this.occluders)
+    gl.texStorage3D(type,1,gl.DEPTH_COMPONENT16,1280,960,2)
+    gl.texParameteri(type,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
+    gl.texParameteri(type,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+    gl.texParameteri(type,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
+    gl.texParameteri(type,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+    gl.texParameteri(type,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE)
     this.pass = material(false)
     this.tiles = material(true)
     this.pile = blockPile
@@ -1070,7 +1138,30 @@ export class ToyHearth {
     this.layers = [[],[]]
     this.gl = gl
     this.lens = new Float32Array(4)
-    const pieces = model()
+    this.contact = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE21)
+    gl.bindTexture(gl.TEXTURE_2D,this.contact)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+    this.build(design)
+    // Unit 19 holds the gas volume on its independent 3D binding.
+    // Blocks only samples the 2D target. Keep unit 24 for flame motion.
+    gl.activeTexture(gl.TEXTURE19)
+    this.reflection = target(gl,768,96,true)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
+  build(design = 'lodge') {
+    const gl = this.gl
+    this.design = design
+    this.castShadows = true
+    this.lens.fill(NaN)
+    if (this.parts) {
+      for (const part of this.parts) part.release()
+      this.moving.release()
+    }
+    const pieces = model(design)
     // Draw projecting pieces first so depth rejects hidden wall and floor pixels.
     const boxes = []
     for (let i=0; i<pieces[0].length; i+=16) boxes.push(pieces[0].slice(i,i+16))
@@ -1084,24 +1175,40 @@ export class ToyHearth {
     pieces[1] = rounds
     const parts = pieces.map((list,i)=>upload(gl,i,list))
     this.parts = [parts[1],parts[3],parts[2],parts[0],parts[4]]
-    this.contact = gl.createTexture()
     gl.activeTexture(gl.TEXTURE21)
     gl.bindTexture(gl.TEXTURE_2D,this.contact)
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,contacts(pieces))
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
-    // Unit 19 holds the gas volume on its independent 3D binding.
-    // Blocks only samples the 2D target. Keep unit 24 for flame motion.
-    gl.activeTexture(gl.TEXTURE19)
-    this.reflection = target(gl,768,96,true)
     gl.activeTexture(gl.TEXTURE0)
+  }
+
+  shadows(renderer) {
+    const {gl,cast} = this
+    const fb = gl.createFramebuffer()
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
+    gl.drawBuffers([gl.NONE])
+    gl.readBuffer(gl.NONE)
+    gl.viewport(0,0,1280,960)
+    gl.enable(gl.DEPTH_TEST)
+    gl.useProgram(cast.handle)
+    for (let i=0; i<2; i++) {
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,this.occluders,0,i)
+      gl.clear(gl.DEPTH_BUFFER_BIT)
+      gl.uniform1i(cast.fillView,i)
+      for (const part of this.parts) if (part !== this.parts[4]) this.drawPart(part,false)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,renderer.surface.fb)
+    gl.viewport(0,0,renderer.surface.width,renderer.surface.height)
+    gl.deleteFramebuffer(fb)
+    this.castShadows = false
   }
 
   draw(renderer) {
     const {gl,pass,reflection} = this
+    const design = renderer.settings?.design ?? 'lodge'
+    if (design !== this.design) this.build(design)
+    if (this.castShadows) this.shadows(renderer)
     const lens = renderer.lens
     for (let j=0;j<4;j++) {
       if (lens[j] === this.lens[j]) continue
@@ -1241,6 +1348,8 @@ export class ToyHearth {
     this.reflection.release()
     for (const part of this.parts) part.release()
     this.gl.deleteTexture(this.contact)
+    this.gl.deleteTexture(this.occluders)
+    this.gl.deleteProgram(this.cast.handle)
     this.gl.deleteProgram(this.pass.handle)
     this.gl.deleteProgram(this.tiles.handle)
   }

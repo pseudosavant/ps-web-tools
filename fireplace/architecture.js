@@ -17,7 +17,7 @@ export const rooms = {
 }
 
 // The block fireplace fills the frame from its shelf to the tiled floor.
-rooms.toy = {...rooms.brick,cx:836,floor:779,unit:540,radius:435,top:216,arch:120}
+rooms.toy = {...rooms.brick,cx:836,floor:777,unit:515,radius:435,top:216,arch:120}
 
 // Screen in the unit-square room, then a calibrated perspective crop into
 // hearth space. Use the same transforms for the mesh and shaders.

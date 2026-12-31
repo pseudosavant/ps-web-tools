@@ -24,7 +24,7 @@ const sources = [1.28, 1.26, .99, 1.02, .995, .77, .76]
 // Sort once by the midpoint of the intact log.
 const woodOrder = pile.map((_,i)=>i).sort((a,b)=>pile[b][2]+pile[b][5]-pile[a][2]-pile[a][5])
 const slots = {
-  field: 0, turbulence: 1, charcoal: 2, masonry: 2, timber: 3, clinker: 4, surround: 5,
+  field: 0, turbulence: 1, charcoal: 2, masonry: 2, blockers: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, roomLight: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, toyContact: 21, baseline: 22, activity: 23,
@@ -407,7 +407,7 @@ export class Renderer {
     if (blocks) {
       const { ToyHearth } = await import('./toy.js')
       if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
-      this.toy = new ToyHearth(gl,program,target)
+      this.toy = new ToyHearth(gl,program,target,this.settings.design)
     } else this.buildRoom(mineral)
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false,null,4)
@@ -477,8 +477,12 @@ export class Renderer {
     return load.then(assets => {
       if (this.settings.scene !== name || this.requested !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
       if (name === 'toy') {
-        this.toy ??= new assets.ToyHearth(gl,program,target)
+        this.toy ??= new assets.ToyHearth(gl,program,target,this.settings.design)
         this.relief?.release(gl)
+        // The relief atlas and the two shadow views share array unit 2.
+        gl.activeTexture(gl.TEXTURE2)
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.toy.occluders)
+        gl.activeTexture(gl.TEXTURE0)
       } else {
         this.toy?.releaseLayers()
         gl.activeTexture(gl.TEXTURE5)

@@ -28,6 +28,34 @@ test('brick and stud instances refer to the room and all seven logs', () => {
   assert.deepEqual(mounts,new Set([0,1,2,3,4,5,6,7]))
 })
 
+test('the three surrounds keep the same coals, logs and spares', () => {
+  const room = model('lodge')
+  const logs = cylinders => {
+    const cuts = []
+    for (let i=0; i<cylinders.length; i+=16) {
+      if (cylinders[i+3] || cylinders[i+12] === 7) cuts.push(...cylinders.slice(i,i+16))
+    }
+    return cuts
+  }
+  for (const design of ['deco','chateau']) {
+    const pieces = model(design)
+    assert.deepEqual(pieces[4],room[4])
+    assert.deepEqual(logs(pieces[1]),logs(room[1]))
+    assert.notDeepEqual(pieces[0],room[0])
+    assert.ok(pieces[0].some((v,i)=>i%16 === 12 && v === 9 && pieces[0][i+2] !== 0))
+    assert.equal(pieces[2].length === 0,design === 'deco')
+    for (const list of pieces) {
+      assert.ok(list.every(Number.isFinite))
+      for (let i=0;i<list.length;i+=16) {
+        assert.ok(list[i+7] < Math.min(...list.slice(i+4,i+7)))
+      }
+    }
+    const saved = {...defaults,scene:'toy',design}
+    assert.deepEqual(readSettings(sceneURL(saved,'https://example.org/')),saved)
+  }
+  assert.equal(readSettings('https://example.org/?design=unknown').design,'lodge')
+})
+
 test('all piece indices stay within their vertex buffers', () => {
   const stride = 6
   for (let kind=0;kind<model().length;kind++) {
@@ -91,6 +119,9 @@ test('the floor mirror draws only the visible prefix of each instance buffer', (
   const toy = new ToyHearth(gl,()=>({}),()=>({release(){}}))
   const renderer = {use(){},sections:{},lens:[20,20,-10,-10],surface:{}}
   toy.draw(renderer)
+  // Each of the two lights sees the four stationary opaque batches.
+  const light = draws.splice(0,8)
+  assert.deepEqual(light.slice(0,4),light.slice(4))
   const direct = draws.splice(-6)
   assert.equal(direct.length,6)
   assert.ok(draws.length>0 && draws.length<direct.length)
@@ -157,6 +188,31 @@ test('stationary Blocks reuse geometry and keep lighting and logs live in both v
   assert.equal(live,1)
   toy.release()
   assert.equal(live,0)
+})
+
+test('changing surrounds replaces the mesh and bakes shadows once without recompiling', () => {
+  let meshes = 0, programs = 0, shadows = 0
+  const gl = new Proxy({
+    createVertexArray() { return ++meshes },
+    deleteVertexArray() { meshes-- },
+    framebufferTextureLayer() { shadows++ }
+  },{get(object,name) { return object[name] ?? (()=>{}) }})
+  const toy = new ToyHearth(gl,()=>({handle:++programs}),()=>({release(){}}))
+  const r = {use(){},sections:{},settings:{},lens:[3,1.75,-1.5,-.25],surface:{width:1920,height:1080}}
+  const count = programs
+  for (const [i,design] of ['lodge','chateau','deco','lodge'].entries()) {
+    r.settings.design = design
+    toy.draw(r)
+    assert.equal(toy.still,1)
+    for (let j=0;j<6;j++) toy.draw(r)
+    r.lens[3] += .003
+    toy.draw(r)
+    assert.equal(shadows,2*(i+1))
+    assert.equal(meshes,6)
+    assert.equal(programs,count)
+  }
+  toy.release()
+  assert.equal(meshes,0)
 })
 
 test('every round log has a joint where its two sections separate', () => {

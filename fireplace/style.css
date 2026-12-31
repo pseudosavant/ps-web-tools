@@ -309,7 +309,7 @@ body.hide-pointer { cursor: none }
 #ui [data-key=scene][value=stone] { --hearth: url(textures/stone-wide.webp) }
 #ui [data-key=scene][value=steel] { --hearth: url(textures/steel-wide.webp) }
 #ui [data-key=scene][value=stove] { --hearth: url(textures/stove-wide.webp) }
-#ui [data-key=scene][value=toy] { --hearth: url(textures/toy-thumb.webp?v=0.29.0) }
+#ui [data-key=scene][value=toy] { --hearth: url(textures/toy-thumb.webp?v=0.103.0) }
 
 #ui .toggle {
   min-width: 100%;

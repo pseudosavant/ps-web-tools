@@ -158,7 +158,7 @@ function action(name,key,flush = false) {
       break
     case 'change':
     case 'reset':
-      if (name === 'reset' || ['scene','look','zoom','frameX','frameY','quality','aa','auto','scale','smoke'].includes(key)) stopTest()
+      if (name === 'reset' || ['scene','design','look','zoom','frameX','frameY','quality','aa','auto','scale','smoke'].includes(key)) stopTest()
       if (name === 'reset') Object.assign(settings,defaults)
       if (name === 'reset' || key === 'timer') {
         bedtime = settings.timer ? Date.now() + settings.timer * 60000 : 0

@@ -100,6 +100,7 @@ function markup(canExpand) {
           </div>
           <div id="panel-view" role="tabpanel" aria-labelledby="tab-view">
             ${choices('scene', 'Fireplace', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove', toy:'Blocks'})}
+            ${choices('design', 'Blocks surround', {lodge:'Lodge', deco:'Art Deco', chateau:'Château'})}
             ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink'})}
             ${slider('zoom', 'Zoom', 100, 450)}
             <div class="choices framing" data-row role="group" aria-label="Framing presets">
@@ -364,6 +365,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
         field.tabIndex = field.value === value ? 0 : -1
       }
     }
+    find('[data-key=design]').closest('.field').hidden = settings.scene !== 'toy'
     find('[data-key=duration]').parentElement.hidden = settings.mode !== 'wind'
     setText(find('#label-duration'), settings.speed === '10' ? 'Burn duration at 1×' : 'Burn duration')
     find('[data-key=ambientVolume]').parentElement.hidden = settings.ambience === 'off'
