@@ -751,7 +751,9 @@ export class ToyHearth {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,contacts(pieces))
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
-    gl.activeTexture(gl.TEXTURE24)
+    // Unit 19 holds the gas volume on its independent 3D binding.
+    // Blocks only samples the 2D target. Keep unit 24 for flame motion.
+    gl.activeTexture(gl.TEXTURE19)
     this.reflection = target(gl,768,96,true)
     gl.activeTexture(gl.TEXTURE0)
   }
@@ -775,7 +777,7 @@ export class ToyHearth {
       gl.bindFramebuffer(gl.FRAMEBUFFER,renderer.surface.fb)
     }
     gl.uniform1i(pass.reflected,0)
-    gl.uniform1i(pass.floorMirror,24)
+    gl.uniform1i(pass.floorMirror,19)
     gl.clear(gl.DEPTH_BUFFER_BIT)
     this.drawPieces()
     gl.bindVertexArray(null)
