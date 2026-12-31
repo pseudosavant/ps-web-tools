@@ -23,7 +23,7 @@ function worklet(rate, channels = 2) {
     return output
   }
   const silent = () => render().every(samples => samples.every(value => value === 0))
-  return {send,render,silent}
+  return {send,render,silent,synth:unit.synth}
 }
 
 function seeded(seed) {
@@ -63,6 +63,8 @@ test('5.1 keeps the fire in front, wraps the weather around it and reserves LFE 
       // The surrounds should carry distinct weather, even with the fire muted.
       assert.ok(Math.abs(frontRear) < .3 * Math.sqrt(power[0] * power[4]))
       assert.ok(Math.abs(rearSides) < .3 * Math.sqrt(power[4] * power[5]))
+      const ratio = Math.sqrt((power[4] + power[5]) / (power[0] + power[1]))
+      assert.ok(ratio > .8 && ratio < 1.3,ambience + ' surround level ' + ratio)
     }
     send({...mix,ambience,master: 0})
     for (let i = 0; i < 100; i++) render()
@@ -224,6 +226,8 @@ test('output negotiation requests 5.1 only when supported and retries stereo on 
     else globalThis.AudioWorkletNode = previous
   })
   globalThis.AudioWorkletNode = class {
+    port = {postMessage: message => this.messages.push(message)}
+    messages = []
     constructor(ctx,name,options) {
       assert.equal(name,'hearth')
       this.channels = options.outputChannelCount[0]
@@ -255,9 +259,93 @@ test('output negotiation requests 5.1 only when supported and retries stereo on 
     assert.equal(audio.channels,expected)
     assert.equal(count,expected)
     assert.equal(writes > 0,max >= 6)
-    assert.deepEqual(ctx.attempts,reject === 'source' ? [6,2] : [expected])
+    assert.deepEqual(ctx.attempts,reject === 'source' ? [6,2] : [max >= 6 ? 6 : 2])
+    if (max >= 6 && reject && reject !== 'source') {
+      assert.deepEqual(audio.node.messages,[{type: 'output',channels: 2}])
+    }
     ctx.state = 'closed'
     assert.equal(audio.channels,0)
+  }
+})
+
+test('switching stereo and surround preserves the live storm and retries a refused layout', () => {
+  const {send,render,synth} = worklet(48000,6)
+  const audio = new HearthAudio()
+  const destination = {channelCount: 6, maxChannelCount: 6}
+  audio.ctx = {state: 'running',currentTime: 0,destination}
+  audio.node = {}
+  audio.sourceChannels = audio.outputChannels = 6
+  audio.send = send
+  const state = {fire: .8, coals: .4, air: .5, boost: 0, remaining: 1}
+  const settings = {...defaults, ambience:'storm', output:'auto'}
+  audio.update(state,settings)
+  for (let i = 0; i < 100; i++) render()
+  const nextThunder = synth.thunderIn
+  assert.ok(nextThunder > 0)
+  settings.output = 'stereo'
+  audio.update(state,settings)
+  assert.equal(audio.channels,2)
+  assert.equal(destination.channelCount,2)
+  assert.equal(audio.testSurround(),false)
+  for (let i = 0; i < 100; i++) render()
+  const stereo = render()
+  assert.ok(stereo.slice(0,2).every(channel => channel.some(x => x !== 0)))
+  assert.ok(stereo.slice(2).every(channel => channel.every(x => x === 0)))
+  destination.maxChannelCount = 2
+  settings.output = 'auto'
+  audio.update(state,settings)
+  assert.equal(audio.channels,2)
+  destination.maxChannelCount = 6
+  settings.output = 'surround'
+  audio.update(state,settings)
+  assert.equal(audio.channels,6)
+  assert.equal(destination.channelCount,6)
+  for (let i = 0; i < 100; i++) render()
+  assert.ok(render().slice(4).every(channel => channel.some(x => x !== 0)))
+  assert.ok(Math.abs(nextThunder - synth.thunderIn - .54) < .01)
+})
+
+test('the speaker check isolates left then right at limited levels and restores the live mix', t => {
+  const original = Math.random
+  t.after(() => { Math.random = original })
+  Math.random = seeded(10)
+  const {send,render,synth} = worklet(48000,6)
+  send({fire: .8, coals: .4, air: .5, boost: 0, gain: 1, env: 1, master: 1, ambience: 'storm'})
+  for (let i = 0; i < 100; i++) render()
+  const before = synth.thunderIn
+  send({type:'test',level:1})
+  // At 48 kHz each 1.6 second interval is exactly 600 render blocks.
+  for (const side of [4,5]) {
+    let energy = 0, peak = 0
+    for (let block = 0; block < 600; block++) {
+      const output = render()
+      if (block < 40 || block >= 560) continue
+      for (const [channel,samples] of output.entries()) {
+        if (channel !== side) assert.ok(samples.every(x => x === 0))
+        else for (const x of samples) {
+          energy += x * x
+          peak = Math.max(peak,Math.abs(x))
+        }
+      }
+    }
+    assert.ok(peak <= .081 && energy > 1)
+  }
+  assert.ok(before - synth.thunderIn > 3.19 || synth.thunderIn > 15)
+  assert.ok(render().slice(0,3).every(channel => channel.some(x => x !== 0)))
+})
+
+test('a requested check in a quiet room can be faded out early or stopped for mute', () => {
+  const {send,render,silent} = worklet(44100,6)
+  for (const immediate of [false,true]) {
+    send({type:'test',level:.6})
+    for (let i = 0; i < 80; i++) render()
+    assert.equal(silent(),false)
+    send({type:'test',level:0,immediate})
+    if (!immediate) {
+      assert.equal(silent(),false)
+      for (let i = 0; i < 28; i++) render()
+    }
+    assert.ok(silent())
   }
 })
 
@@ -280,6 +368,56 @@ test('without a worklet the callback still renders all negotiated channels', asy
       assert.equal(buffer.some(x => x !== 0),n !== 3)
     }
   }
+})
+
+test('starting in stereo keeps the same source and only runs a speaker check on request', async () => {
+  const audio = new HearthAudio()
+  const state = {fire: .8, coals: .4, air: .5, boost: 0, paused: true}
+  const settings = {...defaults, output:'stereo'}
+  const ctx = {
+    state:'running', currentTime:0, sampleRate:44100,
+    destination:{maxChannelCount:8,channelCount:2},
+    createScriptProcessor() { return {connect() {}} }
+  }
+  audio.update(state,settings)
+  audio.ctx = ctx
+  await audio.connect(ctx)
+  const source = audio.node
+  assert.equal(audio.channels,2)
+  assert.equal(audio.testSurround(),false)
+  settings.output = 'surround'
+  audio.update(state,settings)
+  assert.equal(audio.channels,6)
+  assert.equal(audio.node,source)
+  assert.equal(audio.testing,'')
+  assert.equal(audio.testSurround(),true)
+  assert.equal(audio.testing,'left')
+  ctx.currentTime = 1.7
+  assert.equal(audio.testing,'right')
+  ctx.currentTime = 3.3
+  assert.equal(audio.testing,'')
+  assert.equal(audio.testSurround(),true)
+  audio.stopTest()
+  assert.equal(audio.testing,'')
+  assert.equal(audio.testSurround(),true)
+  settings.muted = true
+  audio.update(state,settings)
+  assert.equal(audio.testing,'')
+  assert.equal(audio.testSurround(),false)
+  settings.muted = false
+  settings.volume = settings.ambientVolume = 0
+  assert.equal(audio.testSurround(),false)
+  settings.ambientVolume = 60
+  assert.equal(audio.testSurround(),true)
+  settings.output = 'stereo'
+  audio.update(state,settings)
+  assert.equal(audio.testing,'')
+  assert.equal(audio.channels,2)
+  settings.output = 'auto'
+  audio.update(state,settings)
+  assert.equal(audio.testSurround(),true)
+  audio.suspend()
+  assert.equal(audio.testing,'')
 })
 
 test('a failed graph and a closed context can both be replaced on the next gesture', async t => {

@@ -119,7 +119,13 @@ function markup(canExpand) {
               <p id="soundscape"></p>
             </div>
             ${slider('ambientVolume', 'Ambience volume')}
-            <p id="audio-mix" hidden></p>
+            <div>
+              ${choices('output', 'Speaker mix', {auto:'Auto', stereo:'Stereo', surround:'5.1'})}
+              <p id="audio-mix" aria-live="polite" hidden></p>
+            </div>
+            <div data-row id="rear-test" hidden>
+              <button data-cmd="speakers" aria-live="polite">Test rear speakers</button>
+            </div>
             <p id="audio-info" hidden>This browser can’t play audio. The Sound switch still sets your preference for shared links.</p>
           </div>
           <div id="panel-graphics" role="tabpanel" aria-labelledby="tab-graphics">
@@ -281,6 +287,8 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
   const audio = find('[data-cmd=sound]')
   const audioInfo = find('#audio-info')
   const mix = find('#audio-mix')
+  const rearTest = find('#rear-test')
+  const speakers = find('[data-cmd=speakers]')
   const soundSupported = !!(window.AudioContext || window.webkitAudioContext)
   if (soundSupported) setText(audioInfo, 'Use the speaker button to start sound on this device.')
   const pause = find('[data-cmd=pause]')
@@ -399,7 +407,12 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
         : `${status.smoothing} smooths the edges of solid objects.`)
     }
     mix.hidden = !status.channels
-    if (status.channels) setText(mix, status.channels === 6 ? 'Browser mix · 5.1 surround' : 'Browser mix · Stereo')
+    const surround = status.channels === 6
+    if (status.channels) setText(mix, surround ? 'Browser mix · 5.1 surround'
+      : settings.output === 'surround' ? '5.1 unavailable. Using stereo.' : 'Browser mix · Stereo')
+    rearTest.hidden = !surround || !audible || !(settings.volume || settings.ambientVolume)
+    const side = status.speakerTest === 'left' ? 'Rear left' : 'Rear right'
+    setText(speakers, status.speakerTest ? side + ' · Stop test' : 'Test rear speakers')
     audioInfo.hidden = soundSupported && (settings.muted || !!sound)
     const timeLeft = !Number.isFinite(remaining) ? '' : remaining > 0
       ? `About ${duration(remaining, settings.speed === '10')} left.` : 'The fire is out.'
@@ -454,6 +467,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
   }
 
   function openPanel(help = false) {
+    if (help || page !== 'sound') action('stopSpeakers')
     if (help) returnToSettings = !shade.hidden
     dock.inert = true
     shade.hidden = false
@@ -475,6 +489,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
 
   function closePanel() {
     if (shade.hidden) return
+    action('stopSpeakers')
     shade.hidden = true
     guide.hidden = true
     dock.inert = false

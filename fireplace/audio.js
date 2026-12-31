@@ -5,6 +5,48 @@ const pole = (hz, rate) => 1 - Math.exp(-2 * Math.PI * hz / rate)
 const between = (a, b) => a + Math.random() * (b - a)
 const interval = () => Math.max(0.001, -Math.log(1 - Math.random()))
 const limit = x => x / Math.sqrt(1 + x * x)
+const sideSeconds = 1.6
+
+// A bounded approximation to pink noise. Parallel low passes at two-octave
+// intervals put more energy in the lower bands. A separate random stream
+// keeps the speaker check from changing the next raindrop or thunderclap.
+class RearCheck {
+  constructor(rate, volume) {
+    this.side = Math.round(rate * sideSeconds)
+    this.fade = Math.round(rate * 0.08)
+    this.level = 0.18 * volume * Math.sqrt(rate / 48000)
+    this.seed = 12345
+    this.frame = this.hi = this.mid = this.low = this.dc = 0
+    this.h = pole(5000, rate)
+    this.m = pole(1250, rate)
+    this.l = pole(312, rate)
+    this.d = pole(78, rate)
+  }
+
+  mix(output) {
+    const end = this.side * 2
+    for (let i = 0; i < output[0].length && this.frame < end; i++) {
+      const t = this.frame++
+      const tail = this.cancel ? --this.cancel / this.fade : 1
+      if (!tail) return true
+      const room = 1 - tail * Math.min(1, t / this.fade, (end - t) / this.fade)
+      for (let n = 0; n < 6; n++) output[n][i] *= room
+      // Give the room time to fade out before either speaker plays.
+      const sample = t % this.side
+      const gain = Math.min(1, Math.min(sample, this.side - sample) / this.fade - 1)
+      if (gain <= 0) continue
+      this.seed = (Math.imul(this.seed,1664525) + 1013904223) >>> 0
+      const noise = this.seed / 2147483648 - 1
+      this.hi += this.h * (noise - this.hi)
+      this.mid += this.m * (noise - this.mid)
+      this.low += this.l * (noise - this.low)
+      const pink = 0.12 * this.hi + 0.24 * this.mid + 0.48 * this.low
+      this.dc += this.d * (pink - this.dc)
+      output[t < this.side ? 4 : 5][i] += tail * gain * clamp((pink - this.dc) * this.level, -0.08, 0.08)
+    }
+    return this.frame >= end
+  }
+}
 
 // A short pressure impulse excites both a noisy fracture and a damped wood
 // resonance. A deeper resonance with a softer attack makes a log settling.
@@ -104,6 +146,7 @@ class Soundscape {
     this.aL = new Air(rate)
     this.aR = new Air(rate)
     this.surround = channels === 6
+    this.width = Number(this.surround)
     if (this.surround) {
       this.sL = new Air(rate)
       this.sR = new Air(rate)
@@ -143,7 +186,7 @@ class Soundscape {
     const voice = this.voices[this.count++]
     voice.fire = channel === 'fire'
     // Place each drop in one part of the room. Keep the wood in front.
-    voice.behind = this.surround && !voice.fire && Math.random() < 0.42
+    voice.behind = this.surround && !voice.fire && Math.random() < 0.52
     voice.start(this.rate, delay, clamp(pan, -1, 1),
       level, pitch, seconds, cutoff, ring, soft)
   }
@@ -168,7 +211,15 @@ class Soundscape {
       return
     }
     const {type, strength, pan} = message
-    if (type === 'pop') {
+    if (type === 'output') {
+      this.surround = message.channels === 6 && !!this.sL
+      if (!this.volume) this.width = Number(this.surround)
+      this.check = null
+    } else if (type === 'test') {
+      if (this.surround && message.level > 0) this.check = new RearCheck(this.rate, clamp(message.level))
+      else if (this.check && !message.immediate) this.check.cancel = this.check.fade
+      else this.check = null
+    } else if (type === 'pop') {
       this.crack(0, pan, 0.25 + 0.75 * strength)
       this.scatter(pan, strength, between(0.03, 0.19), 1 + strength * 5)
     } else if (type === 'log' || type === 'collapse') {
@@ -266,10 +317,16 @@ class Soundscape {
       // envelopes and reflections once, after the fade has reached silence.
       if (this.volume || this.count) this.clearMix()
       for (let n = 0; n < output.length; n++) output[n].fill(0)
+      if (this.check?.mix(output)) this.check = null
       return
     }
     const left = output[0], right = output[1]
-    const frontGain = this.surround ? 0.87 : 1
+    const desired = Number(this.surround)
+    if (Math.abs(this.width - desired) < 0.0001) this.width = desired
+    const spatial = this.surround || this.width > 0
+    if (!spatial) {
+      for (let n = 2; n < output.length; n++) output[n].fill(0)
+    }
     const [a, b, c, d] = this.wall
     for (let i = 0; i < left.length; i++) {
       if (--this.controlIn <= 0) {
@@ -301,10 +358,11 @@ class Soundscape {
         }
       }
       this.volume += (target - this.volume) * this.slew
-      if (this.surround) {
+      if (spatial) {
         // Web Audio speaker order is L, R, C, LFE, SL, SR. Keep the
         // direct hearth anchored to the screen and the weather wide.
-        const level = this.volume * this.normalize
+        this.width += (desired - this.width) * this.slew
+        const level = this.volume * this.normalize * this.width
         const center = 0.36 * (l + r) - 0.25 * (weatherL + weatherR)
         this.dcCenter += this.cut * (center - this.dcCenter)
         output[2][i] = limit((center - this.dcCenter) * level)
@@ -319,8 +377,8 @@ class Soundscape {
 
         // The rear weather shares the gusts but has its own noise and
         // drops. Thunder swells more slowly as it rolls behind the listener.
-        sl += 0.62 * this.sL.outside(this.breeze, this.shower, this.rearRoll)
-        sr += 0.62 * this.sR.outside(this.breeze, this.shower, this.rearRoll)
+        sl += 0.96 * this.sL.outside(this.breeze, this.shower, this.rearRoll)
+        sr += 0.96 * this.sR.outside(this.breeze, this.shower, this.rearRoll)
         this.dcSL += this.cut * (sl - this.dcSL)
         this.dcSR += this.cut * (sr - this.dcSR)
         output[4][i] = limit((sl - this.dcSL) * level)
@@ -338,9 +396,11 @@ class Soundscape {
       r += 0.23 * (b.out + c.out + d.out)
       this.dcL += this.cut * (l - this.dcL)
       this.dcR += this.cut * (r - this.dcR)
+      const frontGain = 1 - 0.13 * this.width
       left[i] = limit((l - this.dcL) * this.volume * this.normalize * frontGain)
       right[i] = limit((r - this.dcR) * this.volume * this.normalize * frontGain)
     }
+    if (this.check?.mix(output)) this.check = null
   }
 }
 
@@ -358,6 +418,19 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
   })
 }
 
+function selectChannels(out, preference) {
+  if (!out || !(out.maxChannelCount >= 6)) return 2
+  if (preference !== 'stereo') {
+    try {
+      if (out.channelCount !== 6) out.channelCount = 6
+      if (out.channelCount === 6) return 6
+    } catch {}
+  }
+  // If a destination refuses stereo the synth still feeds only L and R.
+  try { if (out.channelCount !== 2) out.channelCount = 2 } catch {}
+  return 2
+}
+
 export class HearthAudio {
   get active() {
     return Boolean(this.node && this.ctx.state === 'running' && !this.hidden)
@@ -365,6 +438,30 @@ export class HearthAudio {
 
   get channels() {
     return this.node && this.ctx.state !== 'closed' ? this.outputChannels : 0
+  }
+
+  get testing() {
+    if (!this.active || !this.testEnd || this.testEnd <= this.ctx.currentTime) return ''
+    return this.testEnd - this.ctx.currentTime > sideSeconds ? 'left' : 'right'
+  }
+
+  get testVolume() {
+    if (!this.settings || this.settings.muted) return 0
+    return clamp(Math.max(this.settings.volume, this.settings.ambientVolume) / 100)
+  }
+
+  testSurround() {
+    if (!this.active || this.channels !== 6 || !this.testVolume || this.testing) return false
+    this.testEnd = this.ctx.currentTime + 2 * sideSeconds
+    this.testLevel = this.testVolume
+    this.send({type: 'test', level: this.testLevel})
+    return true
+  }
+
+  stopTest(immediate = false) {
+    if (!this.testEnd) return
+    this.testEnd = 0
+    this.send?.({type: 'test', level: 0, immediate})
   }
 
   async setup(ctx) {
@@ -379,7 +476,7 @@ export class HearthAudio {
     return false
   }
 
-  attach(ctx, channels, worklet) {
+  attach(ctx, channels, worklet, mix = channels) {
     let node, send
     if (worklet) {
       node = new AudioWorkletNode(ctx, 'hearth', {
@@ -396,25 +493,28 @@ export class HearthAudio {
       }
       send = data => synth.receive(data)
     }
+    if (channels !== mix) send({type: 'output', channels: mix})
     node.connect(ctx.destination)
     this.node = node
     this.send = send
-    this.outputChannels = channels
+    this.sourceChannels = channels
+    this.outputChannels = mix
   }
 
   async connect(ctx) {
     try {
       const worklet = await this.setup(ctx)
       if (this.ctx !== ctx) return
-      // Ask only when advertised. A browser can still reject the change,
-      // ignore it, or fail to connect a six-channel source.
+      // Web Audio fixes the source width at creation. On a capable device
+      // keep one six-channel source and silence the extra outputs in stereo.
+      // Layout changes then preserve the playing storm and every live voice.
       const out = ctx.destination
+      this.preference = this.settings?.output ?? 'auto'
       if (out?.maxChannelCount >= 6) {
         try {
-          if (out.channelCount !== 6) out.channelCount = 6
-          if (out.channelCount === 6) return this.attach(ctx, 6, worklet)
+          return this.attach(ctx, 6, worklet, selectChannels(out, this.preference))
         } catch {
-          try { if (out.channelCount !== 2) out.channelCount = 2 } catch {}
+          selectChannels(out, 'stereo')
         }
       }
       if (worklet) {
@@ -442,6 +542,7 @@ export class HearthAudio {
         if (!Context) return false
         this.ctx = new Context()
         this.node = this.send = null
+        this.testEnd = 0
         this.unlocked = false
         this.ready = this.connect(this.ctx)
       }
@@ -463,6 +564,20 @@ export class HearthAudio {
     this.state = state
     this.settings = settings
     if (!this.active) return
+    const preference = settings.output ?? 'auto'
+    if (this.preference !== preference) {
+      this.stopTest()
+      this.preference = preference
+      if (this.sourceChannels === 6) {
+        const channels = selectChannels(this.ctx.destination, preference)
+        if (channels !== this.outputChannels) {
+          this.send({type: 'output', channels})
+          this.outputChannels = channels
+        }
+      }
+    }
+    if (this.testEnd && this.ctx.currentTime >= this.testEnd) this.testEnd = 0
+    if (this.testEnd && this.testVolume !== this.testLevel) this.stopTest(true)
     if (this.ctx.currentTime >= this.next || this.idle !== this.silent) this.sync()
   }
 
@@ -498,6 +613,7 @@ export class HearthAudio {
   }
 
   suspend() {
+    this.stopTest(true)
     this.hidden = true
     if (this.unlocked) this.ctx.suspend().catch(() => {})
   }

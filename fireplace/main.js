@@ -90,7 +90,8 @@ function updateUI() {
     testing: test.running, measurement: test.message,
     scale: 100 * width * height / (innerWidth * innerHeight * (devicePixelRatio || 1) ** 2),
     renderer: 'WebGL 2 · ' + settings.quality + ' · v' + version,
-    remaining: fire.remaining, paused: fire.paused, sound: sound.active, channels: sound.channels, full: !!fullscreen?.active,
+    remaining: fire.remaining, paused: fire.paused, sound: sound.active, channels: sound.channels,
+    speakerTest: sound.testing, full: !!fullscreen?.active,
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
   })
 }
@@ -129,6 +130,14 @@ function action(name,key,flush = false) {
     return
   }
   switch (name) {
+    case 'stopSpeakers':
+      sound.stopTest()
+      return
+    case 'speakers':
+      if (sound.testing) sound.stopTest()
+      else if (!sound.testSurround()) report('Enable 5.1 sound to test the rear speakers')
+      updateUI()
+      return
     case 'measure':
       if (test.running) test.stop('Frame rate test canceled.')
       else if (fire.paused || atRest() || lost) test.stop('Start the fire to measure frame rate.')
