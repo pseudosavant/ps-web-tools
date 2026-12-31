@@ -142,13 +142,12 @@ void main() {
   float lod = detail == 0 ? 3. : detail == 1 ? 3.65 : 4.15;
   vec4 spill = textureLod(field,q,lod);
   vec3 broad = textureLod(field,q,lod+2.).rgb;
-  vec2 shimmer = vec2(0.);
+  // Preserve the heat at two scales for the later refraction pass.
+  vec2 thermal = vec2(dot(spill.rgb,vec3(.61,.79,.92)),dot(broad,vec3(.61,.79,.92)));
   vec2 ripple = vec2(0.);
   vec4 turbulenceMap = vec4(.5);
   if (detail > 0) {
     turbulenceMap = noise4(p * vec2(3.45,2.2) - vec2(0.,t*1.56));
-    float haze = sat(spill.a * 1.5 + dot(spill.rgb,vec3(.62))) * smoothstep(.22,.6,p.y);
-    shimmer = (turbulenceMap.zw - .5) * haze;
     ripple = (turbulenceMap.xy - .5) * .017;
     ripple += (turbulenceMap.zw - .5) * .003;
     if (detail > 1) ripple += (noise4(p*8. - vec2(-.14,t*4.)).xy - .5) * .003;
@@ -159,7 +158,7 @@ void main() {
   float halo = 0.;
   float lintel = min(1.,opening - arch * sq(p.x / plate.w));
   float clearance = 1. - smoothstep(lintel - .096,lintel,p.y);
-  shimmer *= clearance;
+  thermal *= clearance;
   vec3 center = vec3(.27,.58,.842);
   mat3 radiance = mat3(0.);
   float transmission = 1.;
@@ -303,11 +302,7 @@ void main() {
   rear = vec4(${encoding}*sqrt(radiance[0]),center.r);
   middle = vec4(${encoding}*sqrt(radiance[1]),center.g);
   front = vec4(${encoding}*sqrt(radiance[2]),center.b);
-  // The broad plume includes heat behind the logs. Use extinction
-  // along the visible part of the ray as a proxy for intervening gas.
-  // A flame entirely behind a log must not distort its front face.
-  shimmer *= smoothstep(.005,.09,1.-transmission);
-  optics = vec4(shimmer+.502,halo,transmission);
+  optics = vec4(thermal,halo,transmission);
 }`
 
 const optics = `
@@ -356,6 +351,11 @@ uniform sampler2D scatter;
 uniform sampler2D opticsMap;
 uniform float exposure;
 uniform vec2 slab;
+uniform sampler2D emberBed;
+uniform float distortion;
+uniform float opening;
+uniform float arch;
+uniform vec4 plate;
 
 // Trace the exposed top of the slab back into the light already visible
 // above it. The glare map includes silhouettes from logs and grate bars.
@@ -418,9 +418,44 @@ void main() {
   }
   vec2 coords = layer(q);
   vec4 haze = textureLod(opticsMap,coords,0.);
-  vec2 shimmer = (haze.xy - 128./255.) * .0036 / lens.xy;
-  vec2 st = uv + shimmer;
-  vec4 surface = textureLod(solids,st,0.);
+  vec4 surface = textureLod(solids,uv,0.);
+  vec2 p = view(uv);
+  float clearance = smoothstep(0.,.096,min(1.,opening-arch*sq(p.x/plate.w))-p.y);
+  float thermal = haze.r+.38*haze.g;
+  vec2 gradient = vec2(dFdx(thermal),dFdy(thermal))*(.019/max(.0001,dFdy(p.y)));
+  float obstruction = surface.a*1.4-.15;
+  // Hot gas refracts the view even where it is too clean to glow.
+  // Visibility ends at the first solid. Above the bed an extra
+  // layer of rising air persists after the last flames have died.
+  vec2 shimmer = vec2(0.);
+  if (distortion > 0. && p.y > .0 && clearance > 0. && abs(p.x)<.724) {
+    float bed = 0.;
+    if (p.y < .42) {
+      vec4 crust = textureLod(emberBed,vec2(.5+p.x/1.29,.91-1.77*p.y),0.);
+      bed = coals*sat(.14+1.08*crust.r+.26*crust.b-.31*crust.g);
+      bed *= 1.-smoothstep(.092,.42,p.y);
+    }
+    float roomAir = 1.-smoothstep(.67,.916,obstruction);
+    float airHeat = smoothstep(.012,.232,.14*(1.-haze.a)+.46*thermal*roomAir);
+    float heat = sat(airHeat+.90*bed*roomAir);
+    heat *= clearance*smoothstep(0.,.058,p.y)*(1.-smoothstep(.51,.72,abs(p.x)));
+    // Curling air bends light across the broader temperature gradient.
+    // Drift the smaller eddies up from the coals at a slower speed.
+    vec4 drift = noise4(p*vec2(.93,1.2)-vec2(.019,.29)*t);
+    vec4 wave = noise4(p*vec2(1.98,2.7)+.085*(drift.xy-.5)-vec2(-.037,.74)*t);
+    vec2 eddy = .52*(drift.xy-.5)+.69*(wave.xy-.5)+.31*(drift.zw-.5);
+    shimmer = (.92*eddy-.42*clamp(gradient,vec2(-.5),vec2(.5)))*vec2(1.,.74)*heat*distortion*.021;
+  }
+  // Preserve the near ironwork and any wood crossing in front. Do not
+  // pull a silhouette into the hot air behind it.
+  if (dot(shimmer,shimmer) > 1e-9 && surface.a < .76) {
+    vec2 shift = shimmer*(1.-smoothstep(.56,.76,surface.a));
+    vec4 bent = textureLod(solids,uv+shift/lens.xy,0.);
+    float visible = 1.-smoothstep(.615,.764,bent.a);
+    visible *= 1.-smoothstep(.047,.14,abs(bent.a-surface.a));
+    surface = mix(surface,bent,visible);
+    coords = layer(q+vec2(.34,.54)*shift*visible);
+  }
   vec4 rear = textureLod(farLight,coords,0.);
   vec4 middle = textureLod(midLight,coords,0.);
   vec4 front = textureLod(nearLight,coords,0.);

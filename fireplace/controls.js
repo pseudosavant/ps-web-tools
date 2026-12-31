@@ -92,6 +92,7 @@ function markup(canExpand) {
             ${slider('intensity', 'Intensity')}
             ${slider('airflow', 'Airflow')}
             ${slider('smoke', 'Smoke')}
+            ${slider('distortion', 'Heat distortion')}
             <div>
               ${slider('timer', 'Sleep timer', 0, 240)}
               <p id="sleep" hidden></p>
@@ -128,9 +129,6 @@ function markup(canExpand) {
               ${choices('output', 'Speaker mix', {auto:'Auto', stereo:'Stereo', surround:'5.1'})}
               <p id="audio-mix" aria-live="polite" hidden></p>
             </div>
-            <div data-row id="rear-test" hidden>
-              <button data-cmd="speakers" aria-live="polite">Test rear speakers</button>
-            </div>
             <p id="audio-info" hidden>This browser can’t play audio. The Sound switch still sets your preference for shared links.</p>
           </div>
           <div id="panel-graphics" role="tabpanel" aria-labelledby="tab-graphics">
@@ -152,10 +150,6 @@ function markup(canExpand) {
             <div>
               ${toggle('diagnostics', 'Performance overlay')}
               <p id="monitor"></p>
-            </div>
-            <div data-row>
-              <button data-cmd="measure" aria-describedby="test-info">Test frame rate</button>
-              <p id="test-info"></p>
             </div>
           </div>
           <div class="guide" hidden>
@@ -292,8 +286,6 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
   const audio = find('[data-cmd=sound]')
   const audioInfo = find('#audio-info')
   const mix = find('#audio-mix')
-  const rearTest = find('#rear-test')
-  const speakers = find('[data-cmd=speakers]')
   const soundSupported = !!(window.AudioContext || window.webkitAudioContext)
   if (soundSupported) setText(audioInfo, 'Use the speaker button to start sound on this device.')
   const pause = find('[data-cmd=pause]')
@@ -356,6 +348,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
       if (field.type === 'range') {
         const display = key === 'smoke' && value === 0 ? 'Clean'
           : key === 'smoke' && value === 100 ? 'Smoky'
+          : key === 'distortion' && value === 0 ? 'Off'
           : key === 'timer' || key === 'duration' ? duration(value * 60) : `${value}%`
         field.value = value
         field.setAttribute('aria-valuetext', display)
@@ -400,8 +393,6 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
       const timing = fps && p95 ? `\np95 frame time · ${p95.toFixed(1)} ms` : ''
       setText(stats, `${perf}${timing}\n${renderer}`)
       setText(find('#monitor'), perf)
-      setText(find('[data-cmd=measure]'),status.testing ? 'Cancel frame rate test' : 'Test frame rate')
-      setText(find('#test-info'),status.measurement || '')
     }
     if (shade.hidden) return
     if (page === 'graphics') {
@@ -416,9 +407,6 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     const surround = status.channels === 6
     if (status.channels) setText(mix, surround ? 'Browser mix · 5.1 surround'
       : settings.output === 'surround' ? '5.1 unavailable. Using stereo.' : 'Browser mix · Stereo')
-    rearTest.hidden = !surround || !audible || !(settings.volume || settings.ambientVolume)
-    const side = status.speakerTest === 'left' ? 'Rear left' : 'Rear right'
-    setText(speakers, status.speakerTest ? side + ' · Stop test' : 'Test rear speakers')
     audioInfo.hidden = soundSupported && (settings.muted || !!sound)
     const timeLeft = !Number.isFinite(remaining) ? '' : remaining > 0
       ? `About ${duration(remaining, settings.speed === '10')} left.` : 'The fire is out.'
@@ -473,7 +461,6 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
   }
 
   function openPanel(help = false) {
-    if (help || page !== 'sound') action('stopSpeakers')
     if (help) returnToSettings = !shade.hidden
     dock.inert = true
     shade.hidden = false
@@ -495,7 +482,6 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
 
   function closePanel() {
     if (shade.hidden) return
-    action('stopSpeakers')
     shade.hidden = true
     guide.hidden = true
     dock.inert = false

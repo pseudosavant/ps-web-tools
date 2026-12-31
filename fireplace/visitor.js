@@ -1,7 +1,19 @@
 import { rooms } from './architecture.js'
 
 const stride = .12
-const brake = .13
+const brake = .24
+const ease = u => u*u*(3-2*u)
+
+// Share the two diagonal foot trajectories across all vertices. In stance,
+// the paw moves back by exactly the distance traveled by the body. At rest
+// both trajectories meet at zero reach, with the last paw settling down.
+function foot(paws,index,phase,speed) {
+  const step = phase-Math.floor(phase)
+  const swing = Math.max(0,(step-.36)/.64)
+  const arc = 4*swing*(1-swing)
+  paws[index] = stride*(.18-step+ease(swing))
+  paws[index+1] = .007*speed*arc*arc
+}
 
 export class Visitor {
   constructor(random = Math.random) {
@@ -27,8 +39,13 @@ export class Visitor {
     this.start = w*(lens[2]+(dir < 0 ? lens[0] : 0))-dir*.065
     this.cruise = .59+.12*this.random()
     this.stop = .065+w*lens[0]*(.32+.36*this.random())
-    this.hold = this.random() < .75 ? .36+.34*this.random() : 0
-    this.pose = {x:this.start,y,z:3.1*(1-w),dir,phase:0,speed:1,curiosity:0,bend:0}
+    const behavior = this.random()
+    this.hold = behavior < .3 ? .9+.25*this.random() : behavior < .75 ? .36+.34*this.random() : 0
+    // Face the camera from the stopping point, including off-center crops.
+    const neck = dir*this.start+this.stop+.025
+    this.turn = behavior < .3 ? Math.min(1.9,Math.atan2(3.1*w,-neck)) : 0
+    this.pose = {x:this.start,y,z:3.1*(1-w),dir,phase:0,speed:1,curiosity:0,bend:0,
+      look:0,yaw:0,sniff:0,lean:0,paws:new Float32Array(4)}
   }
 
   // Advance in unscaled playback seconds. Only allocate a pose on entry.
@@ -56,17 +73,29 @@ export class Visitor {
     const {pose,time,cruise,stop,hold} = this
     let distance = cruise*time
     if (hold) {
-      // Integrate the speed ramps on either side of the sniff. Distance
-      // drives the feet, so a pause never slides them along the floor.
+      // Integrate a smoothstep velocity profile. Both speed and acceleration
+      // join the stationary and constant-speed portions continuously.
       const t = time-stop/cruise-(brake+hold)*.5
       const moving = Math.max(0,Math.abs(t)-hold*.5)
-      pose.speed = Math.min(1,moving/brake)
-      const travel = moving < brake ? moving*pose.speed*.5 : moving-brake*.5
+      const u = Math.min(1,moving/brake)
+      pose.speed = ease(u)
+      const travel = moving < brake ? moving*u*u*(1-.5*u) : moving-brake*.5
       distance = stop+Math.sign(t)*cruise*travel
-      pose.curiosity = (1-pose.speed)*(.88+.12*Math.sin(2*Math.PI*9.5*t))
+      pose.lean = Math.sign(t)*16*u*u*(1-u)*(1-u)
+      pose.sniff = (1-pose.speed)*Math.sin(2*Math.PI*9.5*t)
+      pose.curiosity = .88*(1-pose.speed)+.12*pose.sniff
+      if (this.turn) {
+        // Finish planting the feet before turning, look back down the
+        // route before pushing off again. Only one glance per crossing.
+        pose.look = ease(Math.min(1,Math.max(0,(hold*.5-.045-Math.abs(t))/.26)))
+        pose.yaw = pose.look*this.turn
+      }
     }
     pose.x = this.start+pose.dir*distance
     pose.phase = distance/stride
+    const gait = (distance-stop)/stride
+    foot(pose.paws,0,gait+.18,pose.speed)
+    foot(pose.paws,2,gait+.68,pose.speed)
     pose.bend = .65*Math.sin(1.1*pose.phase-.8*pose.speed)+.25*Math.sin(.42*pose.phase+1.75*time)
 
     // Keep the route fixed in world space even if the camera pans.
@@ -77,8 +106,8 @@ export class Visitor {
       this.time = -300-300*this.random()
       return null
     }
-    const foot = .5+(pose.y-.5)/w
-    if (foot+.08/w < lens[3] || foot > lens[3]+lens[1]) return null
+    const ground = .5+(pose.y-.5)/w
+    if (ground+.08/w < lens[3] || ground > lens[3]+lens[1]) return null
     return pose
   }
 }

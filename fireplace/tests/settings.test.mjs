@@ -6,7 +6,7 @@ const bare = 'https://example.org/tools/fireplace/'
 const address = bare + '?unrelated=1#old'
 const custom = {
   scene: 'stone', design: 'deco', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
-  intensity: 32, airflow: 94, smoke: 76, zoom: 171, frameX: 29, frameY: 81, brightness: 89, mouse: true,
+  intensity: 32, airflow: 94, smoke: 76, distortion: 83, zoom: 171, frameX: 29, frameY: 81, brightness: 89, mouse: true,
   muted: true, volume: 32, output: 'surround', ambience: 'storm', ambientVolume: 48,
   quality: 'quality', scale: 45, auto: false, aa: 'off', diagnostics: true, timer: 30
 }
@@ -95,6 +95,11 @@ test('the fire starts at full intensity with a gentle draft and medium smoke', (
   assert.equal(defaults.intensity,100)
   assert.equal(defaults.airflow,5)
   assert.equal(defaults.smoke,50)
+  assert.equal(defaults.distortion,50)
+  assert.equal(readSettings(bare+'?distortion=111').distortion,100)
+  assert.equal(readSettings(bare+'?distortion=-1').distortion,0)
+  const clear = {...defaults,distortion:0,smoke:98}
+  assert.deepEqual(readSettings(sceneURL(clear,address)),clear)
   const view = {...defaults,smoke:0,airflow:0}
   assert.deepEqual(readSettings(sceneURL(view,address)),view)
   assert.equal(readSettings('https://example.org/?smoke=137').smoke,100)

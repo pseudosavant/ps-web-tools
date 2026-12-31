@@ -86,10 +86,12 @@ test('cropped views defer entry and changing the lens never slides a grounded vi
 })
 
 test('stride follows travel, briefly stops to sniff and resumes without foot slip', () => {
-  const visitor = new Visitor(() => .25)
+  const visitor = new Visitor(() => .45)
   const lens = camera('brick')
   const update = dt => visitor.update(dt,true,rooms.brick,lens)
   const start = update(5), origin = start.x
+  const planted = [null,null]
+  let transfers = 0
   let frozen, frames = 0, resumed = false, previous = origin
   for (let pose=update(1/60);pose;pose=update(1/60)) {
     assert.equal(pose,start)
@@ -98,6 +100,17 @@ test('stride follows travel, briefly stops to sniff and resumes without foot sli
     assert.ok(Math.abs(pose.bend) <= 1)
     assert.ok(pose.x >= previous && pose.x-previous <= .72/60)
     assert.ok(Math.abs(pose.x-origin-.12*pose.phase)<1e-8)
+    assert.equal(pose.look,0)
+    for (let i=0;i<2;i++) {
+      const reach = pose.paws[i*2], lift = pose.paws[i*2+1]
+      assert.ok(lift >= 0 && lift <= .0071)
+      const x = pose.x+pose.dir*reach
+      if (!lift && planted[i] !== null) {
+        assert.ok(Math.abs(x-planted[i])<1e-8)
+        if (pose.speed > 0 && pose.speed < 1) transfers++
+      }
+      planted[i] = lift ? null : x
+    }
     if (pose.speed === 0) {
       frozen ??= pose.x
       assert.equal(pose.x,frozen)
@@ -107,7 +120,52 @@ test('stride follows travel, briefly stops to sniff and resumes without foot sli
     previous = pose.x
   }
   assert.ok(frames >= 20 && frames <= 43)
+  assert.ok(transfers > 8)
   assert.ok(resumed)
+})
+
+test('braking and departure ease into both rest and cruise', () => {
+  const visitor = new Visitor(() => .4)
+  const lens = camera('brick')
+  const update = dt => visitor.update(dt,true,rooms.brick,lens)
+  update(5)
+  const start = visitor.stop/visitor.cruise-.12
+  assert.ok(update(start+.01).speed > .99)
+  assert.ok(Math.abs(update(.11).speed-.5)<1e-8)
+  assert.ok(update(0).lean < 0)
+  assert.ok(update(.11).speed < .01)
+  assert.equal(update(.02).speed,0)
+  assert.ok(update(visitor.hold).speed < .01)
+  assert.ok(Math.abs(update(.11).speed-.5)<1e-8)
+  assert.ok(update(0).lean > 0)
+  assert.ok(update(.11).speed > .99)
+})
+
+test('an occasional glance faces the camera once and ends before the first step', () => {
+  const lens = camera('brick')
+  for (const first of [.25,.75]) {
+    const picks = [first,.4,.3,.25,.5]
+    const visitor = new Visitor(() => picks.shift() ?? .5)
+    const update = dt => visitor.update(dt,true,rooms.brick,lens)
+    let turns = 0, last = 0, peak = 0, resumed = false
+    for (let p=update(5);p;p=update(1/60)) {
+      assert.ok(Math.abs(p.look-last)<.1)
+      if (p.look > 0) {
+        if (!last) turns++
+        assert.equal(p.speed,0)
+        assert.ok(p.paws.every(x=>Math.abs(x)<1e-8))
+        if (p.look === 1) {
+          peak++
+          const target = Math.atan2(3.1-p.z,-p.dir*p.x-.025)
+          assert.ok(Math.abs(p.yaw-target)<1e-8)
+        }
+      } else if (turns && p.speed) resumed = true
+      last = p.look
+    }
+    assert.equal(turns,1)
+    assert.ok(peak > 15 && peak < 35)
+    assert.ok(resumed)
+  }
 })
 
 test('subsequent visits wait five to ten minutes of playback', () => {

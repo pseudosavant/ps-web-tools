@@ -29,6 +29,8 @@ Switch **Burn speed** from **1×** to **10×** to watch the wood deteriorate fas
 
 When the last sparks die, the renderer leaves the cold hearth on screen and releases the screen wake lock. Room or weather sounds can continue. Add wood, start a new fire with **R** or switch to Endless to relight it.
 
+Use **Heat distortion** just below **Smoke** to change how strongly rising hot air bends the view over the coals and behind the flames. The controls are independent. [Compare a clear view](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&distortion=0) with [full heat distortion](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&distortion=100). A new fire starts at 50%.
+
 ## Framing and bookmarks
 
 Start with the full mantel. In **Settings → View**, choose **Hearth** to move closer or **Fire** to fill the picture with the firebox. Pinch, scroll or use **+** and **−** to zoom from 100% to 450%. Drag the fire to position it. For a controller, open **Settings → View** and use the D-pad to adjust the framing sliders. Each slider appears when there is room to move in that direction. **Reset framing** returns to the original view and keeps the other settings.
@@ -55,7 +57,7 @@ The front-facing room uses a mesh for the firebox, projecting mantel, supports, 
 
 In **Sound → Speaker mix**, choose **Auto**, **Stereo** or **5.1**. Auto uses six channels when the browser advertises and accepts them. You can switch during a storm without restarting the rain. If the browser refuses 5.1, the mixer uses stereo and shows a message. The browser mix describes Web Audio output. Your console, TV or receiver can still change the routing.
 
-With 5.1 enabled, select **Test rear speakers**. The fire and weather fade out for a moment. Listen for a soft burst on the left surround, then the right. During normal playback, the hearth stays in front. Independent rain and wind fill the surrounds. Thunder rolls from front to back with an extra low rumble in the subwoofer channel. [Try a storm](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&ambience=storm&ambientVolume=65&zoom=162&output=surround).
+With 5.1 enabled, the hearth stays in front. Independent rain and wind fill the surrounds. Thunder rolls from front to back with an extra low rumble in the subwoofer channel. [Try a storm](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&ambience=storm&ambientVolume=65&zoom=162&output=surround).
 
 | Preset | Fine tracers | Gas volume | Airflow |
 | --- | --- | --- | --- |
@@ -71,9 +73,7 @@ The resolution slider controls pixel count independently of the preset. On a 384
 
 The performance overlay reports the actual drawing buffer, frame rate, p95 frame time and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
 
-**Settings → Graphics → Test frame rate** measures 30 seconds after a two-second warmup. You can close settings while the test runs. It reports average fps, p95 frame time, the range of actual render sizes, and how many frames took more than 33.5 ms. These are browser frame intervals. The TV may display frames at a different rate. The test runs locally and leaves your settings and bookmark alone.
-
-For Xbox Edge, start at 100% with Balanced. The browser may supply a 1920 × 1080 surface even on a 4K TV. In that case, 25% gives 960 × 540. Check the dimensions under the slider before reducing the pixel count. The page uses WebGL 2 for rendering and frame tests. It never requests a WebGPU adapter.
+For Xbox Edge, start at 100% with Balanced. The browser may supply a 1920 × 1080 surface even on a 4K TV. In that case, 25% gives 960 × 540. Check the dimensions under the slider before reducing the pixel count. The page uses WebGL 2 for rendering. It never requests a WebGPU adapter.
 
 ## Toy bricks
 

@@ -3,7 +3,7 @@ const storageKey = 'fireplace.room'
 // Keep this baseline stable if the default scene changes in a later version.
 const preset1 = Object.freeze({
   scene: 'brick', design: 'lodge', look: 'natural', mode: 'endless', speed: '1', duration: 30,
-  intensity: 100, airflow: 5, smoke: 50, zoom: 100, brightness: 100,
+  intensity: 100, airflow: 5, smoke: 50, distortion: 50, zoom: 100, brightness: 100,
   frameX: 50, frameY: 37, mouse: false,
   muted: false, volume: 65, output: 'auto', ambience: 'quiet', ambientVolume: 23,
   quality: 'balanced', scale: 100, auto: true, aa: 'auto', diagnostics: false, timer: 0
@@ -11,7 +11,7 @@ const preset1 = Object.freeze({
 export const defaults = preset1
 
 const ranges = {
-  duration: [5, 180], intensity: [0, 100], airflow: [0, 100], smoke: [0, 100],
+  duration: [5, 180], intensity: [0, 100], airflow: [0, 100], smoke: [0, 100], distortion: [0, 100],
   zoom: [100, 450], frameX: [0, 100], frameY: [0, 100], brightness: [50, 150], volume: [0, 100],
   ambientVolume: [0, 100], scale: [25, 100], timer: [0, 240]
 }

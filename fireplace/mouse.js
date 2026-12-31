@@ -86,42 +86,79 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec2 part;
 uniform vec4 root;
 uniform vec4 gait;
+uniform vec4 paws;
+uniform vec4 gesture;
 out vec3 n;
 out vec3 local;
 out vec3 p;
 flat out float kind;
 flat out vec4 flame;
 
+mat2 swivel(float angle) {
+  float c = cos(angle), s = sin(angle);
+  return mat2(c,s,-s,c);
+}
+
 void main() {
   local = position;
   kind = part.x;
   vec3 q = position;
+  vec3 facing = normal;
   float phase = gait.x;
   float speed = gait.y;
-  float tip = smoothstep(10.,59.,q.x);
-  float bounce = speed*cos(12.56637*(phase+.04));
+  float look = gesture.x, yaw = gesture.y, sniff = gesture.z, lean = gesture.w;
+  // The spine dips at mid-stance as the other pair reaches full lift.
+  float bounce = 1.48*speed-325.*(paws.y+paws.w);
   if (kind >= 0.) {
+    float follow = 1.;
+    bool rigid = kind > 1. && part.y == 0.;
     if (part.y != 0.) {
-      // Diagonal pairs share a stride. During stance the paw travels
-      // backwards at the same rate that the spine travels forwards.
-      float start = abs(part.y) > 1. ? -.5 : 0.;
-      float stepAt = fract(phase+start+(part.y<0. ? .5 : 0.));
-      float swing = sat((stepAt-.36)/.64);
-      float roll = smoothstep(2.,23.,q.y);
-      float reach = (.18-stepAt+smoothstep(0.,1.,swing))*120.;
-      q.x += reach*mix(1.,.16,roll)*speed;
-      q.y += mix(7.*speed*sq(sin(3.14159*swing)),bounce,roll);
+      // The upper leg follows the shoulder. Keep the heel and toes
+      // entirely on their own trajectory through the weight transfer.
+      vec2 paw = 1000.*((part.y == 1. || part.y == -2.) ? paws.xy : paws.zw);
+      follow = smoothstep(4.1,23.,q.y);
+      q.x += mix(paw.x,.16*paw.x-1.6*lean,follow);
+      q.y += mix(paw.y,bounce,follow);
     } else if (kind == 1.) {
       // Loose S curve with a delayed response at the tip.
       float lag = sat((-q.x-51.)/121.);
       q.z += lag*(gait.w*16.+sin(5.7*lag-1.2*phase)*8.);
       q.y += bounce*(1.-lag) + lag*2.*(1.+sin(5.1*lag-phase));
     } else {
-      q.y += bounce + tip*(gait.z*11.-.62*bounce);
-      q.z += tip*2.5*gait.z;
+      float tip = smoothstep(10.,59.,q.x);
+      q.x -= 1.6*lean;
+      q.y += bounce*(1.-.62*tip)+tip*lean;
+      // Fan the whiskers slightly while sniffing. Each ear swivels
+      // toward the nose so both inner faces follow the gaze.
+      if (kind == 6. || (look > 0. && (kind == 3. || kind == 4.))) {
+        float side = sign(q.z);
+        vec2 hinge = kind == 6. ? vec2(55.,side*4.) : vec2(27.-3.*side,side*10.);
+        float angle = kind == 6. ? .26+.92*look+.12*sniff : -1.14*look;
+        mat2 turn = swivel(side*angle);
+        q.xz = hinge+turn*(q.xz-hinge);
+        facing.xz = turn*facing.xz;
+      }
+      if (gait.z > 0.) {
+        float head = rigid ? 1. : smoothstep(7.,33.,q.x);
+        mat2 raise = swivel(head*(.216*gait.z+.12*look));
+        vec2 pivot = vec2(16.,24.);
+        q.xy = pivot+raise*(q.xy-pivot);
+        facing.xy = raise*facing.xy;
+        q.z += tip*2.5*gait.z*(1.-look);
+      }
+    }
+    if (yaw > 0. && q.x > 5. && follow > 0.) {
+      // Bend the neck along a circular arc. The skull and features ride
+      // its tangent as one rigid group, leaving the back and paws still.
+      float along = rigid ? 31. : min(31.,q.x-5.);
+      mat2 turn = swivel(yaw*along/31.);
+      float c = turn[0].x, s = turn[0].y;
+      vec2 spine = vec2(5.,0.)+(31./yaw)*vec2(s,s*s/(1.+c));
+      q.xz = mix(q.xz,spine+turn*vec2(q.x-5.-along,q.z),follow);
+      facing.xz = mix(facing.xz,turn*facing.xz,follow);
     }
   }
-  n = normal*vec3(root.w,1.,1.);
+  n = facing*vec3(root.w,1.,1.);
   p = root.xyz+.001*q*vec3(root.w,1.,1.);
   flame = mix(firelight(1),firelight(root.x<0. ? 0 : 2),sat(abs(root.x)*1.6));
   float w = 1.-p.z/3.1;
@@ -215,6 +252,8 @@ export class Mouse {
     renderer.use(pass)
     gl.uniform4f(pass.root,pose.x,pose.y,pose.z,pose.dir)
     gl.uniform4f(pass.gait,pose.phase,pose.speed,pose.curiosity,pose.bend)
+    gl.uniform4fv(pass.paws,pose.paws)
+    gl.uniform4f(pass.gesture,pose.look,pose.yaw,pose.sniff,pose.lean)
     gl.bindVertexArray(this.vao)
     gl.enable(gl.BLEND)
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)

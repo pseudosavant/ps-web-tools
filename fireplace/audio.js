@@ -5,48 +5,6 @@ const pole = (hz, rate) => 1 - Math.exp(-2 * Math.PI * hz / rate)
 const between = (a, b) => a + Math.random() * (b - a)
 const interval = () => Math.max(0.001, -Math.log(1 - Math.random()))
 const limit = x => x / Math.sqrt(1 + x * x)
-const sideSeconds = 1.6
-
-// A bounded approximation to pink noise. Parallel low passes at two-octave
-// intervals put more energy in the lower bands. A separate random stream
-// keeps the speaker check from changing the next raindrop or thunderclap.
-class RearCheck {
-  constructor(rate, volume) {
-    this.side = Math.round(rate * sideSeconds)
-    this.fade = Math.round(rate * 0.08)
-    this.level = 0.18 * volume * Math.sqrt(rate / 48000)
-    this.seed = 12345
-    this.frame = this.hi = this.mid = this.low = this.dc = 0
-    this.h = pole(5000, rate)
-    this.m = pole(1250, rate)
-    this.l = pole(312, rate)
-    this.d = pole(78, rate)
-  }
-
-  mix(output) {
-    const end = this.side * 2
-    for (let i = 0; i < output[0].length && this.frame < end; i++) {
-      const t = this.frame++
-      const tail = this.cancel ? --this.cancel / this.fade : 1
-      if (!tail) return true
-      const room = 1 - tail * Math.min(1, t / this.fade, (end - t) / this.fade)
-      for (let n = 0; n < 6; n++) output[n][i] *= room
-      // Give the room time to fade out before either speaker plays.
-      const sample = t % this.side
-      const gain = Math.min(1, Math.min(sample, this.side - sample) / this.fade - 1)
-      if (gain <= 0) continue
-      this.seed = (Math.imul(this.seed,1664525) + 1013904223) >>> 0
-      const noise = this.seed / 2147483648 - 1
-      this.hi += this.h * (noise - this.hi)
-      this.mid += this.m * (noise - this.mid)
-      this.low += this.l * (noise - this.low)
-      const pink = 0.12 * this.hi + 0.24 * this.mid + 0.48 * this.low
-      this.dc += this.d * (pink - this.dc)
-      output[t < this.side ? 4 : 5][i] += tail * gain * clamp((pink - this.dc) * this.level, -0.08, 0.08)
-    }
-    return this.frame >= end
-  }
-}
 
 // A short pressure impulse excites both a noisy fracture and a damped wood
 // resonance. A deeper resonance with a softer attack makes a log settling.
@@ -214,11 +172,6 @@ class Soundscape {
     if (type === 'output') {
       this.surround = message.channels === 6 && !!this.sL
       if (!this.volume) this.width = Number(this.surround)
-      this.check = null
-    } else if (type === 'test') {
-      if (this.surround && message.level > 0) this.check = new RearCheck(this.rate, clamp(message.level))
-      else if (this.check && !message.immediate) this.check.cancel = this.check.fade
-      else this.check = null
     } else if (type === 'pop') {
       this.crack(0, pan, 0.25 + 0.75 * strength)
       this.scatter(pan, strength, between(0.03, 0.19), 1 + strength * 5)
@@ -317,7 +270,6 @@ class Soundscape {
       // envelopes and reflections once, after the fade has reached silence.
       if (this.volume || this.count) this.clearMix()
       for (let n = 0; n < output.length; n++) output[n].fill(0)
-      if (this.check?.mix(output)) this.check = null
       return
     }
     const left = output[0], right = output[1]
@@ -400,7 +352,6 @@ class Soundscape {
       left[i] = limit((l - this.dcL) * this.volume * this.normalize * frontGain)
       right[i] = limit((r - this.dcR) * this.volume * this.normalize * frontGain)
     }
-    if (this.check?.mix(output)) this.check = null
   }
 }
 
@@ -438,30 +389,6 @@ export class HearthAudio {
 
   get channels() {
     return this.node && this.ctx.state !== 'closed' ? this.outputChannels : 0
-  }
-
-  get testing() {
-    if (!this.active || !this.testEnd || this.testEnd <= this.ctx.currentTime) return ''
-    return this.testEnd - this.ctx.currentTime > sideSeconds ? 'left' : 'right'
-  }
-
-  get testVolume() {
-    if (!this.settings || this.settings.muted) return 0
-    return clamp(Math.max(this.settings.volume, this.settings.ambientVolume) / 100)
-  }
-
-  testSurround() {
-    if (!this.active || this.channels !== 6 || !this.testVolume || this.testing) return false
-    this.testEnd = this.ctx.currentTime + 2 * sideSeconds
-    this.testLevel = this.testVolume
-    this.send({type: 'test', level: this.testLevel})
-    return true
-  }
-
-  stopTest(immediate = false) {
-    if (!this.testEnd) return
-    this.testEnd = 0
-    this.send?.({type: 'test', level: 0, immediate})
   }
 
   async setup(ctx) {
@@ -542,7 +469,6 @@ export class HearthAudio {
         if (!Context) return false
         this.ctx = new Context()
         this.node = this.send = null
-        this.testEnd = 0
         this.unlocked = false
         this.ready = this.connect(this.ctx)
       }
@@ -566,7 +492,6 @@ export class HearthAudio {
     if (!this.active) return
     const preference = settings.output ?? 'auto'
     if (this.preference !== preference) {
-      this.stopTest()
       this.preference = preference
       if (this.sourceChannels === 6) {
         const channels = selectChannels(this.ctx.destination, preference)
@@ -576,8 +501,6 @@ export class HearthAudio {
         }
       }
     }
-    if (this.testEnd && this.ctx.currentTime >= this.testEnd) this.testEnd = 0
-    if (this.testEnd && this.testVolume !== this.testLevel) this.stopTest(true)
     if (this.ctx.currentTime >= this.next || this.idle !== this.silent) this.sync()
   }
 
@@ -613,7 +536,6 @@ export class HearthAudio {
   }
 
   suspend() {
-    this.stopTest(true)
     this.hidden = true
     if (this.unlocked) this.ctx.suspend().catch(() => {})
   }
