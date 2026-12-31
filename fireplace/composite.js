@@ -100,6 +100,7 @@ layout(location=3) out vec4 optics;
 uniform highp sampler3D gases;
 uniform sampler2D solids;
 uniform sampler2D activity;
+uniform sampler2D irradianceMap;
 uniform int look;
 uniform float opening;
 uniform float arch;
@@ -214,7 +215,8 @@ void main() {
         + 1.48*smoothstep(.007,.11,wisp-spill.a);
       // Keep zero for an empty layer. Fold the incident light into the
       // occupied channels before marching, once per ray.
-      vec3 smokeLight = sign(live)*(.014+.63*incoming);
+      vec3 incident = textureLod(irradianceMap,vec2(.5+.5625*p.x,p.y),0.).gba;
+      vec3 smokeLight = sign(live)*(.003+.077*incident+.61*incoming*(.56+1.03*incident));
       // Carry each channel's near and far profile through the layer.
       float lookBlue = look == 2 ? 12. : .61;
       for(int band=2; band>=0; band--) {
@@ -274,7 +276,7 @@ void main() {
           float white = sat((temperature-1850.)*.0028);
           vec3 luminous = glow*spectrum*vec3(1.,.302+.117*white,.076+.091*white);
           luminous += vec3(.26,4.27,9.24)*root*lookBlue;
-          luminous += vec3(1.,.535,.27)*(smokeLight[band]*haze);
+          luminous += vec3(1.,.601,.357)*(smokeLight[band]*haze);
           luminous *= span*stepVisibility;
           float mass = dot(luminous,vec3(.6,.3,.1));
           moment += z*mass;

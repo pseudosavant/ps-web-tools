@@ -100,10 +100,25 @@ void main() {
   float w = min(back,min(floorPlane,side));
   vec3 hit = vec3(sight * w + vec2(.0,.5),3.1*(1. - w));
   vec3 normal = w == back ? vec3(0.,0.,1.) : w == floorPlane ? vec3(0.,1.,0.) : vec3(-sign(sight.x),0.,0.);
+  // Use the spare channels of the wall lighting map to estimate the
+  // light reaching smoke along a ray at the same three depths as the fire.
+  vec3 z = vec3(-1.,0.,1.)/3.;
+  vec3 eye = normalize(vec3(-sight,3.1));
+  vec3 incident = vec3(0.);
   float lux = 0.;
   for (int i=0; i<3; i++) {
     vec4 flame = firelight(i);
     lux += bounce(hit,normal,flame.xyz,flame.w);
+
+    // Backlit wisps scatter more light toward the eye. Soften the
+    // direction and falloff for the finite extent of each flame.
+    vec3 dz = z - flame.z;
+    vec3 dx = p.x - flame.x - z*(p.x/3.1);
+    vec3 dy = p.y - flame.y - z*((p.y-.5)/3.1);
+    vec3 d2 = dx*dx + dy*dy + dz*dz;
+    vec3 cosine = (eye.x*dx+eye.y*dy+eye.z*dz)*inversesqrt(.021+d2);
+    vec3 spread = 1.-.59*cosine;
+    incident += flame.w * .652 / (spread*spread*(.13+d2));
   }
-  result = vec4(lux * .21,0.,0.,1.);
+  result = vec4(lux * .21,incident/(6.+incident));
 }`
