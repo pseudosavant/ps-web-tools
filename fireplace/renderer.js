@@ -577,7 +577,13 @@ export class Renderer {
       this.sequence = state.sequence
     }
     for (const i of this.order) {
-      const { drop, flight, age, order, settle, visibility, heat, fuel, seed } = logs[i]
+      const { drop, flight, age, order, visibility, heat, fuel, seed } = logs[i]
+      const settle = blocks ? logs[i].blockSettle : logs[i].settle
+      if (blocks && this.toy.jointHeat) {
+        const delta = fuel-logs[i].joint
+        const warm = Math.max(0,1-Math.abs(delta)*(delta > 0 ? 22 : 6))
+        this.toy.jointHeat[i] = heat*warm*warm*(3-2*warm)
+      }
       const [x0,y0,z0,x1,y1,z1,r] = (blocks ? this.toy.pile : pile)[i]
       const out = endpoints[i]
       const wobble = (seed - .5) * .043

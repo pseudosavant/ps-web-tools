@@ -41,7 +41,7 @@ Bookmark the address bar at any time or use **Copy link** to send the same confi
 
 Try [a close-up stone hearth on a rainy night](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=stone&zoom=195&frameY=34&ambience=rain). The `preset=1` parameter supplies a baseline, so only changes need to appear in the URL. Opening the plain address uses your last local settings without a sleep timer. The same framing values work on different displays. The visible area depends on the aspect ratio.
 
-In **Settings → View**, turn on **Mouse visits** for an occasional visitor. [Watch a crossing](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&mouse=true). The first visit starts after five seconds of playback, then the mouse returns every five to ten minutes while the fire burns. Visits wait until enough floor is visible. Choose **Mantel** if the hearth fills the screen. Accelerating the burn leaves the mouse at normal speed.
+In **Settings → View**, turn on **Mouse visits** for an occasional visitor. [Watch a crossing](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&mouse=true). The first visit starts after five seconds of playback, then the mouse returns every five to ten minutes while the fire burns. Some mice hurry past. Others stop to sniff or look your way before scurrying off. Visits wait until enough floor is visible. Choose **Mantel** if the hearth fills the screen. Accelerating the burn leaves the mouse at normal speed.
 
 ## Graphics
 
@@ -81,7 +81,7 @@ Choose **Settings → View → Blocks** and pick a surround. [Lodge](https://pse
 
 Each mantel uses a 30-stud span. The [parts guide](PARTS.md) lists the catalog shapes and colors. Tests check the fit of the bricks, the supports and the attachment points for the trim. These are visual models. They have not been assembled in physical bricks.
 
-The firebox, grate, logs and coals are built from individual pieces. Translucent round studs brighten with the flames and reflect in the glossy floor. The logs on the fire and the shorter spares use the same diameter of round brick. The same volumetric flames flow around them as in the other scenes. When a log breaks at a joint, each half settles against the remaining wood or the grate. You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
+The firebox, grate, logs and coals are built from individual pieces. Translucent round studs brighten with the flames and reflect in the glossy floor. The logs on the fire and the shorter spares use the same diameter of round brick. The same volumetric flames flow around them as in the other scenes. Heat darkens the round bricks and lights their rims. A joint glows more brightly just before the log breaks. Each half settles against the remaining wood or the grate. The joints open earlier than natural timber splits. [Watch a 10× burn](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy&zoom=190&speed=10). You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
 
 ## Local checks
 

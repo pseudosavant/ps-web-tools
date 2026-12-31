@@ -101,6 +101,7 @@ test('stride follows travel, briefly stops to sniff and resumes without foot sli
     assert.ok(pose.x >= previous && pose.x-previous <= .72/60)
     assert.ok(Math.abs(pose.x-origin-.12*pose.phase)<1e-8)
     assert.equal(pose.look,0)
+    assert.equal(pose.flick,0)
     for (let i=0;i<2;i++) {
       const reach = pose.paws[i*2], lift = pose.paws[i*2+1]
       assert.ok(lift >= 0 && lift <= .0071)
@@ -165,6 +166,52 @@ test('an occasional glance faces the camera once and ends before the first step'
     assert.equal(turns,1)
     assert.ok(peak > 15 && peak < 35)
     assert.ok(resumed)
+  }
+})
+
+test('the head steadies while the nose sniffs and one ear flicks during eye contact', () => {
+  const lens = camera('brick')
+  for (const span of [0,.99]) {
+    const picks = [.25,.4,.3,.25,span]
+    const visitor = new Visitor(() => picks.shift() ?? .5)
+    const update = dt => visitor.update(dt,true,rooms.brick,lens)
+    let flicks = 0, previous = 0, duration = 0, peak = 0, low = 1, high = -1
+    for (let p=update(5);p;p=update(1/60)) {
+      if (p.flick > 0) {
+        assert.equal(p.look,1)
+        if (!previous) flicks++
+        duration += 1/60
+        peak = Math.max(peak,p.flick)
+      }
+      if (p.look === 1) {
+        assert.ok(Math.abs(p.curiosity-.88)<.009)
+        low = Math.min(low,p.sniff)
+        high = Math.max(high,p.sniff)
+      }
+      previous = p.flick
+    }
+    assert.equal(flicks,1)
+    assert.ok(duration >= .15 && duration <= .19 && peak > .94)
+    assert.ok(low < -.9 && high > .9)
+  }
+})
+
+test('off-center phone views preserve the stop and allow the neck to face the camera', () => {
+  for (const side of [-1,1]) for (const zoom of [100,450]) {
+    const lens = new Float32Array(4)
+    frame(lens,[],390,844,{zoom,frameX:side>0 ? 100 : 0,frameY:0},'steel')
+    const picks = [side>0 ? .2 : .8,.4,.9,.25,.5]
+    const visitor = new Visitor(() => picks.shift() ?? .5)
+    const update = dt => visitor.update(dt,true,rooms.steel,lens)
+    const entry = update(5)
+    assert.equal(entry.dir,-side)
+    const p = update(visitor.stop/visitor.cruise+.12+visitor.hold*.5)
+    const w = 1-p.z/3.1
+    const fraction = (p.x/w-lens[2])/lens[0]
+    assert.ok(Math.abs(fraction-(.5+side*.144)) < 1e-8)
+    assert.equal(p.look,1)
+    assert.ok(p.yaw<=1.9)
+    assert.ok(Math.abs(p.yaw-Math.atan2(3.1-p.z,-p.dir*p.x-.025)) < 1e-8)
   }
 })
 

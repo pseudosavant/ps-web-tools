@@ -235,7 +235,7 @@ export class Sections {
     const split = f*f*(3-2*f)
     const u = this.cuts[i] = this.supports.cuts[i]
     const dx = beam[4]-beam[0], dz = beam[6]-beam[2]
-    const opening = this.supports.rigid ? .045 + .085*settle : .105 + .14*settle
+    const opening = this.supports.rigid ? .095 + .17*settle : .105 + .14*settle
     const gap = opening*beam[3]*split / Math.hypot(dx,dz)
     right.set(beam)
     left[4] = beam[0] + dx*(u-gap)
@@ -246,7 +246,13 @@ export class Sections {
     right[7] += .22*split
     // The broken ends shed some of the original cross section. Fit both
     // before adding either to the support list to avoid stacking siblings.
-    if (!this.supports.rigid) left[3] = right[3] = beam[3]*(1-.078*split)
+    if (this.supports.rigid) {
+      // Slide the round bricks apart without shortening either section.
+      left[0] -= dx*gap
+      left[2] -= dz*gap
+      right[4] += dx*gap
+      right[6] += dz*gap
+    } else left[3] = right[3] = beam[3]*(1-.078*split)
     const y = beam[1] + (beam[5]-beam[1])*u
     if (length < 1) {
       const trim = .5*(1-length)

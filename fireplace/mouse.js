@@ -88,6 +88,7 @@ uniform vec4 root;
 uniform vec4 gait;
 uniform vec4 paws;
 uniform vec4 gesture;
+uniform float flick;
 out vec3 n;
 out vec3 local;
 out vec3 p;
@@ -137,8 +138,19 @@ void main() {
         mat2 turn = swivel(side*angle);
         q.xz = hinge+turn*(q.xz-hinge);
         facing.xz = turn*facing.xz;
+        if (kind != 6. && side == root.w && flick > 0.) {
+          // Pivot the outer and inner ear together at the scalp.
+          vec2 base = vec2(29.,side*9.);
+          mat2 tilt = swivel(side*.21*flick);
+          q.yz = base+tilt*(q.yz-base);
+          facing.yz = tilt*facing.yz;
+        }
       }
       if (gait.z > 0.) {
+        // Move the nose and the fur around it, with a smaller motion
+        // at the roots of the whiskers. Keep the eyes and ears steady.
+        float twitch = kind == 2. ? 1. : kind == 6. ? .6 : smoothstep(54.,64.,q.x);
+        q.xy += twitch*sniff*vec2(.24,.68);
         float head = rigid ? 1. : smoothstep(7.,33.,q.x);
         mat2 raise = swivel(head*(.216*gait.z+.12*look));
         vec2 pivot = vec2(16.,24.);
@@ -254,6 +266,7 @@ export class Mouse {
     gl.uniform4f(pass.gait,pose.phase,pose.speed,pose.curiosity,pose.bend)
     gl.uniform4fv(pass.paws,pose.paws)
     gl.uniform4f(pass.gesture,pose.look,pose.yaw,pose.sniff,pose.lean)
+    gl.uniform1f(pass.flick,pose.flick)
     gl.bindVertexArray(this.vao)
     gl.enable(gl.BLEND)
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)

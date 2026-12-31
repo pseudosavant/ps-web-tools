@@ -35,17 +35,23 @@ export class Visitor {
     const y = toy ? 0 : .5-1.28*(.5-toe)/(3.1*(.5-edge))
     const walk = hi-.56*(hi-lo)
     const w = (.5-y)/(.5-walk)
-    const dir = this.random() < .5 ? 1 : -1
-    this.start = w*(lens[2]+(dir < 0 ? lens[0] : 0))-dir*.065
+    let dir = this.random() < .5 ? 1 : -1
     this.cruise = .59+.12*this.random()
-    this.stop = .065+w*lens[0]*(.32+.36*this.random())
+    const fraction = .32+.36*this.random()
+    const halt = w*(lens[2]+lens[0]*(dir > 0 ? fraction : 1-fraction))
     const behavior = this.random()
     this.hold = behavior < .3 ? .9+.25*this.random() : behavior < .75 ? .36+.34*this.random() : 0
-    // Face the camera from the stopping point, including off-center crops.
-    const neck = dir*this.start+this.stop+.025
-    this.turn = behavior < .3 ? Math.min(1.9,Math.atan2(3.1*w,-neck)) : 0
+    // At the far edge of a panned view, approach the same stopping
+    // point from the other side instead of twisting the neck too far.
+    this.turn = behavior < .3 ? Math.atan2(3.1*w,-dir*halt-.025) : 0
+    if (this.turn > 1.9) {
+      dir = -dir
+      this.turn = Math.atan2(3.1*w,-dir*halt-.025)
+    }
+    this.start = w*(lens[2]+(dir < 0 ? lens[0] : 0))-dir*.065
+    this.stop = dir*(halt-this.start)
     this.pose = {x:this.start,y,z:3.1*(1-w),dir,phase:0,speed:1,curiosity:0,bend:0,
-      look:0,yaw:0,sniff:0,lean:0,paws:new Float32Array(4)}
+      look:0,yaw:0,sniff:0,flick:0,lean:0,paws:new Float32Array(4)}
   }
 
   // Advance in unscaled playback seconds. Only allocate a pose on entry.
@@ -83,13 +89,18 @@ export class Visitor {
       distance = stop+Math.sign(t)*cruise*travel
       pose.lean = Math.sign(t)*16*u*u*(1-u)*(1-u)
       pose.sniff = (1-pose.speed)*Math.sin(2*Math.PI*9.5*t)
-      pose.curiosity = .88*(1-pose.speed)+.12*pose.sniff
       if (this.turn) {
         // Finish planting the feet before turning, look back down the
         // route before pushing off again. Only one glance per crossing.
         pose.look = ease(Math.min(1,Math.max(0,(hold*.5-.045-Math.abs(t))/.26)))
         pose.yaw = pose.look*this.turn
+        // One ear catches a sound just after the gaze settles. It
+        // pricks up quickly, then takes a little longer to relax.
+        const beat = t+hold*.5-.39
+        pose.flick = ease(Math.max(0,1-Math.abs(beat)/(beat < 0 ? .06 : .11)))
       }
+      // The nose keeps moving while the head steadies for eye contact.
+      pose.curiosity = .88*(1-pose.speed)+(.045-.037*pose.look)*pose.sniff
     }
     pose.x = this.start+pose.dir*distance
     pose.phase = distance/stride

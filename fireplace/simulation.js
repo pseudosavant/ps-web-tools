@@ -80,9 +80,14 @@ export class Fire {
       age: fresh ? 0 : life * (1 - fuel),
       burnAge: fresh ? 0 : life * (1 - fuel),
       fracture: 0.24 + 0.12 * cut,
+      // Round bricks separate at a joint while there is still plenty
+      // of fuel. Stagger the first few breaks in an established fire.
+      joint: fresh ? .43 + .12*cut
+        : i === 3 ? .30 - .03*cut : i === 0 ? .41 - .05*cut
+        : i === 4 ? .55 - .06*cut : .43 + .12*cut,
       drop: Number(fresh),
       wait, flight: fresh ? .72 + .08 * cut : 0,
-      settle: 0,
+      settle: 0, blockSettle: 0,
       visibility: Number(fuel > 0 && !wait),
       heat: 0, char: 0
     })
@@ -150,8 +155,13 @@ export class Fire {
     // A little continuous shrinkage, one sudden break, then a final slump.
     const broken = log.fuel <= log.fracture
     const target = spent * 0.26 + (broken ? 0.42 : 0) + 0.32 * ease(1 - log.fuel / 0.1)
-    if (broken && fuel > log.fracture && audible) this.emit('collapse', 0.7, PAN[i], i)
+    // Track both configurations so changing rooms never replays a
+    // break or spends more fuel. Only the visible joint makes a sound.
+    const joint = this.blocks ? log.joint : log.fracture
+    if (log.fuel <= joint && fuel > joint && audible) this.emit('collapse', 0.7, PAN[i], i)
     log.settle = initial ? target : follow(log.settle, target, dt, 0.16)
+    const loose = spent*.21 + (log.fuel <= log.joint ? .5 : 0) + .29*ease(1-log.fuel/.18)
+    log.blockSettle = initial ? loose : follow(log.blockSettle,loose,dt,.16)
   }
 
   _pop(power) {
@@ -220,6 +230,7 @@ export class Fire {
   }
 
   update(dt, settings = {}) {
+    this.blocks = settings.scene === 'toy'
     const intensity = clamp((settings.intensity ?? defaults.intensity) / 100)
     const airflow = clamp((settings.airflow ?? defaults.airflow) / 100)
     const mode = settings.mode ?? 'endless'

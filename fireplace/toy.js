@@ -317,9 +317,9 @@ export function model(design = 'lodge') {
     }
   }
   // Axes 1, 3 and 4 point up, right and forward. Axis 7 has printed ends.
-  function round(x,y,z,r,h,color,axis=1,turn=0) {
+  function round(x,y,z,r,h,color,axis=1,turn=0,joint=0) {
     const bevel = Math.min(.043,.22*h,.12*r)
-    add(1,x,y,z,r,h*.5,r,bevel,color,axis,0,turn)
+    add(1,x,y,z,r,h*.5,r,bevel,color,axis,joint,turn)
   }
   function pin(x,y,z,color) {
     round(x,y+.09,z,.30,.2,color)
@@ -430,7 +430,11 @@ export function model(design = 'lodge') {
   // Place the fracture at a joint between two equal round bricks.
   for (log=1; log<=blockPile.length; log++) {
     const count = piecesPerLog[log-1], step = 8/count
-    for (let i=0; i<count; i++) round((i+.5)*step,0,0,1,step-.015,wood,7)
+    const cut = Math.round(blockCuts[log-1]*count)
+    for (let i=0; i<count; i++) {
+      const joint = i === cut ? -1 : i+1 === cut ? 1 : 0
+      round((i+.5)*step,0,0,1,step-.015,wood,7,0,joint)
+    }
   }
   return pieces
 }
@@ -540,6 +544,7 @@ layout(location=4) in vec4 tint;
 layout(location=5) in vec4 mount;
 uniform vec4 logs[28];
 uniform float cuts[7];
+uniform float jointHeat[7];
 uniform bool reflected;
 uniform sampler2D thermal;
 out vec3 world;
@@ -547,6 +552,7 @@ out vec3 face;
 out vec3 local;
 flat out vec3 halfSize;
 out vec4 dye;
+out vec3 firing;
 flat out vec4 style;
 flat out vec4 flame;
 out float shelter;
@@ -584,6 +590,7 @@ vec3 orient(vec3 p) {
 }
 
 void main() {
+  firing = vec3(0.);
   shelter = 1.;
   halfSize = size.xyz;
   local = mount.w == 4. ? corner : corner * (size.xyz - size.w) + normal * size.w;
@@ -659,9 +666,15 @@ void main() {
     face = normalize(basis * (face/scale));
     if (detail > 0) shelter = shadow(world,face,index);
     x = mix(head.x,tail.x,(u-(second ? cut : 0.))/span);
-    vec4 skin = textureLod(thermal,vec2((.5+47.*u)/48.,(16.*float(index)+8.)/112.),0.);
-    dye.rgb *= 1. - .21*skin.g;
-    style.y *= .91+.15*skin.r;
+    // Read the same unrolled heat history as the fuel simulation. Each
+    // rim has 32 vertices around 15 thermal rows, enough to interpolate
+    // into the curved sides without a texture lookup at every pixel.
+    float col = timberColumn(u+local.y*.125,cut,second);
+    float v = dot(local.xz,local.xz) < .01 ? .5
+      : fract((atan(-local.x,-local.z)-tail.w)*.15915494);
+    vec2 st = (vec2(col,16.*float(index)+15.*v)+.5)/vec2(48.,112.);
+    firing = vec3(textureLod(thermal,st,0.).rg,tint.a*jointHeat[index]);
+    style.y *= .91+.15*firing.x;
   } else if (mount.w == 4.) {
     if (center.z < 6.5) {
       // More of the light reaches the surface of the heap.
@@ -815,6 +828,7 @@ in vec3 face;
 in vec3 local;
 flat in vec3 halfSize;
 in vec4 dye;
+in vec3 firing;
 flat in vec4 style;
 flat in vec4 flame;
 in float shelter;
@@ -923,6 +937,9 @@ void main() {
     albedo = mix(albedo,printColor,cap*(1.-smoothstep(.83,.86,radial)));
     ambient += .08 + .465*cap;
     albedo *= mix(vec3(.72,.64,.56),vec3(1.,1.,1.),cap);
+    // The molded finish and printed rings survive the darkening.
+    float charred = smoothstep(.47,.94,firing.y);
+    albedo *= mix(vec3(1.),vec3(.102,.121,.137),charred);
   }
   float sky = 1., reflectedFill = 1.;
   if (layer < 2 && style.w < .5 && style.z != 4.) {
@@ -1028,6 +1045,18 @@ void main() {
   color *= tile ? vec3(1.,.94,.89) : vec3(.96,.87,.80);
   if (!tile && style.x == 7.) {
     color *= .85+.40*smoothstep(-.46,.56,n.y);
+    if (style.w > .5) {
+      float hot = smoothstep(.44,.98,firing.x);
+      float coal = smoothstep(.67,1.,firing.y);
+      float edge = max(halfSize.y-abs(local.y),1.-radial);
+      float lip = exp2(-edge*25.)+.32*exp2(-edge*6.);
+      // Heat pools at the two faces about to part. Once exposed,
+      // the sockets cool more slowly than the thin lip.
+      float join = halfSize.y-sign(firing.z)*local.y;
+      float ember = abs(firing.z)*exp2(-join*8.)*(.3+.7*radial);
+      float glow = hot*((.11+.92*coal)*(lip+.092*coal)+1.09*ember);
+      color += glow*vec3(1.27,.076+.274*glow,.014*glow);
+    }
   }
   surface(color,vec4(albedo*ao*vec3(.95,.86,.79),0.),n,ao*(1.-.29*oil),mirror,rim);
 }`
@@ -1135,6 +1164,7 @@ export class ToyHearth {
     this.tiles = material(true)
     this.pile = blockPile
     this.supports = new BlockSupports()
+    this.jointHeat = new Float32Array(blockPile.length)
     this.sources = [1.95,1.95,1.31,1.31,1.48,1.31,1.31]
     this.relight = program(gl,screenVertex,lightStatic)
     // The brick rooms use these same texture units for their surfaces.
@@ -1247,6 +1277,7 @@ export class ToyHearth {
     if (this.still < 6 || (mirror && this.mirrorStill < 6)) renderer.use(this.tiles)
     renderer.use(pass)
     gl.uniform4fv(pass.logs,renderer.sections.data)
+    gl.uniform1fv(pass.jointHeat,this.jointHeat)
     // A point on the floor at the rear wall projects to y = .0759.
     // Once that is cropped away there is no floor reflection to draw.
     if (mirror) {

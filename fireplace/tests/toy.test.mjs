@@ -274,6 +274,52 @@ test('every round log has a joint where its two sections separate', () => {
   }
 })
 
+test('only the two opposed faces at each joint release heat as they separate', () => {
+  const cylinders = model()[1]
+  const faces = Array.from(blockCuts,()=>[])
+  for (let j=0;j<cylinders.length;j+=16) {
+    const sign = cylinders[j+11]
+    if (!sign) continue
+    const i = cylinders[j+3]-1
+    assert.ok(i>=0)
+    const edge = (cylinders[j]+sign*cylinders[j+5])/8
+    assert.ok(Math.abs(edge-blockCuts[i])<.001)
+    faces[i].push(sign)
+  }
+  for (const pair of faces) assert.deepEqual(pair,[1,-1])
+})
+
+test('the initial Blocks fire has three distinct early breaks, with one sound each', () => {
+  const settings = {...defaults,scene:'toy',speed:'10',mode:'realistic'}
+  for (const seed of [.01,.5,.99]) {
+    const heard = []
+    const f = new Fire((type,amount,pan,i)=>{if (type==='collapse') heard.push(i)},()=>seed)
+    const r = new Renderer(null,settings)
+    r.scene = 'toy'
+    r.toy = {pile:blockPile,supports:new BlockSupports(),sources:Array(7).fill(1),jointHeat:new Float32Array(7)}
+    r.position(f)
+    for (const i of [0,3,4]) assert.equal(r.sections.cuts[i],1)
+    for (let j=0;j<150;j++) f.update(.5,settings)
+    assert.deepEqual(heard,[3,0,4])
+    r.position(f)
+    for (const i of [3,0,4]) {
+      const left = r.sections.axes[i], right = r.sections.axes[i+7]
+      assert.ok(Math.abs(r.sections.cuts[i]-blockCuts[i])<1e-6)
+      const span = a=>Math.hypot(a[4]-a[0],a[6]-a[2])
+      assert.ok(Math.abs(span(left)+span(right)-span(r.endpoints[i]))<1e-6)
+      assert.ok(Math.hypot(left[4]-right[0],left[6]-right[2]) > .02)
+    }
+    assert.ok(r.toy.jointHeat[3]<.03)
+    const remaining = f.remaining
+    r.scene = 'brick'
+    f.update(0,{...settings,scene:'brick'})
+    r.position(f)
+    assert.equal(r.sections.cuts[4],1)
+    assert.equal(f.remaining,remaining)
+    assert.deepEqual(heard,[3,0,4])
+  }
+})
+
 test('the spare stack and every log on the grate use matching round bricks', () => {
   const cylinders = model()[1]
   const spare = []
