@@ -92,7 +92,6 @@ function markup(canExpand) {
             ${slider('intensity', 'Intensity')}
             ${slider('airflow', 'Airflow')}
             ${slider('smoke', 'Smoke')}
-            ${choices('entry', 'Add wood', {drop:'Chimney drop', toss:'Gentle toss'})}
             <div>
               ${slider('timer', 'Sleep timer', 0, 240)}
               <p id="sleep" hidden></p>

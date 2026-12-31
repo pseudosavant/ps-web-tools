@@ -129,7 +129,7 @@ test('impact sparks start at the new log position even across a slow frame', () 
   const r = new Renderer(null,defaults)
   const f = new Fire((...args) => r.event(...args), () => .8)
   f.addLog()
-  f.update(.49,defaults)
+  f.update(f.logs[5].flight-.06,defaults)
   r.position(f)
   f.update(.09,defaults)
   r.position(f)
@@ -188,6 +188,80 @@ test('a toss crosses the foreground, clears the grate and settles without stretc
       if (n >= 55) assert.deepEqual(a,rest)
     }
   }
+})
+
+test('same-side throws vary in angle and spin but finish at the fitted pose', () => {
+  const rest = [-.31,.39,-.06,.08,.21,.53,.12,.28]
+  const sample = (seed,age,flight = .76) => {
+    const a = rest.slice()
+    tossLog(a,{seed,age,flight},.1)
+    return a
+  }
+  const a = sample(.64,.22), b = sample(.83,.22)
+  assert.ok(a[0]+a[4] > 0 && b[0]+b[4] > 0)
+  assert.ok(Math.abs((a[1]-a[5])-(b[1]-b[5])) > .04)
+  assert.ok(Math.abs((a[2]-a[6])-(b[2]-b[6])) > .04)
+  assert.ok(Math.abs(a[7]-b[7]) > .15)
+  assert.deepEqual(sample(.64,.22),a)
+  for (const seed of [.64,.83]) {
+    assert.deepEqual(sample(seed,0,0),rest)
+    assert.deepEqual(sample(seed,.93),rest)
+  }
+})
+
+test('the first new piece can arrive from either side and land at different angles', () => {
+  const throws = [[.39,.96,-1],[.64,.16,1]]
+  const poses = throws.map(([seed,cut,side]) => {
+    const r = new Renderer(null,defaults)
+    const f = new Fire(undefined, () => .5)
+    const values = [seed,cut]
+    f.random = () => values.shift() ?? .5
+    f.addLog()
+    r.position(f)
+    const a = r.endpoints[5]
+    assert.equal(Math.sign(a[0]+a[4]),side)
+    const log = f.logs[5]
+    f.update(log.flight+.1599,defaults)
+    r.position(f)
+    const pose = a.slice()
+    // At .16 the renderer skips the rebound calculation completely.
+    log.age = log.flight+.16
+    r.position(f)
+    assert.deepEqual(a,pose)
+    const [x0,,z0,x1,,z1] = pile[5]
+    const x = .5*(a[0]+a[4]-x0-x1), z = .5*(a[2]+a[6]-z0-z1)
+    const angle = Math.atan2(a[6]-a[2],a[4]-a[0]) - Math.atan2(z1-z0,x1-x0)
+    assert.ok(Math.abs(x) < .051 && Math.abs(z) < .011 && Math.abs(angle) < .075)
+    return { x, angle }
+  })
+  assert.ok(Math.abs(poses[0].x-poses[1].x) > .035)
+  assert.ok(Math.abs(poses[0].angle-poses[1].angle) > .1)
+})
+
+test('a rebound keeps its first contact if two supports trade places', () => {
+  const r = new Renderer(null,defaults)
+  const f = new Fire(undefined, () => .5)
+  let pivot = .1
+  const solver = r.woodSupports
+  const fit = solver.fit.bind(solver)
+  solver.fit = (...args) => {
+    fit(...args)
+    if (args[0] === r.endpoints[5]) solver.pivot = pivot
+  }
+  f.addLog()
+  f.update(f.logs[5].flight-.04,defaults)
+  r.position(f)
+  assert.ok(r.tossing)
+  f.update(.09,defaults)
+  r.position(f)
+  assert.ok(!r.tossing)
+  const pose = r.endpoints[5].slice()
+  pivot = .9
+  r.position(f)
+  assert.deepEqual(r.endpoints[5],pose)
+  f.update(.12,defaults)
+  r.position(f)
+  assert.notDeepEqual(r.endpoints[5],pose)
 })
 
 test('a toss to the rear clears the front crosspiece and stays under the lintel', () => {
@@ -317,7 +391,7 @@ test('a new log lands on top without moving the rest of the pile', () => {
   const before = r.endpoints[4].slice()
   assert.equal(f.logs[1].left,0)
   f.addLog()
-  f.update(.6,settings)
+  f.update(f.logs[1].flight+.16,settings)
   r.position(f)
   assert.ok(f.logs[1].order > f.logs[4].order)
   assert.ok(Math.abs(r.endpoints[4][1] - before[1]) < .002)
@@ -759,6 +833,8 @@ test('thicker refills last longer and a new cut changes length around a fixed mi
     f.random = () => choices.shift() ?? .5
     f.update(0,{mode:'realistic'})
     assert.ok(f.addLog())
+    // Compare at the same fuel age after both throws have settled.
+    f.update(1,{mode:'realistic'})
     r.position(f)
     const a = r.endpoints[5]
     assert.equal(f.remaining,Math.max(...f.logs.map(log => log.left)) / f.rate)

@@ -566,14 +566,14 @@ export class Renderer {
       this.sequence = state.sequence
     }
     for (const i of this.order) {
-      const { drop, settle, visibility, heat, fuel, seed } = logs[i]
+      const { drop, flight, age, order, settle, visibility, heat, fuel, seed } = logs[i]
       const [x0,y0,z0,x1,y1,z1,r] = (blocks ? this.toy.pile : pile)[i]
       const out = endpoints[i]
       const wobble = (seed - .5) * .043
       const scale = blocks ? 1 : logs[i].thickness * (.67 + .33 * Math.sqrt(fuel))
       const remaining = Math.sqrt(visibility)
       const radius = r * scale * remaining
-      // Trim both ends equally to keep the midpoint and draw order fixed.
+      // Trim both ends equally about the midpoint.
       const trim = blocks ? 0 : logs[i].trim
       const dx = (x1-x0)*trim, dz = (z1-z0)*trim
       const shrink = blocks ? 0 : settle
@@ -582,22 +582,40 @@ export class Renderer {
       out[3] = radius
       out[4] = x1 - dx + wobble - .075 * shrink
       out[6] = z1 - dz
+      if (flight && i >= 2 && i !== 3) {
+        // Shift and turn the landing before fitting it to the pile.
+        // The rear pair and cross brace need their original clearances.
+        const angle = (flight-.76)*1.8
+        const c = Math.cos(angle), s = Math.sin(angle)
+        const u = .5*(out[4]-out[0]), v = .5*(out[6]-out[2])
+        const x = .5*(out[0]+out[4])+.029*Math.sin(37*seed)
+        const z = .5*(out[2]+out[6])+.01*Math.cos(47*seed)
+        out[0] = x-c*u+s*v
+        out[2] = z-s*u-c*v
+        out[4] = x+c*u-s*v
+        out[6] = z+s*u+c*v
+      }
       out[7] = (seed - .5) * .82 + .23 * settle
       const tilt = (y1-y0) * (1 - .66 * settle) + wobble
       if (!blocks) sections.supports.setWood(this.profiles,sections.axes,i,logs[i].char)
       sections.supports.fit(out,sections.beneath,count,tilt)
-      if (logs[i].toss) {
+      let pivot = sections.supports.pivot
+      if (visibility && flight && age < flight+.16) {
         if (drop) this.tossing = true
-        tossLog(out,logs[i],sections.supports.pivot,blocks)
-      } else if (drop) {
-        const fall = drop * (.84 + .04 * i)
-        out[1] += fall * 1.09
-        out[5] += fall * .92
+        else {
+          // Two supports can trade places as the highest point. Keep the
+          // first contact for this rebound so the lifted end cannot flip.
+          if (this.impact?.order !== order || this.impact.blocks !== blocks) {
+            this.impact = {order,blocks,pivot}
+          }
+          pivot = this.impact.pivot
+        }
+        tossLog(out,logs[i],pivot,blocks)
       }
       // Placing a broken log can fit its halves again. Keep the
       // original contact for sparks before the next fit changes it.
       const k = i * 4
-      source[k] = sections.supports.pivot
+      source[k] = pivot
       source[k + 1] = seed
       source[k + 2] = settle
       // Once the fuel is spent, the charcoal shortens as it loses

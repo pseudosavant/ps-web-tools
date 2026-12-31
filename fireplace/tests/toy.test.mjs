@@ -290,7 +290,8 @@ test('switching rooms preserves fuel and never resizes round bricks to a real wo
     r.scene = 'brick'
     f.addLog()
     f.addLog()
-    f.update(.6,{mode:'realistic'})
+    // Let both queued tosses land and settle before measuring their axes.
+    f.update(2,{mode:'realistic'})
     r.position(f)
     const before = r.beams.slice()
     const remaining = f.remaining
@@ -300,8 +301,10 @@ test('switching rooms preserves fuel and never resizes round bricks to a real wo
     for (const i of [5,6]) {
       const a = r.endpoints[i], b = blockPile[i]
       assert.ok(Math.abs(a[3]-b[6]) < 1e-6)
-      assert.ok(Math.abs(a[4]-a[0]-(b[3]-b[0])) < 1e-6)
-      assert.ok(Math.abs(a[6]-a[2]-(b[5]-b[2])) < 1e-6)
+      const ax = a[4]-a[0], az = a[6]-a[2]
+      const bx = b[3]-b[0], bz = b[5]-b[2]
+      assert.ok(Math.abs(Math.hypot(ax,az)-Math.hypot(bx,bz)) < 1e-6)
+      assert.ok(Math.abs(Math.atan2(az,ax)-Math.atan2(bz,bx)) < .075)
     }
     r.scene = 'brick'
     r.position(f)

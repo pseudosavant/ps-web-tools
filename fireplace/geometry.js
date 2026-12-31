@@ -135,42 +135,54 @@ export class Supports {
 // viewer's side. Work in world space so zooming never changes the throw.
 export function tossLog(a, log, pivot, blocks = false) {
   const elapsed = log.age-log.flight
-  if (elapsed >= .16) return
+  if (!log.flight) return
   const t = Math.min(1,log.age/log.flight), q = 1-t
   const dx = a[4]-a[0], dy = a[5]-a[1], dz = a[6]-a[2]
   const span = Math.hypot(dx,dz)
   const length = Math.hypot(span,dy)
   const x = .5*(a[0]+a[4]), y = .5*(a[1]+a[5]), z = .5*(a[2]+a[6])
+  // Vary the grip, release angle and spin without consuming random
+  // numbers per frame. A longer throw starts a little nearer the eye.
+  const grip = Math.sin(51*log.seed)
+  const swing = Math.cos(83*log.seed)
+  const spin = 1.13+.52*Math.sin(27*log.seed)
+  const pace = Math.max(-1,Math.min(1,(log.flight-.76)*25))
   // For an off-center target, throw across the opening from the other
   // side. This keeps the sideways velocity constant until impact.
-  const side = Math.abs(x) > .12 ? -Math.sign(x) : log.seed < .5 ? -1 : 1
-  const yaw = Math.atan2(dz,dx)*t + side*1.32*q
+  const side = Math.abs(x) > .18 ? -Math.sign(x) : log.seed < .5 ? -1 : 1
+  const yaw = Math.atan2(dz,dx)*t + side*(1.25+.18*swing)*q
   // A shallow ballistic arc above the grate. Leave headroom for the
   // lintel on a full pile. The trailing end starts closest to the eye.
-  const apex = Math.max(y+.018,blocks ? .725 : .65)
+  const apex = Math.max(y+(blocks ? .076 : .018),(blocks ? .727 : .65)+.012*pace)
   const lift = (Math.sqrt(apex+.32) + Math.sqrt(apex-y))**2
-  const px = x*t + side*(.57+.17*Math.abs(log.seed-.5))*q
+  const px = x*t + side*(.54+.075*swing-.71*Math.max(0,side*x))*q
   // A little extra lift before release clears the near edge of the pile.
-  const py = y*t - .32*q + (lift+.51*q*q)*t*q
+  const py = y*t - .32*q + (lift+(.68+.12*grip)*q*q)*t*q
   // Let the log level out as it clears the opening. For a low resting
   // position behind other logs, get over the stack before descending.
-  const low = Math.min(1,Math.max(0,(.57-y)*4))
-  const pz = z + (1.42-z)*q*(1-low*t*t*(blocks ? 1+1.5*q : 1))
-  // One short rebound tips the free end up more than the contact end.
-  const bounce = Math.max(0,elapsed/.16)
+  const low = blocks ? Math.min(1,Math.max(0,(.57-y)*4)) : 1
+  const pz = z + (1.42+.042*pace-z)*q*(1-low*t*t*(blocks ? 1+1.5*q : 1))
+  // Differentiate the arc at contact. A deeper landing has more speed
+  // to lift the free end. Let the spin slow and reverse during the rock.
+  const speed = (lift-y-.32)/log.flight
+  const duration = Math.min(.155,.094+.015*speed+.009*grip)
+  if (elapsed >= duration) return
+  const bounce = Math.max(0,elapsed/duration)
   const rock = 4*bounce*(1-bounce)
-  const pitch = Math.atan2(dy,span)*t*t*t - side*.48*q*q + (.5-pivot)*.114*rock
+  const rise = .05*speed*duration*rock
+  const pitch = Math.atan2(dy,span)*t*t*t - side*(.465+.145*grip)*q*q
+    + (.5-pivot)*3*rise/length
   const horizontal = .5*length*Math.cos(pitch)
   const ax = horizontal*Math.cos(yaw), az = horizontal*Math.sin(yaw)
   const ay = .5*length*Math.sin(pitch)
-  const center = elapsed > 0 ? py + .003*rock + Math.abs(ay-dy*.5) : py
+  const center = elapsed > 0 ? py + .24*rise + Math.abs(ay-dy*.5) : py
   a[0] = px-ax
   a[1] = center-ay
   a[2] = pz-az
   a[4] = px+ax
   a[5] = center+ay
   a[6] = pz+az
-  a[7] += side*(1.26*q-.071*rock)
+  a[7] += side*spin*(q-duration/(4*log.flight)*rock)
 }
 
 function unit([x, y, z]) {

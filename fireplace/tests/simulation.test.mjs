@@ -13,6 +13,17 @@ function fireplace(emit) {
   })
 }
 
+test('the partly burned starter can split on screen or begin as two pieces', () => {
+  const events = []
+  const f = new Fire((name,level,pan,i)=>{ if (name === 'collapse') events.push(i) },()=>.5)
+  assert.ok(f.logs[3].fuel > f.logs[3].fracture)
+  for (let i=0; i<80; i++) f.update(.05,{speed:'10'})
+  assert.deepEqual(events,[3])
+  const older = new Fire(undefined,()=>.75)
+  assert.ok(older.logs[3].fuel < older.logs[3].fracture)
+  assert.ok(older.logs[3].settle > .4)
+})
+
 function checkBounds(fire) {
   assert.ok(fire.fire >= 0 && fire.fire <= 1.5)
   for (const key of ['air', 'coals', 'boost']) assert.ok(fire[key] >= 0 && fire[key] <= 1, key)
@@ -31,7 +42,9 @@ test('starts lit and leaves two free slots, then lands each extra log just once'
   assert.equal(f.remaining, Infinity)
   assert.ok(f.fire > 0.8 && f.coals > 0.6)
   assert.deepEqual(f.logs.map(log => log.visibility), [1, 1, 1, 1, 1, 0, 0])
+  assert.ok(f.logs.every(log => !log.flight))
   assert.ok(f.addLog())
+  assert.ok(f.logs[5].flight > 0)
   assert.equal(f.logs[5].drop, 1)
   assert.equal(f.logs[5].char, 0)
   assert.equal(f.logs[5].heat, 0)
@@ -39,8 +52,11 @@ test('starts lit and leaves two free slots, then lands each extra log just once'
   assert.equal(f.addLog(), false)
   assert.equal(f.update(0.3), f)
   assert.ok(f.logs[5].drop > 0 && f.logs[5].drop < 1)
-  f.update(0.3)
+  f.update(0.5)
   assert.equal(f.logs[5].drop, 0)
+  assert.equal(f.logs[6].visibility, 0)
+  f.update(1)
+  assert.equal(f.logs[6].drop, 0)
   f.update(60)
   assert.ok(f.logs[5].char > 0 && f.logs[5].heat > 0.5)
   assert.deepEqual(events.filter(e => e[0] === 'log').map(e => e[3]), [5, 6])
@@ -119,6 +135,8 @@ test('10× advances fuel, char and embers while keeping motion on the real clock
   assert.deepEqual(f.logs.map(wood), normal.logs.map(wood))
 
   for (const fire of [normal, f]) {
+    // Match the toss even though the two runs made different random draws.
+    fire.random = () => .5
     fire.addLog()
     fire.stoke()
   }
@@ -145,7 +163,7 @@ test('a 10× fire ignites fresh wood promptly after it lands, even in a short wi
   assert.ok(log.drop > 0)
   assert.equal(log.burnAge,0)
   assert.equal(log.heat,0)
-  f.update(2.15,fast)
+  f.update(log.flight - .4 + 2,fast)
   assert.ok(Math.abs(log.burnAge-20)<1e-8)
   assert.ok(log.heat>.4)
   f.update(1,wind)
@@ -153,7 +171,7 @@ test('a 10× fire ignites fresh wood promptly after it lands, even in a short wi
   assert.ok(log.heat>.4)
 })
 
-test('automatic refills follow the manual drop and land once before igniting at 1× and 10×', () => {
+test('automatic and manual tosses use the same timing and ignite only after landing', () => {
   for (const speed of ['1', '10']) {
     const impacts = []
     const f = new Fire((type, strength, pan, slot) => {
@@ -166,61 +184,68 @@ test('automatic refills follow the manual drop and land once before igniting at 
     assert.equal(first.visibility, 1)
     assert.equal(f.remaining, Infinity)
     assert.ok(f.fire > 0 && f.coals > 0)
-    assert.ok(f.addLog())
-    const manual = f.logs[5]
-    f.update(0.25, { speed })
+    const other = new Fire(undefined, () => 0.5)
+    assert.ok(other.addLog())
+    const manual = other.logs[5]
+    assert.equal(first.flight, manual.flight)
+    assert.ok(first.flight >= .72 && first.flight <= .8)
+    const advance = dt => {
+      f.update(dt, { speed })
+      other.update(dt, { speed })
+    }
+    advance(0.25)
     assert.ok(first.drop > 0 && first.drop < 1)
     assert.equal(first.drop, manual.drop)
     assert.equal(first.visibility, 1)
     assert.equal(first.heat, 0)
     assert.equal(first.burnAge, 0)
     assert.equal(impacts.length, 0)
-    f.update(0.3, { speed })
+    advance(first.flight - .25)
     assert.equal(first.drop, 0)
     assert.equal(first.heat, 0)
     assert.equal(first.visibility, 1)
-    f.update(2, { speed })
+    advance(2)
     assert.ok(first.heat > 0)
     assert.equal(first.burnAge, manual.burnAge)
-    assert.deepEqual(impacts, [[1, 0.85], [5, 0.85]])
+    assert.deepEqual(impacts, [[1, 0.85]])
   }
 })
 
-test('a toss uses real seconds and keeps its original path across setting changes', () => {
+test('a manual toss waits for an automatic toss to land at both burn speeds', () => {
   for (const speed of ['1','10']) {
     const hits = []
     const f = new Fire((type,strength,pan,id) => {
       if (type === 'log') hits.push(id)
     }, () => .5)
     const auto = f.logs[1]
-    f.update(auto.left/Number(speed), {speed,entry:'toss'})
+    f.update(auto.left/Number(speed), {speed})
     f.addLog()
     const manual = f.logs[5]
-    assert.ok(auto.automatic && auto.toss && manual.toss)
-    f.update(.6,{speed,entry:'drop'})
+    assert.ok(auto.automatic && !manual.automatic)
+    assert.ok(manual.wait > auto.flight)
+    f.update(.6,{speed})
     assert.ok(auto.drop > 0 && auto.drop < 1)
     assert.equal(manual.drop,1)
     assert.equal(manual.visibility,0)
     assert.equal(manual.burnAge,0)
     assert.equal(manual.heat,0)
-    assert.ok(manual.toss)
     assert.deepEqual(hits,[])
-    f.update(.3,{speed,entry:'drop'})
+    f.update(.3,{speed})
     assert.deepEqual(hits,[1])
     assert.equal(auto.drop,0)
     assert.equal(manual.visibility,0)
-    f.update(.4,{speed,entry:'drop'})
+    f.update(.4,{speed})
     assert.equal(manual.visibility,1)
     assert.ok(manual.drop > 0 && manual.drop < 1)
-    f.update(.5,{speed,entry:'drop'})
+    f.update(.5,{speed})
     assert.deepEqual(hits,[1,5])
     assert.ok(Math.abs(manual.burnAge - (1.8-auto.flight-.18-manual.flight)*Number(speed)) < 1e-7)
-    f.addLog()
-    assert.equal(f.logs[6].toss,false)
+    assert.ok(f.addLog())
+    assert.equal(f.logs[6].wait,0)
   }
 })
 
-test('switching a cold grate to endless drops one replacement at a time', () => {
+test('switching a cold grate to endless tosses one replacement at a time', () => {
   const impacts = []
   const f = fireplace((type, strength, pan, slot) => {
     if (type === 'log') impacts.push(slot)

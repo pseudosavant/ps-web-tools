@@ -6,9 +6,10 @@ const burnRate = (intensity,airflow) => (0.545 + 0.7 * intensity) * (0.615 + 0.7
 const reference = burnRate(defaults.intensity / 100,defaults.airflow / 100)
 const BURN = 50 * 60
 const GLOW = 10 * 60
-const DROP = 0.55
 const PAN = [-0.26, 0.28, -0.1, -0.2, 0.24, -0.15, 0.25]
-const INITIAL = [0.48, 0.11, 0.88, 0.29, 0.69]
+// The fourth log is near its breaking point. Leave enough core for the
+// split to happen on screen in a little over half of new fires.
+const INITIAL = [0.48, 0.11, 0.88, 0.31, 0.69]
 const clamp = value => Math.max(0, Math.min(1, value))
 const follow = (value, target, dt, time) => value + (target - value) * -Math.expm1(-dt / time)
 
@@ -48,11 +49,10 @@ export class Fire {
     const log = this.logs[i]
     const seed = this.random()
     const fresh = fuel === 1
-    const toss = fresh && this.entry === 'toss'
     // A second press reserves the next log, but it should not fly
     // through the first one. Let the first impact finish before launch.
     let wait = 0
-    if (toss) {
+    if (fresh) {
       for (const other of this.logs) {
         if (other.drop && other.left) wait = Math.max(wait,other.wait+other.flight-other.age+.18)
       }
@@ -81,7 +81,7 @@ export class Fire {
       burnAge: fresh ? 0 : life * (1 - fuel),
       fracture: 0.24 + 0.12 * cut,
       drop: Number(fresh),
-      toss, wait, flight: toss ? .72 + .08 * cut : DROP,
+      wait, flight: fresh ? .72 + .08 * cut : 0,
       settle: 0,
       visibility: Number(fuel > 0 && !wait),
       heat: 0, char: 0
@@ -123,15 +123,15 @@ export class Fire {
   _wood(i, dt, burn, audible, initial = false) {
     const log = this.logs[i]
     const fuel = log.fuel
-    // Keep the fall in real time. Once the log lands, ignition and
+    // Keep the toss in real time. Once the log lands, ignition and
     // charring follow the burn clock even if speed changes mid-fire.
     if (log.wait) {
       const delay = Math.min(log.wait,dt)
       dt -= delay
       log.wait -= delay
     }
-    const falling = log.drop ? Math.min(dt,Math.max(0,log.flight-log.age)) : 0
-    log.burnAge += (dt-falling)*this.speed
+    const airborne = log.drop ? Math.min(dt,Math.max(0,log.flight-log.age)) : 0
+    log.burnAge += (dt-airborne)*this.speed
     log.age += dt
     log.left = log.left - burn < 1e-7 ? 0 : log.left - burn
     log.fuel = clamp((log.left - GLOW) / log.life)
@@ -182,7 +182,7 @@ export class Fire {
     this.draft = follow(this.draft, this.nextDraft, dt, 1.3)
 
     // Only the fuel clock changes with burn speed and Wind down. Motion, sounds,
-    // air response and the fall of a new log still use real seconds.
+    // air response and the flight of a new log still use real seconds.
     let burn = dt * this.rate * (1 + 0.4 * this.boost)
     if (this.mode === 'wind') {
       const before = this.remaining
@@ -197,7 +197,7 @@ export class Fire {
       if (log.left > 0) this._wood(i, dt, burn, audible)
       if (!log.left && this.mode === 'endless' && i < INITIAL.length) {
         // Returning to Endless with an empty grate can leave several
-        // slots to fill. Let each log land before dropping the next one.
+        // slots to fill. Let each log land before tossing the next one.
         if (!this.logs.some(other => other.left && other.drop)) this._place(i, 1, true)
       }
       power += log.heat
@@ -225,8 +225,6 @@ export class Fire {
     const mode = settings.mode ?? 'endless'
     const duration = Math.max(1, (settings.duration ?? 30) * 60)
     const previousSpeed = this.speed
-    // Latch the path on placement so a menu change cannot teleport a log.
-    this.entry = settings.entry ?? defaults.entry
     this.speed = Number(settings.speed) === 10 ? 10 : 1
     // Below the normal low draft, closing the damper slows consumption.
     const damper = 0.63 + 0.37 * ease(airflow / 0.05)

@@ -161,7 +161,7 @@ function connectedHearth() {
   return {audio,fire,messages,render,silent}
 }
 
-test('a spent quiet fire idles until a log starts falling or the fire restarts', () => {
+test('a spent quiet fire idles until a log is tossed or the fire restarts', () => {
   const settings = {...defaults, mode: 'wind', duration: 5, ambience: 'off'}
   for (const action of ['addLog','restart']) {
     const {audio,fire,messages,render,silent} = connectedHearth()
@@ -176,8 +176,9 @@ test('a spent quiet fire idles until a log starts falling or the fire restarts',
     audio.update(fire,settings)
     assert.equal(messages[1].master,1)
     if (action === 'addLog') {
-      for (let i = 0; i < 206; i++) render()
-      fire.update(.55,settings)
+      const flight = fire.logs.find(log => log.drop).flight
+      for (let i = 0; i < flight*48000/128; i++) render()
+      fire.update(flight,settings)
     }
     assert.equal(messages[2].type,action === 'addLog' ? 'log' : 'restart')
     for (let i = 0; i < 6; i++) render()
