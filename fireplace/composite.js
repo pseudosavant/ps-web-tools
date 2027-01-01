@@ -239,8 +239,11 @@ void main() {
       // Carry each channel's near and far profile through the layer.
       float lookBlue = look == 2 ? 2.45 : .61;
       // Balance cooler amber folds and nearly white hot soot separately.
-      vec4 balance = look == 0 ? vec4(.293,.092,.205,.33)
+      vec4 balance = look == 0 || look == 4 || look == 6 ? vec4(.293,.092,.205,.33)
         : look == 1 ? vec4(.298,.09,.18,.254) : vec4(.302,.076,.117,.091);
+      // In Flame Noir only emitted light retains color. Smoke can be
+      // bright in front of a dark wall without becoming another flame.
+      vec3 smokeTint = look == 6 ? vec3(.73) : vec3(1.,.601,.357);
       // Expand just the three depth bands. Constant channel and matrix
       // indices keep the GPU from selecting among all three at each
       // step. Preserve front-to-back transmission and per-ray lengths.
@@ -303,7 +306,7 @@ ${[2,1,0].map(band => `      if (smokeLight[${band}]>0.) {
           float white = sat((temperature-1850.)*.0028);
           vec3 luminous = glow*spectrum*vec3(1.,balance.xy+white*balance.zw);
           luminous += vec3(.26,4.27,9.24)*root*lookBlue;
-          luminous += vec3(1.,.601,.357)*(smokeLight[band]*haze);
+          luminous += smokeTint*(smokeLight[band]*haze);
           luminous *= span*stepVisibility;
           float mass = dot(luminous,vec3(.6,.3,.1));
           moment += z*mass;
@@ -430,24 +433,26 @@ vec3 ink(float key,vec3 flux) {
   return mix(black,stock,paper*(1.-.6*edge))+tooth*(.24+.46*paper);
 }
 
+// A soft shoulder keeps the core of a bright flame from clipping hard.
+vec3 shoulder(vec3 color) {
+  vec3 over = max(vec3(0.),color - .73);
+  return min(color,vec3(.73)) + over / (1. + over * 3.12);
+}
+
 vec3 cel(vec3 color,float key,vec3 flux) {
-  // Keep the material's hue inside flat planes of light. The flame
-  // has a separate palette so a tongue reads clearly over lit masonry.
+  // Quantize brightness after the same highlight rolloff as Natural.
+  // Scale all three channels together, including along the outlines.
+  vec3 base = min(shoulder(color),vec3(1.));
+  float value = max(base.r,max(base.g,base.b));
   float y = key/(.32+key);
   float slope = fwidth(y);
-  float feather = clamp(.58*slope,.013,.079);
-  vec4 stops = vec4(.11,.258,.415,.566);
-  vec4 fill = smoothstep(stops-feather,stops+feather,vec4(y));
-  vec3 line = vec3(.043,.029,.091);
-  vec3 hue = mix(vec3(.99,.78,1.18),clamp(color/max(.055,key),.13,1.68),.65);
-  vec3 paint = line + hue*dot(fill,vec4(.111,.123,.189,.233));
-  vec3 flame = mix(vec3(.89,.143,.102),vec3(1.,.464,.062),fill.w);
-  flame = mix(flame,vec3(1.,.826,.232),smoothstep(.674-feather,.674+feather,y));
-  flame = mix(flame,vec3(1.,.982,.787),smoothstep(.79-feather,.79+feather,y));
+  float feather = clamp(.48*fwidth(value),.014,.075);
+  vec4 stops = vec4(.118,.31,.544,.805);
+  vec4 fill = smoothstep(stops-feather,stops+feather,vec4(value));
+  float paint = .046+dot(fill,vec4(.154,.219,.251,.303));
   float lit = max(smoothstep(.016,.071,flux.r),smoothstep(.56,.71,y));
-  paint = mix(paint,flame,lit);
-  // Dark key lines break into softer contours in the flame.
-  return mix(paint,line,smoothstep(.086,.25,slope)*(.88-.57*lit));
+  float edge = smoothstep(.086,.25,slope)*(.88-.57*lit);
+  return base*(paint*(1.-edge)/max(.046,value));
 }
 
 vec3 noir(float key) {
@@ -470,12 +475,17 @@ vec4 tone(vec3 color,vec3 flux) {
     float key = dot(color,vec3(.39,.49,.12));
     if (look == 3) return display(ink(key,flux));
     if (look == 4) return display(cel(color,key,flux));
-    return display(noir(key));
+    vec3 silver = noir(key);
+    if (look == 5) return display(silver);
+    // Use the visible, depth-tested emission instead of keying on the
+    // hue of the scene. Smoke contributes equally to all three channels.
+    float emitted = abs(flux.r-flux.b);
+    float mask = smoothstep(.001,.055,emitted);
+    float backing = max(0.,sq(key)-dot(flux,vec3(.39,.49,.12)));
+    vec3 flame = shoulder(sqrt(flux+backing*vec3(1.,.42,.22)));
+    return display(mix(silver,flame,mask));
   }
-  // A soft shoulder keeps the core of a bright flame from clipping hard.
-  vec3 over = max(vec3(0.),color - .73);
-  color = min(color,vec3(.73)) + over / (1. + over * 3.12);
-  return display(color);
+  return display(shoulder(color));
 }
 
 vec3 sceneColor(out vec3 flux) {

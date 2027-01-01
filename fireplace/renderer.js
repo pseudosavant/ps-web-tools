@@ -20,7 +20,7 @@ const fields = {
   balanced: [576, 360, 1],
   quality: [832, 520, 2]
 }
-const looks = ['natural', 'cinema', 'vivid', 'ink', 'cel', 'noir']
+const looks = ['natural', 'cinema', 'vivid', 'ink', 'cel', 'noir', 'flame-noir']
 const sources = [1.28, 1.26, .99, 1.02, .995, .77, .76]
 // The two depths are fixed as the wood shrinks, rolls and settles.
 // Sort once by the midpoint of the intact log.

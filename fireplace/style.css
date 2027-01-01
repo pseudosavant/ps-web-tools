@@ -275,8 +275,12 @@ body.hide-pointer { cursor: none }
 
 #ui .choices[aria-labelledby="label-look"] {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(12, minmax(0, 1fr));
 }
+#ui [data-key=look] { grid-column: span 3 }
+#ui [data-key=look]:nth-child(-n+3) { grid-column: span 4 }
+#ui [data-key=look][value=cel] { grid-column: span 2 }
+#ui [data-key=look][value=flame-noir] { grid-column: span 4 }
 #ui .framing { margin-top: 0 }
 #ui .framing button, #ui [role=radio] {
   flex: 1 0 auto;

@@ -99,7 +99,7 @@ test('the full preset restores the quieter fire without discarding saved prefere
   assert.deepEqual(readSettings(bare+'?preset=1'),expected)
   assert.deepEqual(readSettings(bare),previous)
   assert.deepEqual(readSettings(sceneURL(previous,address)),previous)
-  for (const look of ['cel','noir']) {
+  for (const look of ['cel','noir','flame-noir']) {
     const settings = {...expected,look}
     assert.deepEqual(readSettings(sceneURL(settings,address)),settings)
   }

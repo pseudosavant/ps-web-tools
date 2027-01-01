@@ -17,7 +17,7 @@ const ranges = {
 const choices = {
   scene: ['brick', 'stone', 'steel', 'stove', 'toy'],
   design: ['lodge', 'deco', 'chateau'],
-  look: ['natural', 'cinema', 'vivid', 'ink', 'cel', 'noir'],
+  look: ['natural', 'cinema', 'vivid', 'ink', 'cel', 'noir', 'flame-noir'],
   mode: ['endless', 'realistic', 'wind'],
   speed: ['1', '10'],
   output: ['auto', 'stereo', 'surround'],

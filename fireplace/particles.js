@@ -363,7 +363,7 @@ export function drawSparks(r, dt, state) {
   if (!n) return
   const {gl,points,sparks,vertices} = r
   r.use(sparks)
-  gl.uniform1i(sparks.monochrome,r.settings.look === 'noir')
+  gl.uniform1i(sparks.monochrome,r.settings.look === 'noir' || r.settings.look === 'flame-noir')
   gl.uniform1f(sparks.pixels,gl.drawingBufferHeight)
   gl.bindVertexArray(points.vao)
   gl.bindBuffer(gl.ARRAY_BUFFER,points.data)

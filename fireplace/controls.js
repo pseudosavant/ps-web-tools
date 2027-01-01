@@ -102,7 +102,7 @@ function markup(canExpand) {
           <div id="panel-view" role="tabpanel" aria-labelledby="tab-view">
             ${choices('scene', 'Fireplace', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove', toy:'Blocks'})}
             ${choices('design', 'Blocks surround', {lodge:'Lodge', deco:'Art Deco', chateau:'Château'})}
-            ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink', cel:'Cel', noir:'Noir'})}
+            ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink', cel:'Cel', noir:'Noir', 'flame-noir':'Flame Noir'})}
             ${slider('zoom', 'Zoom', 100, 450)}
             <div class="choices framing" data-row role="group" aria-label="Framing presets">
               <button data-cmd="mantel">Mantel</button><button data-cmd="hearth">Hearth</button><button data-cmd="closeup">Fire</button>
