@@ -663,6 +663,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     gesture = pointers.size ? { ...midpoint(), zoom, frameX, frameY } : null
   }
   function moveGesture() {
+    if (root.hidden) return
     const point = midpoint()
     if (!gesture.distance && !gesture.moved && Math.hypot(point.x - gesture.x, point.y - gesture.y) < 5) return
     gesture.moved = true

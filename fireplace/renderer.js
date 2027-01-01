@@ -226,10 +226,61 @@ function buffers(gl, vertices, indices, usage, split) {
   return { vao, data }
 }
 
-function image(name) {
+async function image(name,signal) {
+  const url = new URL('./textures/' + name + '.webp', import.meta.url)
+  // Charcoal is already preloaded as an image by the page. Prepare the
+  // other maps in upload order so WebGL doesn't have to flip each row
+  // synchronously. ImageBitmap ignores UNPACK_FLIP_Y_WEBGL.
+  if (name !== 'char' && typeof createImageBitmap === 'function') {
+    const response = await fetch(url,{signal})
+    if (!response.ok) throw Error('Unable to load '+name)
+    const blob = await response.blob()
+    if (signal.aborted) return
+    try {
+      return await createImageBitmap(blob,{imageOrientation:'flipY',premultiplyAlpha:'none'})
+    } catch {
+      // Some browsers can display a WebP but cannot decode it as a bitmap.
+      if (signal.aborted) return
+    }
+  }
   const img = new Image()
-  img.src = new URL('./textures/' + name + '.webp', import.meta.url)
-  return img.decode().then(() => img)
+  img.src = url
+  await img.decode()
+  return img
+}
+
+// A controller can move through multiple rooms before even one pair of
+// maps is ready. Stop fetching obsolete rooms and release decoded pixels
+// on success, failure and cancellation, including late decode results.
+class RoomImages {
+  constructor(names) {
+    this.controller = new AbortController()
+    this.maps = []
+    const {signal} = this.controller
+    this.ready = Promise.all(names.map(async (name,i) => {
+      if (!name) return
+      const map = await image(name,signal)
+      if (signal.aborted) map?.close?.()
+      else this.maps[i] = map
+    })).catch(error => {
+      // Link failure can end initialization before the first await.
+      // Observe any fetch rejection even when nobody will read the maps.
+      this.error = error ?? Error('Unable to decode room texture')
+      this.release()
+    })
+  }
+
+  async read() {
+    await this.ready
+    if (this.error) throw this.error
+    return this.maps
+  }
+
+  release() {
+    this.controller.abort()
+    for (const map of this.maps) map?.close?.()
+    this.maps.length = 0
+  }
 }
 
 // Only trace rays that can reach the camera. Include the full footprint
@@ -329,16 +380,24 @@ export class Renderer {
   }
 
   async init() {
+    this.requested = this.scene = this.settings.scene
+    const images = this.pendingImages = new RoomImages(this.scene === 'toy' ? ['char'] :
+      ['char','wood','coals',this.scene,this.scene+'-wide','mineral'])
+    try {
+      await this.initialize(images)
+    } finally {
+      this.pendingImages = null
+      images.release()
+    }
+  }
+
+  async initialize(images) {
     const gl = this.gl
     this.depthAttachment = [gl.DEPTH_ATTACHMENT]
     this.colorAttachment = [gl.COLOR_ATTACHMENT0]
     this.samples = this.recovery ? 0 : sampleCount(gl)
     this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
-    this.requested = this.scene = this.settings.scene
     const blocks = this.scene === 'toy'
-    const bitmaps = Promise.all([image('char'), blocks ? null : image('wood'), blocks ? null : image('coals'),
-      blocks ? null : image(this.scene), blocks ? null : image(this.scene+'-wide'),
-      blocks ? null : image('mineral')])
     // Queue all the independent passes before the first blocking link
     // query. The browser can work on several shaders at the same time.
     const pending = []
@@ -395,11 +454,12 @@ export class Renderer {
     texture(gl, true, false)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,noise)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
-    const loaded = await bitmaps
+    const loaded = await images.read()
     // A restore during image decoding invalidates every previous binding.
     if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
-    const mineral = loaded.pop()
-    loaded.forEach((img,i) => {
+    const mineral = loaded[5]
+    for (let i=0;i<5;i++) {
+      const img = loaded[i]
       gl.activeTexture(i === 4 ? gl.TEXTURE12 : gl.TEXTURE2 + i)
       const handle = texture(gl)
       if (i === 1) this.timber = handle
@@ -408,7 +468,7 @@ export class Renderer {
       if (i === 4) this.exterior = handle
       if (img) this.upload(img)
       if (i === 0) this.makeCharcoal(handle,img)
-    })
+    }
     gl.activeTexture(gl.TEXTURE31)
     texture(gl,false,false)
     gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,this.bed.width,this.bed.height)
@@ -520,17 +580,25 @@ export class Renderer {
     gl.generateMipmap(gl.TEXTURE_2D)
   }
 
-  changeScene() {
+  async changeScene() {
     const id = ++this.loadId
+    this.pendingImages?.release()
+    this.pendingImages = null
     const name = this.requested = this.settings.scene
     if (name === this.scene) return
     const gl = this.gl
     const reuse = name === this.loadedRoom
-    const load = name === 'toy' ? import('./toy.js') : reuse ? Promise.resolve([]) : Promise.all([
-      image(name), image(name+'-wide'), this.relief ? null : image('mineral'),
-      this.relief ? null : image('wood'), this.relief ? null : image('coals')
-    ])
-    return load.then(assets => {
+    let images
+    try {
+      let assets
+      if (name === 'toy') assets = await import('./toy.js')
+      else if (reuse) assets = []
+      else {
+        const names = [name,name+'-wide']
+        if (!this.relief) names.push('mineral','wood','coals')
+        images = this.pendingImages = new RoomImages(names)
+        assets = await images.read()
+      }
       if (id !== this.loadId || this.settings.scene !== name || this.requested !== name ||
           gl.isContextLost() || !gl.isTexture(this.surround)) return
       if (name === 'toy') {
@@ -562,11 +630,14 @@ export class Renderer {
       this.scene = name
       if (name !== 'toy') this.buildRoom(assets[2])
       this.dirty = true
-    }).catch(() => {
+    } catch {
       if (id !== this.loadId || this.requested !== name || gl.isContextLost()) return
       this.requested = this.scene
       this.sceneFailed(this,name)
-    })
+    } finally {
+      if (this.pendingImages === images) this.pendingImages = null
+      images?.release()
+    }
   }
 
   resize() {

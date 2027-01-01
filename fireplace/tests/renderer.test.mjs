@@ -105,6 +105,55 @@ test('stale and failed image loads preserve the last displayed hearth and allow 
   assert.equal(uploads,4)
 })
 
+test('an abandoned room aborts its fetch and closes even a late bitmap exactly once', async t => {
+  const fetch = globalThis.fetch, bitmap = globalThis.createImageBitmap
+  t.after(() => {
+    globalThis.fetch = fetch
+    if (bitmap) globalThis.createImageBitmap = bitmap
+    else delete globalThis.createImageBitmap
+  })
+  const requests = [], closed = [], uploads = [], failures = []
+  const settings = {...defaults}
+  const gl = { isTexture: () => true, isContextLost: () => false, activeTexture() {}, bindTexture() {} }
+  const r = new Renderer(gl,settings,(_,name) => failures.push(name))
+  r.scene = r.requested = 'brick'
+  r.relief = {}
+  r.upload = map => uploads.push(map.name)
+  r.buildRoom = () => {}
+  let release, decoding
+  const started = new Promise(resolve => { decoding = resolve })
+  globalThis.fetch = async (url,{signal}) => {
+    requests.push(signal)
+    const name = url.pathname.split('/').pop()
+    return {ok:name !== 'stove-wide.webp',blob:async () => name}
+  }
+  globalThis.createImageBitmap = async (name,options) => {
+    assert.equal(options.imageOrientation,'flipY')
+    if (name === 'steel-wide.webp') {
+      decoding()
+      await new Promise(resolve => { release = resolve })
+    }
+    return {name,close:() => closed.push(name)}
+  }
+  settings.scene = 'steel'
+  const old = r.changeScene()
+  await started
+  settings.scene = 'stone'
+  await r.changeScene()
+  assert.ok(requests[0].aborted && requests[1].aborted)
+  release()
+  await old
+  assert.equal(r.scene,'stone')
+  assert.deepEqual(uploads,['stone.webp','stone-wide.webp'])
+  assert.deepEqual(closed.sort(),['steel-wide.webp','steel.webp','stone-wide.webp','stone.webp'])
+  settings.scene = 'stove'
+  await r.changeScene()
+  assert.deepEqual(failures,['stove'])
+  assert.equal(r.scene,'stone')
+  assert.equal(uploads.length,2)
+  assert.equal(r.pendingImages,null)
+})
+
 test('all log, iron and coal triangles fit the unsigned short element buffer', () => {
   const { indices, vertices, parts } = buildGeometry()
   assert.equal(parts.length,pile.length + 2)
