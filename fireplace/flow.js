@@ -4,6 +4,17 @@
 // pressure during projection and curl magnitude between time steps.
 export const grids = [[48,30,8],[64,40,12],[96,60,20]]
 
+// Quality uses six Chebyshev-weighted Jacobi sweeps. The normalized
+// seven-point operator has spectrum [0,2]. Reciprocal Chebyshev nodes
+// on [.452,2] keep the long-wave response of eight .79 sweeps while
+// damping short waves. Alternate larger and smaller weights to keep
+// intermediate pressures bounded, especially on fixed-point buffers.
+export const pressureWeights = [
+  [.79,.79],
+  [.79,.79,.79,.79],
+  [.563920,1.473406,.701102,2.090417,.974969,.506681]
+]
+
 export const windGrid = `
 uniform highp sampler2D flowField;
 uniform vec3 cells;
@@ -139,7 +150,7 @@ void main() {
 }`
 
 export const project = common + `
-uniform bool finish;
+uniform float relaxation;
 void main() {
   ivec3 i = volumeCell();
   vec4 c = sampleCell(i);
@@ -147,7 +158,7 @@ void main() {
   vec4 north = sampleCell(i+Y), south = sampleCell(i-Y);
   vec4 front = sampleCell(i+Z), rear = sampleCell(i-Z);
   float ratio = cells.z/cells.y;
-  if (finish) {
+  if (relaxation == 0.) {
     // A forward gradient and backward divergence form the same seven
     // point Laplacian used for pressure, without checkerboard modes.
     c.rgb -= vec3(east.a-c.a,north.a-c.a,ratio*(front.a-c.a))*.5;
@@ -157,7 +168,7 @@ void main() {
     float divergence = (c.x-west.x)+(c.y-south.y)+ratio*(c.z-rear.z);
     float sum = east.a+west.a+north.a+south.a+sq(ratio)*(front.a+rear.a);
     float target = (sum-2.*divergence)/(4.+2.*sq(ratio));
-    c.a = mix(c.a,target,.79);
+    c.a = mix(c.a,target,relaxation);
   }
   result = neutral+c;
 }`

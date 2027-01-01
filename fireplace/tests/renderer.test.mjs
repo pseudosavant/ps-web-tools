@@ -4,7 +4,7 @@ import { buildGeometry, fractureU, pile, Sections, Supports, tossLog } from '../
 import { architecture, insideOpening, rooms } from '../architecture.js'
 import { Renderer, packObstacles, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
 import { gasVolume, sliceBatches } from '../volume.js'
-import { grids } from '../flow.js'
+import { grids, pressureWeights } from '../flow.js'
 import { Fire } from '../simulation.js'
 import { curlTexture } from '../flames.js'
 import { dimensions, defaults } from '../settings.js'
@@ -578,6 +578,45 @@ test('air and shadows share ordered log axes with a fresh stop after the last vi
   assert.equal(packed[3],0)
 })
 
+test('the Quality pressure cycle is stable across the normalized Laplacian spectrum', () => {
+  const weights = pressureWeights[2]
+  assert.equal(weights.length,6)
+  for (let i=0; i<=2000; i++) {
+    const frequency = i/1000
+    // The error of one spatial mode is multiplied by 1 - weight * lambda.
+    // Bound intermediate growth as well as the final pressure residual.
+    let error = 1
+    for (const weight of weights) {
+      error *= 1-weight*frequency
+      assert.ok(Math.abs(error) <= 1)
+    }
+    if (frequency >= .452) assert.ok(Math.abs(error) < .0041)
+    if (frequency <= .08) assert.ok(Math.abs(error-(1-.79*frequency)**8) < .008)
+  }
+})
+
+test('each wind solve finishes with one gradient draw into the live velocity field', () => {
+  const writes = [], weights = []
+  const gl = new Proxy({
+    bindFramebuffer(_,id) { writes.push(id) },
+    uniform1f(name,value) { if (name==='relaxation') weights.push(value) }
+  },{get(object,name) { return object[name] ?? (() => {}) }})
+  const r = new Renderer(gl,defaults)
+  r.flow = {fb:'a'}
+  r.scratch = {fb:'b'}
+  r.accelerate = {}
+  r.project = {relaxation:'relaxation'}
+  for (const [detail,sweeps] of [2,4,6].entries()) {
+    writes.length = weights.length = 0
+    r.detail = detail
+    r.currents(1/60)
+    assert.deepEqual(weights,[...pressureWeights[detail],0])
+    assert.equal(writes.length,sweeps+2)
+    assert.ok(writes.every((name,i) => name === (i%2 ? 'a':'b')))
+    assert.equal(writes.at(-1),r.flow.fb)
+  }
+})
+
 test('each four-plane gas draw fits the same four sampled wind rows', () => {
   // Check the sample pairs used by the transport shader on every preset.
   const gl = new Proxy({FRAMEBUFFER_COMPLETE:1,checkFramebufferStatus:()=>1},{get:(o,k)=>o[k]??(()=>{})})
@@ -662,7 +701,7 @@ test('a full gas slice keeps all fourteen indices in order and clears stale entr
   }
 })
 
-test('lighting allocations fit the maximum viewport and preserve the sampling grid', () => {
+test('lighting grows at most once per zoom gesture and keeps the 8:5 sampling grid', () => {
   const gl = new Proxy({FRAMEBUFFER_COMPLETE: 1, checkFramebufferStatus: () => 1}, {
     get(object,name) { return object[name] ?? (() => {}) }
   })
@@ -672,15 +711,48 @@ test('lighting allocations fit the maximum viewport and preserve the sampling gr
     settings.quality = quality
     gl.drawingBufferHeight = 1.5*h
     gl.drawingBufferWidth = Math.round(gl.drawingBufferHeight*16/9)
-    for (const [zoom,scale] of [[100,1],[140,1.25],[200,1.5]]) {
+    const allocations = new Set()
+    for (const zoom of [100,140,170,200,245,450,100]) {
       settings.zoom = zoom
       r.resize()
-      assert.equal(r.layers.width,w*1.5)
-      assert.equal(r.layers.height,h*1.5)
-      assert.equal(r.layers.width*r.coverage,w*scale)
-      assert.equal(r.layers.height*r.coverage,h*scale)
+      allocations.add(r.layers)
+      assert.ok(r.layers.width <= w*1.5)
+      assert.equal(r.layers.width*5,r.layers.height*8)
+      assert.equal(r.rayHeight%5,0)
+      assert.ok(r.rayHeight <= r.layers.height)
+      assert.ok(r.rayHeight >= Math.min(1.5*h,gl.drawingBufferHeight/r.lens[1]))
+      assert.equal(r.coverage,r.rayHeight/r.layers.height)
+      if (quality !== 'quality') {
+        const scale = zoom === 100 ? 1 : zoom === 140 ? 1.25 : 1.5
+        assert.equal(r.rayHeight,h*scale)
+      }
     }
+    assert.equal(allocations.size,2)
   }
+})
+
+test('Quality reduces the ray budget under pixel pressure without resizing the gas or tracers', () => {
+  const gl = new Proxy({FRAMEBUFFER_COMPLETE:1,checkFramebufferStatus:()=>1}, {
+    get(object,name) { return object[name] ?? (() => {}) }
+  })
+  const settings = {...defaults,quality:'quality',zoom:162}
+  const r = new Renderer(gl,settings)
+  function render(w,h) {
+    gl.drawingBufferWidth = w
+    gl.drawingBufferHeight = h
+    r.resize()
+    return r.rayHeight
+  }
+  assert.equal(render(2868,1320),780)
+  const {gas,current} = r
+  assert.equal(render(1434,660),600)
+  settings.zoom = 100
+  assert.equal(render(1434,660),400)
+  assert.equal(render(1320,600),400)
+  assert.equal(r.layers.height,520)
+  assert.equal(render(660,1434),655)
+  assert.equal(r.gas,gas)
+  assert.equal(r.current,current)
 })
 
 test('a cropped ray pass preserves filter taps, including the clamped boundary', () => {
@@ -710,6 +782,8 @@ test('the camera stays inside the room from portrait through ultrawide', () => {
   const settings = { ...defaults, aa:'off' }
   const r = new Renderer(gl,settings)
   r.quality = settings.quality
+  r.layers = {width:864,height:540}
+  r.detail = 1
   for (const [w,h] of [[390,844],[1024,768],[3840,2160],[3440,1440]]) {
     for (const scene of Object.keys(rooms)) for (const zoom of [100,162,245,450]) {
       settings.scene = scene

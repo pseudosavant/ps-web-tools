@@ -65,9 +65,11 @@ With 5.1 enabled, the hearth stays in front. Independent rain and wind fill the 
 | --- | --- | --- | --- |
 | Performance | 384 × 240 | 96 × 64 × 16 | 48 × 30 × 8 with two pressure iterations |
 | Balanced | 576 × 360 | 160 × 112 × 24 | 64 × 40 × 12 with four pressure iterations |
-| Quality | 832 × 520 | 208 × 144 × 32 | 96 × 60 × 20 with eight pressure iterations |
+| Quality | 832 × 520 | 208 × 144 × 32 | 96 × 60 × 20 with six weighted pressure iterations |
 
 The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. Three finer tracers start where fresh wood gas enters the volume at different depths. Each follows the projected flow at the local center of heat. Stronger vortices add smaller folds. The same pass marks empty space the renderer can skip. Each ray samples up to 18, 27 or 36 points depending on the preset.
+
+Quality adjusts the number of rays to the size of the fire on screen. The lighting pass ranges from 640 × 400 to 1248 × 780 before cropping. Zooming in or raising the resolution adds more rays while keeping the same 32 gas layers and up to 36 samples per ray.
 
 The [default setup](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1) uses Balanced, Auto anti-aliasing and adaptive resolution up to 100%. The performance overlay starts off. Changing quality transfers the live flame and gas to the new grids.
 

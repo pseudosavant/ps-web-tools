@@ -1,5 +1,5 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
-import { accelerate, project, grids } from './flow.js'
+import { accelerate, project, grids, pressureWeights } from './flow.js'
 import { gasVolume, sliceBatches, volume, resample } from './volume.js'
 import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
@@ -643,12 +643,13 @@ export class Renderer {
   resize() {
     const { gl, settings } = this
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight
+    const resized = w !== this.surface?.width || h !== this.surface.height
     const mode = smoothingMode(settings,this.pixelCeiling ?? w*h,this.samples)
     if (this.color && (mode !== 'fxaa' || w !== this.color.width || h !== this.color.height)) {
       this.color.release()
       this.color = null
     }
-    if (w !== this.surface?.width || h !== this.surface.height || !!this.surface.resolve !== (mode === 'msaa')) {
+    if (resized || !!this.surface.resolve !== (mode === 'msaa')) {
       this.toy?.releaseLayers()
       this.surface?.release()
       this.surface = mode === 'msaa' ? multisampleSurface(gl,w,h,this.samples) : null
@@ -673,6 +674,7 @@ export class Renderer {
       const previous = this.current, gas = this.gas
       this.next?.release()
       this.layers?.release()
+      this.layers = null
       this.flow?.release()
       this.scratch?.release()
       this.fresh?.release()
@@ -680,7 +682,6 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE0)
       this.current = target(gl,width,height,false,null,5+detail)
       this.next = target(gl,width,height,false,null,5+detail)
-      this.layers = lighting(gl,width*1.5,height*1.5)
       gl.activeTexture(gl.TEXTURE17)
       const [w,rows,slices] = grids[detail], h = rows*slices
       const format = this.halfFloat && detail ? gl.RGBA16F : gl.RGBA8
@@ -699,11 +700,27 @@ export class Renderer {
     }
     if (this.scene !== 'toy') this.relief?.update(gl,this.scene,rooms[this.scene],this.recovery ? 'performance' : this.quality)
     this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
-    // Shade at least one sample per simulation cell. In a wide view, cap
-    // the oversampling at the next rung above 125% of projected height.
-    // Four, five or six quarter-cell increments fill the 1.5x texture.
+    // Match the expensive optical integration to the fire's projected
+    // height. Keep the full gas grid and all depth samples at every scale.
+    // Five rows give exactly eight columns, even during a slow pinch.
     const rows = fields[this.quality][1]
-    this.coverage = Math.max(4, Math.min(6, Math.ceil(5*h/(this.lens[1]*rows))))/6
+    const projected = h/this.lens[1]
+    const top = rows*1.5
+    const active = this.detail === 2
+      ? Math.min(top,Math.max(400,5*Math.ceil(1.04*projected/5)))
+      : Math.min(top,Math.max(rows,rows*.25*Math.ceil(5*projected/rows)))
+    // Reserve headroom in three sizes. A zoom gesture can grow once
+    // to the largest, but only a drawing buffer change can shrink it.
+    const middle = this.detail === 2 ? 660 : 1.25*rows
+    const capacity = active <= rows ? rows : active <= middle ? middle : top
+    if (!this.layers || active > this.layers.height ||
+        (resized && capacity < this.layers.height && active <= this.layers.height*.84)) {
+      const size = this.layers && !resized ? top : capacity
+      this.layers?.release()
+      this.layers = lighting(gl,size*8/5,size)
+    }
+    this.rayHeight = active
+    this.coverage = active/this.layers.height
   }
 
   transferFire(previous,gas) {
@@ -848,17 +865,17 @@ export class Renderer {
 
   currents(dt) {
     const { gl, accelerate, project } = this
-    const sweeps = 2 << this.detail
+    const weights = pressureWeights[this.detail]
     gl.activeTexture(gl.TEXTURE17)
     gl.viewport(0,0,this.flow.width,this.flow.height)
-    for (let i = -1; i <= sweeps; i++) {
+    for (let i = -1; i <= weights.length; i++) {
       if (i === -1) {
         this.use(accelerate)
         gl.uniform1f(accelerate.dt,Math.min(.04,dt))
         gl.uniform4fv(accelerate.logs,this.obstacles)
       } else {
         if (i === 0) this.use(project)
-        gl.uniform1i(project.finish,i === sweeps)
+        gl.uniform1f(project.relaxation,weights[i] ?? 0)
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.scratch.fb)
       gl.bindTexture(gl.TEXTURE_2D,this.flow.tex)
@@ -1126,7 +1143,7 @@ export class Renderer {
     this.drawSurfaces(state)
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D,this.surface.tex)
-    const width = this.layers.width*this.coverage, height = this.layers.height*this.coverage
+    const height = this.rayHeight, width = height*8/5
     gl.viewport(0,0,width,height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
     const rays = this.rays
