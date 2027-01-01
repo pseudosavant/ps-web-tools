@@ -1,13 +1,13 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project, grids } from './flow.js'
-import { gasVolume, sliceBatches, volume } from './volume.js'
+import { gasVolume, sliceBatches, volume, resample } from './volume.js'
 import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite, antialias } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
 import { buildGeometry, fractureU, pile, Sections, skinProfiles, tossLog } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
-import { Relief } from './relief.js'
+import { Relief, reliefPrograms } from './relief.js'
 import { Visitor } from './visitor.js'
 import { Mouse } from './mouse.js'
 import { Deposits } from './deposits.js'
@@ -20,7 +20,7 @@ const fields = {
   balanced: [576, 360, 1],
   quality: [832, 520, 2]
 }
-const looks = ['natural', 'cinema', 'vivid', 'ink']
+const looks = ['natural', 'cinema', 'vivid', 'ink', 'cel', 'noir']
 const sources = [1.28, 1.26, .99, 1.02, .995, .77, .76]
 // The two depths are fixed as the wood shrinks, rolls and settles.
 // Sort once by the midpoint of the intact log.
@@ -173,6 +173,8 @@ function gasProjection(gl, width, height) {
   })
   gl.drawBuffers(attachments)
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    for (const tex of maps) gl.deleteTexture(tex)
+    mask.release()
     throw Error('Could not allocate gas projection')
   }
   gl.activeTexture(gl.TEXTURE0)
@@ -196,6 +198,8 @@ function lighting(gl, width, height) {
   gl.activeTexture(gl.TEXTURE0)
   gl.drawBuffers(attachments)
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    for (const tex of layers) gl.deleteTexture(tex)
+    gl.deleteFramebuffer(fb)
     throw Error('Could not allocate flame layers')
   }
   return { fb, width, height, release() {
@@ -293,7 +297,9 @@ export function packObstacles(out, sections) {
 }
 
 export class Renderer {
-  constructor(gl, settings, sceneFailed) {
+  constructor(gl, settings, sceneFailed, recovery = 0) {
+    this.recovery = recovery
+    this.loadId = 0
     this.gl = gl
     this.settings = settings
     this.sceneFailed = sceneFailed
@@ -326,11 +332,11 @@ export class Renderer {
     const gl = this.gl
     this.depthAttachment = [gl.DEPTH_ATTACHMENT]
     this.colorAttachment = [gl.COLOR_ATTACHMENT0]
-    this.samples = sampleCount(gl)
+    this.samples = this.recovery ? 0 : sampleCount(gl)
     this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
     this.requested = this.scene = this.settings.scene
     const blocks = this.scene === 'toy'
-    const bitmaps = Promise.all([image('char'), image('wood'), image('coals'),
+    const bitmaps = Promise.all([image('char'), blocks ? null : image('wood'), blocks ? null : image('coals'),
       blocks ? null : image(this.scene), blocks ? null : image(this.scene+'-wide'),
       blocks ? null : image('mineral')])
     // Queue all the independent passes before the first blocking link
@@ -339,6 +345,7 @@ export class Renderer {
     const link = (vs, fs) => program(gl, vs, fs, pending)
     this.plume = link(vertex, advect)
     this.volume = link(vertex, volume)
+    this.resample = link(vertex, resample)
     this.scorch = link(vertex, scorch)
     this.coalLight = link(vertex, coalLight)
     this.accelerate = link(vertex, accelerate)
@@ -364,6 +371,7 @@ export class Renderer {
     this.composite = link(vertex, composite)
     this.antialias = link(vertex, antialias)
     this.sparks = link(sparksVertex, sparks)
+    this.reliefPasses = reliefPrograms(link)
     for (const job of pending) gl.linkProgram(job.uniforms.handle)
     gl.flush()
     const { vertices, indices, parts } = buildGeometry()
@@ -394,6 +402,8 @@ export class Renderer {
     loaded.forEach((img,i) => {
       gl.activeTexture(i === 4 ? gl.TEXTURE12 : gl.TEXTURE2 + i)
       const handle = texture(gl)
+      if (i === 1) this.timber = handle
+      if (i === 2) this.clinker = handle
       if (i === 3) this.surround = handle
       if (i === 4) this.exterior = handle
       if (img) this.upload(img)
@@ -467,11 +477,18 @@ export class Renderer {
 
   buildRoom(mineral) {
     const gl = this.gl
-    this.relief ??= new Relief(gl,program,mineral)
+    this.relief ??= new Relief(gl,this.reliefPasses,mineral)
     // The room and grate share this texture. Blocks reuses its slot
     // for the contact shadows between the plastic pieces.
     gl.activeTexture(gl.TEXTURE0+slots.mineral)
     gl.bindTexture(gl.TEXTURE_2D,this.relief.grain)
+    if (this.loadedRoom === this.scene) {
+      // Blocks borrowed this unit too. The previous mesh is still intact.
+      gl.activeTexture(gl.TEXTURE14)
+      gl.bindTexture(gl.TEXTURE_2D,this.depthMap)
+      gl.activeTexture(gl.TEXTURE0)
+      return
+    }
     const mesh = architecture(this.scene)
     if (!this.walls) {
       this.walls = buffers(gl,mesh.vertices,mesh.indices,gl.STATIC_DRAW,3)
@@ -492,26 +509,33 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,4)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
     gl.activeTexture(gl.TEXTURE0)
+    this.loadedRoom = this.scene
   }
 
-  upload(img) {
+  upload(img,replace = false) {
     const gl = this.gl
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img)
+    // The four natural rooms share their color-map dimensions.
+    if (replace) gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,img)
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img)
     gl.generateMipmap(gl.TEXTURE_2D)
   }
 
   changeScene() {
+    const id = ++this.loadId
     const name = this.requested = this.settings.scene
     if (name === this.scene) return
     const gl = this.gl
-    const load = name === 'toy' ? import('./toy.js') : Promise.all([
-      image(name),image(name+'-wide'),this.relief ? null : image('mineral')
+    const reuse = name === this.loadedRoom
+    const load = name === 'toy' ? import('./toy.js') : reuse ? Promise.resolve([]) : Promise.all([
+      image(name), image(name+'-wide'), this.relief ? null : image('mineral'),
+      this.relief ? null : image('wood'), this.relief ? null : image('coals')
     ])
     return load.then(assets => {
-      if (this.settings.scene !== name || this.requested !== name || gl.isContextLost() || !gl.isTexture(this.surround)) return
+      if (id !== this.loadId || this.settings.scene !== name || this.requested !== name ||
+          gl.isContextLost() || !gl.isTexture(this.surround)) return
       if (name === 'toy') {
-        this.toy ??= new assets.ToyHearth(gl,program,target,this.settings.design)
         this.relief?.release(gl)
+        this.toy ??= new assets.ToyHearth(gl,program,target,this.settings.design)
         // The relief atlas and the two shadow views share array unit 2.
         gl.activeTexture(gl.TEXTURE2)
         gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.toy.occluders)
@@ -520,18 +544,26 @@ export class Renderer {
         gl.activeTexture(gl.TEXTURE0)
       } else {
         this.toy?.releaseLayers()
+        if (!this.relief) {
+          gl.activeTexture(gl.TEXTURE3)
+          gl.bindTexture(gl.TEXTURE_2D,this.timber)
+          this.upload(assets[3])
+          gl.activeTexture(gl.TEXTURE4)
+          gl.bindTexture(gl.TEXTURE_2D,this.clinker)
+          this.upload(assets[4])
+        }
         gl.activeTexture(gl.TEXTURE5)
         gl.bindTexture(gl.TEXTURE_2D, this.surround)
-        this.upload(assets[0])
+        if (!reuse) this.upload(assets[0],!!this.loadedRoom)
         gl.activeTexture(gl.TEXTURE12)
         gl.bindTexture(gl.TEXTURE_2D,this.exterior)
-        this.upload(assets[1])
+        if (!reuse) this.upload(assets[1],!!this.loadedRoom)
       }
       this.scene = name
       if (name !== 'toy') this.buildRoom(assets[2])
       this.dirty = true
     }).catch(() => {
-      if (this.requested !== name || gl.isContextLost()) return
+      if (id !== this.loadId || this.requested !== name || gl.isContextLost()) return
       this.requested = this.scene
       this.sceneFailed(this,name)
     })
@@ -560,41 +592,68 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE0)
     }
     this.smoothing = this.surface.resolve ? this.samples+'× MSAA' : this.color ? 'fxaa' : 'off'
-    if (this.quality !== settings.quality) {
-      this.quality = settings.quality
+    const quality = this.recovery >= 2 ? 'performance' : settings.quality
+    if (this.quality !== quality) {
+      this.quality = quality
       const [width,height,detail] = fields[this.quality]
       this.detail = detail
-      this.current?.release()
+      // Retire everything except the two live fields before allocating
+      // their replacements. Preserve the fire, even while paused.
+      const previous = this.current, gas = this.gas
       this.next?.release()
       this.layers?.release()
+      this.flow?.release()
+      this.scratch?.release()
+      this.fresh?.release()
+      this.activity?.release()
+      gl.activeTexture(gl.TEXTURE0)
       this.current = target(gl,width,height,false,null,5+detail)
       this.next = target(gl,width,height,false,null,5+detail)
       this.layers = lighting(gl,width*1.5,height*1.5)
-      this.flow?.release()
-      this.scratch?.release()
       gl.activeTexture(gl.TEXTURE17)
       const [w,rows,slices] = grids[detail], h = rows*slices
       const format = this.halfFloat && detail ? gl.RGBA16F : gl.RGBA8
       this.scratch = target(gl,w,h,false,format)
       this.flow = target(gl,w,h,false,format)
       gl.clearBufferfv(gl.COLOR,0,new Float32Array(4).fill(128/255))
-      this.gas?.release()
-      this.fresh?.release()
       gl.activeTexture(gl.TEXTURE19)
       this.gas = gasVolume(gl,detail)
       this.fresh = gasVolume(gl,detail)
+      this.transferred = !!previous && !this.warm
+      if (this.transferred) this.transferFire(previous,gas)
+      previous?.release()
+      gas?.release()
       gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
-      this.activity?.release()
       this.activity = gasProjection(gl,this.gas.width/2,this.gas.height/2)
-      this.warm = true
     }
-    if (this.scene !== 'toy') this.relief?.update(gl,this.scene,rooms[this.scene],this.quality)
+    if (this.scene !== 'toy') this.relief?.update(gl,this.scene,rooms[this.scene],this.recovery ? 'performance' : this.quality)
     this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
     // Shade at least one sample per simulation cell. In a wide view, cap
     // the oversampling at the next rung above 125% of projected height.
     // Four, five or six quarter-cell increments fill the 1.5x texture.
     const rows = fields[this.quality][1]
     this.coverage = Math.max(4, Math.min(6, Math.ceil(5*h/(this.lens[1]*rows))))/6
+  }
+
+  transferFire(previous,gas) {
+    const {gl,current,resample} = this
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,previous.fb)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,current.fb)
+    gl.blitFramebuffer(0,0,previous.width,previous.height,0,0,current.width,current.height,
+      gl.COLOR_BUFFER_BIT,gl.LINEAR)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D,current.tex)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.activeTexture(gl.TEXTURE19)
+    gl.bindTexture(gl.TEXTURE_3D,gas.tex)
+    gl.useProgram(resample.handle)
+    const {width,height,depth,targets} = this.gas
+    gl.viewport(0,0,width,height)
+    for (let i=0;i<depth;i+=4) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER,targets[i/4])
+      gl.uniform4f(resample.centers,(i+.5)/depth,(i+1.5)/depth,(i+2.5)/depth,(i+3.5)/depth)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+    }
   }
 
   position(state) {
@@ -841,9 +900,10 @@ export class Renderer {
     if (!this.warm) {
       // A paused resize may have used texture unit zero for the new surface.
       gl.bindTexture(gl.TEXTURE_2D,this.current.tex)
-      if (!dt) return
-      this.currents(dt)
+      if (!dt && !this.transferred) return
+      if (dt) this.currents(dt)
     }
+    this.transferred = false
     this.transport(dt)
     gl.viewport(0,0,this.activity.width,this.activity.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.activity.fb)
@@ -1024,7 +1084,7 @@ export class Renderer {
     const room = rooms[this.scene]
     const depth = this.scene === 'toy' ? 0 : (room.step[2]-room.floor)/room.unit
     gl.uniform2f(this.composite.slab,depth,room.sheen)
-    gl.uniform1f(this.composite.distortion,(settings.distortion ?? 50)*.01)
+    gl.uniform1f(this.composite.distortion,(settings.distortion ?? 35)*.01)
     gl.uniform1f(this.composite.exposure,settings.brightness * .01 * state.fade)
     gl.uniform1i(this.composite.look,look)
     gl.drawArrays(gl.TRIANGLES,0,3)

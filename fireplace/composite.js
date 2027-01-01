@@ -237,10 +237,10 @@ void main() {
       vec3 incident = textureLod(irradianceMap,vec2(.5+.5625*p.x,p.y),0.).gba;
       vec3 smokeLight = sign(live)*(.003+.077*incident+.61*incoming*(.56+1.03*incident));
       // Carry each channel's near and far profile through the layer.
-      float lookBlue = look == 2 ? 12. : .61;
+      float lookBlue = look == 2 ? 2.45 : .61;
       // Balance cooler amber folds and nearly white hot soot separately.
-      // Keep the existing palette for the artistic looks.
-      vec4 balance = look == 0 ? vec4(.293,.092,.205,.33) : vec4(.302,.076,.117,.091);
+      vec4 balance = look == 0 ? vec4(.293,.092,.205,.33)
+        : look == 1 ? vec4(.298,.09,.18,.254) : vec4(.302,.076,.117,.091);
       // Expand just the three depth bands. Constant channel and matrix
       // indices keep the GPU from selecting among all three at each
       // step. Preserve front-to-back transmission and per-ray lengths.
@@ -402,18 +402,75 @@ vec4 display(vec3 rgb) {
   return vec4(mapped,dot(mapped,vec3(.30,.59,.11)));
 }
 
+// A little tooth in the paper and silver grain in the film. Keep it
+// stationary on the display as the light changes behind it.
+float grain() {
+  vec3 v = fract(gl_FragCoord.xyx*vec3(.1031,.103,.0973));
+  v += dot(v,v.yzx+33.33);
+  return fract((v.x+v.y)*v.z)-.5;
+}
+
+vec3 ink(float key,vec3 flux) {
+  // An engraved print. Two sets of tapered strokes cross in shadow.
+  // Irregular spacing comes from fibers in the paper, fixed in place.
+  vec2 pos = gl_FragCoord.xy*min(1.,1080./float(textureSize(solids,0).y));
+  vec4 fiber = noise4(pos*.0091)-.5;
+  float tooth = .085*grain()+.076*fiber.z;
+  float wash = key/(.287+key)+.058*fiber.w+.35*tooth;
+  vec2 pitch = mat2(.125,.107,-.087,.161)*pos+.27*fiber.xy;
+  vec2 stroke = abs(fract(pitch)-.5);
+  vec2 width = .325*(1.-smoothstep(vec2(.09,.015),vec2(.64,.38),vec2(wash)));
+  vec2 hatch = smoothstep(stroke-.09,stroke+.09,width+tooth)*min(11.*width,1.);
+  float edge = smoothstep(.098,.28,fwidth(key/(.287+key)));
+  float paper = smoothstep(.012,.792,wash)*(1.-.57*hatch.x)*(1.-.49*hatch.y);
+  // A second, translucent vermilion plate follows only the living flame.
+  float pigment = smoothstep(.015,.17,flux.r)*(1.-smoothstep(.62,.84,wash));
+  vec3 stock = vec3(.997,.915,.763)-vec3(.017,.53,.60)*pigment;
+  vec3 black = vec3(.048,.054,.062);
+  return mix(black,stock,paper*(1.-.6*edge))+tooth*(.24+.46*paper);
+}
+
+vec3 cel(vec3 color,float key,vec3 flux) {
+  // Keep the material's hue inside flat planes of light. The flame
+  // has a separate palette so a tongue reads clearly over lit masonry.
+  float y = key/(.32+key);
+  float slope = fwidth(y);
+  float feather = clamp(.58*slope,.013,.079);
+  vec4 stops = vec4(.11,.258,.415,.566);
+  vec4 fill = smoothstep(stops-feather,stops+feather,vec4(y));
+  vec3 line = vec3(.043,.029,.091);
+  vec3 hue = mix(vec3(.99,.78,1.18),clamp(color/max(.055,key),.13,1.68),.65);
+  vec3 paint = line + hue*dot(fill,vec4(.111,.123,.189,.233));
+  vec3 flame = mix(vec3(.89,.143,.102),vec3(1.,.464,.062),fill.w);
+  flame = mix(flame,vec3(1.,.826,.232),smoothstep(.674-feather,.674+feather,y));
+  flame = mix(flame,vec3(1.,.982,.787),smoothstep(.79-feather,.79+feather,y));
+  float lit = max(smoothstep(.016,.071,flux.r),smoothstep(.56,.71,y));
+  paint = mix(paint,flame,lit);
+  // Dark key lines break into softer contours in the flame.
+  return mix(paint,line,smoothstep(.086,.25,slope)*(.88-.57*lit));
+}
+
+vec3 noir(float key) {
+  // A deep toe, bright silver midtones and a long highlight rolloff.
+  vec2 d = uv-.5;
+  float x = max(0.,key-.013)*(1.18-.49*dot(d,d));
+  float silver = x*(1.91*x+.048)/(x*(1.91*x+.39)+.127);
+  return vec3(silver+.147*silver*(1.-silver)*grain());
+}
+
 vec4 tone(vec3 color,vec3 flux) {
   if (look == 1) {
-    color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.07,.92,.8);
-    color += vec3(.013,.022,.031) * (1. - smoothstep(.04,.47,color.r));
+    color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.015,.981,.992);
+    color += vec3(.012,.024,.039) * (1. - smoothstep(.04,.47,color.r));
   } else if (look == 2) {
-    // Preserve the cool roots even over incandescent charcoal.
-    float cobalt = smoothstep(-.03,.475,${encoding}*(sqrt(flux.b)-sqrt(flux.r)));
-    color *= mix(vec3(1.03,1.,1.16),vec3(.27,.95,1.26),cobalt);
-  } else if (look == 3) {
-    float key = floor(sat(dot(color, vec3(.32,.54,.14))) * 8.) * .125;
-    color = mix(vec3(.062,.024,.056), vec3(.87,.18,.062), smoothstep(.0,.5,key));
-    color = mix(color,vec3(1.,.87,.58), smoothstep(.47,.97,key));
+    // Keep the color accent local to the blue reaction zone.
+    float cobalt = smoothstep(.0,.35,${encoding}*(sqrt(flux.b)-sqrt(flux.r)));
+    color *= mix(vec3(1.042,1.015,1.),vec3(.83,1.,1.065),cobalt);
+  } else if (look >= 3) {
+    float key = dot(color,vec3(.39,.49,.12));
+    if (look == 3) return display(ink(key,flux));
+    if (look == 4) return display(cel(color,key,flux));
+    return display(noir(key));
   }
   // A soft shoulder keeps the core of a bright flame from clipping hard.
   vec3 over = max(vec3(0.),color - .73);
@@ -421,7 +478,7 @@ vec4 tone(vec3 color,vec3 flux) {
   return display(color);
 }
 
-void main() {
+vec3 sceneColor(out vec3 flux) {
   vec2 q = toUV(view(uv));
   // The room has its own dynamic light. Outside the fire volume
   // clamping a ray to the nearest texel would repeat it up the wall.
@@ -430,8 +487,8 @@ void main() {
     if (detail > 0 && q.y < 0. && q.y > -slab.x && abs(q.x-.5) < .47) {
       surface = hearth(view(uv),surface);
     }
-    result = tone(surface,vec3(0.));
-    return;
+    flux = vec3(0.);
+    return surface;
   }
   vec2 coords = layer(q);
   vec4 haze = textureLod(opticsMap,coords,0.);
@@ -478,7 +535,7 @@ void main() {
   vec4 front = textureLod(nearLight,coords,0.);
   // Sum overlapping radiance in approximate linear light. Preserve thin
   // golden layers over charred wood instead of clipping every intersection.
-  vec3 flux = energyAt(rear,middle,front,surface.a);
+  flux = energyAt(rear,middle,front,surface.a);
   // A resolved solid hides most of the diffuse glow behind it.
   // Fade with coverage so thin iron bars keep antialiased edges.
   float halo = haze.z * (1. - .65 * surface.a) * (1.-.66*smoothstep(.01,.29,surface.a));
@@ -493,6 +550,13 @@ void main() {
     halo *= .48;
   }
   color += vec3(.71,.255,.072) * halo;
+  return color;
+}
+
+void main() {
+  // Take contour derivatives after the room and flame paths rejoin.
+  vec3 flux;
+  vec3 color = sceneColor(flux);
   result = tone(color,flux);
 }`
 

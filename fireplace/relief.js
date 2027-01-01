@@ -3,7 +3,9 @@ import { vertex } from './flames.js'
 // Exterior and firebox maps share a calibrated 16:9 field. Bake the
 // fine relief on the GPU when the surface changes, never as the fire moves.
 export function atlasSize(quality,maxSize) {
-  const scale = Math.min(maxSize/1672,quality === 'quality' ? 2.4 : quality === 'balanced' ? 2 : .75)
+  // A preset change should not require a second room-sized allocation.
+  // Quality still adds parallax, fine mineral grain and local shadows.
+  const scale = Math.min(maxSize/1672,quality === 'performance' ? .75 : 1.65)
   return [Math.floor(1672*scale),Math.floor(941*scale)]
 }
 
@@ -136,13 +138,17 @@ const normals = `
 in vec2 uv;
 out vec4 result;
 uniform vec2 pitch;
+uniform vec2 strip;
 void main() {
+  // The scratch texture contains a few extra rows on either side so
+  // the wide normal taps see their neighbors at each strip boundary.
+  vec2 local = vec2(uv.x,(gl_FragCoord.y-strip.x)*strip.y);
   vec2 dx = vec2(pitch.x,0.), dy = vec2(0.,pitch.y);
-  vec3 center = textureLod(field,uv,0.).rgb;
-  vec2 x = vec2(textureLod(field,uv-dx,0.).r,textureLod(field,uv+dx,0.).r);
-  vec2 y = vec2(textureLod(field,uv-dy,0.).r,textureLod(field,uv+dy,0.).r);
-  vec2 wideX = vec2(textureLod(field,uv-3.*dx,0.).r,textureLod(field,uv+3.*dx,0.).r);
-  vec2 wideY = vec2(textureLod(field,uv-3.*dy,0.).r,textureLod(field,uv+3.*dy,0.).r);
+  vec3 center = textureLod(field,local,0.).rgb;
+  vec2 x = vec2(textureLod(field,local-dx,0.).r,textureLod(field,local+dx,0.).r);
+  vec2 y = vec2(textureLod(field,local-dy,0.).r,textureLod(field,local+dy,0.).r);
+  vec2 wideX = vec2(textureLod(field,local-3.*dx,0.).r,textureLod(field,local+3.*dx,0.).r);
+  vec2 wideY = vec2(textureLod(field,local-3.*dy,0.).r,textureLod(field,local+3.*dy,0.).r);
   float cavity = max(0.,.25*dot(wideX+wideY,vec2(1.))-center.r);
   vec2 n = vec2(x.x-x.y,y.x-y.y)*2.6 + vec2(wideX.x-wideX.y,wideY.x-wideY.y)*.98;
   n *= .82-.45*center.b;
@@ -152,10 +158,16 @@ void main() {
 
 const finishes = ['brick','stone','steel','stove']
 
+// Link these alongside the fire passes even when Blocks is selected.
+// The first transition to a brick room only needs the material data.
+export function reliefPrograms(link) {
+  return {shape:link(vertex,shape), normals:link(vertex,normals)}
+}
+
 // The two faces share one mip chain. This array uses unit 2 while the
 // wood shader uses the same unit's independent 2D charcoal binding.
 export class Relief {
-  constructor(gl,program,mineral) {
+  constructor(gl,passes,mineral) {
     gl.activeTexture(gl.TEXTURE0)
     // Build one shared tiled surface for the relief and close views.
     this.grain = gl.createTexture()
@@ -166,21 +178,37 @@ export class Relief {
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,gl.RED,gl.UNSIGNED_BYTE,mineral)
     gl.generateMipmap(gl.TEXTURE_2D)
     this.max = gl.getParameter(gl.MAX_TEXTURE_SIZE)
-    this.shape = program(gl,vertex,shape)
-    this.normals = program(gl,vertex,normals)
+    this.shape = passes.shape
+    this.normals = passes.normals
   }
 
   release(gl) {
     if (this.atlas) gl.deleteTexture(this.atlas)
-    this.atlas = this.scene = this.quality = null
+    this.atlas = this.scene = this.size = null
   }
 
   update(gl,scene,room,quality) {
-    if (scene === this.scene && quality === this.quality) return
-    const [w,h] = atlasSize(quality,this.max)
+    let size = this.lowMemory || quality === 'performance' ? 'performance' : 'standard'
+    if (scene === this.scene && size === this.size) return
+    try {
+      this.bake(gl,scene,room,size)
+    } catch (error) {
+      this.release(gl)
+      if (gl.isContextLost() || size === 'performance') throw error
+      // Keep the flame settings if only the larger relief map failed.
+      size = 'performance'
+      this.lowMemory = true
+      this.bake(gl,scene,room,size)
+    }
+    this.scene = scene
+    this.size = size
+  }
+
+  bake(gl,scene,room,size) {
+    const [w,h] = atlasSize(size,this.max)
     const type = gl.TEXTURE_2D_ARRAY
-    if (quality !== this.quality) {
-      if (this.atlas) gl.deleteTexture(this.atlas)
+    if (size !== this.size) {
+      this.release(gl)
       this.atlas = gl.createTexture()
       gl.activeTexture(gl.TEXTURE2)
       gl.bindTexture(type,this.atlas)
@@ -191,38 +219,60 @@ export class Relief {
     }
     const {shape,normals} = this
     gl.activeTexture(gl.TEXTURE0)
+    const rows = 256
+    const halo = Math.ceil(3*.71*h/941)+1
+    const scratch = rows+2*halo
     const heights = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D,heights)
-    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,w,h)
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,w,scratch)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
     const fb = gl.createFramebuffer()
     gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
-    gl.viewport(0,0,w,h)
-    gl.useProgram(normals.handle)
-    gl.uniform2f(normals.pitch,.71/1672,.71/941)
-    gl.useProgram(shape.handle)
-    gl.uniform1i(shape.finish,finishes.indexOf(scene))
-    gl.uniform4fv(shape.shelf,room.shelf)
-    gl.uniform4f(shape.stepBox,room.step[0],room.step[1],room.floor,room.step[2])
-    for (let face=0;face<2;face++) {
-      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,heights,0)
-      gl.bindTexture(gl.TEXTURE_2D,this.grain)
-      gl.useProgram(shape.handle)
-      gl.uniform1i(shape.face,face)
-      gl.drawArrays(gl.TRIANGLES,0,3)
-      gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,this.atlas,0,face)
-      gl.bindTexture(gl.TEXTURE_2D,heights)
+    try {
       gl.useProgram(normals.handle)
-      gl.drawArrays(gl.TRIANGLES,0,3)
+      gl.uniform2f(normals.pitch,.71/1672,.71*h/(941*scratch))
+      gl.useProgram(shape.handle)
+      gl.uniform1i(shape.finish,finishes.indexOf(scene))
+      gl.uniform4fv(shape.shelf,room.shelf)
+      gl.uniform4f(shape.stepBox,room.step[0],room.step[1],room.floor,room.step[2])
+      // A full-size intermediate would compete with MSAA, the new
+      // atlas and any resources still in flight from the previous room.
+      for (let face=0;face<2;face++) {
+        for (let row=0;row<h;row+=rows) {
+          const base = Math.max(0,Math.min(row-halo,h-scratch))
+          gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,heights,0)
+          if (!face && !row) checkTarget(gl)
+          gl.viewport(0,-base,w,h)
+          gl.bindTexture(gl.TEXTURE_2D,this.grain)
+          gl.useProgram(shape.handle)
+          gl.uniform1i(shape.face,face)
+          gl.drawArrays(gl.TRIANGLES,0,3)
+          gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,this.atlas,0,face)
+          if (!row) checkTarget(gl)
+          gl.bindTexture(gl.TEXTURE_2D,heights)
+          gl.viewport(0,0,w,h)
+          gl.enable(gl.SCISSOR_TEST)
+          gl.scissor(0,row,w,Math.min(rows,h-row))
+          gl.useProgram(normals.handle)
+          gl.uniform2f(normals.strip,base,1/scratch)
+          gl.drawArrays(gl.TRIANGLES,0,3)
+          gl.disable(gl.SCISSOR_TEST)
+        }
+      }
+      gl.activeTexture(gl.TEXTURE2)
+      gl.generateMipmap(type)
+    } finally {
+      gl.deleteFramebuffer(fb)
+      gl.deleteTexture(heights)
+      gl.activeTexture(gl.TEXTURE0)
     }
-    gl.deleteFramebuffer(fb)
-    gl.deleteTexture(heights)
-    gl.activeTexture(gl.TEXTURE2)
-    gl.generateMipmap(type)
-    gl.activeTexture(gl.TEXTURE0)
-    this.scene = scene
-    this.quality = quality
+  }
+}
+
+function checkTarget(gl) {
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    throw Error('Could not allocate room relief')
   }
 }

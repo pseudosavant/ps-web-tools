@@ -80,6 +80,29 @@ test('stale and failed image loads preserve the last displayed hearth and allow 
   await retry
   assert.equal(r.scene,'stone')
   assert.equal(uploads,2)
+
+  // A second request for the same room must not revive its first decode.
+  settings.scene = 'steel'
+  const canceled = r.changeScene()
+  const first = [loads['steel.webp'],loads['steel-wide.webp']]
+  settings.scene = 'stone'
+  r.changeScene()
+  settings.scene = 'steel'
+  const fresh = r.changeScene()
+  first.forEach(load => load.resolve())
+  await canceled
+  assert.equal(uploads,2)
+  loads['steel.webp'].resolve()
+  loads['steel-wide.webp'].resolve()
+  await fresh
+  assert.equal(uploads,4)
+
+  // Blocks leaves the previous room's color maps available for reuse.
+  r.loadedRoom = 'steel'
+  r.scene = r.requested = 'toy'
+  await r.changeScene()
+  assert.equal(r.scene,'steel')
+  assert.equal(uploads,4)
 })
 
 test('all log, iron and coal triangles fit the unsigned short element buffer', () => {
@@ -429,7 +452,7 @@ test('heavy sparks fall and settle while light sparks rise without invalid trail
 test('a new log lands on top without moving the rest of the pile', () => {
   const r = new Renderer(null,defaults)
   const f = new Fire(undefined,() => .51)
-  const settings = { ...defaults, mode: 'realistic' }
+  const settings = { ...defaults, mode: 'realistic', intensity: 100 }
   f.update(18*60,settings)
   r.position(f)
   const before = r.endpoints[4].slice()
@@ -927,4 +950,34 @@ test('thicker refills last longer and a new cut changes length around a fixed mi
   assert.ok(long.length > thick.length)
   assert.equal(long.radius,thick.radius)
   assert.ok(Math.abs(long.x-thick.x) < 1e-6 && Math.abs(long.z-thick.z) < 1e-6)
+})
+
+test('a quality switch copies the active flame and samples every new gas layer once', () => {
+  const centers = [], copies = [], retired = new Set()
+  let draws = 0
+  const gl = new Proxy({
+    FRAMEBUFFER_COMPLETE:1, drawingBufferWidth:1920, drawingBufferHeight:1080,
+    checkFramebufferStatus: () => 1,
+    createTexture: () => ({}),
+    createFramebuffer: () => ({}),
+    blitFramebuffer(...args) { copies.push(args.slice(0,8)) },
+    uniform4f(_, ...values) { centers.push(...values) },
+    drawArrays() { draws++ },
+    deleteTexture(t) { retired.add(t) }
+  }, { get(object,name) { return object[name] ?? (() => {}) } })
+  const settings = {...defaults,aa:'off'}
+  const r = new Renderer(gl,settings)
+  r.resample = {}
+  r.resize()
+  r.warm = false
+  const tracer = r.current.tex, gas = r.gas.tex
+  settings.quality = 'quality'
+  r.resize()
+  r.resize()
+  assert.deepEqual(copies,[[0,0,576,360,0,0,832,520]])
+  assert.equal(draws,8)
+  assert.deepEqual(centers,Array.from({length:32},(_,i) => (i+.5)/32))
+  assert.ok(retired.has(tracer) && retired.has(gas))
+  assert.ok(!retired.has(r.current.tex) && !retired.has(r.gas.tex))
+  assert.ok(!r.warm && r.transferred)
 })

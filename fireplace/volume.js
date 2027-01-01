@@ -357,6 +357,23 @@ void main() {
   d = evolve(slice+3.,3,2.*(v-neutral));
 }`
 
+// A quality switch changes the grid spacing, not the physical dimensions
+// of the fire. Sample the old volume at the new cell centers in one sweep.
+export const resample = `
+in vec2 uv;
+uniform highp sampler3D gases;
+uniform vec4 centers;
+layout(location=0) out vec4 a;
+layout(location=1) out vec4 b;
+layout(location=2) out vec4 c;
+layout(location=3) out vec4 d;
+void main() {
+  a = textureLod(gases,vec3(uv,centers.x),0.);
+  b = textureLod(gases,vec3(uv,centers.y),0.);
+  c = textureLod(gases,vec3(uv,centers.z),0.);
+  d = textureLod(gases,vec3(uv,centers.w),0.);
+}`
+
 export function gasVolume(gl,detail) {
   const [width,height,depth] = [[96,64,16],[160,112,24],[208,144,32]][detail]
   const tex = gl.createTexture()
@@ -374,11 +391,13 @@ export function gasVolume(gl,detail) {
     gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
     for (let i=0;i<4;i++) gl.framebufferTextureLayer(gl.FRAMEBUFFER,attachments[i],tex,0,z+i)
     gl.drawBuffers(attachments)
+    targets.push(fb)
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      for (const face of targets) gl.deleteFramebuffer(face)
+      gl.deleteTexture(tex)
       throw Error('Unable to allocate the gas volume')
     }
     gl.clear(gl.COLOR_BUFFER_BIT)
-    targets.push(fb)
   }
   return {width,height,depth,tex,targets,release(){
     for (const fb of targets) gl.deleteFramebuffer(fb)

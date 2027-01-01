@@ -363,6 +363,7 @@ export function drawSparks(r, dt, state) {
   if (!n) return
   const {gl,points,sparks,vertices} = r
   r.use(sparks)
+  gl.uniform1i(sparks.monochrome,r.settings.look === 'noir')
   gl.uniform1f(sparks.pixels,gl.drawingBufferHeight)
   gl.bindVertexArray(points.vao)
   gl.bindBuffer(gl.ARRAY_BUFFER,points.data)
@@ -433,6 +434,7 @@ flat in vec4 shape;
 flat in vec4 energy;
 flat in vec2 depths;
 uniform sampler2D solids;
+uniform bool monochrome;
 uniform float arch, opening;
 uniform vec4 plate;
 out vec4 result;
@@ -451,6 +453,7 @@ void main() {
     float alpha = sat(visibility * energy.x * (1.-smoothstep(.15,1.,dot(flake,flake))));
     float tilt = smoothstep(.24,1.49,-energy.w);
     vec3 dust = vec3(.093,.083,.078)+energy.y*mix(vec3(.33,.19,.12),vec3(.79,.58,.34),tilt);
+    if (monochrome) dust = vec3(dot(dust,vec3(.30,.59,.11)));
     result = vec4(dust * alpha,alpha);
     return;
   }
@@ -463,5 +466,6 @@ void main() {
   float halo = exp2(-.33 * radius2 / (1. + 2.3 * energy.z)) * taper;
   vec3 radiance = color * (.77 * core + .59 * head);
   radiance += vec3(1.,.235,.032) * halo * (.142 + .36 * energy.z);
+  if (monochrome) radiance = vec3(dot(radiance,vec3(.30,.59,.11)));
   result = vec4(radiance * energy.x * visibility,0.);
 }`

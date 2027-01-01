@@ -3,7 +3,9 @@ import { defaults } from './settings.js'
 // Each log has its own supply of wood, then a much slower carbon glow.
 // The fuel clock counts seconds at the reference burn rate.
 const burnRate = (intensity,airflow) => (0.545 + 0.7 * intensity) * (0.615 + 0.7 * airflow)
-const reference = burnRate(defaults.intensity / 100,defaults.airflow / 100)
+// Keep the fuel clock independent of the opening preset. At full
+// intensity and five percent airflow one second spends one fuel second.
+const reference = burnRate(1,0.05)
 const BURN = 50 * 60
 const GLOW = 10 * 60
 const PAN = [-0.26, 0.28, -0.1, -0.2, 0.24, -0.15, 0.25]
@@ -18,6 +20,11 @@ function ease(value) {
   return x * x * (3 - 2 * x)
 }
 
+function flamePower(intensity,air) {
+  const damper = 0.56 + 0.44 * ease(air / 0.05)
+  return (0.25 + 1.04 * intensity) * (0.63 + 0.67 * air) * damper
+}
+
 export class Fire {
   constructor(emit = () => {}, random = Math.random) {
     this.emit = emit
@@ -25,7 +32,7 @@ export class Fire {
     this.mode = 'endless'
     this.duration = 30 * 60
     this.speed = 1
-    this.rate = 1
+    this.rate = burnRate(defaults.intensity / 100,defaults.airflow / 100) / reference
     this.air = defaults.airflow / 100
     this.logs = PAN.map(() => ({}))
     this.sequence = 0
@@ -33,7 +40,7 @@ export class Fire {
   }
 
   _light() {
-    this.fire = 0.91
+    this.fire = Math.min(1.5,flamePower(this.intensity ?? defaults.intensity / 100,this.air))
     this.coals = 0.85
     this.boost = 0
     this.draft = this.nextDraft = 1
@@ -231,8 +238,7 @@ export class Fire {
       this.fire = this.coals = this.boost = 0
       return
     }
-    const damper = 0.56 + 0.44 * ease(this.air / 0.05)
-    const heat = (0.25 + 1.04 * intensity) * (0.63 + 0.67 * this.air) * this.draft * damper
+    const heat = flamePower(intensity,this.air) * this.draft
     const target = Math.sqrt(flames / 4.2) * (heat + 0.5 * this.boost) + 0.16 * this.coals * this.boost
     const glow = Math.sqrt(embers / 5) * (0.82 + 0.32 * this.air + 0.26 * this.boost)
     this.fire = follow(this.fire, Math.min(1.5, target), dt, 0.42)
@@ -245,6 +251,13 @@ export class Fire {
     this.blocks = settings.scene === 'toy'
     const intensity = clamp((settings.intensity ?? defaults.intensity) / 100)
     const airflow = clamp((settings.airflow ?? defaults.airflow) / 100)
+    // Seed the first frame from the chosen settings. Changes after
+    // startup still ease toward the requested flame and draft.
+    if (this.intensity === undefined) {
+      this.air = airflow
+      this.fire = Math.min(1.5,flamePower(intensity,airflow))
+    }
+    this.intensity = intensity
     const mode = settings.mode ?? 'endless'
     const duration = Math.max(1, (settings.duration ?? 30) * 60)
     const previousSpeed = this.speed

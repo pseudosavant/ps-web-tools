@@ -107,6 +107,7 @@ test('radiant transfer heats the facing side and follows the actual length of a 
 
 test('a lone log is hotter facing the flame and bed, and sheds ash when stoked', () => {
   const {fire, endpoints, update, pixel} = setup()
+  fire.update(0,{intensity:100})
   fire.logs.slice(1).forEach(log => { log.visibility = log.heat = 0 })
   Object.assign(fire.logs[0], {char: 0.95, settle: 0})
   endpoints[0].set([-0.3, 0.26, 0.17, 0.08, 0.3, 0.26, 0.17, 0])
@@ -161,7 +162,7 @@ test('an automatic replacement can reuse a slot between updates even with the sa
   update(0)
   const old = pixel(1, 4, 26)
   assert.ok(old[0] > 75 && old[1] > 180)
-  fire.update(fire.logs[1].left + 1)
+  fire.update(fire.logs[1].left / fire.rate + 1)
   assert.ok(fire.logs[1].automatic)
   update(0.08)
   assert.equal(field.resetMask & 31, 2)

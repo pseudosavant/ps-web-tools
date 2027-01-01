@@ -21,6 +21,7 @@ fire.update(0,settings)
 
 const canvas = document.getElementById('hearth')
 let gl, renderer, ui, lock, recovery
+let losses = 0
 let maxSide = 8192
 let generation = 0
 let dirty = true, lost = false, asleep = false
@@ -83,10 +84,10 @@ function updateUI() {
   const width = gl.drawingBufferWidth
   const height = gl.drawingBufferHeight
   ui?.update({
-    maxSide, smoothing: renderer.smoothing,
+    maxSide, smoothing: renderer.smoothing, recovery: renderer.recovery,
     fps: fire.paused || lost || atRest() ? 0 : meter.fps, p95: meter.p95, width, height,
     scale: 100 * width * height / (innerWidth * innerHeight * (devicePixelRatio || 1) ** 2),
-    renderer: 'WebGL 2 · ' + settings.quality + ' · v' + version,
+    renderer: 'WebGL 2 · ' + (renderer.quality || settings.quality) + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, channels: sound.channels,
     full: !!fullscreen?.active,
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
@@ -143,7 +144,13 @@ function action(name,key,flush = false) {
       }
       if (name === 'reset' || ['auto','scale','quality','aa'].includes(key)) {
         meter.reset()
+        const previous = resolution.scale
         resolution.reset()
+        // Don't also jump back to the full pixel count during a costly
+        // change of simulation grids or anti-aliasing buffers.
+        if (settings.auto && (key === 'quality' || key === 'aa')) {
+          resolution.scale = Math.min(previous,settings.scale)
+        }
         resize()
       }
       if (!settings.muted && !sound.active) sound.unlock().then(updateUI)
@@ -268,7 +275,10 @@ async function startGL() {
   try {
     maxSide = Math.min(8192,gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
       ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))
-    const next = new Renderer(gl,settings,sceneFailed)
+    // Repeated losses can otherwise restart the same allocation loop.
+    // Recovery only affects this page. Keep the saved setup intact.
+    if (losses > 1) maxSide = Math.min(maxSide,1280)
+    const next = new Renderer(gl,settings,sceneFailed,losses)
     await next.init()
     if (generation !== attempt || gl.isContextLost()) return
     resize(next)
@@ -283,6 +293,9 @@ async function startGL() {
   lost = false
   document.getElementById('notice').classList.remove('visible')
   document.getElementById('ui').hidden = false
+  if (losses) report(losses > 1
+    ? 'Fire restored in Performance mode. Resolution is temporarily limited.'
+    : 'Fire restored using less graphics memory.',5000)
   if (!ui) {
     // Remember even a linked scene opened without changing a control.
     // Wait for a successful first frame before replacing a working setup.
@@ -302,13 +315,18 @@ async function start() {
   }
   canvas.addEventListener('webglcontextlost',event => {
     event.preventDefault()
+    losses++
     interrupt()
-    report('Restoring the fireplace…',0)
+    report('Waiting for the browser to restore WebGL…',0)
     recovery = setTimeout(() => {
       report('Waiting for WebGL 2 to recover. You can also reload the page.',0)
     },10000)
   })
-  canvas.addEventListener('webglcontextrestored',() => startGL().catch(fail))
+  canvas.addEventListener('webglcontextrestored',() => {
+    clearTimeout(recovery)
+    report('Rebuilding the fireplace…',0)
+    startGL().catch(fail)
+  })
   document.addEventListener('visibilitychange',() => {
     if (document.hidden) {
       bookmark(settings,true)

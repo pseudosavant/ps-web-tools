@@ -1,11 +1,10 @@
 const storageKey = 'fireplace.room'
-// Published bookmarks use these values for any fields left out of preset 1.
-// Keep this baseline stable if the default scene changes in a later version.
+// A full bookmark uses the default room for any omitted fields.
 const preset1 = Object.freeze({
   scene: 'brick', design: 'lodge', look: 'natural', mode: 'endless', speed: '1', duration: 30,
-  intensity: 100, airflow: 5, smoke: 50, distortion: 50, zoom: 100, brightness: 100,
+  intensity: 40, airflow: 5, smoke: 50, distortion: 35, zoom: 100, brightness: 100,
   frameX: 50, frameY: 37, mouse: false,
-  muted: false, volume: 65, output: 'auto', ambience: 'quiet', ambientVolume: 23,
+  muted: false, volume: 20, output: 'auto', ambience: 'quiet', ambientVolume: 5,
   quality: 'balanced', scale: 100, auto: true, aa: 'auto', diagnostics: false, timer: 0
 })
 export const defaults = preset1
@@ -18,7 +17,7 @@ const ranges = {
 const choices = {
   scene: ['brick', 'stone', 'steel', 'stove', 'toy'],
   design: ['lodge', 'deco', 'chateau'],
-  look: ['natural', 'cinema', 'vivid', 'ink'],
+  look: ['natural', 'cinema', 'vivid', 'ink', 'cel', 'noir'],
   mode: ['endless', 'realistic', 'wind'],
   speed: ['1', '10'],
   output: ['auto', 'stereo', 'surround'],

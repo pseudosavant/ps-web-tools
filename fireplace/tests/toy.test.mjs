@@ -290,7 +290,7 @@ test('only the two opposed faces at each joint release heat as they separate', (
 })
 
 test('the initial Blocks fire has three distinct early breaks, with one sound each', () => {
-  const settings = {...defaults,scene:'toy',speed:'10',mode:'realistic'}
+  const settings = {...defaults,scene:'toy',speed:'10',mode:'realistic',intensity:100}
   for (const seed of [.01,.5,.99]) {
     const heard = []
     const f = new Fire((type,amount,pan,i)=>{if (type==='collapse') heard.push(i)},()=>seed)

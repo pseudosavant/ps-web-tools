@@ -273,6 +273,10 @@ body.hide-pointer { cursor: none }
   margin-top: .52em;
 }
 
+#ui .choices[aria-labelledby="label-look"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 #ui .framing { margin-top: 0 }
 #ui .framing button, #ui [role=radio] {
   flex: 1 0 auto;
@@ -305,11 +309,11 @@ body.hide-pointer { cursor: none }
   background: radial-gradient(ellipse at 50% 70%, #ff9a3b69, #d349120f 60%), var(--hearth) center / cover;
 }
 
-#ui [data-key=scene][value=brick] { --hearth: url(textures/brick-wide.webp) }
-#ui [data-key=scene][value=stone] { --hearth: url(textures/stone-wide.webp) }
-#ui [data-key=scene][value=steel] { --hearth: url(textures/steel-wide.webp) }
-#ui [data-key=scene][value=stove] { --hearth: url(textures/stove-wide.webp) }
-#ui [data-key=scene][value=toy] { --hearth: url(textures/toy-thumb.webp?v=0.107.0) }
+#ui [data-key=scene][value=brick] { --hearth: url(textures/brick-thumb.webp) }
+#ui [data-key=scene][value=stone] { --hearth: url(textures/stone-thumb.webp) }
+#ui [data-key=scene][value=steel] { --hearth: url(textures/steel-thumb.webp) }
+#ui [data-key=scene][value=stove] { --hearth: url(textures/stove-thumb.webp) }
+#ui [data-key=scene][value=toy] { --hearth: url(textures/toy-thumb.webp?v=0.121.0) }
 
 #ui .toggle {
   min-width: 100%;

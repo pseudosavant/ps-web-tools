@@ -102,7 +102,7 @@ function markup(canExpand) {
           <div id="panel-view" role="tabpanel" aria-labelledby="tab-view">
             ${choices('scene', 'Fireplace', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove', toy:'Blocks'})}
             ${choices('design', 'Blocks surround', {lodge:'Lodge', deco:'Art Deco', chateau:'Château'})}
-            ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink'})}
+            ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink', cel:'Cel', noir:'Noir'})}
             ${slider('zoom', 'Zoom', 100, 450)}
             <div class="choices framing" data-row role="group" aria-label="Framing presets">
               <button data-cmd="mantel">Mantel</button><button data-cmd="hearth">Hearth</button><button data-cmd="closeup">Fire</button>
@@ -134,6 +134,7 @@ function markup(canExpand) {
           <div id="panel-graphics" role="tabpanel" aria-labelledby="tab-graphics">
             <div>
               ${choices('quality', 'Graphics preset', {performance:'Performance', balanced:'Balanced', quality:'Quality'})}
+              <p id="recovery-help" hidden></p>
             </div>
             <div>
               ${choices('aa', 'Anti-aliasing', {auto:'Auto', fxaa:'FXAA', msaa:'MSAA', off:'Off'})}
@@ -396,6 +397,11 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     }
     if (shade.hidden) return
     if (page === 'graphics') {
+      const recovery = find('#recovery-help')
+      recovery.hidden = !status.recovery
+      if (status.recovery) setText(recovery,status.recovery > 1
+        ? 'WebGL recovered in Performance mode at up to 1280 pixels on the long side. Reload to retry your saved settings.'
+        : 'WebGL recovered with smaller surface maps and MSAA disabled. Reload to retry your saved settings.')
       const dpr = devicePixelRatio || 1
       const [w,h] = dimensions(innerWidth,innerHeight,dpr,settings.scale,status.maxSide)
       setText(find('#scale-help'), settings.auto ? `Up to ${w} × ${h} in this browser.` : `Fixed at ${w} × ${h} in this browser.`)
@@ -586,6 +592,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
   }
 
   function beginInput(keys, unlock = true) {
+    if (root.hidden) return false
     if (wheelTimer) commit()
     keyboardFocus = keys
     root.classList.toggle('keys', keys)
@@ -707,6 +714,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     if (expand && event.target.id === 'hearth' && !status.asleep) command('fullscreen')
   })
   window.addEventListener('wheel', event => {
+    if (root.hidden) return
     if (event.target.id === 'hearth' && !event.ctrlKey && !status.asleep) {
       reveal()
       const mode = event.deltaMode

@@ -91,11 +91,21 @@ test('unknown choices and nonfinite numbers are ignored and ranges are clamped',
   assert.deepEqual(readSettings(url),{...defaults, scale:25, auto:false, brightness:150})
 })
 
-test('the fire starts at full intensity with a gentle draft and medium smoke', () => {
-  assert.equal(defaults.intensity,100)
-  assert.equal(defaults.airflow,5)
-  assert.equal(defaults.smoke,50)
-  assert.equal(defaults.distortion,50)
+test('the full preset restores the quieter fire without discarding saved preferences', t => {
+  const previous = {...defaults,intensity:100,distortion:50,volume:65,ambientVolume:23}
+  useStorage(t,{getItem: () => JSON.stringify(previous)})
+  const expected = {...defaults,mode:'endless',speed:'1',intensity:40,airflow:5,smoke:50,distortion:35,
+    volume:20,ambientVolume:5,output:'auto',quality:'balanced',auto:true,scale:100,aa:'auto',diagnostics:false}
+  assert.deepEqual(readSettings(bare+'?preset=1'),expected)
+  assert.deepEqual(readSettings(bare),previous)
+  assert.deepEqual(readSettings(sceneURL(previous,address)),previous)
+  for (const look of ['cel','noir']) {
+    const settings = {...expected,look}
+    assert.deepEqual(readSettings(sceneURL(settings,address)),settings)
+  }
+})
+
+test('smoke and distortion clamp and can be disabled independently', () => {
   assert.equal(readSettings(bare+'?distortion=111').distortion,100)
   assert.equal(readSettings(bare+'?distortion=-1').distortion,0)
   const clear = {...defaults,distortion:0,smoke:98}

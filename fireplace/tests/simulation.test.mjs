@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Fire } from '../simulation.js'
 
-const realistic = { mode: 'realistic' }
+const reference = { intensity: 100, airflow: 5 }
+const realistic = { ...reference, mode: 'realistic' }
 const wind = { mode: 'wind', duration: 5 }
 
 function fireplace(emit) {
@@ -17,7 +18,7 @@ test('the partly burned starter can split on screen or begin as two pieces', () 
   const events = []
   const f = new Fire((name,level,pan,i)=>{ if (name === 'collapse') events.push(i) },()=>.5)
   assert.ok(f.logs[3].fuel > f.logs[3].fracture)
-  for (let i=0; i<80; i++) f.update(.05,{speed:'10'})
+  for (let i=0; i<80; i++) f.update(.05,{...reference,speed:'10'})
   assert.deepEqual(events,[3])
   const older = new Fire(undefined,()=>.75)
   assert.ok(older.logs[3].fuel < older.logs[3].fracture)
@@ -35,12 +36,33 @@ function checkBounds(fire) {
   }
 }
 
+test('the gentler opening fire burns more slowly and keeps explicit settings calibrated', () => {
+  const gentle = fireplace()
+  const full = fireplace().update(0,reference)
+  const left = gentle.logs[0].left
+  const initial = gentle.fire
+  assert.equal(full.rate,1)
+  assert.ok(gentle.rate>0 && gentle.rate<full.rate)
+  assert.ok(initial<full.fire)
+  gentle.update(10)
+  full.update(10,reference)
+  assert.equal(full.logs[0].left,left-10)
+  assert.ok(Math.abs(gentle.logs[0].left-(left-10*.825/1.245))<1e-7)
+  assert.ok(gentle.fire<full.fire)
+  const accelerated = fireplace().update(1,{speed:'10'})
+  assert.ok(Math.abs(accelerated.logs[0].left-gentle.logs[0].left)<1e-7)
+  full.restart()
+  assert.ok(full.fire>initial)
+  gentle.restart()
+  assert.equal(gentle.fire,initial)
+})
+
 test('starts lit and leaves two free slots, then lands each extra log just once', () => {
   const events = []
   const f = fireplace((...args) => events.push(args))
   checkBounds(f)
   assert.equal(f.remaining, Infinity)
-  assert.ok(f.fire > 0.8 && f.coals > 0.6)
+  assert.ok(f.fire > 0.4 && f.fire < 0.5 && f.coals > 0.6)
   assert.deepEqual(f.logs.map(log => log.visibility), [1, 1, 1, 1, 1, 0, 0])
   assert.ok(f.logs.every(log => !log.flight))
   assert.ok(f.addLog())
@@ -62,13 +84,13 @@ test('starts lit and leaves two free slots, then lands each extra log just once'
   assert.deepEqual(events.filter(e => e[0] === 'log').map(e => e[3]), [5, 6])
 })
 
-test('endless keeps refills staggered and the fire lit over 12 simulated hours', () => {
+test('endless keeps refills staggered and the fire lit over 12 simulated hours at full intensity', () => {
   const f = fireplace()
   const slots = [...f.logs]
   const seeds = slots.map(log => log.seed)
   const replacements = slots.map(() => 0)
   for (let i = 0; i < 12 * 3600; i++) {
-    f.update(1)
+    f.update(1,reference)
     assert.equal(f.remaining, Infinity)
     assert.ok(f.fire > 0.5 && f.coals > 0.5)
     if (i % 10 === 0) checkBounds(f)
@@ -92,7 +114,7 @@ test('automatic refills go above surviving logs, including wood added by hand', 
   // support underneath an older log as it lands.
   for (let i = 0; i < 5; i++) {
     const next = f.logs.slice(0, 5).reduce((a, b) => a.left < b.left ? a : b)
-    f.update(next.left + 0.01)
+    f.update(next.left / f.rate + 0.01)
     assert.ok(next.automatic)
     for (const other of f.logs) {
       if (other !== next && other.visibility) assert.ok(next.order > other.order)
@@ -182,7 +204,7 @@ test('queued wood stays fresh until impact and only the landed interval burns', 
     assert.equal(b.char,0)
     f.update(.13,settings)
     assert.ok(b.char>0 && b.fuel<1 && !b.drop)
-    if (mode !== 'wind') assert.ok(Math.abs(b.left-(initial-.1*Number(speed)))<1e-7)
+    if (mode !== 'wind') assert.ok(Math.abs(b.left-(initial-.1*f.rate))<1e-7)
     if (mode !== 'endless') assert.ok(Math.abs(f.remaining-(remaining-end-.1))<1e-7)
   }
 })
@@ -223,7 +245,7 @@ test('automatic and manual tosses use the same timing and ignite only after land
       if (type === 'log') impacts.push([slot, strength])
     }, () => 0.5)
     const first = f.logs[1]
-    f.update(first.left / Number(speed), { speed })
+    f.update(first.left / (f.rate*Number(speed)), { speed })
     assert.ok(first.automatic)
     assert.equal(first.drop, 1)
     assert.equal(first.visibility, 1)
@@ -263,7 +285,7 @@ test('a manual toss waits for an automatic toss to land at both burn speeds', ()
       if (type === 'log') hits.push(id)
     }, () => .5)
     const auto = f.logs[1]
-    f.update(auto.left/Number(speed), {speed})
+    f.update(auto.left/(f.rate*Number(speed)), {speed})
     f.addLog()
     const manual = f.logs[5]
     assert.ok(auto.automatic && !manual.automatic)
@@ -367,7 +389,7 @@ test('mode changes preserve the fire and explicit duration changes restart the t
   assert.equal(f.remaining, Infinity)
   f.update(300, wind)
   assert.equal(f.remaining, 0)
-  f.update(50)
+  f.update(50,reference)
   assert.ok(f.fire > 0.7)
 })
 
