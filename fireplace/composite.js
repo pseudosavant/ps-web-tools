@@ -477,13 +477,12 @@ vec4 tone(vec3 color,vec3 flux) {
     if (look == 4) return display(cel(color,key,flux));
     vec3 silver = noir(key);
     if (look == 5) return display(silver);
-    // Use the visible, depth-tested emission instead of keying on the
-    // hue of the scene. Smoke contributes equally to all three channels.
-    float emitted = abs(flux.r-flux.b);
-    float mask = smoothstep(.001,.055,emitted);
-    float backing = max(0.,sq(key)-dot(flux,vec3(.39,.49,.12)));
-    vec3 flame = shoulder(sqrt(flux+backing*vec3(1.,.42,.22)));
-    return display(mix(silver,flame,mask));
+    // The film curve already includes the light of the flame. Add only
+    // its chroma to keep the brightness continuous at translucent edges.
+    // Neutral smoke and anything hidden by a log contribute no tint.
+    vec3 flame = shoulder(sqrt(flux));
+    vec3 tint = flame-dot(flame,vec3(.39,.49,.12));
+    return display(silver+1.12*tint);
   }
   return display(shoulder(color));
 }
