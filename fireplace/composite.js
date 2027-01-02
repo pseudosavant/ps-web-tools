@@ -398,13 +398,6 @@ vec3 hearth(vec2 p,vec3 surface) {
 }
 uniform int look;
 
-// The anti-aliasing pass sees the same contrast as the display. Once
-// the wood has occluded the fire we can use alpha for perceptual luma.
-vec4 display(vec3 rgb) {
-  vec3 mapped = clamp(rgb*exposure,0.,1.);
-  return vec4(mapped,dot(mapped,vec3(.30,.59,.11)));
-}
-
 // A little tooth in the paper and silver grain in the film. Keep it
 // stationary on the display as the light changes behind it.
 float grain() {
@@ -463,7 +456,7 @@ vec3 noir(float key) {
   return vec3(silver+.147*silver*(1.-silver)*grain());
 }
 
-vec4 tone(vec3 color,vec3 flux) {
+vec3 tone(vec3 color,vec3 flux) {
   if (look == 1) {
     color = pow(max(color, vec3(0.)), vec3(1.08)) * vec3(1.015,.981,.992);
     color += vec3(.012,.024,.039) * (1. - smoothstep(.04,.47,color.r));
@@ -473,35 +466,34 @@ vec4 tone(vec3 color,vec3 flux) {
     color *= mix(vec3(1.042,1.015,1.),vec3(.83,1.,1.065),cobalt);
   } else if (look >= 3) {
     float key = dot(color,vec3(.39,.49,.12));
-    if (look == 3) return display(ink(key,flux));
-    if (look == 4) return display(cel(color,key,flux));
+    if (look == 3) return ink(key,flux);
+    if (look == 4) return cel(color,key,flux);
     vec3 silver = noir(key);
-    if (look == 5) return display(silver);
+    if (look == 5) return silver;
     // The film curve already includes the light of the flame. Add only
     // its chroma to keep the brightness continuous at translucent edges.
     // Neutral smoke and anything hidden by a log contribute no tint.
     vec3 flame = shoulder(sqrt(flux));
     vec3 tint = flame-dot(flame,vec3(.39,.49,.12));
-    return display(silver+1.12*tint);
+    return silver+1.12*tint;
   }
-  return display(shoulder(color));
+  return shoulder(color);
 }
 
-vec3 sceneColor(out vec3 flux) {
+vec3 sceneColor(vec4 surface,out vec3 flux) {
   vec2 q = toUV(view(uv));
   // The room has its own dynamic light. Outside the fire volume
   // clamping a ray to the nearest texel would repeat it up the wall.
   if (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) {
-    vec3 surface = textureLod(solids,uv,0.).rgb;
+    vec3 color = surface.rgb;
     if (detail > 0 && q.y < 0. && q.y > -slab.x && abs(q.x-.5) < .47) {
-      surface = hearth(view(uv),surface);
+      color = hearth(view(uv),color);
     }
     flux = vec3(0.);
-    return surface;
+    return color;
   }
   vec2 coords = layer(q);
   vec4 haze = textureLod(opticsMap,coords,0.);
-  vec4 surface = textureLod(solids,uv,0.);
   vec2 p = view(uv);
   float clearance = smoothstep(0.,.096,min(1.,opening-arch*sq(p.x/plate.w))-p.y);
   float thermal = haze.r+.38*haze.g;
@@ -565,8 +557,11 @@ vec3 sceneColor(out vec3 flux) {
 void main() {
   // Take contour derivatives after the room and flame paths rejoin.
   vec3 flux;
-  vec3 color = sceneColor(flux);
-  result = tone(color,flux);
+  vec4 surface = textureLod(solids,uv,0.);
+  vec3 color = sceneColor(surface,flux);
+  // Carry the original silhouette through the display pass. FXAA can
+  // read depth and color together, even where hot air bends the view.
+  result = vec4(clamp(tone(color,flux)*exposure,0.,1.),surface.a);
 }`
 
 // An FXAA-style search on the final image, before the spark trails.
@@ -575,11 +570,10 @@ export const antialias = `
 in vec2 uv;
 out vec4 result;
 uniform sampler2D displayColor;
-uniform sampler2D solids;
 uniform bool blocks;
 
-float luma(vec2 pos) {
-  return textureLod(displayColor,pos,0.).a;
+float luma(vec4 c) {
+  return dot(c.rgb,vec3(.30,.59,.11));
 }
 
 // Follow the half-pixel line between two rows or columns. Stop where
@@ -588,7 +582,7 @@ vec2 follow(vec2 edge, vec2 stepAlong, float middle, float threshold) {
   float distance = 1.;
   float delta = 0.;
   for (int i=0; i<5; i++) {
-    delta = luma(edge+stepAlong*distance)-middle;
+    delta = luma(textureLod(displayColor,edge+stepAlong*distance,0.))-middle;
     if (abs(delta) >= threshold) return vec2(distance,delta);
     distance += i < 2 ? 1. : 2.;
   }
@@ -599,9 +593,13 @@ void main() {
   vec2 pixel = 1./vec2(textureSize(displayColor,0));
   vec2 x = vec2(pixel.x,0.), y = vec2(0.,pixel.y);
   vec4 here = textureLod(displayColor,uv,0.);
-  float mid = here.a;
-  float left = luma(uv-x), right = luma(uv+x);
-  float up = luma(uv+y), down = luma(uv-y);
+  vec4 west = textureLodOffset(displayColor,uv,0.,ivec2(-1,0));
+  vec4 east = textureLodOffset(displayColor,uv,0.,ivec2(1,0));
+  vec4 north = textureLodOffset(displayColor,uv,0.,ivec2(0,1));
+  vec4 south = textureLodOffset(displayColor,uv,0.,ivec2(0,-1));
+  float mid = luma(here);
+  float left = luma(west), right = luma(east);
+  float up = luma(north), down = luma(south);
   float lightest = max(mid,max(max(left,right),max(up,down)));
   float darkest = min(mid,min(min(left,right),min(up,down)));
   float contrast = lightest-darkest;
@@ -611,17 +609,16 @@ void main() {
     return;
   }
   if (!blocks) {
-    float depth = textureLod(solids,uv,0.).a;
-    vec4 others = vec4(textureLod(solids,uv+x,0.).a,textureLod(solids,uv-x,0.).a,
-                     textureLod(solids,uv+y,0.).a,textureLod(solids,uv-y,0.).a);
-    vec4 dz = abs(others-depth);
+    vec4 dz = abs(vec4(west.a,east.a,north.a,south.a)-here.a);
     if (max(max(dz.x,dz.y),max(dz.z,dz.w)) < .012 && contrast < .61) {
       result = vec4(here.rgb,1.);
       return;
     }
   }
-  float nw = luma(uv-x+y), ne = luma(uv+x+y);
-  float sw = luma(uv-x-y), se = luma(uv+x-y);
+  float nw = luma(textureLodOffset(displayColor,uv,0.,ivec2(-1,1)));
+  float ne = luma(textureLodOffset(displayColor,uv,0.,ivec2(1,1)));
+  float sw = luma(textureLodOffset(displayColor,uv,0.,ivec2(-1,-1)));
+  float se = luma(textureLodOffset(displayColor,uv,0.,ivec2(1,-1)));
   float h = abs(nw+sw-2.*left)+2.*abs(up+down-2.*mid)+abs(ne+se-2.*right);
   float v = abs(nw+ne-2.*up)+2.*abs(left+right-2.*mid)+abs(sw+se-2.*down);
   vec2 normal = h>v ? y : x;
