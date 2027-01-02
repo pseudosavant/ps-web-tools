@@ -666,6 +666,35 @@ void main() {
   result = vec4((offset+2.)*.25,z,1.);
 }`
 
+// Only tiles touching a terrain silhouette need edge samples. Reduce
+// the coverage channel once per stable view. Keep partial tiles on
+// the right and top when the canvas dimensions are odd.
+const tiles = `
+uniform highp sampler2DArray campLayers;
+out vec4 result;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy)*8;
+  ivec2 end = textureSize(campLayers,0).xy-1;
+  float activeEdge = 0.;
+  for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+    activeEdge = max(activeEdge,texelFetch(campLayers,ivec3(min(end,p+ivec2(x,y)),3),0).a);
+  }
+  result = vec4(activeEdge);
+}`
+
+const tileVertex = `
+uniform highp sampler2D terrainTiles;
+uniform highp sampler2DArray campLayers;
+void main() {
+  int columns = textureSize(terrainTiles,0).x;
+  ivec2 tile = ivec2(gl_InstanceID%columns,gl_InstanceID/columns);
+  vec2 size = vec2(textureSize(campLayers,0).xy);
+  vec2 corner = vec2(gl_VertexID&1,gl_VertexID>>1);
+  vec2 pixel = (vec2(tile)+corner)*8.;
+  gl_Position = texelFetch(terrainTiles,tile,0).r>0.
+    ? vec4(pixel/size*2.-1.,0.,1.) : vec4(0.,0.,2.,1.);
+}`
+
 const edgeSample = `
 uniform highp sampler2DArray campLayers;
 uniform highp sampler2D campRange;
@@ -862,7 +891,8 @@ export class Evergreen {
     this.land = program(gl,surfaceVertex,surface(false))
     this.close = program(gl,surfaceVertex,surface(true))
     this.neighbors = program(gl,surfaceVertex,neighbors)
-    this.edge = program(gl,skyVertex,edgeSample)
+    this.tiles = program(gl,skyVertex,tiles)
+    this.edge = program(gl,tileVertex,edgeSample)
     this.copy = program(gl,skyVertex,copySample)
     this.classify = program(gl,surfaceVertex,classify)
     this.relight = program(gl,relightVertex,relight)
@@ -1031,6 +1061,7 @@ export class Evergreen {
     if (!this.materials) return
     const {fb,layers,range} = this.materials
     if (this.materials.edge) gl.deleteFramebuffer(this.materials.edge)
+    this.materials.grid?.release()
     gl.deleteFramebuffer(fb)
     gl.deleteTexture(layers)
     gl.deleteTexture(range)
@@ -1066,6 +1097,14 @@ export class Evergreen {
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.materials.edge)
       gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,layers,0,3)
       complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE
+      // Unit 25 normally holds the FXAA input, which MSAA never uses.
+      gl.activeTexture(gl.TEXTURE25)
+      try {
+        this.materials.grid = this.target(gl,Math.ceil(width/8),Math.ceil(height/8),false,gl.R8)
+      } catch {
+        complete = false
+      }
+      gl.activeTexture(gl.TEXTURE0)
     }
     if (!complete) {
       this.releaseMaterials(gl)
@@ -1159,6 +1198,12 @@ export class Evergreen {
     gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
     gl.disable(gl.STENCIL_TEST)
     gl.depthFunc(gl.LESS)
+    const {grid} = this.materials
+    gl.bindFramebuffer(gl.FRAMEBUFFER,grid.fb)
+    gl.viewport(0,0,grid.width,grid.height)
+    renderer.use(this.tiles)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.viewport(0,0,w,h)
   }
 
   drawClose(renderer,bake) {
@@ -1193,7 +1238,8 @@ export class Evergreen {
         gl.bindVertexArray(null)
         gl.stencilFunc(gl.EQUAL,1,3)
         renderer.use(this.edge)
-        gl.drawArrays(gl.TRIANGLES,0,3)
+        const {grid} = this.materials
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,grid.width*grid.height)
         gl.stencilFunc(gl.EQUAL,2,3)
         renderer.use(this.copy)
         gl.drawArrays(gl.TRIANGLES,0,3)

@@ -132,7 +132,7 @@ test('MSAA reuses the sample mask while relighting the surface every frame', () 
 
 test('only the MSAA bake draws fixed terrain again for edge addresses', () => {
   const camp = Object.assign(Object.create(Evergreen.prototype), {
-    foreground:30,fixed:120,count:135,materials:{edge:{}},flies:{},close:{},land:{},
+    foreground:30,fixed:120,count:135,materials:{edge:{},grid:{width:240,height:135,fb:{}}},tiles:{},flies:{},close:{},land:{},
     classify:{},neighbors:{},edge:{},copy:{},relight:{},sky:{}
   })
   const draws = []
@@ -147,7 +147,20 @@ test('only the MSAA bake draws fixed terrain again for edge addresses', () => {
     stencilFunc(_,ref) { mask = ref },
     depthFunc(mode) { this.depth = mode },
     drawElements(_,count) { draws.push([pass,count,mask]) },
-    drawArrays(_,start,count) { draws.push([pass,count,mask]) },
+    viewport(x,y,w,h) { this.size = [w,h] },
+    drawArrays(_,start,count) {
+      if (pass===camp.tiles) {
+        assert.equal(target,camp.materials.grid.fb)
+        assert.deepEqual(this.size,[240,135])
+      }
+      draws.push([pass,count,mask])
+    },
+    drawArraysInstanced(_,start,count,instances) {
+      assert.equal(pass,camp.edge)
+      assert.equal(instances,240*135)
+      assert.deepEqual(this.size,[1920,1080])
+      draws.push([pass,count,mask])
+    },
     blitFramebuffer(...args) {
       assert.equal(target,camp.materials.edge)
       assert.deepEqual(args.slice(0,8),[0,0,1920,1080,0,0,1920,1080])
@@ -164,9 +177,10 @@ test('only the MSAA bake draws fixed terrain again for edge addresses', () => {
     assert.equal(mask,0)
   }
   assert.equal(resolves,1)
+  assert.equal(draws.filter(([p])=>p===camp.tiles).length,1)
   assert.deepEqual(draws.filter(([p])=>p===camp.neighbors),[[camp.neighbors,90,1]])
   assert.deepEqual(draws.filter(([p])=>p===camp.land).map(d=>d[1]),[90,15,15,15])
-  for (const [program,count,ref] of [[camp.close,30,3],[camp.edge,3,1],[camp.copy,3,2]]) {
+  for (const [program,count,ref] of [[camp.close,30,3],[camp.edge,4,1],[camp.copy,3,2]]) {
     assert.equal(draws.filter(([p,n,m])=>p===program && n===count && m===ref).length,3)
   }
 })

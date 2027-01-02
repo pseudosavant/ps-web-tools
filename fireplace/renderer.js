@@ -31,7 +31,7 @@ const slots = {
   exterior: 12, thermal: 13, roomHeight: 14, fir: 14, roomLight: 15, trail: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, mineral: 21, baseline: 22, activity: 23,
   travel: 24, deposits: 24, displayColor: 25, freshGas: 26, campDepth: 26, projectedWind: 27, profiles: 28, outlets: 29,
-  emberBed: 30, emberBase: 31, campLayers: 17, campRange: 19
+  emberBed: 30, emberBase: 31, campLayers: 17, campRange: 19, terrainTiles: 25
 }
 
 function compile(gl, type, source) {
