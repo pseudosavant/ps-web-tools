@@ -28,7 +28,8 @@ const wood = [.67,.46,.27], bark = [.37,.27,.19]
 // transmission and motion of each surface.
 export const material = {
   ground:0, granite:1, timber:2, bark:3, metal:4, canvas:5, fly:6,
-  foliage:7, cut:8, ceramic:9, rope:10, trunk:11, litter:12, pebble:13, grass:14
+  foliage:7, cut:8, ceramic:9, rope:10, trunk:11, litter:12, pebble:13, grass:14,
+  firewood:15
 }
 
 function local(x,z,turn) {
@@ -43,7 +44,10 @@ export function campsite() {
     seed = (Math.imul(seed,1664525)+1013904223)>>>0
     return seed/4294967296
   }
-  const vertices = [], indices = []
+  // Batch the stone ring and roundwood together. Their extra material
+  // work need not run on the trees or the ground behind them.
+  const vertices = [], close = [], landscape = []
+  let indices = close
   const M = material
   function vertex(point,normal,color,u,v,kind) {
     vertices.push(...point,...normal,...color,u,v,kind)
@@ -56,10 +60,13 @@ export function campsite() {
       const k = j*(nx+1)+i
       const du = sub(points[k+(i<nx?1:wrap?1-nx:0)],points[k-(i?1:wrap?1-nx:0)])
       const dv = sub(points[k+(j<ny?nx+1:0)],points[k-(j?nx+1:0)])
-      vertex(points[k],unit(cross(du,dv)),color,i/nx,j/ny,kind)
+      // At the crown the last latitude collapses to a single point.
+      const crown = j===ny && (kind===M.granite || kind===M.pebble)
+      vertex(points[k],crown ? up : unit(cross(du,dv)),color,i/nx,j/ny,kind)
       if (i && j) {
         const a = base+k, b = a-nx-1
-        indices.push(b-1,b,a,a,a-1,b-1)
+        indices.push(b-1,b,a)
+        if (!crown) indices.push(a,a-1,b-1)
       }
     }
   }
@@ -82,12 +89,11 @@ export function campsite() {
       const center = vertices.length/12
       const n = side ? axis : scale(axis,-1)
       const p = side ? b : a
-      const tint = cap === M.cut ? scale(wood,.94+.085*sin(13*p[0]+24*p[1])) : color
-      vertex(p,n,tint,.5,.5,cap)
+      vertex(p,n,color,.5,.5,cap)
       for (let i=0;i<=sides;i++) {
         const angle = i*tau/sides
         const u = cos(angle), v = sin(angle)
-        vertex(add(p,add(scale(x,u),y,v),side?end:r),n,tint,.5+.5*u,.5+.5*v,cap)
+        vertex(add(p,add(scale(x,u),y,v),side?end:r),n,color,.5+.5*u,.5+.5*v,cap)
         if (i) indices.push(center,center+i,center+i+1)
       }
     }
@@ -120,15 +126,28 @@ export function campsite() {
     const shade = .32+.29*rand()
     const color = [shade,shade*(.83+.14*rand()),shade*(.72+.28*rand())]
     const lean = (rand()-.5)*.42, phase = rand()*tau
-    const count = small ? 6 : 19
+    const count = small ? 6 : 40
     const rings = small ? [[1,-.62],[.81,.59],[0,1]] :
-      [[.86,-.11],[1,.21],[.99,.51],[.83,.83],[.54,.97],[.23,1],[0,1]]
+      [[.86,-.13],[.96,.06],[1,.19],[1.01,.34],[.99,.49],[.958,.63],[.91,.74],
+       [.83,.83],[.73,.90],[.61,.95],[.48,.976],[.35,.99],[.22,1],[.11,1],[0,1]]
     grid(count,rings.length-1,small ? M.pebble : M.granite,color,(u,v)=>{
       const [r,h] = rings[Math.round(v*(rings.length-1))]
-      const a = u*tau
+      const a = ((1-u)%1)*tau
       const shape = 1+.113*sin(3*a+phase)+.074*cos(5*a+phase*3)+.058*sin(7*a+4*v)
       const corner = n => Math.sign(n)*Math.pow(Math.abs(n),.81+.16*sin(phase))
       const dx = r*corner(cos(a))*shape, dz = r*corner(sin(a))*shape
+      if (!small) {
+        // Split along tilted bedding planes. Displace both the outline
+        // and the top so the same facets appear in every shadow view.
+        const bed = h+.24*dx+.13*dz
+        const seam = Math.max(0,cos(14*bed+phase+.57*sin(4*dz)))**4
+        const chip = .017*sin(11*a+phase+5*h)+.012*cos(16*a+23*h+phase)
+        const edge = 1+chip-.039*seam+.011*sin(27*bed+phase)
+        const cleft = .032*sin(11*dx+phase+6*dz)+.019*cos(17*dz+5*dx)
+        const top = h+1.12*lean*dx+.063*r*sin(4*a+phase+4*v)
+          + cleft-.018*seam+r*chip
+        return point(rx*(dx*edge+lean*(h-.2)),height*top,rz*dz*edge)
+      }
       return point(rx*(dx+lean*v),base+height*(h+1.24*lean*dx+.107*r*sin(4*a+phase+5*v)),rz*dz)
     },true)
   }
@@ -140,6 +159,7 @@ export function campsite() {
     stone(x,z,a,.127+.047*rand(),.098+.068*rand(),(.149+.13*rand())*(1-.53*front))
   }
 
+  indices = landscape
   function chair(x,z,turn,cloth) {
     const p = local(x,z,turn)
     // Crossed tubular legs, pivot rivets, slung canvas and hardwood arms.
@@ -202,14 +222,50 @@ export function campsite() {
   tube(tent(0,1.334,0),tent(0,1.385,0),.176,[.18,.24,.2],M.canvas,18,.125)
 
   // Spare logs and an axe embedded in a chopping block.
+  function roundwood(a,b,r,end,phase) {
+    const axis = unit(sub(b,a))
+    const x = unit(cross(axis,Math.abs(axis[1])>.94?[0,0,1]:up))
+    const y = cross(axis,x)
+    const sides = r>.15 ? 56 : 32
+    const tint = scale([.48,.35,.245],1+.1*sin(phase))
+    // The cut face and the bark share the very same chipped rim.
+    function rim(u,v) {
+      const angle = tau*(u%1)
+      const d = add(scale(x,cos(angle)),y,sin(angle))
+      const flute = angle+.047*sin(6*v+3*angle+phase)
+      const ridges = .048*sin(3*flute+phase)+.029*sin(8*flute+phase)+.019*cos(13*flute+5*v)
+      const radius = (r+(end-r)*v)*(1+ridges)
+      return add(add(a,sub(b,a),v),d,radius)
+    }
+    grid(sides,10,M.firewood,tint,rim,true)
+    for (let k=0;k<2;k++) {
+      const p = k ? b : a, n = k ? axis : scale(axis,-1)
+      const sap = scale(wood,.95+.095*sin(phase+k))
+      const center = vertices.length/12
+      vertex(p,n,sap,.5,.5,M.cut)
+      for (let i=0;i<=sides;i++) {
+        const u = i/sides, angle = tau*u
+        const edge = rim(u,k), ray = sub(edge,p)
+        const lip = add(add(p,ray,.92),n,.0025)
+        vertex(lip,n,sap,.5+.46*cos(angle),.5+.46*sin(angle),M.cut)
+        vertex(edge,unit(add(n,ray,6)),sap,.5+.5*cos(angle),.5+.5*sin(angle),M.cut)
+        const j = center+1+2*i
+        if (!i) continue
+        if (k) indices.push(center,j-2,j, j-2,j-1,j, j,j-1,j+1)
+        else indices.push(center,j,j-2, j,j-1,j-2, j+1,j-1,j)
+      }
+    }
+  }
+  indices = close
   const stack = local(-1.2,.38,.76)
   for (let j=0;j<3;j++) for (let i=0;i<3-j;i++) {
     const x = (i-1+.5*j)*.184
     const y = .083+.147*j
-    tube(stack(x,y,-.34),stack(x+.06*(rand()-.5),y,.248+rand()*.21),.093,bark,M.bark,10,.077+.018*rand(),M.cut)
+    roundwood(stack(x,y,-.34),stack(x+.06*(rand()-.5),y,.248+rand()*.21),.093,.077+.018*rand(),4.3*i+2.7*j)
   }
   const block = local(1.17,.54,-.27)
-  tube(block(0,-.018,0),block(-.012,.29,0),.187,bark,M.bark,23,.163,M.cut)
+  roundwood(block(0,-.018,0),block(-.012,.29,0),.187,.163,4.7)
+  indices = landscape
   tube(block(.028,.367,0),block(-.323,.585,-.024),.021,wood,M.timber,10,.027)
   // Wedge-shaped blade, with a thicker poll above the handle.
   beam(block(.012,.344,0),block(.067,.429,0),.055,.078,steel,M.metal)
@@ -248,7 +304,7 @@ export function campsite() {
         h-.003+.011*sin(v*3.14)+.003*(u-.5),v*length))
     }
   }
-  const casts = indices.length
+  const casts = close.length+landscape.length
 
   // Root flares and fissured trunks.
   function fir(x,z,radius) {
@@ -351,7 +407,10 @@ export function campsite() {
     }
     vertices[i+6] = shade
   }
-  return {vertices:new Float32Array(vertices), indices:new Uint16Array(indices), casts}
+  const combined = new Uint16Array(close.length+landscape.length)
+  combined.set(close)
+  combined.set(landscape,close.length)
+  return {vertices:new Float32Array(vertices), indices:combined, foreground:close.length, casts}
 }
 
 // Bound all possible positions of the firelight in camp.js. A triangle

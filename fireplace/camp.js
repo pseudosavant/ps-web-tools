@@ -1,4 +1,14 @@
 import { campsite, material, campPile, shadowFaces } from './campsite.js'
+import { stars } from './stars.js'
+
+// Mean sidereal time at a fixed clearing in the Cascades, 47 N, 121 W.
+// US Naval Observatory approximation, using UTC for UT1.
+// https://aa.usno.navy.mil/faq/GAST
+export function siderealAngle(ms) {
+  const days = (ms-Date.UTC(2000,0,1,12))/86400000
+  const hours = 18.697375 + 24.065709824279*days - 121/15
+  return (hours%24)*Math.PI/12
+}
 
 // One moving shadow origin shared by the six depth faces and the visible
 // geometry. The three light measurements come from the current gas volume.
@@ -81,17 +91,90 @@ void main() {
 const night = `
 uniform sampler2D surround;
 uniform vec4 plate;
+// The blue channel separates the open sky from the needles. Increase
+// the threshold at the horizon, where the distant ridge is also blue.
+float clearingMask(vec2 st,vec3 source) {
+  float haze = 1.-smoothstep(.59,1.,st.y);
+  float low = .089+.205*haze;
+  float edge = smoothstep(.394,.425,st.x)*(1.-smoothstep(.774,.814,st.x));
+  return edge*smoothstep(.566,.582,st.y)*smoothstep(low,low+.074,source.b);
+}
+float clouds(vec2 st) {
+  // Two wind speeds shear the wisps. Domain warping keeps the edges
+  // soft while opening gaps through which the stars can shine.
+  vec2 p = vec2(st.x,st.y-.23*st.x);
+  vec2 w = p*vec2(1.27,3.61)-vec2(.0018,.0002)*t;
+  vec4 haze = noise4(w);
+  vec4 folds = noise4(p*vec2(2.71,7.14)-vec2(.0042,.0004)*t+.14*haze.xy);
+  vec2 streaks = noise4(w*4.+.27*folds.xy).xy;
+  float density = .51*haze.y+.26*folds.x+.13*streaks.y+.1*folds.z;
+  return smoothstep(.5,.835,density)*(1.-.81*smoothstep(.72,.96,st.y));
+}
 vec3 forest(vec2 p) {
   vec2 st = plate.xy+p*vec2(.5625,1.)*plate.z;
   vec3 sky = texture(surround,st).rgb;
   // Slow moonlit veils between the more distant trunks.
   float mist = noise4(st*vec2(2.7,3.2)-vec2(.009*t,0.)).x;
   float gap = smoothstep(.21,.55,st.y)*(1.-smoothstep(.55,.86,st.y));
-  // Keep the small bright points above the canopy as the night deepens.
-  float opening = smoothstep(.47,.57,st.x)*(1.-smoothstep(.68,.76,st.x))*smoothstep(.62,.82,st.y);
-  float star = smoothstep(.105,.27,sky.g)*opening;
   vec3 dark = sky*vec3(.294,.353,.435) + vec3(.004,.009,.014)*mist*gap;
-  return dark + vec3(.67,.77,.9)*star*min(.65,sky.g);
+  float mask = clearingMask(st,sky);
+  if (mask>0.) {
+    vec3 zenith = vec3(.012,.027,.066);
+    vec3 horizon = vec3(.075,.129,.216);
+    vec3 airglow = mix(zenith,horizon,pow(sat((1.04-st.y)*2.18),1.64));
+    dark = mix(dark,airglow+vec3(.103,.128,.169)*clouds(st),mask);
+  }
+  // Low mist crosses in front of the saddle, below the moving sky.
+  float valley = 1.-smoothstep(.64,1.,length((st-vec2(.637,.562))/vec2(.102,.052)));
+  if (valley>0.) {
+    vec2 q = st*vec2(2.63,8.2)-vec2(.0022,.0002)*t;
+    vec4 bank = noise4(q);
+    float fog = smoothstep(.315,.74,.59*bank.r+.41*noise4(q*2.+.14*bank.xy).g);
+    vec3 ridge = min(dark,vec3(.025,.05,.097));
+    float inSky = smoothstep(.573,.597,st.y);
+    dark = mix(dark,ridge+vec3(.051,.075,.108)*fog,valley*(1.-inSky));
+  }
+  return dark;
+}`
+
+const starVertex = `
+layout(location=0) in vec3 entry;
+uniform float sidereal, pixels;
+uniform vec4 plate;
+flat out vec2 locationUV;
+flat out vec3 tint;
+void main() {
+  float hour = sidereal-entry.x*(6.28318530718/65535.);
+  float dec = entry.y*(1.57079632679/65535.);
+  // Equatorial to local east, north and altitude. The camera looks
+  // 23 degrees west of north, just to the left of the celestial pole.
+  float meridian = cos(hour)*cos(dec);
+  float east = -sin(hour)*cos(dec);
+  float north = .6820*sin(dec)-.73135*meridian;
+  float up = .73135*sin(dec)+.6820*meridian;
+  float forward = .920505*north-.390731*east;
+  float right = .920505*east+.390731*north;
+  vec2 p = vec2(right,up)*(.99/max(.01,forward))+vec2(0.,.5);
+  locationUV = plate.xy+p*vec2(.5625,1.)*plate.z;
+  gl_Position = vec4(2.*(p-lens.zw)/lens.xy-1.,.998,1.);
+  if (forward<.2 || locationUV.y<.566 || locationUV.x<.394 || locationUV.x>.814)
+    gl_Position.x = 3.;
+  float magnitude = floor(entry.z/8.)*.01-2.;
+  float warm = smoothstep(1.,6.,mod(entry.z,8.));
+  float light = min(1.38,.214*exp2(.536*(6.-magnitude)));
+  tint = mix(vec3(.77,.86,1.),vec3(1.,.825,.595),warm)*light;
+  gl_PointSize = max(3.,(4.5+3.9*light)*clamp(sqrt(pixels/(402.*lens.y)),.81,2.));
+}`
+const starlight = night + `
+flat in vec2 locationUV;
+flat in vec3 tint;
+out vec4 result;
+void main() {
+  vec2 d = gl_PointCoord-.5;
+  float r = dot(d,d);
+  float transmission = clearingMask(locationUV,textureLod(surround,locationUV,0.).rgb)
+    *(1.-.96*clouds(locationUV));
+  result = vec4(tint*(exp2(-58.*r)+.115*exp2(-18.*r))*transmission,0.);
 }`
 const skyVertex = `
 out vec2 uv;
@@ -108,17 +191,39 @@ void main() {
 
 // Let escaping smoke travel beyond the top of the hot gas grid. Advect
 // just the cool tracer here. At this height it no longer emits light.
-const drift = `
+const plume = `
+uniform sampler2D vortices;
+uniform float crosswind;
+// Rotate the field and its velocity together. The small curls ride on
+// the large ones, with a little shear as the plume slows and spreads.
+const mat2 turn = mat2(.8,.6,-.6,.8);
+vec2 billow(vec2 p) {
+  // Project the rise onto each axis. Whole texture repeats at the
+  // 5000 second clock wrap keep the smoke continuous through it.
+  vec2 q = turn*(.59*p)+.047*p.yx-vec2(-.1366,.2058)*t;
+  vec2 a = (textureLod(vortices,q,0.).xy-.5)*turn;
+  vec2 b = textureLod(vortices,(1.37*p+.21*a)*turn-vec2(.347,.4694)*t,0.).xy-.5;
+  return a+.48*(turn*b);
+}
+`
+const drift = plume + `
 uniform sampler2D trail;
-uniform float crosswind, dt;
+uniform float dt;
 in vec2 uv;
 out float density;
 void main() {
   vec2 p = vec2((uv.x-.5)*2.,.74+uv.y*1.21);
-  vec2 eddy = noise4(p*vec2(1.07,.68)-vec2(.047,.33)*t).xy-.5;
-  vec2 flow = vec2(crosswind*(1.+uv.y)+.25*eddy.x,.44+.19*air+.18*eddy.y);
+  vec2 eddy = billow(p);
+  vec2 flow = vec2(crosswind*(1.+uv.y)+.13*p.x,.49+.19*air-.12*uv.y)+.46*eddy;
   vec2 from = uv-dt*flow/vec2(2.,1.21);
-  float old = texture(trail,from).r*(1.-dt*.91);
+  // Mix a little surrounding air into each parcel as it climbs.
+  vec2 spread = vec2(.0045,.0019)*(.6+uv.y);
+  float old = texture(trail,from).r;
+  float nearBy = texture(trail,from+spread).r+texture(trail,from-spread).r;
+  old = mix(old,.5*nearBy,min(.46,dt*12.))*(1.-dt*.96);
+  // Don't repeatedly pull from the clamped bottom texel. Even a small
+  // remaining concentration can round back to the same R8 value.
+  old *= smoothstep(0.,.015,from.y);
   float fresh = 0.;
   if (p.y<.88 && abs(p.x)<.74) {
     vec4 tracer = textureLod(field,toUV(p),2.);
@@ -135,75 +240,110 @@ void main() {
   vec2 p = uv*vec2(2.,1.21)+vec2(-1.,.74);
   gl_Position = vec4(2.*(p-lens.zw)/lens.xy-1.,0.,1.);
 }`
-const mist = `
+const mist = plume + `
 uniform sampler2D trail;
 uniform float smokeAmount;
 flat in vec4 lamp;
 in vec2 uv;
 out vec4 result;
 void main() {
-  vec2 scroll = uv-vec2(.028,.36)*t;
-  vec3 eddy = noise4(scroll*vec2(2.3,1.24)).xyz-.5;
-  float mass = texture(trail,uv+.036*eddy.xy).r;
+  vec2 p = vec2((uv.x-.5)*2.,.74+uv.y*1.21);
+  vec2 eddy = billow(p);
+  vec2 st = uv+vec2(.033,.052)*eddy;
+  float mass = texture(trail,st).r;
+  // A second soft slice through the same volume breaks up thin edges.
+  // Light only what the fire emitted. No scrolling brightness mask.
+  if (detail>0) {
+    vec2 offset = vec2(.011,-.017)+.029*eddy.yx;
+    mass = .62*mass+.19*(texture(trail,st+offset).r+texture(trail,st-offset).r);
+  }
   float fade = smoothstep(.0,.19,uv.y)*(1.-smoothstep(.43,.96,uv.y))
     *(1.-smoothstep(.4,.5,abs(uv.x-.5)));
-  float scattering = mass*fade*(.53+.6*eddy.z)*smokeAmount;
-  float warmth = lamp.w/(1.+8.*uv.y);
-  result = vec4(vec3(.18,.221,.29)+vec3(.7,.257,.053)*warmth,min(.48,scattering));
+  float scattering = mass*fade*.54*smokeAmount;
+  vec2 d = p-lamp.xy;
+  float warmth = lamp.w/(.78+3.9*dot(d,d));
+  result = vec4(vec3(.17,.21,.27)+vec3(.68,.28,.074)*warmth,scattering/(1.+scattering));
 }`
 
-const surface = night + relief + `
-in vec3 world;
-in vec3 base;
-in vec3 n;
-in vec2 uv;
-flat in vec4 lamp;
-flat in int kind;
-uniform sampler2D mineral;
-uniform sampler2D timber;
-uniform sampler2D charcoal;
-uniform highp samplerCubeShadow campDepth;
-out vec4 result;
+// The ring and roundwood fill a small part of the screen. Compile their
+// material paths separately so the landscape can use a lighter shader.
+const barkRelief = `
+    vec2 tx = dFdx(st), ty = dFdy(st);
+    if (detail>0) {
+      vec2 sight = vec2(dot(U,V),dot(B,V))/max(.36,dot(V,normal));
+      st += .025*sight*(textureLod(fir,st,2.8).r-.45);
+    }
+    float chip = textureGrad(fir,st,tx,ty).r;
+    vec2 du = vec2(.003,0.);
+    vec2 slope = vec2(textureGrad(fir,st+du,tx,ty).r,textureGrad(fir,st+du.yx,tx,ty).r)-chip;
+    vec2 ray = vec2(dot(U,L),dot(B,L));
+    float rise = textureGrad(fir,st+.012*ray,tx,ty).r-chip;
+    if (detail>1) rise = max(rise,.75*(textureLod(fir,st+.027*ray,3.3).r-chip));
+    microShadow = 1.-.79*smoothstep(.04,.31,rise-.21*max(0.,dot(L,normal)));
+    normal = normalize(normal-3.15*(U*slope.x+B*slope.y));
+    albedo *= .18+2.28*chip;
+    contact = (.32+.68*smoothstep(.04,cutWood ? .17 : .32,world.y))*(.37+.63*smoothstep(.1,.52,chip));
+    if (cutWood) self = albedo*lamp.w*vec3(.113,.052,.022)*contact;
+    rough = .67;`
 
-float compareShadow(vec3 d) {
-  vec3 a = abs(d);
-  float z = max(.2,max(a.x,max(a.y,a.z))-.003);
-  return texture(campDepth,vec4(d,(50.-10./z)/49.));
-}
+const foreground = `
+  if (kind == ${material.granite}) {
+    vec3 w = normal*normal;
+    w = w*w/dot(w,w);
+    vec3 st = world*1.48+base.zxy*4.;
+    float layer = dot(granite(st*.259),w);
+    if (detail>0) st += (V-normal*dot(V,normal))*(.03*(layer-.44)/max(.32,dot(V,normal)));
+    vec3 grains = granite(st);
+    float stone = dot(grains,w);
+    vec2 du = vec2(.0038,0.);
+    vec3 u = vec3(texture(mineral,st.yz+du).r,texture(mineral,st.zx+du).r,texture(mineral,st.xy+du).r);
+    vec3 v = vec3(texture(mineral,st.yz+du.yx).r,texture(mineral,st.zx+du.yx).r,texture(mineral,st.xy+du.yx).r);
+    vec3 slope = ((u-grains)*w).zxy + ((v-grains)*w).yzx;
+    if (detail>0) {
+      vec3 ray = L-normal*dot(L,normal);
+      float lip = dot(granite(st+.014*ray),w)-stone;
+      microShadow = 1.-.74*smoothstep(.027,.23,lip-.18*max(0.,dot(L,normal)));
+    }
+    normal = normalize(mix(normal,face,.09)-3.7*(slope-normal*dot(slope,normal)));
+    float scorch = 1.-smoothstep(.52,.82,length(xz)+.15*(layer-.5));
+    float pits = smoothstep(.21,.45,stone);
+    float quartz = smoothstep(.537,.71,stone+.43*(layer-.42));
+    contact = (.36+.64*smoothstep(.05,.144,world.y))*(.57+.43*pits);
+    albedo *= (.09+1.18*stone+.81*layer+.25*quartz)*(1.-.73*scorch);
+    rough = .82-.24*quartz;
+  } else if (kind == ${material.firewood}) {
+    const bool cutWood = true;
+    mat2x3 axes = grainAxes(normal);
+    vec3 U = axes[0], B = axes[1];
+    vec2 st = uv*vec2(1.,world.x<0. ? .78 : .34)+base.r*vec2(14.3,9.1);
+${barkRelief}
+  } else if (kind == ${material.cut}) {
+    vec2 center = uv-.5;
+    float seed = base.r*86.;
+    vec4 grain = noise4(uv*.5+base.r)-.5;
+    vec2 p = center+.036*grain.xy+.042*sin(vec2(seed,1.7*seed));
+    float radius = length(p);
+    float phase = (161.+24.*sin(seed))*radius+2.07*sin(23.*radius+seed)+.72*grain.z;
+    float filterWidth = 1.-smoothstep(1.45,3.6,fwidth(phase));
+    float rings = smoothstep(.04,.93,cos(phase))*filterWidth;
+    float bend = .014*grain.z+.023*grain.y+.009*(noise4(uv*1.14).w-.5);
+    float check = max(splitLine(p,seed,bend,.16+.141*cos(seed*4.)),
+      splitLine(p,seed+2.38+sin(seed),-bend,.29+.13*sin(7.*seed)));
+    check = max(check,splitLine(p,seed-1.47,.64*bend,.405+.097*cos(seed)));
+    vec2 tile = uv*.31+base.r*3.;
+    vec2 du = vec2(.004,0.);
+    float fibre = texture(mineral,tile).r;
+    vec2 slope = vec2(texture(mineral,tile+du).r,texture(mineral,tile+du.yx).r)-fibre;
+    float rim = smoothstep(.42,.471,length(center)+.025*grain.w);
+    float sap = smoothstep(.29,.4,radius);
+    albedo *= (.142+1.18*fibre+.61*texture(timber,uv*.82).r+.13*sap-.147*rings)
+      *(1.-.69*check)*(1.-.68*rim);
+    slope = 1.06*slope+.136*sin(phase)*filterWidth*p/max(radius,.008);
+    normal = normalize(normal-grainAxes(normal)*slope);
+    rough = .79;
+  }`
 
-float visibility(vec3 d, vec3 face) {
-  // At grazing angles the filter footprint can land on the receiver
-  // itself. Lift the whole footprint off its geometric plane. Use the
-  // real face here so grooves and rings cannot move the shadow edge.
-  float z = max(abs(d.x),max(abs(d.y),abs(d.z)));
-  float texel = 2.*z/float(textureSize(campDepth,0).x);
-  float radius = detail == 0 ? 0. : min(.029,.004+.012*max(z-.6,0.));
-  d += face*(1.75*texel+radius);
-  if (detail == 0) return compareShadow(d);
-  // Reproject each offset, including taps across a cube seam.
-  vec3 u = normalize(cross(d,abs(d.y)>.92*length(d) ? vec3(1.,0.,0.) : vec3(0.,1.,0.)));
-  vec3 v = normalize(cross(d,u));
-  u *= radius;
-  v *= radius;
-  return .25*(compareShadow(d+u)+compareShadow(d-u)+compareShadow(d+v)+compareShadow(d-v));
-}
-
-void main() {
-  vec3 eye = vec3(0.,.5,3.1)-world;
-  vec3 face = normalize(cross(dFdx(world),dFdy(world)));
-  vec3 normal = normalize(n);
-  if (dot(normal,eye)<0.) normal = -normal;
-  vec3 outward = normal;
-  vec3 d = world-lamp.xyz;
-  float dist2 = dot(d,d);
-  vec3 L = -d*inversesqrt(max(dist2,.001));
-  vec3 V = normalize(eye);
-  float microShadow = 1.;
-  vec3 albedo = base;
-  float rough = .94;
-  vec3 self = vec3(0.);
-  float contact = 1.;
-  vec2 xz = world.xz;
+const landscape = `
   vec2 grainUV = vec2(world.x+.37*world.z,world.y-.78*world.z);
   if (kind == ${material.ground}) {
     vec2 tile = soilUV(xz);
@@ -242,38 +382,12 @@ void main() {
     normal = normalize(normal+vec3(0.,.64,0.));
   } else if (kind == ${material.litter}) {
     albedo *= .42+.35*sin(uv.y*3.14)+.37*texture(mineral,uv).r;
-  } else if (kind == ${material.granite}) {
-    vec2 st = grainUV*1.06;
-    vec2 texel = vec2(.0023,0.);
-    float stone = texture(mineral,st).r;
-    float layer = texture(mineral,st*.218).r;
-    vec3 grit = noise4(grainUV*3.2).rgb-.5;
-    vec2 slope = vec2(texture(mineral,st+texel).r,texture(mineral,st+texel.yx).r)-stone;
-    normal = normalize(mix(normal,face,.21)+vec3(slope.x,slope.y,-slope.x)*1.9+.45*grit);
-    float scorch = 1.-smoothstep(.49,.82,length(xz)+.14*(layer-.5));
-    contact = .34+.66*smoothstep(.056,.143,world.y);
-    albedo *= (.11+1.19*stone+.71*layer+.28*grit.r)*(1.-.78*scorch);
-    rough = .71+.23*layer;
   } else if (kind == ${material.trunk}) {
+    const bool cutWood = false;
     vec3 U = normalize(vec3(-normal.z,0.,normal.x));
     vec3 B = cross(U,normal);
     vec2 st = uv;
-    vec2 tx = dFdx(st), ty = dFdy(st);
-    if (detail>0) {
-      vec2 sight = vec2(dot(U,V),dot(B,V))/max(.36,dot(V,normal));
-      st += .025*sight*(textureLod(fir,st,2.8).r-.45);
-    }
-    float chip = textureGrad(fir,st,tx,ty).r;
-    vec2 du = vec2(.003,0.);
-    vec2 slope = vec2(textureGrad(fir,st+du,tx,ty).r,textureGrad(fir,st+du.yx,tx,ty).r)-chip;
-    vec2 ray = vec2(dot(U,L),dot(B,L));
-    float rise = textureGrad(fir,st+.012*ray,tx,ty).r-chip;
-    if (detail>1) rise = max(rise,.75*(textureLod(fir,st+.027*ray,3.3).r-chip));
-    microShadow = 1.-.79*smoothstep(.04,.31,rise-.21*max(0.,dot(L,normal)));
-    normal = normalize(normal-3.15*(U*slope.x+B*slope.y));
-    albedo *= .18+2.28*chip;
-    contact = (.32+.68*smoothstep(.04,.32,world.y))*(.37+.63*smoothstep(.1,.52,chip));
-    rough = .67;
+${barkRelief}
   } else if (kind == ${material.bark}) {
     vec2 st = world.z< -1. ? vec2(world.y*.75,uv.x*2.) : uv.yx;
     vec2 grain = texture(charcoal,1.-abs(mod(st,2.)-1.)).rg;
@@ -282,16 +396,6 @@ void main() {
     albedo *= (.28+1.98*fissure)*(.58+1.12*ridge);
     normal = normalize(normal+vec3(.74*(fissure-.32),.32*(ridge-.43),.64*(ridge-.46)));
     contact = .32+.68*smoothstep(.05,.21,world.y);
-  } else if (kind == ${material.cut}) {
-    vec2 center = uv-.5;
-    float r = length(center);
-    vec2 checks = noise4(uv*.54+base.r).xy-.5;
-    float radius = length(center+.062*checks+.049*sin(vec2(43.,83.)*base.r));
-    float phase = (70.+94.*base.r)*radius+1.79*sin(24.*radius);
-    float rings = sin(phase)*(1.-smoothstep(1.4,3.14,fwidth(phase)));
-    float fibre = texture(mineral,uv*.29).r;
-    albedo *= (.24+.048*rings+fibre+.67*texture(timber,uv).r)*(1.-.69*smoothstep(.417,.48,r+.038*checks.y));
-    normal = normalize(normal+vec3(.071*rings,.35*(fibre-.48),0.));
   } else if (kind == ${material.timber}) {
     albedo *= .43+.78*texture(timber,uv.yx).r;
   } else if (kind == ${material.canvas}) {
@@ -336,7 +440,97 @@ void main() {
     // Thin leaves transmit firelight even when seen from the shady side.
     self = albedo*vec3(.86,.47,.12)*lamp.w*(.18+.62*abs(dot(L,normal)))/(.87+dist2);
     if (kind == ${material.grass}) contact = .11+.89*smoothstep(.01,.58,uv.y);
-  }
+  }`
+
+const distanceFade = `
+  float farFade = smoothstep(4.2,7.2,-world.z);
+  if (farFade>0.) {
+    vec2 p = (world.xy-vec2(0.,.5))/(1.-world.z/3.1)+vec2(0.,.5);
+    vec2 st = plate.xy+p*vec2(.5625,1.)*plate.z;
+    color = mix(color,texture(surround,st).rgb*vec3(.294,.353,.435),farFade);
+  }`
+
+function surface(close) {
+  return relief + `
+uniform vec4 plate;
+uniform sampler2D surround;
+in vec3 world;
+in vec3 base;
+in vec3 n;
+in vec2 uv;
+flat in vec4 lamp;
+flat in int kind;
+uniform sampler2D mineral;
+uniform sampler2D timber;
+uniform sampler2D charcoal;
+uniform highp samplerCubeShadow campDepth;
+out vec4 result;
+
+// Keep mineral grains round where the top rolls into a vertical face.
+vec3 granite(vec3 p) {
+  return vec3(texture(mineral,p.yz).r,texture(mineral,p.zx).r,texture(mineral,p.xy).r);
+}
+
+// Tangent directions follow the log around the stack and up the block.
+// Reconstruct them from the existing mesh, without another vertex stream.
+mat2x3 grainAxes(vec3 N) {
+  vec2 a = dFdx(uv), b = dFdy(uv);
+  vec3 dx = dFdx(world), dy = dFdy(world);
+  float hand = sign(a.x*b.y-b.x*a.y);
+  vec3 U = hand*(b.y*dx-a.y*dy);
+  vec3 B = hand*(a.x*dy-b.x*dx);
+  return mat2x3(normalize(U-N*dot(U,N)),normalize(B-N*dot(B,N)));
+}
+
+float splitLine(vec2 p, float angle, float bend, float reach) {
+  vec2 ray = vec2(cos(angle),sin(angle));
+  float d = dot(p,ray);
+  float gap = abs(dot(p,vec2(-ray.y,ray.x))+bend);
+  float width = .001+.007*smoothstep(.0,.48,d);
+  float aa = max(.002,.55*fwidth(gap));
+  return smoothstep(reach,reach+.08,d)*(1.-smoothstep(width-aa,width+aa,gap));
+}
+
+float compareShadow(vec3 d) {
+  vec3 a = abs(d);
+  float z = max(.2,max(a.x,max(a.y,a.z))-.003);
+  return texture(campDepth,vec4(d,(50.-10./z)/49.));
+}
+
+float visibility(vec3 d, vec3 face) {
+  // At grazing angles the filter footprint can land on the receiver
+  // itself. Lift the whole footprint off its geometric plane. Use the
+  // real face here so grooves and rings cannot move the shadow edge.
+  float z = max(abs(d.x),max(abs(d.y),abs(d.z)));
+  float texel = 2.*z/float(textureSize(campDepth,0).x);
+  float radius = detail == 0 ? 0. : min(.029,.004+.012*max(z-.6,0.));
+  d += face*(1.75*texel+radius);
+  if (detail == 0) return compareShadow(d);
+  // Reproject each offset, including taps across a cube seam.
+  vec3 u = normalize(cross(d,abs(d.y)>.92*length(d) ? vec3(1.,0.,0.) : vec3(0.,1.,0.)));
+  vec3 v = normalize(cross(d,u));
+  u *= radius;
+  v *= radius;
+  return .25*(compareShadow(d+u)+compareShadow(d-u)+compareShadow(d+v)+compareShadow(d-v));
+}
+
+void main() {
+  vec3 eye = vec3(0.,.5,3.1)-world;
+  vec3 face = normalize(cross(dFdx(world),dFdy(world)));
+  vec3 normal = normalize(n);
+  if (dot(normal,eye)<0.) normal = -normal;
+  vec3 outward = normal;
+  vec3 d = world-lamp.xyz;
+  float dist2 = dot(d,d);
+  vec3 L = -d*inversesqrt(max(dist2,.001));
+  vec3 V = normalize(eye);
+  float microShadow = 1.;
+  vec3 albedo = base;
+  float rough = .94;
+  vec3 self = vec3(0.);
+  float contact = 1.;
+  vec2 xz = world.xz;
+${close ? foreground : landscape}
 
   float cosine = max(0.,dot(normal,L));
   float facing = smoothstep(-.16,.16,dot(outward,L));
@@ -355,13 +549,10 @@ void main() {
   float gloss = sq(1.-rough);
   color += vec3(1.,.67,.34)*fire*gloss*pow(spec,11.+72.*gloss);
   color += self;
-  float farFade = smoothstep(4.2,7.2,-world.z);
-  if (farFade>0.) {
-    vec2 p = (world.xy-vec2(0.,.5))/(1.-world.z/3.1)+vec2(0.,.5);
-    color = mix(color,forest(p),farFade);
-  }
+${close ? '' : distanceFade}
   result = vec4(color,sat((world.z+.65)/1.4));
 }`
+}
 
 // A few dim flashes among the trunks. Draw before the fire composite so
 // the geometry, smoke, exposure and selected look all apply to the insects.
@@ -396,14 +587,24 @@ export class Evergreen {
   constructor(gl,program,target) {
     this.pile = campPile
     this.cast = program(gl,shadowVertex,'void main() {}')
-    this.land = program(gl,surfaceVertex,surface)
+    this.land = program(gl,surfaceVertex,surface(false))
+    this.close = program(gl,surfaceVertex,surface(true))
     this.sky = program(gl,skyVertex,backdrop)
+    this.starlight = program(gl,starVertex,starlight)
+    this.catalog = gl.createVertexArray()
+    gl.bindVertexArray(this.catalog)
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER,stars,gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0,3,gl.UNSIGNED_SHORT,false,6,0)
+    gl.bindVertexArray(null)
     this.flies = program(gl,insectVertex,insect)
     this.drift = program(gl,skyVertex,drift)
     this.mist = program(gl,mistVertex,mist)
     this.target = target
     const mesh = campsite()
     this.count = mesh.indices.length
+    this.foreground = mesh.foreground
     const faces = shadowFaces(mesh)
     const indices = new Uint16Array(faces.reduce((n,f)=>n+f.length,this.count))
     indices.set(mesh.indices)
@@ -465,11 +666,11 @@ export class Evergreen {
       return
     }
     // The room lighting sampler is idle outdoors. Return its binding
-    // after drawing the plume. Both R8 images together use 60 KiB.
+    // after drawing the plume. Both R8 images together use 99 KiB.
     gl.activeTexture(gl.TEXTURE15)
     if (!this.trail) {
-      this.trail = this.target(gl,224,136,false,gl.R8)
-      this.next = this.target(gl,224,136,false,gl.R8)
+      this.trail = this.target(gl,288,176,false,gl.R8)
+      this.next = this.target(gl,288,176,false,gl.R8)
       this.clear = true
     }
     if (this.clear) {
@@ -533,17 +734,29 @@ export class Evergreen {
   draw(renderer) {
     const {gl} = renderer
     gl.bindVertexArray(this.vao)
+    renderer.use(this.close)
+    gl.enable(gl.CULL_FACE)
+    gl.drawElements(gl.TRIANGLES,this.foreground,gl.UNSIGNED_SHORT,0)
+    gl.disable(gl.CULL_FACE)
     renderer.use(this.land)
-    gl.drawElements(gl.TRIANGLES,this.count,gl.UNSIGNED_SHORT,0)
+    gl.drawElements(gl.TRIANGLES,this.count-this.foreground,gl.UNSIGNED_SHORT,2*this.foreground)
     gl.bindVertexArray(null)
     // Render the distant tree line behind the clearing.
     renderer.use(this.sky)
     gl.drawArrays(gl.TRIANGLES,0,3)
-    renderer.use(this.flies)
-    gl.uniform1f(this.flies.pixels,gl.drawingBufferHeight)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE,gl.ONE)
     gl.depthMask(false)
+    if (renderer.lens[1]+renderer.lens[3]>.89) {
+      renderer.use(this.starlight)
+      gl.uniform1f(this.starlight.sidereal,siderealAngle(Date.now()))
+      gl.uniform1f(this.starlight.pixels,gl.drawingBufferHeight)
+      gl.bindVertexArray(this.catalog)
+      gl.drawArrays(gl.POINTS,0,stars.length/3)
+      gl.bindVertexArray(null)
+    }
+    renderer.use(this.flies)
+    gl.uniform1f(this.flies.pixels,gl.drawingBufferHeight)
     gl.drawArrays(gl.POINTS,0,22)
     if (renderer.settings.smoke) {
       gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)

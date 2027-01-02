@@ -85,9 +85,11 @@ void main() {
   ivec3 cell = volumeCell();
   vec3 q = (vec3(cell)+.5)/cells;
   vec3 p = (q-.5)*vec3(1.6,1.,1.);
+  p.y = gasHeight(q.y)-.5;
   vec3 draft = vec3(-.22*p.x,(.51+.27*air)*draftScale(),-.21*p.z);
   vec3 v = sampleCell(cell).rgb*2.;
   vec3 origin = q-(v+draft)*vec3(.625,1.,1.)*dt;
+  origin.y = gasRow(p.y+.5-(v.y+draft.y)*dt);
   v = windAt(origin).xyz;
 
   // Heating the rear face and heating the near face create different

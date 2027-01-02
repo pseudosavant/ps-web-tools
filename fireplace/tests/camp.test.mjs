@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { campPile, campsite, material, shadowFaces } from '../campsite.js'
-import { Evergreen } from '../camp.js'
+import { Evergreen, siderealAngle } from '../camp.js'
+import { stars } from '../stars.js'
 import { clearing, frame, spaceFor } from '../architecture.js'
-import { bedHeight, Supports } from '../geometry.js'
-import { Renderer } from '../renderer.js'
+import { bedHeight, buildGeometry, skinProfiles, Supports } from '../geometry.js'
+import { rayWindow, Renderer } from '../renderer.js'
 import { defaults, readSettings, sceneURL } from '../settings.js'
 import { Fire } from '../simulation.js'
 import { Visitor } from '../visitor.js'
@@ -30,7 +31,7 @@ test('Evergreen bookmarks restore the same forest and crop on phone and TV', () 
 })
 
 test('the indexed camp mesh fits in 16 bits and excludes the ground from the shadow casters', () => {
-  const {vertices,indices,casts} = campsite()
+  const {vertices,indices,casts,foreground} = campsite()
   const count = vertices.length/12
   assert.ok(Number.isInteger(count) && count < 65536)
   assert.ok(vertices.every(Number.isFinite))
@@ -38,8 +39,11 @@ test('the indexed camp mesh fits in 16 bits and excludes the ground from the sha
   assert.equal(indices.length % 3,0)
   assert.ok(indices.every(index => index < count))
   const kinds = new Set()
+  const close = new Set([material.granite,material.firewood,material.cut])
+  assert.ok(foreground>0 && foreground<casts && foreground%3===0)
   for (let i = 0; i < indices.length; i++) {
     const kind = vertices[indices[i]*12 + 11]
+    assert.equal(close.has(kind),i<foreground)
     if (i < casts) assert.notEqual(kind,material.ground)
     kinds.add(kind)
   }
@@ -64,6 +68,71 @@ test('the indexed camp mesh fits in 16 bits and excludes the ground from the sha
       if (reach[face]>.2) assert.ok(corners[face].has(i))
     }
   }
+})
+
+test('two successive throws settle on supports straddling each midpoint inside the ring', () => {
+  const {vertices,parts} = buildGeometry()
+  const profiles = skinProfiles(vertices,parts,48,112)
+  for (let sample=1;sample<=24;sample++) {
+    let seed = 837*sample
+    const f = new Fire(undefined,()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)
+    const r = new Renderer(null,settings)
+    r.scene = 'evergreen'
+    r.camp = {pile:campPile}
+    r.profiles = profiles
+    assert.ok(f.addLog() && f.addLog())
+    const firstLength = []
+    for (let j=0;j<150;j++) {
+      f.update(1/60,settings)
+      r.position(f)
+      for (const i of [5,6]) {
+        if (f.logs[i].drop) continue
+        const a = r.endpoints[i]
+        const length = Math.hypot(a[4]-a[0],a[5]-a[1],a[6]-a[2])
+        firstLength[i] ??= length
+        assert.ok(Math.abs(length-firstLength[i])<.007)
+      }
+    }
+    const {supports,axes,beneath} = r.sections
+    for (const i of [5,6]) {
+      const a = r.endpoints[i]
+      for (const k of [0,4]) assert.ok((a[k]/.59)**2+(a[k+2]/.45)**2<1)
+      supports.setWood(profiles,axes,i,f.logs[i].char)
+      supports.profile(a,beneath,beneath.indexOf(axes[i]))
+      const touched = []
+      const steps = supports.heights.length-1
+      for (let j=0;j<=steps;j++) {
+        const gap = a[1]+(a[5]-a[1])*j/steps-supports.heights[j]
+        assert.ok(gap>-.00001)
+        if (gap<.011) touched.push(j)
+      }
+      assert.ok(touched[0]<steps*.45 && touched.at(-1)>steps*.55)
+      const left = supports.contacts[touched[0]], right = supports.contacts[touched.at(-1)]
+      assert.ok(left<0 || left!==right)
+    }
+  }
+})
+
+test('a zoomed view above the old ceiling still shades the outdoor flame tips', () => {
+  const box = new Int32Array(4)
+  for (const row of [.25,.6,.74,.87,.96,.99]) {
+    const height = row+4*Math.max(0,row-.6)**2
+    rayWindow(box,[.5,.05,-.25,height],864,540,null,true)
+    assert.ok(box[1]<=row*540 && box[1]+box[3]>=row*540)
+  }
+})
+
+test('Polaris is in the northern catalogue and the sky turns once per sidereal day', () => {
+  const now = Date.UTC(2027,0,1)
+  const turn = ms => (siderealAngle(now+ms)-siderealAngle(now)+2*Math.PI)%(2*Math.PI)
+  assert.ok(Math.abs(turn(3600000)*180/Math.PI-15.04107)<.00001)
+  assert.ok(Math.cos(turn(86164091))>.9999999999)
+  assert.equal(stars.length%3,0)
+  let pole = 0
+  for (let i=0;i<stars.length;i+=3) if (stars[i+1]>stars[pole+1]) pole=i
+  assert.ok(Math.abs(stars[pole]*24/65535-2.5302)<.001)
+  assert.ok(Math.abs(stars[pole+1]*90/65535-89.2642)<.001)
+  assert.equal(Math.floor(stars[pole+2]/8),402)
 })
 
 test('Blocks can borrow the bark unit without forcing a second decode or losing the next indoor map', () => {

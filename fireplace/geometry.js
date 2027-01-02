@@ -19,6 +19,8 @@ const side = Float32Array.from({length:15}, (_,j) => Math.cos(2*Math.PI*j/15))
 export class Supports {
   constructor() {
     this.heights = new Float32Array(21)
+    this.contacts = new Int8Array(this.heights.length)
+    this.landings = []
     this.base = .191
     this.rises = new Float32Array(pile.length*2)
     this.floor = new Float32Array(this.heights.length)
@@ -70,6 +72,7 @@ export class Supports {
       const x = a[0] + (a[4]-a[0])*u
       const z = a[2] + (a[6]-a[2])*u
       if (this.onCoals) {
+        this.contacts[j] = -1
         h[j] = this.floor[j] = bedHeight(x,z) + .012 + foot * .966
         continue
       }
@@ -101,7 +104,11 @@ export class Supports {
         // a charred support disintegrates.
         const load = Math.min(1, clearance * 480, b[3] * 35)
         const support = this.floor[j]
-        h[j] = Math.max(h[j],support + (y - support) * load)
+        const height = support + (y - support) * load
+        if (height > h[j]) {
+          h[j] = height
+          if (this.onCoals) this.contacts[j] = i
+        }
       }
     }
 
@@ -111,7 +118,7 @@ export class Supports {
     return Math.max(.04, Math.min(.35, .55*Math.hypot(a[4]-a[0],a[6]-a[2])))
   }
 
-  fit(a, beneath, count, tilt) {
+  fit(a, beneath, count, tilt, loose = false) {
     const swing = this.profile(a,beneath,count)
     const h = this.heights
     const steps = h.length - 1
@@ -126,13 +133,94 @@ export class Supports {
         const height = h[j] - slope * (j / steps)
         if (height > y) { y = height; pivot = j / steps }
       }
-      if (.5 - pivot + .85 * (slope - tilt) > 0) hi = slope
+      if (.5 - pivot + (loose ? .065 : .85) * (slope - tilt) > 0) hi = slope
       else lo = slope
       a[1] = y
       a[5] = y + slope
     }
     this.pivot = pivot
   }
+
+  // A new billet can roll into a gap or turn across two supports. Search
+  // once at release, before aiming the throw. Refit the chosen footprint
+  // to the changing pile every frame like the starting wood.
+  landing(a,beneath,count,tilt,log) {
+    const id = this.piece
+    let rest = this.landings[id]
+    if (!rest || rest.order !== log.order || rest.log !== log) {
+      const trial = a.slice()
+      const h = this.heights, steps = h.length-1
+      let best = Infinity
+      rest = this.landings[id] = {order:log.order,log,x:0,z:0,angle:0}
+      // Sample a disk around the intended throw. Keep the ends inside
+      // the elliptical stone ring, even on the narrow side of the pit.
+      for (let i=0;i<=96;i++) {
+        const radius = .026*Math.sqrt(i)
+        const angle = i ? .55*Math.sin(i*1.78+log.seed*9) : 0
+        const x = radius*Math.cos(i*2.4), z = radius*Math.sin(i*2.4)
+        turnLog(trial,a,x,z,angle)
+        if (ringEdge(trial,0)>1 || ringEdge(trial,4)>1) continue
+        this.fit(trial,beneath,count,tilt,true)
+        let first = steps, last = 0
+        const slope = trial[5]-trial[1]
+        for (let j=0;j<=steps;j++) {
+          if (trial[1]+slope*j/steps-h[j] > .009) continue
+          first = Math.min(first,j)
+          last = j
+        }
+        // Favor a wide base straddling the center of mass. A single
+        // round bearer is liable to roll even at the exact midpoint.
+        const span = Math.min(steps/2-first,last-steps/2)/steps
+        const perch = this.contacts[first]>=0 && this.contacts[first]===this.contacts[last]
+        const cost = .5*(trial[1]+trial[5]) + .21*radius + .055*Math.abs(angle)
+          + .21*Math.abs(slope) + 1.6*Math.max(0,.18-span) + (perch ? .16 : 0)
+        if (cost < best) {
+          best = cost
+          rest.x = x
+          rest.z = z
+          rest.angle = angle
+        }
+      }
+    }
+    turnLog(a,a,rest.x,rest.z,rest.angle)
+    const elapsed = Math.max(0,log.age-log.flight)
+    const rock = Math.max(0,1-elapsed/.38)**2
+    this.fit(a,beneath,count,tilt,true)
+    if (rock) {
+      // Tip about first contact at constant length. Pitch changes the
+      // footprint, so check again for a neighboring piece in the way.
+      const rise = a[5]-a[1]
+      const slope = rise+rock*Math.max(-.092,Math.min(.092,tilt-rise))
+      const dx = a[4]-a[0], dz = a[6]-a[2]
+      const trim = .5*(1-Math.sqrt(1+(rise*rise-slope*slope)/(dx*dx+dz*dz)))
+      trimEnds(a,trim)
+      a[7] += .18*Math.sin(47*log.seed)*rock
+      this.profile(a,beneath,count)
+      const steps = this.heights.length-1
+      let y = -Infinity
+      for (let j=0;j<=steps;j++) {
+        const height = this.heights[j]-slope*j/steps
+        if (height > y) { y = height; this.pivot = j/steps }
+      }
+      a[1] = y
+      a[5] = y+slope
+    }
+  }
+}
+
+function ringEdge(a,k) {
+  return (a[k]/.588)**2+(a[k+2]/.444)**2
+}
+
+export function turnLog(out,a,x,z,angle) {
+  const c = Math.cos(angle), s = Math.sin(angle)
+  const u = .5*(a[4]-a[0]), v = .5*(a[6]-a[2])
+  x += .5*(a[0]+a[4])
+  z += .5*(a[2]+a[6])
+  out[0] = x-c*u+s*v
+  out[2] = z-s*u-c*v
+  out[4] = x+c*u-s*v
+  out[6] = z+s*u+c*v
 }
 
 // Start with the fitted resting pose and move the whole billet from the

@@ -35,7 +35,7 @@ vec3 wakeAt(vec3 p,vec3 velocity) {
 }
 
 vec4 layerVelocity(float z,float activeBand) {
-  vec2 screen = vec2((uv.x-.5)*1.6,uv.y);
+  vec2 screen = vec2((uv.x-.5)*1.6,gasHeight(uv.y));
   vec3 p = ray(screen,z-.5);
   vec4 flow = windAt(vec3(uv,z));
   vec4 noise;
@@ -136,7 +136,7 @@ vec3 folds(float tracer, float smoothTracer, float base, float variation) {
 
 void main() {
   vec2 q = uv;
-  vec2 p = vec2((q.x - .5) * 1.6,q.y);
+  vec2 p = vec2((q.x - .5) * 1.6,gasHeight(q.y));
   // Scale the reconstructed glow with the simulation grid. Broad amber
   // scatter wraps around a billet even when the flame is behind it.
   float lod = detail == 0 ? 3. : detail == 1 ? 3.65 : 4.15;
@@ -157,7 +157,8 @@ void main() {
   spillLight += max(vec3(0.),textureLod(field,q,lod-1.8).rgb - .17)*.18;
   float halo = 0.;
   float lintel = min(1.,opening - arch * sq(p.x / plate.w));
-  float clearance = 1. - smoothstep(lintel - .096,lintel,p.y);
+  float clearance = openSky ? 1.-smoothstep(1.22,1.63,p.y)
+    : 1.-smoothstep(lintel - .096,lintel,p.y);
   thermal *= clearance;
   vec3 center = vec3(.27,.58,.842);
   mat3 radiance = mat3(0.);
@@ -224,7 +225,7 @@ void main() {
       }
       // Light reaching the smoke comes from the nearby sheet and
       // a wider area just below it. Keep the three depths separate.
-      vec3 below = textureLod(field,q-vec2(0.,.107),lod+.72).rgb;
+      vec3 below = textureLod(field,vec2(q.x,gasRow(p.y-.107)),lod+.72).rgb;
       vec3 scatterLight = .29*spill.rgb+.57*below;
       vec3 incoming = smoothstep(vec3(.028),vec3(.29),scatterLight+.23*dot(scatterLight,vec3(1.)));
       // Fine strands of cooling soot catch the light as they rise.
@@ -365,7 +366,7 @@ vec3 energyAt(vec4 a,vec4 b,vec4 c,float depth) {
 // before its light can contribute to the camera's point spread.
 export const highlights = optics + `
 void main() {
-  vec2 p = vec2((uv.x-.5)*1.6,uv.y);
+  vec2 p = vec2((uv.x-.5)*1.6,gasHeight(uv.y));
   vec2 st = (p - lens.zw) / lens.xy;
   vec4 surface = textureLod(solids,st,0.);
   vec2 q = layer(uv);
@@ -517,7 +518,8 @@ vec3 sceneColor(vec4 surface,out vec3 flux) {
   vec2 coords = layer(q);
   vec4 haze = textureLod(opticsMap,coords,0.);
   vec2 p = view(uv);
-  float clearance = smoothstep(0.,.096,min(1.,opening-arch*sq(p.x/plate.w))-p.y);
+  float clearance = openSky ? 1.-smoothstep(1.22,1.63,p.y)
+    : smoothstep(0.,.096,min(1.,opening-arch*sq(p.x/plate.w))-p.y);
   float thermal = haze.r+.38*haze.g;
   vec2 gradient = vec2(dFdx(thermal),dFdy(thermal))*(.019/max(.0001,dFdy(p.y)));
   float obstruction = surface.a*1.4-.15;

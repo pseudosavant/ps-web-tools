@@ -16,15 +16,26 @@ uniform sampler2D field;
 uniform sampler2D turbulence;
 uniform sampler2D emitters;
 uniform int detail;
+uniform bool openSky;
 #define t env.x
 #define power env.y
 #define coals env.z
 #define air env.w
-vec2 toUV(vec2 p) { return vec2(p.x * .625 + .5, p.y); }
-vec2 view(vec2 st) { return st * lens.xy + lens.zw; }
-vec4 noise4(vec2 p) { return textureLod(turbulence, p, 0.); }
 float sat(float x) { return clamp(x, 0., 1.); }
 float sq(float x) { return x*x; }
+// In the clearing, spread the upper cells out to 1.64 hearth heights.
+// The spacing and its first derivative join continuously at .60.
+// Backtrace in physical space, then invert the curve for texture reads.
+float gasHeight(float row) {
+  return openSky ? row+4.*sq(max(0.,row-.6)) : row;
+}
+float gasRow(float height) {
+  if (!openSky || height<=.6) return height;
+  return .475+.125*sqrt(1.+16.*(height-.6));
+}
+vec2 toUV(vec2 p) { return vec2(p.x * .625 + .5, gasRow(p.y)); }
+vec2 view(vec2 st) { return st * lens.xy + lens.zw; }
+vec4 noise4(vec2 p) { return textureLod(turbulence, p, 0.); }
 
 // The thermal map has 48 columns. Once the wood breaks, the column
 // past the cut belongs to the other piece, even if the two still touch.
@@ -71,7 +82,7 @@ vec2 fineWind(vec2 p, vec2 offset, float spin) {
 }
 
 void main() {
-  vec2 p = vec2((uv.x - .5) * 1.6, uv.y);
+  vec2 p = vec2((uv.x - .5) * 1.6, gasHeight(uv.y));
   // Keep the smallest rolls near the vortices that produced them.
   // Each layer inherits the spin at its own depth in the plume.
   vec4 layer = textureLod(activity,uv,0.);
@@ -111,7 +122,7 @@ void main() {
   // Include the halfway point along the shared updraft to keep the
   // flame continuous without running a second advection pass.
   if (dt > .019) {
-    vec3 mid = textureLod(freshGas, uv - vec2(0.,.5*dt*draftSpeed()),0.).rgb;
+    vec3 mid = textureLod(freshGas,toUV(p-vec2(0.,.5*dt*draftSpeed())),0.).rgb;
     fuel = mix(fuel, max(fuel,mid), smoothstep(.019,.025,dt));
   }
   vec3 jets = noise4(vec2(p.x * 1.35, t * .21 - p.y * .54)).xyz;

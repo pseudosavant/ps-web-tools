@@ -5,7 +5,7 @@ import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite, antialias } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
-import { buildGeometry, fractureU, pile, Sections, skinProfiles, tossLog } from './geometry.js'
+import { buildGeometry, fractureU, pile, Sections, skinProfiles, tossLog, turnLog } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
 import { Relief, reliefPrograms } from './relief.js'
 import { Visitor } from './visitor.js'
@@ -322,18 +322,23 @@ class RoomImages {
   }
 }
 
+// Match gasRow in flames.js when the camera crops the upper plume.
+function gasRow(y) {
+  return y <= .6 ? y : .475+.125*Math.sqrt(1+16*(y-.6))
+}
+
 // Only trace rays that can reach the camera. Include the full footprint
 // of the fourth glare mip and bilinear filtering at the layer boundary.
 // When the view misses the volume, still refresh its nearest edge texel.
-export function rayWindow(out, lens, width, height, glare) {
+export function rayWindow(out, lens, width, height, glare, openSky = false) {
   for (let i=0; i<2; i++) {
     const size = i ? height : width
     const scale = i ? 1 : .625
     const start = lens[i+2]*scale + (i ? 0 : .5)
     const end = start + lens[i]*scale
     const margin = 2 + (glare ? Math.ceil(24*size/(i ? glare.height : glare.width)) : 0)
-    const low = Math.max(0,Math.floor(Math.min(1,start)*size)-margin)
-    const high = Math.min(size,Math.ceil(Math.max(0,end)*size)+margin)
+    const low = Math.max(0,Math.floor(Math.min(1,i && openSky ? gasRow(start) : start)*size)-margin)
+    const high = Math.min(size,Math.ceil(Math.max(0,i && openSky ? gasRow(end) : end)*size)+margin)
     out[i] = low
     out[i+2] = high-low
   }
@@ -901,20 +906,13 @@ export class Renderer {
       if (flight && i >= 2 && i !== 3) {
         // Shift and turn the landing before fitting it to the pile.
         // The rear pair and cross brace need their original clearances.
-        const angle = (flight-.76)*1.8
-        const c = Math.cos(angle), s = Math.sin(angle)
-        const u = .5*(out[4]-out[0]), v = .5*(out[6]-out[2])
-        const x = .5*(out[0]+out[4])+.029*Math.sin(37*seed)
-        const z = .5*(out[2]+out[6])+.01*Math.cos(47*seed)
-        out[0] = x-c*u+s*v
-        out[2] = z-s*u-c*v
-        out[4] = x+c*u-s*v
-        out[6] = z+s*u+c*v
+        turnLog(out,out,.029*Math.sin(37*seed),.01*Math.cos(47*seed),(flight-.76)*1.8)
       }
       out[7] = (seed - .5) * .82 + .23 * settle
       const tilt = (y1-y0) * (1 - .66 * settle) + wobble
       if (!blocks) sections.supports.setWood(this.profiles,sections.axes,i,logs[i].char)
-      sections.supports.fit(out,sections.beneath,count,tilt)
+      if (outside && flight) sections.supports.landing(out,sections.beneath,count,tilt,logs[i])
+      else sections.supports.fit(out,sections.beneath,count,tilt)
       let pivot = sections.supports.pivot
       if (flight && age < flight+.16) {
         if (drop) this.tossing = true
@@ -980,6 +978,7 @@ export class Renderer {
       if (pass.polish) gl.uniform1f(pass.polish,space.sheen)
       if (pass.arch) gl.uniform1f(pass.arch,space.arch / space.unit)
       if (pass.blocks) gl.uniform1i(pass.blocks,this.scene === 'toy')
+      if (pass.openSky) gl.uniform1i(pass.openSky,this.scene === 'evergreen')
     }
     if (pass.gridDetail !== this.detail) {
       pass.gridDetail = this.detail
@@ -1287,7 +1286,7 @@ export class Renderer {
     gl.viewport(0,0,width,height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.layers.fb)
     const rays = this.rays
-    rayWindow(rays,this.lens,width,height,this.detail ? this.glare : null)
+    rayWindow(rays,this.lens,width,height,this.detail ? this.glare : null,this.scene === 'evergreen')
     const cropped = rays[2]*rays[3] < width*height*.94
     if (cropped) {
       gl.enable(gl.SCISSOR_TEST)

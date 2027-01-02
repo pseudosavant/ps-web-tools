@@ -157,7 +157,7 @@ vec4 sampleGas(vec3 back, out float mixing) {
 vec4 evolve(float plane,int row,vec4 wind) {
   vec4 bounds = region[row];
   vec3 q = vec3(uv,(plane+.5)*dz);
-  vec3 p = ray(vec2((uv.x-.5)*1.6,uv.y),q.z-.5);
+  vec3 p = ray(vec2((uv.x-.5)*1.6,gasHeight(uv.y)),q.z-.5);
   vec4 g;
   vec3 velocity = velocityAt(p,wind,g);
   vec3 diversion = vec3(0.);
