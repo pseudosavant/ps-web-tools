@@ -493,8 +493,147 @@ const distanceFade = `
     color = mix(color,texture(surround,st).rgb*vec3(.294,.353,.435),farFade);
   }`
 
+// Project unit normals onto both halves of an octahedron. The cache
+// retains the unperturbed normal and the triangle plane separately so
+// mineral pits cannot steer the depth bias or the grazing-angle fade.
+const lighting = `
+uniform highp samplerCubeShadow campDepth;
+vec2 fold(vec2 p) {
+  return (1.-abs(p.yx))*mix(vec2(-1.),vec2(1.),step(vec2(0.),p));
+}
+vec2 encodeDirection(vec3 d) {
+  d /= dot(abs(d),vec3(1.));
+  return .5+.5*(d.z<0. ? fold(d.xy) : d.xy);
+}
+vec3 direction(vec2 p) {
+  p = p*2.-1.;
+  vec3 d = vec3(p,1.-abs(p.x)-abs(p.y));
+  if (d.z<0.) d.xy = fold(d.xy);
+  return normalize(d);
+}
+
+float compareShadow(vec3 d) {
+  vec3 a = abs(d);
+  float z = max(.2,max(a.x,max(a.y,a.z))-.003);
+  return texture(campDepth,vec4(d,(50.-10./z)/49.));
+}
+
+float visibility(vec3 d, vec3 face) {
+  // At grazing angles the filter footprint can land on the receiver
+  // itself. Lift the whole footprint off its geometric plane. Use the
+  // real face here so grooves and rings cannot move the shadow edge.
+  float z = max(abs(d.x),max(abs(d.y),abs(d.z)));
+  float texel = 2.*z/float(textureSize(campDepth,0).x);
+  float radius = detail == 0 ? 0. : min(.029,.004+.012*max(z-.6,0.));
+  d += face*(1.75*texel+radius);
+  if (detail == 0) return compareShadow(d);
+  // Reproject each offset, including taps across a cube seam.
+  vec3 u = normalize(cross(d,abs(d.y)>.92*length(d) ? vec3(1.,0.,0.) : vec3(0.,1.,0.)));
+  vec3 v = normalize(cross(d,u));
+  u *= radius;
+  v *= radius;
+  return .25*(compareShadow(d+u)+compareShadow(d-u)+compareShadow(d+v)+compareShadow(d-v));
+}
+`
+
+const shade = `
+  float cosine = max(0.,dot(normal,L));
+  float facing = smoothstep(-.16,.16,dot(outward,L));
+  // A surface turning away from the light loses direct illumination
+  // smoothly, even when the depth test straddles its silhouette.
+  float shadow = facing>0. ? visibility(d,face)*facing : 0.;
+  vec3 moon = vec3(.057,.093,.159)*(.61+.87*max(0.,dot(normal,vec3(-.64,.69,-.34))));
+  moon += vec3(.053,.10,.15)*sq(1.-sat(dot(normal,V)))*smoothstep(.11,.65,world.y);
+  vec3 tentOffset = world-vec3(1.55,.38,-3.04);
+  vec3 lantern = vec3(.52,.249,.058)/(.55+2.5*dot(tentOffset,tentOffset));
+  float bounce = .097*coals/(.276+dist2);
+  float fire = lamp.w*(.13+.87*shadow)*microShadow/(.26+.8*dist2);
+  vec3 warm = vec3(1.,.483,.197);
+  vec3 color = albedo * (moon+lantern+warm*(bounce+fire*(.41+1.13*cosine)))*contact;
+  float spec = sat(dot(normal,normalize(L+V)));
+  float gloss = sq(1.-rough);
+  color += vec3(1.,.67,.34)*fire*gloss*pow(spec,11.+72.*gloss);
+  color += self;`
+
+// Cache material properties in screen space at the exact drawing
+// resolution. The fine cavity occlusion uses a steady light at the
+// center of the fire. Direct lighting and cast shadows stay live.
+const store = `
+  if (bake) {
+    float tag = 0.;
+    if (kind == ${material.ground}) tag = 1.;
+    if (kind == ${material.firewood}) tag = 2.;
+    if (kind == ${material.canvas}) tag = 3.;
+    if (kind == ${material.pebble}) {
+      tag = 4.;
+      rough = uv.y;
+    }
+    if (kind == ${material.fly}) tag = 5.+250.*self.r;
+    result = vec4(sqrt(albedo*contact),rough);
+    normals = vec4(encodeDirection(normal),encodeDirection(outward));
+    reliefData = vec4(encodeDirection(tag==1. ? outward : face),microShadow,tag/255.);
+    return;
+  }`
+
+const relightVertex = light + `
+out vec2 uv;
+flat out vec4 lamp;
+void main() {
+  uv = vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+  gl_Position = vec4(uv*2.-1.,0.,1.);
+  lamp = heart();
+}`
+
+const relight = lighting + `
+uniform highp sampler2DArray campLayers;
+uniform highp sampler2D campRange;
+uniform sampler2D surround;
+uniform vec4 plate;
+in vec2 uv;
+flat in vec4 lamp;
+out vec4 result;
+void main() {
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  float depth = texelFetch(campRange,pixel,0).x;
+  if (depth==1.) discard;
+  gl_FragDepth = depth;
+  // Invert the same perspective division as surfaceVertex.
+  float ndc = depth*2.-1.;
+  float z = ndc/(ndc/3.1-.18);
+  vec2 center = vec2(0.,.5);
+  vec3 world = vec3((view(uv)-center)*(1.-z/3.1)+center,z);
+  vec4 paint = texelFetch(campLayers,ivec3(pixel,0),0);
+  vec4 pair = texelFetch(campLayers,ivec3(pixel,1),0);
+  vec4 reliefData = texelFetch(campLayers,ivec3(pixel,2),0);
+  float tag = round(reliefData.a*255.);
+  vec3 normal = direction(pair.xy), outward = direction(pair.zw);
+  vec3 face = tag==1. ? vec3(0.) : direction(reliefData.xy);
+  float microShadow = reliefData.b;
+  vec3 albedo = paint.rgb*paint.rgb;
+  float rough = paint.a;
+  float contact = 1.;
+  vec3 self = vec3(0.);
+  if (tag==2.) self = albedo*lamp.w*vec3(.113,.052,.022);
+  if (tag==3.) self = albedo*.144*lamp.w/(.8+dot(world.xz,world.xz));
+  if (tag==4.) {
+    self = albedo*vec3(.161,.089,.052)*lamp.w*(.4+.6*rough)/(.64+.36*rough);
+    rough = .94;
+  }
+  if (tag>=5.) {
+    float glow = (tag-5.)/250.;
+    self = glow*vec3(1.,.43+.29*glow,.10+.125*glow);
+  }
+  vec3 V = normalize(vec3(0.,.5,3.1)-world);
+  vec3 d = world-lamp.xyz;
+  float dist2 = dot(d,d);
+  vec3 L = -d*inversesqrt(max(dist2,.001));
+${shade}
+${distanceFade}
+  result = vec4(color,sat((world.z+.65)/1.4));
+}`
+
 function surface(close) {
-  return relief + `
+  return relief + lighting + `
 uniform vec4 plate;
 uniform sampler2D surround;
 in vec3 world;
@@ -506,8 +645,10 @@ flat in int kind;
 uniform sampler2D mineral;
 uniform sampler2D timber;
 uniform sampler2D charcoal;
-uniform highp samplerCubeShadow campDepth;
-out vec4 result;
+uniform bool bake;
+layout(location=0) out vec4 result;
+layout(location=1) out vec4 normals;
+layout(location=2) out vec4 reliefData;
 
 // Keep mineral grains round where the top rolls into a vertical face.
 vec3 granite(vec3 p) {
@@ -540,36 +681,13 @@ float splitLine(vec2 p, float angle, float bend, float reach) {
   return smoothstep(reach,reach+.08,d)*(1.-smoothstep(width-aa,width+aa,gap));
 }
 
-float compareShadow(vec3 d) {
-  vec3 a = abs(d);
-  float z = max(.2,max(a.x,max(a.y,a.z))-.003);
-  return texture(campDepth,vec4(d,(50.-10./z)/49.));
-}
-
-float visibility(vec3 d, vec3 face) {
-  // At grazing angles the filter footprint can land on the receiver
-  // itself. Lift the whole footprint off its geometric plane. Use the
-  // real face here so grooves and rings cannot move the shadow edge.
-  float z = max(abs(d.x),max(abs(d.y),abs(d.z)));
-  float texel = 2.*z/float(textureSize(campDepth,0).x);
-  float radius = detail == 0 ? 0. : min(.029,.004+.012*max(z-.6,0.));
-  d += face*(1.75*texel+radius);
-  if (detail == 0) return compareShadow(d);
-  // Reproject each offset, including taps across a cube seam.
-  vec3 u = normalize(cross(d,abs(d.y)>.92*length(d) ? vec3(1.,0.,0.) : vec3(0.,1.,0.)));
-  vec3 v = normalize(cross(d,u));
-  u *= radius;
-  v *= radius;
-  return .25*(compareShadow(d+u)+compareShadow(d-u)+compareShadow(d+v)+compareShadow(d-v));
-}
-
 void main() {
   vec3 eye = vec3(0.,.5,3.1)-world;
   vec3 face = normalize(cross(dFdx(world),dFdy(world)));
   vec3 normal = normalize(n);
   if (dot(normal,eye)<0.) normal = -normal;
   vec3 outward = normal;
-  vec3 d = world-lamp.xyz;
+  vec3 d = world-(bake ? vec3(0.,.49,0.) : lamp.xyz);
   float dist2 = dot(d,d);
   vec3 L = -d*inversesqrt(max(dist2,.001));
   vec3 V = normalize(eye);
@@ -580,24 +698,8 @@ void main() {
   float contact = 1.;
   vec2 xz = world.xz;
 ${close ? foreground : landscape}
-
-  float cosine = max(0.,dot(normal,L));
-  float facing = smoothstep(-.16,.16,dot(outward,L));
-  // A surface turning away from the light loses direct illumination
-  // smoothly, even when the depth test straddles its silhouette.
-  float shadow = facing>0. ? visibility(d,face)*facing : 0.;
-  vec3 moon = vec3(.057,.093,.159)*(.61+.87*max(0.,dot(normal,vec3(-.64,.69,-.34))));
-  moon += vec3(.053,.10,.15)*sq(1.-sat(dot(normal,V)))*smoothstep(.11,.65,world.y);
-  vec3 tentOffset = world-vec3(1.55,.38,-3.04);
-  vec3 lantern = vec3(.52,.249,.058)/(.55+2.5*dot(tentOffset,tentOffset));
-  float bounce = .097*coals/(.276+dist2);
-  float fire = lamp.w*(.13+.87*shadow)*microShadow/(.26+.8*dist2);
-  vec3 warm = vec3(1.,.483,.197);
-  vec3 color = albedo * (moon+lantern+warm*(bounce+fire*(.41+1.13*cosine)))*contact;
-  float spec = sat(dot(normal,normalize(L+V)));
-  float gloss = sq(1.-rough);
-  color += vec3(1.,.67,.34)*fire*gloss*pow(spec,11.+72.*gloss);
-  color += self;
+${store}
+${shade}
 ${close ? '' : distanceFade}
   result = vec4(color,sat((world.z+.65)/1.4));
 }`
@@ -638,6 +740,7 @@ export class Evergreen {
     this.cast = program(gl,shadowVertex,'void main() {}')
     this.land = program(gl,surfaceVertex,surface(false))
     this.close = program(gl,surfaceVertex,surface(true))
+    this.relight = program(gl,relightVertex,relight)
     this.sky = program(gl,skyVertex,backdrop)
     this.starlight = program(gl,starVertex,starlight)
     this.catalog = gl.createVertexArray()
@@ -653,6 +756,7 @@ export class Evergreen {
     this.target = target
     const mesh = campsite()
     this.count = mesh.indices.length
+    this.fixed = mesh.fixed
     this.foreground = mesh.foreground
     const faces = shadowFaces(mesh)
     const indices = new Uint16Array(faces.reduce((n,f)=>n+f.length,this.count))
@@ -698,6 +802,7 @@ export class Evergreen {
 
   release(gl) {
     this.releaseShadow(gl)
+    this.releaseMaterials(gl)
     if (this.bark) {
       gl.deleteTexture(this.bark)
       this.bark = null
@@ -784,16 +889,92 @@ export class Evergreen {
     gl.disable(gl.DEPTH_TEST)
   }
 
-  draw(renderer) {
+  releaseMaterials(gl) {
+    if (!this.materials) return
+    const {fb,layers,range} = this.materials
+    gl.deleteFramebuffer(fb)
+    gl.deleteTexture(layers)
+    gl.deleteTexture(range)
+    this.materials = null
+  }
+
+  allocateMaterials(gl,width,height) {
+    // Reuse texture units without disturbing the flow field (2D on
+    // unit 17) or the gas volume (3D on unit 19).
+    const fb = gl.createFramebuffer()
+    const layers = gl.createTexture(), range = gl.createTexture()
+    this.materials = {fb,layers,range}
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
+    gl.activeTexture(gl.TEXTURE17)
+    const array = gl.TEXTURE_2D_ARRAY
+    gl.bindTexture(array,layers)
+    gl.texStorage3D(array,1,gl.RGBA8,width,height,3)
+    gl.texParameteri(array,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+    gl.texParameteri(array,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+    const attachments = [gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]
+    for (let i=0;i<3;i++) gl.framebufferTextureLayer(gl.FRAMEBUFFER,attachments[i],layers,0,i)
+    gl.drawBuffers(attachments)
+    gl.activeTexture(gl.TEXTURE19)
+    gl.bindTexture(gl.TEXTURE_2D,range)
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,width,height)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,range,0)
+    gl.activeTexture(gl.TEXTURE0)
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) {
+      this.releaseMaterials(gl)
+      this.directOnly = true
+    }
+  }
+
+  prepare(renderer) {
+    const {gl,viewRevision,detail,surface} = renderer
+    const {width,height,resolve} = surface
+    // At 1080p the three RGBA8 layers and 16-bit depth cost 28 MiB.
+    // Preserve per-sample coverage with MSAA and bound memory on 4K TVs.
+    if (resolve || !detail || renderer.recovery || this.directOnly || width*height>2457600) {
+      this.releaseMaterials(gl)
+      return
+    }
+    if (!this.materials) this.allocateMaterials(gl,width,height)
+    const cache = this.materials
+    if (!cache || (cache.view === viewRevision && cache.detail === detail)) return
+    gl.bindFramebuffer(gl.FRAMEBUFFER,cache.fb)
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.enable(gl.DEPTH_TEST)
+    this.mesh(renderer,true)
+    gl.disable(gl.DEPTH_TEST)
+    cache.view = viewRevision
+    cache.detail = detail
+  }
+
+  mesh(renderer,bake) {
     const {gl} = renderer
     gl.bindVertexArray(this.vao)
     renderer.use(this.close)
+    gl.uniform1i(this.close.bake,bake)
     gl.enable(gl.CULL_FACE)
     gl.drawElements(gl.TRIANGLES,this.foreground,gl.UNSIGNED_SHORT,0)
     gl.disable(gl.CULL_FACE)
     renderer.use(this.land)
-    gl.drawElements(gl.TRIANGLES,this.count-this.foreground,gl.UNSIGNED_SHORT,2*this.foreground)
+    gl.uniform1i(this.land.bake,bake)
+    const end = bake ? this.fixed : this.count
+    gl.drawElements(gl.TRIANGLES,end-this.foreground,gl.UNSIGNED_SHORT,2*this.foreground)
     gl.bindVertexArray(null)
+  }
+
+  draw(renderer) {
+    const {gl} = renderer
+    if (this.materials) {
+      renderer.use(this.relight)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+      // Live fronds still use their own geometry and depth test.
+      gl.bindVertexArray(this.vao)
+      renderer.use(this.land)
+      gl.uniform1i(this.land.bake,false)
+      gl.drawElements(gl.TRIANGLES,this.count-this.fixed,gl.UNSIGNED_SHORT,2*this.fixed)
+      gl.bindVertexArray(null)
+    } else this.mesh(renderer,false)
     // Render the distant tree line behind the clearing.
     renderer.use(this.sky)
     gl.drawArrays(gl.TRIANGLES,0,3)

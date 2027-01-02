@@ -339,6 +339,8 @@ export function campsite() {
     tube([x,ground(x,z)+.004,z],[a,ground(a,b)+.003,b],.006,bark,M.bark,4,.002,-1)
   }
 
+  const moving = []
+  indices = moving
   // Ferns made from paired, tapering leaflets. Flex increases towards
   // the end of a frond, where a small gust is easiest to see.
   for (const [x,z,size] of [[-1.86,-.28,.77],[1.78,-.79,.66],[-1.05,-1.86,.65],
@@ -387,6 +389,7 @@ export function campsite() {
       grid(1,2,M.foliage,green,(u,v)=>p(.021*(u-.5)*(1-.95*v),h*v-.012,lean*v*v))
     }
   }
+  indices = landscape
   // Bake contact falloff into the soil vertices. Small rocks and plants
   // retain a soft footprint even in shade without another shadow atlas.
   const start = vertices.length
@@ -407,10 +410,12 @@ export function campsite() {
     }
     vertices[i+6] = shade
   }
-  const combined = new Uint16Array(close.length+landscape.length)
+  const fixed = close.length+landscape.length
+  const combined = new Uint16Array(fixed+moving.length)
   combined.set(close)
   combined.set(landscape,close.length)
-  return {vertices:new Float32Array(vertices), indices:combined, foreground:close.length, casts}
+  combined.set(moving,fixed)
+  return {vertices:new Float32Array(vertices), indices:combined, foreground:close.length, casts, fixed}
 }
 
 // Bound all possible positions of the firelight in camp.js. A triangle

@@ -31,7 +31,7 @@ const slots = {
   exterior: 12, thermal: 13, roomHeight: 14, fir: 14, roomLight: 15, trail: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, mineral: 21, baseline: 22, activity: 23,
   travel: 24, deposits: 24, displayColor: 25, freshGas: 26, campDepth: 26, projectedWind: 27, profiles: 28, outlets: 29,
-  emberBed: 30, emberBase: 31
+  emberBed: 30, emberBase: 31, campLayers: 17, campRange: 19
 }
 
 function compile(gl, type, source) {
@@ -716,6 +716,7 @@ export class Renderer {
       this.color.release()
       this.color = null
     }
+    if (resized || mode === 'msaa') this.camp?.releaseMaterials(gl)
     if (resized || !!this.surface.resolve !== (mode === 'msaa')) {
       this.surface?.release(!resized)
       const flat = resized ? target(gl,w,h,false,gl.RGBA8) : this.surface.flat
@@ -1168,6 +1169,7 @@ export class Renderer {
     const crop = resolve && !this.tossing && !this.crossing &&
       this.scene !== 'evergreen' && hearthWindow(rays,lens,w,h,this.sections.axes)
     gl.viewport(0,0,w,h)
+    if (this.scene === 'evergreen') this.camp.prepare(this)
     gl.bindFramebuffer(gl.FRAMEBUFFER,surface.fb)
     this.drawWood(state,crop)
     if (crop) gl.disable(gl.SCISSOR_TEST)
