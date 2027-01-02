@@ -1189,6 +1189,50 @@ test('switching anti-aliasing releases attachments and reuses the fire simulatio
   assert.equal(buffers.size,0)
 })
 
+test('Evergreen reuses the MSAA mask and falls back to plain depth if it cannot attach', () => {
+  let failPacked = false, packed = false, attempts = 0, live = 0
+  const gl = new Proxy({
+    drawingBufferWidth:1920, drawingBufferHeight:1080,
+    FRAMEBUFFER_COMPLETE:1, DEPTH24_STENCIL8:2, DEPTH_COMPONENT16:3,
+    createFramebuffer() { return {} },
+    createRenderbuffer() {
+      live++
+      return {}
+    },
+    deleteRenderbuffer() { live-- },
+    renderbufferStorageMultisample(target,count,format) {
+      packed = format === this.DEPTH24_STENCIL8
+      if (packed) attempts++
+    },
+    checkFramebufferStatus() { return failPacked && packed ? 0 : 1 }
+  },{get(object,name) { return object[name] ?? (() => {}) }})
+  const settings = {...defaults,aa:'msaa'}
+  const r = new Renderer(gl,settings)
+  r.scene = 'evergreen'
+  r.samples = 4
+  r.stencilSamples = true
+  r.resize()
+  assert.equal(r.surface.stencil,true)
+  assert.equal(live,2)
+  const surface = r.surface
+  r.resize()
+  assert.equal(r.surface,surface)
+  r.scene = 'brick'
+  r.resize()
+  assert.equal(r.surface.stencil,false)
+  assert.equal(live,2)
+  failPacked = true
+  r.scene = 'evergreen'
+  r.resize()
+  assert.equal(r.surface.stencil,false)
+  assert.equal(r.smoothing,'4× MSAA')
+  assert.equal(live,2)
+  r.resize()
+  assert.equal(attempts,2)
+  r.surface.release()
+  assert.equal(live,0)
+})
+
 test('gas rounding advances once per transport step across all depth batches', () => {
   const values = []
   const gl = new Proxy({

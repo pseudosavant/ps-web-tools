@@ -107,6 +107,29 @@ test('Evergreen reuses only stationary materials for an unchanged view', () => {
   assert.equal(stored,5)
 })
 
+test('MSAA reuses the sample mask while relighting the surface every frame', () => {
+  const camp = Object.create(Evergreen.prototype)
+  let masks = 0, lights = 0
+  camp.allocateMaterials = () => { camp.materials = {} }
+  camp.coverage = () => { masks++ }
+  camp.mesh = () => {}
+  camp.relight = {}
+  const gl = {bindFramebuffer(){},clear(){},enable(){},disable(){},drawArrays(){},
+    activeTexture(){},bindTexture(){}}
+  const surface = {width:1920,height:1080,resolve:{},stencil:true}
+  const renderer = {gl,surface,viewRevision:1,detail:0,use(pass) {
+    assert.equal(pass,camp.relight)
+    lights++
+  }}
+  for (const view of [1,1,1,2,3,3,3]) {
+    renderer.viewRevision = view
+    camp.beginFrame(renderer)
+    camp.prepare(renderer)
+  }
+  assert.equal(masks,2)
+  assert.equal(lights,5)
+})
+
 test('the indexed camp mesh fits in 16 bits and excludes the ground from the shadow casters', () => {
   const {vertices,indices,casts,foreground,fixed} = campsite()
   const count = vertices.length/12

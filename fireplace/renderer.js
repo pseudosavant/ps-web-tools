@@ -138,8 +138,8 @@ export function smoothingMode(settings, pixels, samples, limited = false) {
   // ceiling so a resolution cut never makes a new pass eligible.
   if (settings.aa === 'auto') {
     if (limited || pixels > 2304000 || settings.quality === 'performance') return 'off'
-    // Multisample depth would prevent reuse of the clearing's material
-    // layers. FXAA can smooth the final image with those layers intact.
+    // Outdoors, favor FXAA to avoid the multisample color and stencil
+    // allocation. Manual MSAA remains available at every resolution.
     if (settings.scene === 'evergreen') return 'fxaa'
   }
   return samples ? 'msaa' : 'fxaa'
@@ -147,7 +147,7 @@ export function smoothingMode(settings, pixels, samples, limited = false) {
 
 // Keep the resolved color texture through AA changes. Only the depth
 // buffer and multisample storage depend on the number of samples.
-function drawingSurface(gl, flat, samples) {
+function drawingSurface(gl, flat, samples, stencil = false) {
   const { width, height } = flat
   const fb = samples ? gl.createFramebuffer() : flat.fb
   gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
@@ -160,7 +160,8 @@ function drawingSurface(gl, flat, samples) {
     return buffer
   }
   const color = samples ? attach(gl.RGBA8,gl.COLOR_ATTACHMENT0) : null
-  const depth = attach(gl.DEPTH_COMPONENT16,gl.DEPTH_ATTACHMENT)
+  const depth = stencil ? attach(gl.DEPTH24_STENCIL8,gl.DEPTH_STENCIL_ATTACHMENT)
+    : attach(gl.DEPTH_COMPONENT16,gl.DEPTH_ATTACHMENT)
   function release(keepColor = false) {
     if (samples) {
       gl.deleteFramebuffer(fb)
@@ -175,12 +176,14 @@ function drawingSurface(gl, flat, samples) {
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
     if (samples) {
       release(true)
+      // A driver can advertise the depth format but reject the pair.
+      if (stencil) return drawingSurface(gl,flat,samples)
       return drawingSurface(gl,flat,0)
     }
     release()
     throw Error('Could not allocate surface depth')
   }
-  return {width,height,fb,resolve:samples ? flat.fb : null,tex:flat.tex,flat,release}
+  return {width,height,fb,stencil,resolve:samples ? flat.fb : null,tex:flat.tex,flat,release}
 }
 
 // The activity mask needs mips for conservative ray rejection. The other
@@ -448,6 +451,8 @@ export class Renderer {
     this.depthAttachment = [gl.DEPTH_ATTACHMENT]
     this.colorAttachment = [gl.COLOR_ATTACHMENT0]
     this.samples = this.recovery ? 0 : sampleCount(gl)
+    this.stencilSamples = this.samples && gl.getInternalformatParameter(
+      gl.RENDERBUFFER,gl.DEPTH24_STENCIL8,gl.SAMPLES)?.includes(this.samples)
     this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
     // Queue all the independent passes before the first blocking link
     // query. The browser can work on several shaders at the same time.
@@ -721,11 +726,16 @@ export class Renderer {
       this.color.release()
       this.color = null
     }
-    if (resized || !!this.surface.resolve !== (mode === 'msaa')) {
+    // The packed depth buffer preserves an edge mask between frames.
+    // Keep the cheaper direct path above the 1080p budget.
+    const stencil = !!(mode === 'msaa' && this.stencilSamples && this.scene === 'evergreen' &&
+      !this.camp?.directOnly && w*h <= 2200000)
+    if (resized || !!this.surface.resolve !== (mode === 'msaa') || !!this.surface.stencil !== stencil) {
       this.camp?.releaseMaterials(gl)
       this.surface?.release(!resized)
       const flat = resized ? target(gl,w,h,false,gl.RGBA8) : this.surface.flat
-      this.surface = drawingSurface(gl,flat,mode === 'msaa' ? this.samples : 0)
+      this.surface = drawingSurface(gl,flat,mode === 'msaa' ? this.samples : 0,stencil)
+      if (stencil && !this.surface.stencil) this.stencilSamples = false
       if (mode === 'msaa' && !this.surface.resolve) this.samples = 0
     }
     if (!this.surface.resolve && mode !== 'off' && !this.color) {
@@ -1179,8 +1189,9 @@ export class Renderer {
     this.drawWood(state,crop)
     if (crop) gl.disable(gl.SCISSOR_TEST)
     if (this.crossing) this.mouse.draw(this,this.crossing)
-    // Surface alpha already contains optical depth for the later passes.
-    gl.invalidateFramebuffer(gl.FRAMEBUFFER,this.depthAttachment)
+    // The packed depth attachment shares storage with the persistent
+    // stencil mask. Keep it until the next frame clears depth alone.
+    if (!surface.stencil) gl.invalidateFramebuffer(gl.FRAMEBUFFER,this.depthAttachment)
     if (resolve) {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolve)
       gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)

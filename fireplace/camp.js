@@ -622,6 +622,31 @@ const store = `
     return;
   }`
 
+// Mark samples that agree with the center of the cached pixel.
+// Allow for the depth slope across one pixel on a grazing surface.
+const classify = `
+uniform highp sampler2D campRange;
+uniform bool compareCenter;
+out vec4 result;
+void main() {
+  if (compareCenter) {
+    float center = texelFetch(campRange,ivec2(gl_FragCoord.xy),0).r;
+    float tolerance = .001+.94*fwidth(gl_FragCoord.z);
+    if (center==1. || abs(center-gl_FragCoord.z)>tolerance) discard;
+  }
+  result = vec4(0.);
+}`
+
+const copySample = `
+uniform highp sampler2D campRange;
+uniform sampler2D solids;
+out vec4 result;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  result = texelFetch(solids,p,0);
+  gl_FragDepth = texelFetch(campRange,p,0).r;
+}`
+
 const relightVertex = light + `
 out vec2 uv;
 flat out vec4 lamp;
@@ -787,6 +812,8 @@ export class Evergreen {
     this.cast = program(gl,shadowVertex,'void main() {}')
     this.land = program(gl,surfaceVertex,surface(false))
     this.close = program(gl,surfaceVertex,surface(true))
+    this.copy = program(gl,skyVertex,copySample)
+    this.classify = program(gl,surfaceVertex,classify)
     this.relight = program(gl,relightVertex,relight)
     this.sky = program(gl,skyVertex,backdrop)
     this.starlight = program(gl,starVertex,starlight)
@@ -994,10 +1021,9 @@ export class Evergreen {
     this.cached = false
     const {width,height,resolve} = surface
     // At 1080p the three RGBA8 layers and 16-bit depth cost 28 MiB.
-    // Preserve per-sample coverage with MSAA and bound memory on 4K TVs.
-    // Even the lightest simulation benefits from reusing the fixed
-    // geometry. Rebuild on detail changes for the matching relief.
-    if (resolve || renderer.recovery || this.directOnly || width*height>2457600) {
+    // All three presets reuse these layers. MSAA needs an additional
+    // stencil mask so that samples on silhouettes keep their own color.
+    if ((resolve && !surface.stencil) || renderer.recovery || this.directOnly || width*height>2457600) {
       this.releaseMaterials(gl)
       return
     }
@@ -1012,6 +1038,21 @@ export class Evergreen {
 
   prepare(renderer) {
     if (!this.cached) return
+    this.storeMaterials(renderer)
+    if (renderer.surface.stencil) {
+      // The resolve texture is free until the last blit. Temporarily
+      // use it for the lit interior so lighting runs once per pixel.
+      const {gl,surface} = renderer
+      gl.bindFramebuffer(gl.FRAMEBUFFER,surface.resolve)
+      renderer.use(this.relight)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+      gl.activeTexture(gl.TEXTURE6)
+      gl.bindTexture(gl.TEXTURE_2D,surface.tex)
+      gl.activeTexture(gl.TEXTURE0)
+    }
+  }
+
+  storeMaterials(renderer) {
     const {gl,viewRevision,detail} = renderer
     const cache = this.materials
     if (cache.view === viewRevision && cache.detail === detail) return
@@ -1019,12 +1060,41 @@ export class Evergreen {
     gl.clear(gl.DEPTH_BUFFER_BIT)
     gl.enable(gl.DEPTH_TEST)
     this.mesh(renderer,true)
+    if (renderer.surface.stencil) this.coverage(renderer)
     gl.disable(gl.DEPTH_TEST)
     cache.view = viewRevision
     cache.detail = detail
   }
 
-  mesh(renderer,bake) {
+  // The first pass marks every visible static sample as an edge (1).
+  // Only the nearest triangle can promote a sample to cached (2) on
+  // the second pass. Sky stays at zero. Neither pass touches color.
+  coverage(renderer) {
+    const {gl,surface} = renderer
+    gl.bindFramebuffer(gl.FRAMEBUFFER,surface.fb)
+    gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT)
+    gl.colorMask(false,false,false,false)
+    gl.bindVertexArray(this.vao)
+    renderer.use(this.classify)
+    gl.enable(gl.STENCIL_TEST)
+    gl.stencilOp(gl.KEEP,gl.KEEP,gl.REPLACE)
+    for (let pass=0;pass<2;pass++) {
+      gl.stencilFunc(gl.ALWAYS,pass+1,3)
+      if (pass) gl.depthFunc(gl.EQUAL)
+      gl.uniform1i(this.classify.compareCenter,pass)
+      gl.enable(gl.CULL_FACE)
+      gl.drawElements(gl.TRIANGLES,this.foreground,gl.UNSIGNED_SHORT,0)
+      gl.disable(gl.CULL_FACE)
+      gl.drawElements(gl.TRIANGLES,this.fixed-this.foreground,gl.UNSIGNED_SHORT,this.foreground*2)
+    }
+    gl.bindVertexArray(null)
+    gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP)
+    gl.disable(gl.STENCIL_TEST)
+    gl.depthFunc(gl.LESS)
+    gl.colorMask(true,true,true,true)
+  }
+
+  mesh(renderer,bake,end = this.fixed) {
     const {gl} = renderer
     gl.bindVertexArray(this.vao)
     renderer.use(this.close)
@@ -1034,7 +1104,6 @@ export class Evergreen {
     gl.disable(gl.CULL_FACE)
     renderer.use(this.land)
     gl.uniform1i(this.land.bake,bake)
-    const end = bake ? this.fixed : this.count
     gl.drawElements(gl.TRIANGLES,end-this.foreground,gl.UNSIGNED_SHORT,2*this.foreground)
     gl.bindVertexArray(null)
   }
@@ -1042,15 +1111,27 @@ export class Evergreen {
   draw(renderer) {
     const {gl} = renderer
     if (this.cached) {
-      renderer.use(this.relight)
-      gl.drawArrays(gl.TRIANGLES,0,3)
+      if (renderer.surface.stencil) {
+        gl.enable(gl.STENCIL_TEST)
+        // Only edge samples need the full geometry shader. The stencil
+        // remains valid while the wood, plants and light move.
+        gl.stencilFunc(gl.EQUAL,1,3)
+        this.mesh(renderer,false)
+        gl.stencilFunc(gl.EQUAL,2,3)
+        renderer.use(this.copy)
+        gl.drawArrays(gl.TRIANGLES,0,3)
+        gl.disable(gl.STENCIL_TEST)
+      } else {
+        renderer.use(this.relight)
+        gl.drawArrays(gl.TRIANGLES,0,3)
+      }
       // Live fronds still use their own geometry and depth test.
       gl.bindVertexArray(this.vao)
       renderer.use(this.land)
       gl.uniform1i(this.land.bake,false)
       gl.drawElements(gl.TRIANGLES,this.count-this.fixed,gl.UNSIGNED_SHORT,2*this.fixed)
       gl.bindVertexArray(null)
-    } else this.mesh(renderer,false)
+    } else this.mesh(renderer,false,this.count)
     // Render the distant tree line behind the clearing.
     renderer.use(this.sky)
     gl.drawArrays(gl.TRIANGLES,0,3)
