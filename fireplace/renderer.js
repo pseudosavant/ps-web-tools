@@ -474,13 +474,19 @@ export class Renderer {
     for (let i=0;i<5;i++) {
       const img = loaded[i]
       gl.activeTexture(i === 4 ? gl.TEXTURE12 : gl.TEXTURE2 + i)
-      const handle = texture(gl)
+      const handle = texture(gl,false,i !== 0)
+      if (i === 0) {
+        // The coating pass only reads green at level zero. Discard the
+        // temporary image as soon as the packed charcoal is ready.
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,gl.RG,gl.UNSIGNED_BYTE,img)
+        this.makeCharcoal(handle,img)
+        continue
+      }
       if (i === 1) this.timber = handle
       if (i === 2) this.clinker = handle
       if (i === 3) this.surround = handle
       if (i === 4) this.exterior = handle
       if (img) this.upload(img)
-      if (i === 0) this.makeCharcoal(handle,img)
     }
     gl.activeTexture(gl.TEXTURE31)
     texture(gl,false,false)
@@ -700,9 +706,11 @@ export class Renderer {
       this.flow = target(gl,w,h,false,format)
       gl.clearBufferfv(gl.COLOR,0,new Float32Array(4).fill(128/255))
       gl.activeTexture(gl.TEXTURE19)
-      this.gas = gasVolume(gl,detail)
-      this.fresh = gasVolume(gl,detail)
+      // Transport writes every slice of the destination. A live quality
+      // switch fills the source with the previous gas before sampling it.
       this.transferred = !!previous && !this.warm
+      this.gas = gasVolume(gl,detail,!this.transferred)
+      this.fresh = gasVolume(gl,detail,false)
       if (this.transferred) this.transferFire(previous,gas)
       previous?.release()
       gas?.release()

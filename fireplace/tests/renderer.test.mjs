@@ -617,6 +617,23 @@ test('each wind solve finishes with one gradient draw into the live velocity fie
   }
 })
 
+test('only cold gas sources need clearing before the first transport step', () => {
+  let clears = 0
+  const gl = new Proxy({
+    FRAMEBUFFER_COMPLETE:1, checkFramebufferStatus:()=>1, clear() { clears++ }
+  },{get:(o,k)=>o[k]??(()=>{})})
+  for (const [detail] of grids.entries()) {
+    clears = 0
+    const source = gasVolume(gl,detail)
+    assert.equal(clears,source.depth/4)
+    const destination = gasVolume(gl,detail,false)
+    assert.equal(clears,source.depth/4)
+    assert.equal(destination.targets.length,source.targets.length)
+    source.release()
+    destination.release()
+  }
+})
+
 test('each four-plane gas draw fits the same four sampled wind rows', () => {
   // Check the sample pairs used by the transport shader on every preset.
   const gl = new Proxy({FRAMEBUFFER_COMPLETE:1,checkFramebufferStatus:()=>1},{get:(o,k)=>o[k]??(()=>{})})

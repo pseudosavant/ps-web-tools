@@ -374,7 +374,7 @@ void main() {
   d = textureLod(gases,vec3(uv,centers.w),0.);
 }`
 
-export function gasVolume(gl,detail) {
+export function gasVolume(gl,detail,clear = true) {
   const [width,height,depth] = [[96,64,16],[160,112,24],[208,144,32]][detail]
   const tex = gl.createTexture()
   gl.bindTexture(gl.TEXTURE_3D,tex)
@@ -397,7 +397,7 @@ export function gasVolume(gl,detail) {
       gl.deleteTexture(tex)
       throw Error('Unable to allocate the gas volume')
     }
-    gl.clear(gl.COLOR_BUFFER_BIT)
+    if (clear) gl.clear(gl.COLOR_BUFFER_BIT)
   }
   return {width,height,depth,tex,targets,release(){
     for (const fb of targets) gl.deleteFramebuffer(fb)
