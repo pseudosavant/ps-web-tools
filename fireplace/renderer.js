@@ -599,10 +599,38 @@ export class Renderer {
     gl.generateMipmap(gl.TEXTURE_2D)
   }
 
-  async changeScene() {
-    const id = ++this.loadId
+  cancelSceneLoad() {
+    this.loadId++
+    clearTimeout(this.sceneTimer)
     this.pendingImages?.release()
     this.pendingImages = null
+  }
+
+  requestScene(now) {
+    const name = this.settings.scene
+    if (name === 'toy' || this.requested === 'toy' || this.scene === 'toy') {
+      // Swapping Blocks and a masonry room retires tens of MiB of
+      // textures. A driver can still be drawing from several old sets
+      // when the controller cycles back. Keep the first round trip
+      // immediate, then wait for the last selection of a rapid burst.
+      const burst = now - this.previousSwap < 1500
+      this.previousSwap = this.lastSwap
+      this.lastSwap = now
+      if (burst && name !== this.scene) {
+        this.cancelSceneLoad()
+        this.requested = name
+        this.sceneTimer = setTimeout(() => {
+          if (this.settings.scene === name && !this.gl.isContextLost()) this.changeScene()
+        },650)
+        return
+      }
+    }
+    this.changeScene()
+  }
+
+  async changeScene() {
+    this.cancelSceneLoad()
+    const id = this.loadId
     const name = this.requested = this.settings.scene
     if (name === this.scene) return
     const gl = this.gl
@@ -1147,7 +1175,7 @@ export class Renderer {
     const { gl, settings, env } = this
     if (gl.isContextLost()) return
     this.dirty = false
-    if (settings.scene !== this.requested) this.changeScene()
+    if (settings.scene !== this.requested) this.requestScene(performance.now())
     this.resize()
     this.time += dt
     const now = this.time

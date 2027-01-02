@@ -38,6 +38,46 @@ test('the startup passes link together and report a failed shader before drawing
   await assert.rejects(r.init(),/shader error[\s\S]*link error/)
 })
 
+test('rapid Blocks round trips cancel transient selections and honor the last one', t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const settings = {...defaults}
+  const r = new Renderer({isContextLost:()=>false},settings)
+  r.scene = r.requested = 'brick'
+  const shown = []
+  r.changeScene = () => {
+    r.cancelSceneLoad()
+    if (settings.scene !== r.scene) shown.push(settings.scene)
+    r.scene = r.requested = settings.scene
+  }
+  let now = 0
+  function select(name, after) {
+    now += after
+    t.mock.timers.tick(after)
+    settings.scene = name
+    r.requestScene(now)
+  }
+  select('toy',0)
+  select('stove',280)
+  assert.deepEqual(shown,['toy','stove'])
+  for (let i=0; i<4; i++) {
+    select('toy',300)
+    select('stove',300)
+  }
+  assert.deepEqual(shown,['toy','stove'])
+  select('toy',600)
+  t.mock.timers.tick(649)
+  assert.equal(r.scene,'stove')
+  t.mock.timers.tick(1)
+  assert.deepEqual(shown,['toy','stove','toy'])
+  select('brick',2000)
+  assert.equal(r.scene,'brick')
+  select('toy',120)
+  select('stone',120)
+  r.cancelSceneLoad()
+  t.mock.timers.tick(1000)
+  assert.equal(r.scene,'toy')
+})
+
 test('stale and failed image loads preserve the last displayed hearth and allow retry', async t => {
   const loads = {}
   const original = globalThis.Image

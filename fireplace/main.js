@@ -261,7 +261,7 @@ function interrupt() {
   ++generation
   clearTimeout(recovery)
   lost = true
-  renderer?.pendingImages?.release()
+  renderer?.cancelSceneLoad()
   sound.suspend()
   allowSleep()
   document.getElementById('ui').hidden = true
