@@ -356,6 +356,7 @@ export class Renderer {
     this.sceneFailed = sceneFailed
     this.time = 1 + Math.random() * 100
     this.lens = new Float32Array(4)
+    this.viewRevision = 0
     this.rays = new Int32Array(4)
     this.lists = new Int32Array(64)
     this.boxes = new Float32Array(128)
@@ -699,7 +700,17 @@ export class Renderer {
       this.activity = gasProjection(gl,this.gas.width/2,this.gas.height/2)
     }
     if (this.scene !== 'toy') this.relief?.update(gl,this.scene,rooms[this.scene],this.recovery ? 'performance' : this.quality)
-    this.opening = frame(this.lens,this.plate,w,h,settings,this.scene || settings.scene)
+    const scene = this.scene || settings.scene
+    const {zoom,frameX,frameY} = settings
+    if (resized || this.viewScene !== scene || this.zoom !== zoom ||
+        this.frameX !== frameX || this.frameY !== frameY) {
+      this.viewScene = scene
+      this.zoom = zoom
+      this.frameX = frameX
+      this.frameY = frameY
+      this.opening = frame(this.lens,this.plate,w,h,settings,scene)
+      this.viewRevision++
+    }
     // Match the expensive optical integration to the fire's projected
     // height. Keep the full gas grid and all depth samples at every scale.
     // Five rows give exactly eight columns, even during a slow pinch.
@@ -757,6 +768,16 @@ export class Renderer {
     }
     for (const i of this.order) {
       const { drop, flight, age, order, visibility, heat, fuel, seed } = logs[i]
+      const out = endpoints[i], k = i * 4
+      // A queued or spent log has no contacts. Clear both halves so
+      // neither the gas solver nor a later refill sees a stale fragment.
+      if (!visibility) {
+        out[3] = sections.axes[i][3] = sections.axes[i+pile.length][3] = 0
+        sections.cuts[i] = 1
+        source[k+3] = 0
+        if (blocks && this.toy.jointHeat) this.toy.jointHeat[i] = 0
+        continue
+      }
       const settle = blocks ? logs[i].blockSettle : logs[i].settle
       if (blocks && this.toy.jointHeat) {
         const delta = fuel-logs[i].joint
@@ -764,7 +785,6 @@ export class Renderer {
         this.toy.jointHeat[i] = heat*warm*warm*(3-2*warm)
       }
       const [x0,y0,z0,x1,y1,z1,r] = (blocks ? this.toy.pile : pile)[i]
-      const out = endpoints[i]
       const wobble = (seed - .5) * .043
       const scale = blocks ? 1 : logs[i].thickness * (.67 + .33 * Math.sqrt(fuel))
       const remaining = Math.sqrt(visibility)
@@ -796,7 +816,7 @@ export class Renderer {
       if (!blocks) sections.supports.setWood(this.profiles,sections.axes,i,logs[i].char)
       sections.supports.fit(out,sections.beneath,count,tilt)
       let pivot = sections.supports.pivot
-      if (visibility && flight && age < flight+.16) {
+      if (flight && age < flight+.16) {
         if (drop) this.tossing = true
         else {
           // Two supports can trade places as the highest point. Keep the
@@ -810,14 +830,13 @@ export class Renderer {
       }
       // Placing a broken log can fit its halves again. Keep the
       // original contact for sparks before the next fit changes it.
-      const k = i * 4
       source[k] = pivot
       source[k + 1] = seed
       source[k + 2] = settle
       // Once the fuel is spent, the charcoal shortens as it loses
       // thickness. Keep a nonzero axis for the last visible sliver.
       const length = !blocks && fuel === 0 ? .1+.9*remaining : 1
-      count = sections.place(i,out,tilt,count,settle,visibility > 0 && !drop,length)
+      count = sections.place(i,out,tilt,count,settle,!drop,length)
       source[k + 3] = heat * (blocks ? this.toy.sources[i] : sources[i]) * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
     }
   }
@@ -849,16 +868,24 @@ export class Renderer {
     const gl = this.gl
     gl.useProgram(pass.handle)
     if (pass.env) gl.uniform4fv(pass.env, this.env)
-    if (pass.lens) gl.uniform4fv(pass.lens, this.lens)
-    if (pass.plate) gl.uniform4fv(pass.plate,this.plate)
-    if (pass.opening) gl.uniform1f(pass.opening,this.opening)
-    if (pass.lining) gl.uniform1f(pass.lining,rooms[this.scene].lining)
-    if (pass.polish) gl.uniform1f(pass.polish,rooms[this.scene].sheen)
-    if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
-    if (pass.blocks) gl.uniform1i(pass.blocks,this.scene === 'toy')
-    if (pass.detail) gl.uniform1i(pass.detail, this.detail)
+    // WebGL keeps uniforms with the program, even while another program
+    // draws. A pass that sat out a room or quality change catches up on use.
+    if (pass.viewRevision !== this.viewRevision) {
+      pass.viewRevision = this.viewRevision
+      if (pass.lens) gl.uniform4fv(pass.lens,this.lens)
+      if (pass.plate) gl.uniform4fv(pass.plate,this.plate)
+      if (pass.opening) gl.uniform1f(pass.opening,this.opening)
+      if (pass.lining) gl.uniform1f(pass.lining,rooms[this.scene].lining)
+      if (pass.polish) gl.uniform1f(pass.polish,rooms[this.scene].sheen)
+      if (pass.arch) gl.uniform1f(pass.arch,rooms[this.scene].arch / rooms[this.scene].unit)
+      if (pass.blocks) gl.uniform1i(pass.blocks,this.scene === 'toy')
+    }
+    if (pass.gridDetail !== this.detail) {
+      pass.gridDetail = this.detail
+      if (pass.detail) gl.uniform1i(pass.detail,this.detail)
+      if (pass.cells) gl.uniform3fv(pass.cells,grids[this.detail])
+    }
     if (pass.smokeAmount) gl.uniform1f(pass.smokeAmount,(this.settings.smoke ?? 50)/35)
-    if (pass.cells) gl.uniform3fv(pass.cells,grids[this.detail])
     if (pass.cuts) gl.uniform1fv(pass.cuts,this.sections.cuts)
     if (pass.coverage) gl.uniform1f(pass.coverage,this.coverage)
   }

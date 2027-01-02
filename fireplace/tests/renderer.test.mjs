@@ -908,6 +908,57 @@ test('automatic edge smoothing respects the resolution budget and explicit prefe
   assert.equal(smoothingMode({...defaults,aa:'msaa'},tv,0),'fxaa')
 })
 
+test('camera and grid uniforms refresh on demand even when a pass sat out a scene', () => {
+  const writes = []
+  const gl = new Proxy({
+    FRAMEBUFFER_COMPLETE:1, drawingBufferWidth:1280, drawingBufferHeight:720,
+    checkFramebufferStatus: () => 1,
+    uniform4fv: (key,value) => writes.push([key,...value]),
+    uniform1i: (key,value) => writes.push([key,value]),
+    uniform3fv: (key,value) => writes.push([key,...value])
+  },{get(object,name) { return object[name] ?? (() => {}) }})
+  const settings = {...defaults,aa:'off'}
+  const r = new Renderer(gl,settings)
+  const pass = {lens:'view',blocks:'plastic',detail:'level',cells:'grid',env:'time'}
+  function draw(program = pass) {
+    r.resize()
+    writes.length = 0
+    r.use(program)
+    return writes.map(row=>row[0])
+  }
+  r.scene = 'brick'
+  assert.deepEqual(draw(),['time','view','plastic','level','grid'])
+  assert.deepEqual(draw(),['time'])
+  for (const [key,value] of [['zoom',190],['frameX',18],['frameY',46]]) {
+    settings[key] = value
+    assert.deepEqual(draw(),['time','view','plastic'])
+    assert.deepEqual(writes[1].slice(1),Array.from(r.lens))
+  }
+  gl.drawingBufferWidth = 980
+  assert.deepEqual(draw(),['time','view','plastic'])
+  r.scene = 'toy'
+  settings.quality = 'quality'
+  draw({lens:'other'})
+  assert.deepEqual(draw(),['time','view','plastic','level','grid'])
+  assert.equal(writes[2][1],true)
+  assert.equal(writes[3][1],2)
+  assert.deepEqual(draw(),['time'])
+})
+
+test('empty slots no longer fit supports and clear both pieces after a split', () => {
+  const r = new Renderer(null,defaults)
+  const fire = new Fire(undefined,()=>.5)
+  fire.logs[1].settle = .76
+  r.position(fire)
+  assert.ok(r.sections.axes[8][3] > 0)
+  for (const log of fire.logs) log.visibility = 0
+  r.woodSupports.fit = () => assert.fail('empty slot fitted')
+  r.position(fire)
+  assert.ok(r.sections.axes.every(a=>a[3] === 0))
+  assert.ok(r.sections.cuts.every(u=>u === 1))
+  assert.ok(r.endpoints.every((a,i)=>a[3] === 0 && r.source[i*4+3] === 0))
+})
+
 test('switching anti-aliasing releases attachments and reuses the fire simulation', () => {
   const buffers = new Set()
   const gl = new Proxy({

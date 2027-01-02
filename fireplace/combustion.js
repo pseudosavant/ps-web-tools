@@ -138,6 +138,9 @@ export class Combustion {
     // A thin skin can scorch against a hot neighbour long before the
     // new log has lost an appreciable fraction of its mass.
     const scorch = 0.73 * log.heat * ease(clamp((log.burnAge - 1) / 43))
+    // These inputs stay fixed across all 720 surface cells. Read them
+    // before updating the thermal fields in the inner loops.
+    const level = log.heat, boost = fire.boost, radius = a[3]
     const offset = 2731 * log.seed + 83 * i
     const t = this.time
     const conduction = warm * (1 - warm)
@@ -151,7 +154,7 @@ export class Combustion {
       const px = a[0] + f * ax, py = a[1] + f * ay, pz = a[2] + f * az
       // Project the closest point on each neighbouring log once per
       // column. Only the side facing that log receives its radiant heat.
-      flux.fill(0)
+      for (let j = 0; j < RING; j++) flux[j] = 0
       for (let n = 0; n < sourceCount; n++) {
         const {axis: b, heat: source, bx, by, bz, square} = sources[n]
         if (a === b) continue
@@ -159,11 +162,11 @@ export class Combustion {
         const v = clamp(-(bx * dx + by * dy + bz * dz) / square)
         const rx = dx + bx * v, ry = dy + by * v, rz = dz + bz * v
         const distance = Math.sqrt(rx * rx + ry * ry + rz * rz)
-        const gap = Math.max(b[3], distance - a[3])
+        const gap = Math.max(b[3], distance - radius)
         const power = source * (b[3] / gap) ** 2 / gap
         const vertical = ux * rx + uy * ry + uz * rz, forward = fx * rx + fz * rz
         for (let j = 0; j < RING; j++) {
-          flux[j] += power * Math.max(0, up[j] * vertical + front[j] * forward - a[3])
+          flux[j] += power * Math.max(0, up[j] * vertical + front[j] * forward - radius)
         }
       }
 
@@ -180,8 +183,8 @@ export class Combustion {
           gas * (0.45 + 0.34 * facing) + 0.47 * flux[j])
         if (fresh) grain[k] = sample(offset + u * 7, j * 4 / RING, 4)
         const fibre = grain[k]
-        const target = clamp(log.heat * (0.4 + 0.59 * exposure + 0.11 * log.char +
-          0.14 * fibre + 0.075 * pulse + 0.15 * fire.boost))
+        const target = clamp(level * (0.4 + 0.59 * exposure + 0.11 * c +
+          0.14 * fibre + 0.075 * pulse + 0.15 * boost))
         // Conduct heat primarily along the grain. Use the previous field
         // for every sample, so diffusion has no preferred travel direction.
         const across = temperature[j ? k - W : k + W * (RING - 1)] +
@@ -198,7 +201,7 @@ export class Combustion {
         const index = 4 * k
         const depth = Math.max(fresh ? 0 : data[index + 1], quantize(char))
         const dust = ease(clamp((depth - 136) / 106)) * clamp(dustWeight[j] -
-          0.21 * fibre - 0.38 * heat - 0.66 * fire.boost)
+          0.21 * fibre - 0.38 * heat - 0.66 * boost)
         ash[k] = mix(ash[k], dust, dust > ash[k] ? deposit : shed)
         data[index] = quantize(heat)
         data[index + 1] = depth
