@@ -896,8 +896,12 @@ test('automatic edge smoothing respects the resolution budget and explicit prefe
   const tv = 1920*1080
   assert.equal(smoothingMode(defaults,tv,4),'msaa')
   assert.equal(smoothingMode(defaults,tv,0),'fxaa')
-  assert.equal(smoothingMode(defaults,4*tv,4),'fxaa')
-  assert.equal(smoothingMode({...defaults,quality:'performance'},tv,4),'fxaa')
+  assert.equal(smoothingMode(defaults,4*tv,4),'off')
+  assert.equal(smoothingMode({...defaults,quality:'quality'},2868*1320,0),'off')
+  assert.equal(smoothingMode({...defaults,quality:'performance'},tv,4),'off')
+  assert.equal(smoothingMode(defaults,tv,4,true),'off')
+  assert.equal(smoothingMode({...defaults,aa:'fxaa'},4*tv,4,true),'fxaa')
+  assert.equal(smoothingMode({...defaults,aa:'msaa'},tv,4,true),'msaa')
   assert.equal(smoothingMode({...defaults,aa:'off'},tv,4),'off')
   assert.equal(smoothingMode({...defaults,aa:'fxaa'},tv,4),'fxaa')
   assert.equal(smoothingMode({...defaults,aa:'msaa'},4*tv,4),'msaa')
@@ -927,6 +931,10 @@ test('switching anti-aliasing releases attachments and reuses the fire simulatio
   r.pixelCeiling = 3840*2160
   r.resize()
   assert.equal(buffers.size,1)
+  assert.equal(r.smoothing,'off')
+  assert.ok(!r.color)
+  settings.aa = 'fxaa'
+  r.resize()
   assert.ok(r.color)
   settings.aa = 'off'
   r.resize()

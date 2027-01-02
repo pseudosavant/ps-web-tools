@@ -405,7 +405,8 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
       const dpr = devicePixelRatio || 1
       const [w,h] = dimensions(innerWidth,innerHeight,dpr,settings.scale,status.maxSide)
       setText(find('#scale-help'), settings.auto ? `Up to ${w} × ${h} in this browser.` : `Fixed at ${w} × ${h} in this browser.`)
-      setText(find('#aa-help'), status.smoothing === 'off' ? 'Edge smoothing is off.'
+      setText(find('#aa-help'), status.smoothing === 'off' ? (settings.aa === 'auto'
+        ? 'Auto has smoothing off to prioritize frame rate and resolution.' : 'Edge smoothing is off.')
         : status.smoothing === 'fxaa' ? (settings.aa === 'msaa' ? 'MSAA unavailable. Using FXAA.' : 'FXAA smooths edges with less memory.')
         : `${status.smoothing} smooths the edges of solid objects.`)
     }

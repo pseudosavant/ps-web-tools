@@ -131,6 +131,35 @@ test('pixel count, DPR and independent adaptive limits', () => {
   assert.equal(controller.scale,75)
 })
 
+test('Auto spends smoothing before pixels and leaves saved settings alone', () => {
+  for (const smoothing of ['fxaa','4× MSAA']) {
+    for (const auto of [true,false]) {
+      const r = new Resolution({...defaults,auto})
+      for (const fps of [20,60,31,60,40]) assert.equal(r.sample(fps,smoothing),false)
+      assert.ok(r.sample(40,smoothing))
+      assert.ok(r.aaLimited)
+      assert.equal(r.scale,100)
+      assert.equal(r.settings.aa,'auto')
+      assert.equal(r.sample(24,'off'),false)
+      for (let i=0; i<90; i++) assert.equal(r.sample(60,'off'),false)
+      assert.ok(r.aaLimited)
+      assert.equal(r.sample(30,'off'),auto)
+      assert.equal(r.scale < 100,auto)
+      r.reset()
+      assert.equal(r.aaLimited,false)
+    }
+  }
+})
+
+test('forced smoothing never yields to adaptive resolution', () => {
+  for (const aa of ['fxaa','msaa']) {
+    const r = new Resolution({...defaults,aa})
+    for (let i=0; i<4; i++) r.sample(40,aa)
+    assert.equal(r.aaLimited,false)
+    assert.ok(r.scale < 100)
+  }
+})
+
 test('adaptive sizing tolerates a single hitch and backs off after a failed increase', () => {
   const r = new Resolution({...defaults})
   const run = (seconds,fps) => {

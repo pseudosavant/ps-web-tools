@@ -114,6 +114,8 @@ export class Resolution {
 
   reset() {
     this.scale = this.settings.scale
+    this.aaLimited = false
+    this.aaSlow = 0
     this.good = this.slow = this.trial = 0
     this.wait = 9
     this.cooldown = 1
@@ -123,12 +125,24 @@ export class Resolution {
   // Sample once per second. React to large drops immediately and give
   // smaller dips time to resolve. A failed probe returns to the last
   // stable size, then waits longer before spending more pixels again.
-  sample(fps) {
-    if (!this.settings.auto) return false
+  sample(fps, smoothing = 'off') {
     if (this.cooldown > 0) {
       this.cooldown--
       return false
     }
+    // Give Auto its own frame budget, even with a fixed pixel count.
+    // Recheck at the same size without AA before considering any cuts.
+    // Latch the decision until a graphics change to avoid reallocating
+    // large buffers every time the frame rate recovers.
+    if (this.settings.aa === 'auto' && !this.aaLimited && smoothing !== 'off') {
+      this.aaSlow = fps < 56 ? this.aaSlow + 1 : 0
+      if (this.aaSlow < 2) return false
+      this.aaLimited = true
+      this.cooldown = 1
+      return true
+    }
+    this.aaSlow = 0
+    if (!this.settings.auto) return false
     const previous = this.scale
     // A TV or browser can cap presentation below 60 Hz. If two pixel
     // reductions buy no extra frames, restore the sharper picture. Retry

@@ -123,13 +123,13 @@ export function sampleCount(gl) {
   return [4,2].find(n => color.includes(n) && depth.includes(n)) || 0
 }
 
-export function smoothingMode(settings, pixels, samples) {
+export function smoothingMode(settings, pixels, samples, limited = false) {
   if (settings.aa === 'off') return 'off'
-  if (!samples || settings.aa === 'fxaa') return 'fxaa'
-  if (settings.aa === 'msaa') return 'msaa'
-  // Use the pixel ceiling so an adaptive resolution change never adds
-  // a more expensive pass while trying to relieve pressure on the GPU.
-  return settings.quality !== 'performance' && pixels <= 2304000 ? 'msaa' : 'fxaa'
+  if (settings.aa === 'fxaa') return 'fxaa'
+  // Spend spare GPU time on edges only at modest render sizes. Use the
+  // ceiling so a resolution cut never makes a new pass eligible.
+  if (settings.aa === 'auto' && (limited || pixels > 2304000 || settings.quality === 'performance')) return 'off'
+  return samples ? 'msaa' : 'fxaa'
 }
 
 function multisampleSurface(gl, width, height, samples) {
@@ -644,7 +644,7 @@ export class Renderer {
     const { gl, settings } = this
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight
     const resized = w !== this.surface?.width || h !== this.surface.height
-    const mode = smoothingMode(settings,this.pixelCeiling ?? w*h,this.samples)
+    const mode = smoothingMode(settings,this.pixelCeiling ?? w*h,this.samples,this.aaLimited || this.recovery)
     if (this.color && (mode !== 'fxaa' || w !== this.color.width || h !== this.color.height)) {
       this.color.release()
       this.color = null
