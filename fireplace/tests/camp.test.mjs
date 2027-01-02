@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { campPile, campsite, material, shadowFaces } from '../campsite.js'
+import { Evergreen } from '../camp.js'
 import { clearing, frame, spaceFor } from '../architecture.js'
 import { bedHeight, Supports } from '../geometry.js'
 import { Renderer } from '../renderer.js'
@@ -43,6 +44,15 @@ test('the indexed camp mesh fits in 16 bits and excludes the ground from the sha
     kinds.add(kind)
   }
   assert.deepEqual(kinds,new Set(Object.values(material)))
+  // Contact darkening stays in the terrain mesh and leaves the central
+  // part of the path unobstructed for the visitor.
+  let shaded = 0, clear = 0
+  for (let i=0;i<vertices.length;i+=12) {
+    if (vertices[i+11]!==material.ground || vertices[i+2]<.9) continue
+    if (vertices[i+6]<.6) shaded++
+    if (vertices[i+6]===1) clear++
+  }
+  assert.ok(shaded>0 && clear>shaded)
   const faces = shadowFaces({vertices,indices,casts})
   assert.ok(faces.reduce((n,f)=>n+f.length,0)<casts*3)
   const corners = faces.map(f=>new Set(f))
@@ -54,6 +64,32 @@ test('the indexed camp mesh fits in 16 bits and excludes the ground from the sha
       if (reach[face]>.2) assert.ok(corners[face].has(i))
     }
   }
+})
+
+test('Blocks can borrow the bark unit without forcing a second decode or losing the next indoor map', () => {
+  const camp = Object.create(Evergreen.prototype)
+  const uploads = [], freed = []
+  let bound
+  const gl = {
+    TEXTURE14:14, activeTexture(unit) { assert.equal(unit,14) },
+    createTexture:()=>({}), bindTexture(_,tex) { bound=tex },
+    texImage2D(...args) { uploads.push(args.at(-1)) },
+    texParameteri() {}, generateMipmap() {},
+    deleteTexture(tex) { freed.push(tex) }
+  }
+  const image = {}
+  camp.bindBark(gl,image)
+  const fir = bound
+  camp.release(gl,true)
+  bound = null
+  camp.bindBark(gl)
+  assert.equal(bound,fir)
+  assert.deepEqual(uploads,[image])
+  assert.deepEqual(freed,[])
+  camp.release(gl,false)
+  camp.release(gl,false)
+  assert.deepEqual(freed,[fir])
+  assert.equal(camp.bark,null)
 })
 
 test('outdoor wood rests on the coal bed and indoor wood regains the grate', () => {

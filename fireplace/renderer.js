@@ -28,9 +28,9 @@ const woodOrder = pile.map((_,i)=>i).sort((a,b)=>pile[b][2]+pile[b][5]-pile[a][2
 const slots = {
   field: 0, turbulence: 1, charcoal: 2, masonry: 2, blockers: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
-  exterior: 12, thermal: 13, roomHeight: 14, campDepth: 14, roomLight: 15, trail: 15, emitters: 16, flowField: 17,
+  exterior: 12, thermal: 13, roomHeight: 14, fir: 14, roomLight: 15, trail: 15, emitters: 16, flowField: 17,
   scatter: 18, gases: 19, opticsMap: 20, mineral: 21, toyContact: 21, baseline: 22, activity: 23,
-  travel: 24, deposits: 24, displayColor: 25, freshGas: 26, projectedWind: 27, profiles: 28, outlets: 29,
+  travel: 24, deposits: 24, displayColor: 25, freshGas: 26, campDepth: 26, projectedWind: 27, profiles: 28, outlets: 29,
   emberBed: 30, emberBase: 31
 }
 
@@ -246,8 +246,8 @@ function buffers(gl, vertices, indices, usage, split) {
   return { vao, data }
 }
 
-function sceneMaps(name) {
-  return name === 'evergreen' ? ['evergreen','duff'] : [name,name+'-wide']
+function sceneMaps(name,shared) {
+  return name === 'evergreen' ? ['evergreen','duff',...shared,'fir'] : [name,name+'-wide',...shared]
 }
 
 // Let the driver link all of the outdoor passes while the CPU builds the
@@ -422,7 +422,7 @@ export class Renderer {
   async init() {
     this.requested = this.scene = this.settings.scene
     const images = this.pendingImages = new RoomImages(this.scene === 'toy' ? ['char'] :
-      ['char','wood','coals',...sceneMaps(this.scene),'mineral'])
+      ['char','wood','coals',...sceneMaps(this.scene,['mineral'])])
     try {
       await this.initialize(images)
     } finally {
@@ -562,7 +562,7 @@ export class Renderer {
       this.toy = new ToyHearth(gl,program,target,this.settings.design)
     } else {
       if (camp) this.camp = buildCamp(gl,camp)
-      this.buildRoom(mineral)
+      this.buildRoom(mineral,loaded[6])
     }
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false,null,4)
@@ -591,7 +591,7 @@ export class Renderer {
     gl.deleteTexture(source)
   }
 
-  buildRoom(mineral) {
+  buildRoom(mineral,fir) {
     const gl = this.gl
     this.relief ??= new Relief(gl,this.reliefPasses,mineral)
     // The room and grate share this texture. Blocks reuses its slot
@@ -599,6 +599,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0+slots.mineral)
     gl.bindTexture(gl.TEXTURE_2D,this.relief.grain)
     if (this.scene === 'evergreen') {
+      this.camp.bindBark(gl,fir)
       this.loadedRoom = this.scene
       gl.activeTexture(gl.TEXTURE0)
       return
@@ -684,8 +685,7 @@ export class Renderer {
       if (name === 'toy') assets = await import('./toy.js')
       else if (reuse) assets = []
       else {
-        const names = sceneMaps(name)
-        if (!this.relief) names.push('mineral','wood','coals')
+        const names = sceneMaps(name,this.relief ? [] : ['mineral','wood','coals'])
         images = this.pendingImages = new RoomImages(names)
         const ready = await Promise.all([
           images.read(), name === 'evergreen' && !this.camp ? import('./camp.js') : null
@@ -695,7 +695,7 @@ export class Renderer {
       }
       if (id !== this.loadId || this.settings.scene !== name || this.requested !== name ||
           gl.isContextLost() || !gl.isTexture(this.surround)) return
-      if (name !== 'evergreen') this.camp?.release(gl)
+      if (name !== 'evergreen') this.camp?.release(gl,name === 'toy')
       if (name === 'toy') {
         this.relief?.release(gl)
         this.toy ??= new assets.ToyHearth(gl,program,target,this.settings.design)
@@ -726,7 +726,7 @@ export class Renderer {
         if (!reuse) this.upload(assets[1],replace)
       }
       this.scene = name
-      if (name !== 'toy') this.buildRoom(assets[2])
+      if (name !== 'toy') this.buildRoom(assets[2],name === 'evergreen' ? assets[assets.length-1] : null)
       this.dirty = true
     } catch {
       if (id !== this.loadId || this.requested !== name || gl.isContextLost()) return

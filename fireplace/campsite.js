@@ -28,7 +28,7 @@ const wood = [.67,.46,.27], bark = [.37,.27,.19]
 // transmission and motion of each surface.
 export const material = {
   ground:0, granite:1, timber:2, bark:3, metal:4, canvas:5, fly:6,
-  foliage:7, cut:8, ceramic:9, rope:10
+  foliage:7, cut:8, ceramic:9, rope:10, trunk:11, litter:12, pebble:13, grass:14
 }
 
 function local(x,z,turn) {
@@ -82,7 +82,7 @@ export function campsite() {
       const center = vertices.length/12
       const n = side ? axis : scale(axis,-1)
       const p = side ? b : a
-      const tint = cap === M.cut ? wood : color
+      const tint = cap === M.cut ? scale(wood,.94+.085*sin(13*p[0]+24*p[1])) : color
       vertex(p,n,tint,.5,.5,cap)
       for (let i=0;i<=sides;i++) {
         const angle = i*tau/sides
@@ -112,21 +112,24 @@ export function campsite() {
     }
   }
 
+  const contacts = []
   function stone(x,z,turn,rx,rz,height,small=false) {
     const point = local(x,z,turn)
+    const base = small ? ground(x,z)-soil : 0
+    if (small && z>.45) contacts.push([x,z,rx*1.85+.026])
     const shade = .32+.29*rand()
     const color = [shade,shade*(.83+.14*rand()),shade*(.72+.28*rand())]
     const lean = (rand()-.5)*.42, phase = rand()*tau
     const count = small ? 6 : 19
-    const rings = small ? [[.9,-.05],[.71,.75],[.16,1]] :
+    const rings = small ? [[1,-.62],[.81,.59],[0,1]] :
       [[.86,-.11],[1,.21],[.99,.51],[.83,.83],[.54,.97],[.23,1],[0,1]]
-    grid(count,rings.length-1,M.granite,color,(u,v)=>{
+    grid(count,rings.length-1,small ? M.pebble : M.granite,color,(u,v)=>{
       const [r,h] = rings[Math.round(v*(rings.length-1))]
       const a = u*tau
       const shape = 1+.113*sin(3*a+phase)+.074*cos(5*a+phase*3)+.058*sin(7*a+4*v)
       const corner = n => Math.sign(n)*Math.pow(Math.abs(n),.81+.16*sin(phase))
       const dx = r*corner(cos(a))*shape, dz = r*corner(sin(a))*shape
-      return point(rx*(dx+lean*v),height*(h+1.24*lean*dx+.107*r*sin(4*a+phase+5*v)),rz*dz)
+      return point(rx*(dx+lean*v),base+height*(h+1.24*lean*dx+.107*r*sin(4*a+phase+5*v)),rz*dz)
     },true)
   }
   const count = 17
@@ -217,15 +220,47 @@ export function campsite() {
     grid(1,1,M.metal,steel,(u,v)=>add(wedge(side>0?1:0,v),[0,0,-2*side*u*(.027-.024*v)]))
   }
   tube(block(-.255,.543,-.02),block(-.339,.595,-.025),.028,[.41,.11,.068],M.canvas,10,.032)
+  // Undulations in the clearing are shallowest at the stones and along
+  // the mouse's path. Seat the smaller objects on the same ground.
+  function ground(x,z) {
+    const edge = Math.min(1,Math.max(0,3*(Math.hypot(x,z)-.83)))
+    const path = .23+.77*Math.min(1,Math.abs(z-1.47)*4)
+    const shape = .018*sin(4*x+z)*cos(z*3.1)+.009*sin(11*x+6*z)*cos(15*z-5*x)
+      +.006*cos(23*x-31*z)*sin(18*x+9*z)+.003*sin(42*x+19*z)
+    return soil+shape*edge*path
+  }
+
+  // Dry needles, fallen leaves and small stones in the foreground.
+  // Include the larger pieces in the shadow pass.
+  for (let j=0;j<90;j++) {
+    const x = (rand()-.5)*3.36, z = .67+rand()*.99
+    if (Math.hypot(x,z)<.9 || (z>1.29 && Math.abs(x)<.62)) continue
+    const angle = tau*rand()
+    const p = local(x,z,angle), h = ground(x,z)-soil
+    if (j%3===0) {
+      const s = .012+.026*rand()
+      stone(x,z,angle,s,s*.74,s*.54,true)
+    } else {
+      const leaf = j%4===0
+      const length = .048+.084*rand(), width = leaf ? .027 : .0038
+      const color = [.29+.38*rand(),.206+.16*rand(),.086]
+      grid(leaf?2:1,3,M.litter,color,(u,v)=>p((u-.5)*width*(leaf?sin(3.14*v):1)+.012*v*v,
+        h-.003+.011*sin(v*3.14)+.003*(u-.5),v*length))
+    }
+  }
   const casts = indices.length
 
   // Root flares and fissured trunks.
   function fir(x,z,radius) {
     const theta = rand()*tau
-    grid(18,9,M.bark,[.26,.235,.183],(u,v)=>{
-      const a = u*tau
-      const r = radius*(1-.16*v+.7*Math.exp(-20*v)*(.65+.35*sin(6*a+theta))+.055*sin(9*a+theta))
-      return [x+r*cos(a)+v*.22*cos(theta),soil+5.6*v-.025,z+r*sin(a)+v*.22*sin(theta)]
+    const near = z> -2.6 && radius>.16
+    const height = 2.14-.48*z
+    grid(near?55:33,near?29:22,M.trunk,[.432+.075*rand(),.337,.242],(u,v)=>{
+      const a = u*tau-Math.PI*.5
+      const flute = a+.056*sin(7*v+theta)+.018*sin(27*v+3*a)
+      const ridges = .041*sin(9*flute+theta)+.019*sin(19*flute+23*v)+.016*cos(25*flute-14*v)
+      const r = radius*(1-.16*v+.79*Math.exp(-18*v)*(.61+.39*sin(6*a+theta))+ridges)
+      return [x+r*cos(a)+v*.17*cos(theta),soil+height*v-.025,z+r*sin(a)+v*.17*sin(theta)]
     },true)
     for (let i=0;i<6;i++) {
       const a = theta+i*tau/6
@@ -235,43 +270,54 @@ export function campsite() {
   for (const tree of [[-2.35,-1.17,.218],[-2.76,-2.4,.127],[-1.49,-3.75,.176],
     [-4.27,-4.13,.29],[4.02,-3.43,.245],[2.54,-1.17,.178],[2.62,-2,.09]]) fir(...tree)
 
-  // A subtly uneven surface, flat beneath the ring and on the mouse path.
-  grid(96,56,M.ground,[1,1,1],(u,v)=>{
-    const z = 1.95-9.4*v*v
-    const x = (u-.5)*(3.5+13*v*v)
-    const edge = Math.min(1,Math.max(0,Math.hypot(x,z)-.86))
-    const y = soil + edge*(.02*sin(4*x+z)*cos(z*3.1)+.023*(rand()-.5))*Math.min(1,Math.max(0,1.1-z))
-    return [x,y,z]
-  })
-  for (let i=0;i<150;i++) {
+  for (let i=0;i<112;i++) {
     const a = rand()*tau, r = .81+1.55*rand()**2
     const s = .009+.041*rand()**3
     const x = r*cos(a), z = r*sin(a)
-    if (z<1.2) stone(x,z,a,s,s*.83,s*.82,true)
+    if (z<1.2) stone(x,z,a,s,s*.83,s*.62,true)
   }
   for (let j=0;j<50;j++) {
     const x = rand()*4-2, z = rand()*3-1.8
     if (Math.hypot(x,z)<.9) continue
-    tube([x,soil+.006,z],[x+.23*rand()-.1,soil+.007,z+.26*rand()-.13],.006,bark,M.bark,4,.002,-1)
+    const a = x+.23*rand()-.1, b = z+.26*rand()-.13
+    tube([x,ground(x,z)+.004,z],[a,ground(a,b)+.003,b],.006,bark,M.bark,4,.002,-1)
   }
 
   // Ferns made from paired, tapering leaflets. Flex increases towards
   // the end of a frond, where a small gust is easiest to see.
   for (const [x,z,size] of [[-1.86,-.28,.77],[1.78,-.79,.66],[-1.05,-1.86,.65],
     [2.04,-.12,.63],[-2.1,-1.61,.7],[-.87,-2.94,.71],[.78,-2.52,.51],[-1.35,-3.19,.6]]) {
-    for (let j=0;j<9;j++) {
-      const a = j*tau/9+rand()*.3
+    for (let j=0;j<7;j++) {
+      const a = j*tau/7+rand()*.3
       const extent = size*(.52+.56*rand())
       const p = local(x,z,a)
       const frond = (u,w) => p(w,extent*(1.58*u-1.21*u*u),u*extent*.77)
       const green = [.093+.061*rand(),.215+.123*rand(),.106]
       grid(1,8,M.foliage,green,(s,v)=>frond(v,.004*(s-.5)))
-      for (let k=1;k<=11;k++) {
-        const u = k/12, width = extent*(.018+.124*sin(Math.PI*u))
+      for (let k=1;k<=9;k++) {
+        const u = k/10, width = extent*(.018+.124*sin(Math.PI*u))
         for (const side of [-1,1]) {
           grid(1,1,M.foliage,green,(s,v)=>frond(u+.075*v+s*(.08-.061*v),side*width*v*(1-.83*s)))
         }
       }
+    }
+  }
+  // Short bent blades and broad leaves on the margins of the footpath.
+  for (const side of [-1,1]) for (let j=0;j<13;j++) {
+    const z = .66+.94*rand()
+    const x = side*(1.-z/3.1)*(1.29+.87*rand())
+    const height = (.039+.076*rand())*(1.14-.22*z)
+    contacts.push([x,z,.163])
+    for (let i=0;i<14;i++) {
+      const a = x+.115*(rand()-.5), b = z+.088*(rand()-.5)
+      const p = local(a,b,tau*rand())
+      const y = ground(a,b)-soil-.012
+      const h = height*(.5+.57*rand()), tilt = .026+.082*rand()
+      const wide = i%5===0, width = wide ? .024 : .004+.006*rand()
+      const shade = .61+.66*rand()
+      grid(wide?2:1,5,M.grass,scale([.155+.15*rand(),.31+.15*rand(),.117],shade),(u,v)=>
+        p((u-.5)*width*(wide?sin(.36+v*2.72):1-.94*v),y+h*(2.1*v-1.36*v*v)
+          +.176*width*Math.abs(2*u-1),tilt*v*v))
     }
   }
   // Loose clumps of grass catch thin highlights around the clearing.
@@ -284,6 +330,26 @@ export function campsite() {
       const green = [.156+.182*rand(),.26+.175*rand(),.093]
       grid(1,2,M.foliage,green,(u,v)=>p(.021*(u-.5)*(1-.95*v),h*v-.012,lean*v*v))
     }
+  }
+  // Bake contact falloff into the soil vertices. Small rocks and plants
+  // retain a soft footprint even in shade without another shadow atlas.
+  const start = vertices.length
+  // Follow the widest possible camera frustum. Concentrate the smaller
+  // triangles in the near field, where the soil catches the most light.
+  grid(106,70,M.ground,[1,1,1],(u,v)=>{
+    const z = 1.82-9.27*v*v
+    const x = (u-.5)*4.42*(1-z/3.1)
+    return [x,ground(x,z),z]
+  })
+  for (let i=start;i<vertices.length && vertices[i+2]>.25;i+=12) {
+    let shade = 1
+    for (let j=0;j<contacts.length;j++) {
+      const c = contacts[j]
+      const dx = vertices[i]-c[0], dz = vertices[i+2]-c[1]
+      const d2 = (dx*dx+dz*dz)/(c[2]*c[2])
+      if (d2<1) shade = Math.min(shade,.21+.79*d2)
+    }
+    vertices[i+6] = shade
   }
   return {vertices:new Float32Array(vertices), indices:new Uint16Array(indices), casts}
 }
