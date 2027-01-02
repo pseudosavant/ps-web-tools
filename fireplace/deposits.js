@@ -1,5 +1,3 @@
-import { vertex } from './flames.js'
-
 // A fixed view of the opening plus a narrow strip of the surround.
 // The border stays clear, so sampling beyond the map is safe at any zoom.
 const width = 128, height = 80
@@ -16,7 +14,7 @@ float sootAt(vec2 p) {
   return dot(film,vec2(256.,1.)/257.);
 }`
 
-const accumulate = history + `
+export const accumulate = history + `
 in vec2 uv;
 out vec4 result;
 uniform highp sampler3D gases;
@@ -99,8 +97,8 @@ function map(gl) {
 }
 
 export class Deposits {
-  constructor(gl,program) {
-    this.pass = program(gl,vertex,accumulate)
+  constructor(gl,pass) {
+    this.pass = pass
     gl.activeTexture(gl.TEXTURE24)
     this.next = map(gl)
     this.current = map(gl)

@@ -17,12 +17,17 @@ test('the startup passes link together and report a failed shader before drawing
   })
   globalThis.Image = class { async decode() {} }
   const linked = new Set()
+  const vertices = new Map()
   const gl = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2,
     getInternalformatParameter: () => [],
     getExtension: () => null,
     createProgram: () => ({}),
-    createShader: () => ({}),
-    shaderSource() {}, compileShader() {}, attachShader() {}, flush() {},
+    createShader: type => ({type}),
+    shaderSource() {}, compileShader() {}, flush() {},
+    attachShader(handle,shader) {
+      if (shader.type === this.VERTEX_SHADER) vertices.set(handle,shader)
+    },
     linkProgram: handle => linked.add(handle),
     getProgramParameter(handle) {
       for (const pass of [r.plume,r.solid,r.cinders,r.radiance,r.sparks]) {
@@ -36,6 +41,14 @@ test('the startup passes link together and report a failed shader before drawing
   }
   const r = new Renderer(gl,defaults)
   await assert.rejects(r.init(),/shader error[\s\S]*link error/)
+  const screen = vertices.get(r.plume.handle)
+  assert.ok(screen)
+  for (const pass of [r.volume,r.radiance,r.composite,r.antialias]) {
+    assert.equal(vertices.get(pass.handle),screen)
+  }
+  for (const pass of [r.room,r.solid,r.cinders,r.sparks]) {
+    assert.notEqual(vertices.get(pass.handle),screen)
+  }
 })
 
 test('rapid Blocks round trips cancel transient selections and honor the last one', t => {

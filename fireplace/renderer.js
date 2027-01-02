@@ -10,7 +10,7 @@ import { Combustion, scorch } from './combustion.js'
 import { Relief, reliefPrograms } from './relief.js'
 import { Visitor } from './visitor.js'
 import { Mouse } from './mouse.js'
-import { Deposits } from './deposits.js'
+import { Deposits, accumulate } from './deposits.js'
 import { CoalBed, coalLight } from './coals.js'
 import { illumination, lightField, measure } from './illumination.js'
 import { architecture, architectureVertex, bounce, frame, insideOpening, rooms } from './architecture.js'
@@ -34,18 +34,23 @@ const slots = {
   emberBed: 30, emberBase: 31
 }
 
+function compile(gl, type, source) {
+  const shader = gl.createShader(type)
+  gl.shaderSource(shader, '#version 300 es\n' + shared + source)
+  gl.compileShader(shader)
+  return shader
+}
+
 function program(gl, vs, fs, pending) {
   const handle = gl.createProgram()
-  const shaders = [vs, fs].map((src, i) => {
-    const shader = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER)
-    gl.shaderSource(shader, '#version 300 es\n' + shared + src)
-    gl.compileShader(shader)
-    gl.attachShader(handle, shader)
-    return shader
-  })
+  const shaders = [
+    pending && vs === vertex ? pending.screen : compile(gl,gl.VERTEX_SHADER,vs),
+    compile(gl,gl.FRAGMENT_SHADER,fs)
+  ]
+  for (const shader of shaders) gl.attachShader(handle,shader)
   const uniforms = { handle }
   const job = { shaders, uniforms }
-  if (pending) pending.push(job)
+  if (pending) pending.jobs.push(job)
   else {
     gl.linkProgram(handle)
     finishProgram(gl,job)
@@ -53,12 +58,15 @@ function program(gl, vs, fs, pending) {
   return uniforms
 }
 
-function finishProgram(gl,{shaders,uniforms}) {
+function finishProgram(gl,{shaders,uniforms},screen) {
   const {handle} = uniforms
   if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) {
     throw Error(shaders.map(s => gl.getShaderInfoLog(s)).join('\n') + gl.getProgramInfoLog(handle))
   }
-  for (const shader of shaders) gl.deleteShader(shader)
+  for (const shader of shaders) {
+    gl.detachShader(handle,shader)
+    if (shader !== screen) gl.deleteShader(shader)
+  }
   gl.useProgram(handle)
   const count = gl.getProgramParameter(handle, gl.ACTIVE_UNIFORMS)
   for (let i = 0; i < count; i++) {
@@ -413,7 +421,9 @@ export class Renderer {
     const blocks = this.scene === 'toy'
     // Queue all the independent passes before the first blocking link
     // query. The browser can work on several shaders at the same time.
-    const pending = []
+    // The simulation and postprocessing passes share a full-screen triangle.
+    // Compile its vertex shader once per context, including after recovery.
+    const pending = { jobs: [], screen: compile(gl,gl.VERTEX_SHADER,vertex) }
     const link = (vs, fs) => program(gl, vs, fs, pending)
     this.plume = link(vertex, advect)
     this.volume = link(vertex, volume)
@@ -444,11 +454,14 @@ export class Renderer {
     this.antialias = link(vertex, antialias)
     this.sparks = link(sparksVertex, sparks)
     this.reliefPasses = reliefPrograms(link)
-    for (const job of pending) gl.linkProgram(job.uniforms.handle)
+    const coat = link(vertex,coating)
+    const soot = link(vertex,accumulate)
+    for (const job of pending.jobs) gl.linkProgram(job.uniforms.handle)
     gl.flush()
     const { vertices, indices, parts } = buildGeometry()
-    for (const job of pending) finishProgram(gl,job)
-    this.deposits = new Deposits(gl,program)
+    for (const job of pending.jobs) finishProgram(gl,job,pending.screen)
+    gl.deleteShader(pending.screen)
+    this.deposits = new Deposits(gl,soot)
     this.parts = parts
     // Cut angles stay fixed in wood coordinates through every refill.
     const planes = new Float32Array(parts.slice(0,pile.length).flatMap(part => part.planes))
@@ -479,7 +492,7 @@ export class Renderer {
         // The coating pass only reads green at level zero. Discard the
         // temporary image as soon as the packed charcoal is ready.
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,gl.RG,gl.UNSIGNED_BYTE,img)
-        this.makeCharcoal(handle,img)
+        this.makeCharcoal(handle,img,coat)
         continue
       }
       if (i === 1) this.timber = handle
@@ -538,9 +551,9 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
   }
 
-  makeCharcoal(source,img) {
+  makeCharcoal(source,img,pass) {
     const gl = this.gl
-    const pass = program(gl,vertex,coating)
+    gl.useProgram(pass.handle)
     gl.activeTexture(gl.TEXTURE0)
     const atlas = target(gl,img.naturalWidth,img.naturalHeight,false)
     gl.viewport(0,0,atlas.width,atlas.height)

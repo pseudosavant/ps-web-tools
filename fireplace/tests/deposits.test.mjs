@@ -28,7 +28,7 @@ function setup() {
   }
   const renderer = {gl,settings:{smoke:35},scene:'brick',use() {}}
   const state = {speed:1,paused:false}
-  const film = new Deposits(gl,()=>({burnStep:'burnStep',exposure:'exposure',phase:'phase'}))
+  const film = new Deposits(gl,{burnStep:'burnStep',exposure:'exposure',phase:'phase'})
   const update = dt => film.update(renderer,dt,state)
   update(0)
   return {gl,renderer,state,draws,clears,film,update}
