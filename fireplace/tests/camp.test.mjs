@@ -80,6 +80,14 @@ test('Evergreen reuses only stationary materials for an unchanged view', () => {
   renderer.detail = 2
   frame()
   assert.equal(stored,3)
+  // Performance keeps the cache even after switching down from Quality.
+  const original = camp.materials
+  renderer.detail = 0
+  frame()
+  frame()
+  assert.equal(camp.cached,true)
+  assert.equal(camp.materials,original)
+  assert.equal(stored,4)
   surface.resolve = {}
   frame()
   assert.equal(released,1)
@@ -90,7 +98,13 @@ test('Evergreen reuses only stationary materials for an unchanged view', () => {
   surface.width = 3840
   surface.height = 2160
   frame()
-  assert.equal(stored,3)
+  assert.equal(stored,4)
+  // A fresh start in Performance takes the same path.
+  surface.width = 1920
+  surface.height = 1080
+  frame()
+  assert.equal(camp.cached,true)
+  assert.equal(stored,5)
 })
 
 test('the indexed camp mesh fits in 16 bits and excludes the ground from the shadow casters', () => {

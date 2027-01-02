@@ -990,12 +990,14 @@ export class Evergreen {
   // Check the allocation before the first gas update. A framebuffer
   // status query after warm-up would wait for all of its slices.
   beginFrame(renderer) {
-    const {gl,viewRevision,detail,surface} = renderer
+    const {gl,viewRevision,surface} = renderer
     this.cached = false
     const {width,height,resolve} = surface
     // At 1080p the three RGBA8 layers and 16-bit depth cost 28 MiB.
     // Preserve per-sample coverage with MSAA and bound memory on 4K TVs.
-    if (resolve || !detail || renderer.recovery || this.directOnly || width*height>2457600) {
+    // Even the lightest simulation benefits from reusing the fixed
+    // geometry. Rebuild on detail changes for the matching relief.
+    if (resolve || renderer.recovery || this.directOnly || width*height>2457600) {
       this.releaseMaterials(gl)
       return
     }
