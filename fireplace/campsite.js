@@ -37,6 +37,86 @@ function local(x,z,turn) {
   return (u,v,w) => [x+c*u+s*w,soil+v,z-s*u+c*w]
 }
 
+// Young crowns and overhanging boughs at the skyline. Model the stems
+// and needle clusters in three dimensions. Each joint carries its
+// distance along the bough so adjoining twigs bend together.
+export function treetops() {
+  let seed = 52308
+  function rand() {
+    seed = (Math.imul(seed,1664525)+1013904223)>>>0
+    return seed/4294967296
+  }
+  const data = []
+  // The terminal shoots taper to a point. Both ends of a stem keep
+  // their own width as the branch narrows towards the tip.
+  function shoot(a,b,width,end,phase,shade) {
+    data.push(...a,...b,width,end,phase,shade)
+  }
+  function bough(origin,angle,length,drop) {
+    const phase = rand()*tau
+    const axis = [cos(angle),0,sin(angle)], side = [-axis[2],0,axis[0]]
+    const curl = .21*rand()-.07
+    const joint = u => {
+      const p = add(origin,axis,u*length)
+      p[1] += length*(u*(curl*u-drop)-(.054+.026*cos(phase))*sin(Math.PI*u))
+      return [...add(p,side,.041*length*sin(u*6+phase)*u),u]
+    }
+    const steps = Math.ceil(3+5*length)
+    let prev = joint(0)
+    for (let j=1;j<=steps;j++) {
+      const u = j/steps, next = joint(u)
+      shoot(prev,next,.016-.011*(j-1)/steps,.016-.011*u,phase,.52)
+      prev = next
+      for (const sign of [-1,1]) {
+        const root = joint(u-rand()*.76/steps)
+        const span = (.038+.191*length)*(.48+.65*rand())*(1.-.56*u)
+        const bend = add(scale(side,sign*(.22+.79*rand())),axis,.33+.54*rand())
+        bend[1] = .29-rand()*1.07-.16*u
+        const tip = add(root,bend,span)
+        shoot(root,[...tip,root[3]+.16],.016,.004,phase,.53+.47*rand())
+        // A spray fans down from either side of each secondary stem.
+        for (let k=0;k<3;k++) {
+          const f = .13+k*.31
+          const from = add(root,bend,span*f)
+          const dir = add(bend,axis,k%2 ? .65 : -.63)
+          dir[1] -= .22+.6*rand()
+          const to = add(from,dir,(.023+.53*span)*(.58+.59*rand()))
+          shoot([...from,root[3]+.16*f],[...to,root[3]+.16*f+.18],.009+.015*rand(),0,phase,.67+.55*rand())
+        }
+      }
+    }
+  }
+  function crown(x,top,z,height,radius,tiers) {
+    const scale = 1-z/3.1
+    const root = [scale*x,.5+(top-.5)*scale,z]
+    let prev = [...root,0]
+    for (let j=1;j<=tiers;j++) {
+      const f = j/tiers
+      const point = add(root,up,-scale*f*height)
+      const axis = [...point,0]
+      const width = .034*height
+      shoot(prev,axis,.002+width*(j-1)/tiers,.002+width*f,0,.45)
+      prev = axis
+      const start = rand()*tau
+      for (let k=0;k<4;k++) {
+        const a = start+tau*(k+.42*rand())/4
+        const extent = scale*radius*(.047+Math.pow(f,.71))*(.65+.44*rand())
+        bough(add(point,up,(rand()-.5)*.091),a,extent,-.55+.71*f+.21*rand())
+      }
+    }
+  }
+  crown(-.056,1.783,-8.1,.91,.36,12)
+  crown(.938,1.119,-10.6,.308,.085,8)
+  for (const [x,z,sign] of [[-.56,-6.8,1],[1.36,-7.5,-1]]) {
+    const scale = 1-z/3.1
+    for (let j=0;j<8;j++) {
+      const point = [scale*x,.5+scale*(1.47-.119*j),z]
+      bough(point,(sign>0 ? 0 : Math.PI)+rand()*.9-.45,scale*(.26+.19*rand()),.19+rand()*.38)
+    }
+  }
+  return new Float32Array(data)
+}
+
 // Emit one indexed mesh. Only its first section is needed in shadow views.
 export function campsite() {
   let seed = 79637

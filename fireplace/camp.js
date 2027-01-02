@@ -1,4 +1,4 @@
-import { campsite, material, campPile, shadowFaces } from './campsite.js'
+import { campsite, material, campPile, shadowFaces, treetops } from './campsite.js'
 import { stars } from './stars.js'
 
 // Mean sidereal time at a fixed clearing in the Cascades, 47 N, 121 W.
@@ -161,6 +161,53 @@ vec3 forest(vec2 p) {
     dark = mix(dark,ridge+vec3(.051,.075,.108)*fog,valley*(1.-inSky));
   }
   return dark;
+}`
+
+// Animate small silhouettes in front of the distant forest. Trunks
+// share the broad wind with the smoke. Individual boughs flex later
+// towards their tips, with a little torsion about the stem.
+const branchVertex = `
+layout(location=0) in vec4 root;
+layout(location=1) in vec4 tip;
+layout(location=2) in vec4 spray;
+uniform float crosswind, pixels;
+out vec3 needle;
+vec3 flex(vec4 joint) {
+  vec3 p = joint.xyz;
+  float high = smoothstep(1.18,5.2,p.y);
+  float lag = .56*p.x-.29*p.z;
+  float gust = sin(.92*t-lag)+.35*sin(1.73*t+.81*p.z);
+  float sway = high*(.038*gust+.26*crosswind);
+  float u = joint.w;
+  float flutter = sin(2.17*t+spray.z-1.3*u)+.39*sin(3.6*t+2.1*spray.z);
+  float bend = u*(.017+.013*air)*(.72*gust+.77*flutter);
+  p.x += sway+bend;
+  p.y += bend*.67+.018*u*crosswind;
+  p.z += .54*sway+.68*bend;
+  return p;
+}
+void main() {
+  vec3 a = flex(root), b = flex(tip);
+  vec2 center = vec2(0.,.5);
+  float wa = 1.-a.z/3.1, wb = 1.-b.z/3.1;
+  vec2 from = (a.xy-center)/wa, to = (b.xy-center)/wb;
+  vec2 axis = to-from;
+  vec2 side = vec2(-axis.y,axis.x)*inversesqrt(max(1.e-10,dot(axis,axis)));
+  float v = float(gl_VertexID>>1);
+  float signX = float(gl_VertexID&1)*2.-1.;
+  float width = mix(spray.x/wa,spray.y/wb,v);
+  float pixel = lens.y/pixels;
+  vec2 p = mix(from,to,v)+center+side*signX*(width+.47*pixel);
+  gl_Position = vec4(2.*(p-lens.zw)/lens.xy-1.,.996,1.);
+  needle = vec3(signX,width/pixel,spray.w);
+}`
+
+const branch = `
+in vec3 needle;
+out vec4 result;
+void main() {
+  float coverage = sat((1.-abs(needle.x))*(needle.y+.47))*sat(needle.y*2.);
+  result = vec4(vec3(.012,.024,.037)*needle.z,coverage);
 }`
 
 const starVertex = `
@@ -750,6 +797,19 @@ export class Evergreen {
     gl.enableVertexAttribArray(0)
     gl.vertexAttribPointer(0,3,gl.UNSIGNED_SHORT,false,6,0)
     gl.bindVertexArray(null)
+    this.boughs = program(gl,branchVertex,branch)
+    this.crowns = gl.createVertexArray()
+    gl.bindVertexArray(this.crowns)
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer())
+    const sprays = treetops()
+    this.sprayCount = sprays.length/12
+    gl.bufferData(gl.ARRAY_BUFFER,sprays,gl.STATIC_DRAW)
+    for (let i=0;i<3;i++) {
+      gl.enableVertexAttribArray(i)
+      gl.vertexAttribPointer(i,4,gl.FLOAT,false,48,i*16)
+      gl.vertexAttribDivisor(i,1)
+    }
+    gl.bindVertexArray(null)
     this.flies = program(gl,insectVertex,insect)
     this.drift = program(gl,skyVertex,drift)
     this.mist = program(gl,mistVertex,mist)
@@ -995,13 +1055,22 @@ export class Evergreen {
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE,gl.ONE)
     gl.depthMask(false)
-    if (renderer.lens[1]+renderer.lens[3]>.89) {
+    const top = renderer.lens[1]+renderer.lens[3]
+    if (top>.89) {
       renderer.use(this.starlight)
       gl.uniform1f(this.starlight.sidereal,siderealAngle(Date.now()))
       gl.uniform1f(this.starlight.pixels,gl.drawingBufferHeight)
       gl.bindVertexArray(this.catalog)
       gl.drawArrays(gl.POINTS,0,stars.length/3)
+    }
+    if (top>.58) {
+      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)
+      renderer.use(this.boughs)
+      gl.uniform1f(this.boughs.pixels,gl.drawingBufferHeight)
+      gl.bindVertexArray(this.crowns)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,this.sprayCount)
       gl.bindVertexArray(null)
+      gl.blendFunc(gl.ONE,gl.ONE)
     }
     renderer.use(this.flies)
     gl.uniform1f(this.flies.pixels,gl.drawingBufferHeight)

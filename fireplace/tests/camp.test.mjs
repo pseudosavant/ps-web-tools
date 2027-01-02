@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { campPile, campsite, material, shadowFaces } from '../campsite.js'
+import { campPile, campsite, material, shadowFaces, treetops } from '../campsite.js'
 import { Evergreen, siderealAngle } from '../camp.js'
 import { stars } from '../stars.js'
 import { clearing, frame, spaceFor } from '../architecture.js'
@@ -27,6 +27,23 @@ test('Evergreen bookmarks restore the same forest and crop on phone and TV', () 
     const pose = visitor.update(5.1,true,clearing,lens)
     assert.equal(pose.y,clearing.ground)
     assert.ok(pose.z > 1.2 && pose.z < 1.95)
+  }
+})
+
+test('wind-blown branches stay behind the clearing and above the culling line', () => {
+  const branches = treetops()
+  assert.deepEqual(branches,treetops())
+  assert.ok(branches.every(Number.isFinite))
+  assert.equal(branches.length%12,0)
+  assert.ok(branches.length>0 && branches.length<12*6500)
+  for (let i=0;i<branches.length;i+=12) {
+    for (const start of [i,i+4]) {
+      const z = branches[start+2]
+      assert.ok(z< -4)
+      const projected = .5+(branches[start+1]-.5)/(1-z/3.1)
+      assert.ok(projected>.62)
+    }
+    assert.ok(branches[i+8]>0 && branches[i+9]>=0)
   }
 })
 
