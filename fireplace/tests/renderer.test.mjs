@@ -1027,7 +1027,8 @@ test('MSAA uses a common supported color and depth sample count', () => {
 
 test('automatic edge smoothing respects the resolution budget and explicit preferences', () => {
   const tv = 1920*1080
-  assert.equal(smoothingMode(defaults,tv,4),'msaa')
+  assert.equal(smoothingMode({...defaults,scene:'brick'},tv,4),'msaa')
+  assert.equal(smoothingMode({...defaults,scene:'evergreen'},tv,4),'fxaa')
   assert.equal(smoothingMode(defaults,tv,0),'fxaa')
   assert.equal(smoothingMode(defaults,4*tv,4),'off')
   assert.equal(smoothingMode({...defaults,quality:'quality'},2868*1320,0),'off')
@@ -1109,7 +1110,7 @@ test('switching anti-aliasing releases attachments and reuses the fire simulatio
     deleteRenderbuffer(buffer) { assert.ok(buffers.delete(buffer)) },
     checkFramebufferStatus: () => rejectMSAA && buffers.size === 2 ? 0 : 1
   }, { get(object,name) { return object[name] ?? (() => {}) } })
-  const settings = {...defaults}
+  const settings = {...defaults,scene:'brick'}
   const r = new Renderer(gl,settings)
   r.samples = 4
   r.resize()

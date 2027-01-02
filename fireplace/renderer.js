@@ -136,7 +136,12 @@ export function smoothingMode(settings, pixels, samples, limited = false) {
   if (settings.aa === 'fxaa') return 'fxaa'
   // Spend spare GPU time on edges only at modest render sizes. Use the
   // ceiling so a resolution cut never makes a new pass eligible.
-  if (settings.aa === 'auto' && (limited || pixels > 2304000 || settings.quality === 'performance')) return 'off'
+  if (settings.aa === 'auto') {
+    if (limited || pixels > 2304000 || settings.quality === 'performance') return 'off'
+    // Multisample depth would prevent reuse of the clearing's material
+    // layers. FXAA can smooth the final image with those layers intact.
+    if (settings.scene === 'evergreen') return 'fxaa'
+  }
   return samples ? 'msaa' : 'fxaa'
 }
 
@@ -716,8 +721,8 @@ export class Renderer {
       this.color.release()
       this.color = null
     }
-    if (resized || mode === 'msaa') this.camp?.releaseMaterials(gl)
     if (resized || !!this.surface.resolve !== (mode === 'msaa')) {
+      this.camp?.releaseMaterials(gl)
       this.surface?.release(!resized)
       const flat = resized ? target(gl,w,h,false,gl.RGBA8) : this.surface.flat
       this.surface = drawingSurface(gl,flat,mode === 'msaa' ? this.samples : 0)
@@ -1195,7 +1200,10 @@ export class Renderer {
     this.dirty = false
     if (settings.scene !== this.requested) this.requestScene(performance.now())
     this.resize()
-    if (this.scene === 'evergreen' && settings.smoke && !this.camp.trail) this.camp.prepareSmoke(gl)
+    if (this.scene === 'evergreen') {
+      this.camp.beginFrame(this)
+      if (settings.smoke && !this.camp.trail) this.camp.prepareSmoke(gl)
+    }
     this.time += dt
     const now = this.time
     // Keep sub-frame precision after long sessions. Every texture drift

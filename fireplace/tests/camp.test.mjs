@@ -34,31 +34,45 @@ test('Evergreen reuses only stationary materials for an unchanged view', () => {
   const camp = Object.create(Evergreen.prototype)
   let stored = 0, released = 0
   camp.allocateMaterials = () => { camp.materials = {} }
-  camp.releaseMaterials = () => { if (camp.materials) released++
+  camp.releaseMaterials = () => {
+    if (camp.materials) released++
     camp.materials = null
   }
-  camp.mesh = (_,bake) => { assert.equal(bake,true); stored++ }
+  camp.mesh = (_,bake) => {
+    assert.equal(bake,true)
+    stored++
+  }
   const gl = {bindFramebuffer(){},clear(){},enable(){},disable(){}}
   const surface = {width:1920,height:1080}
   const renderer = {gl,surface,viewRevision:1,detail:1}
-  camp.prepare(renderer)
-  camp.prepare(renderer)
+  function frame() {
+    camp.beginFrame(renderer)
+    camp.prepare(renderer)
+  }
+  frame()
+  frame()
   assert.equal(stored,1)
   renderer.viewRevision++
-  camp.prepare(renderer)
+  frame()
+  assert.equal(camp.cached,false)
+  renderer.viewRevision++
+  frame()
+  assert.equal(stored,1)
+  frame()
+  assert.equal(camp.cached,true)
   renderer.detail = 2
-  camp.prepare(renderer)
+  frame()
   assert.equal(stored,3)
   surface.resolve = {}
-  camp.prepare(renderer)
+  frame()
   assert.equal(released,1)
   surface.resolve = null
   renderer.recovery = 1
-  camp.prepare(renderer)
+  frame()
   renderer.recovery = 0
   surface.width = 3840
   surface.height = 2160
-  camp.prepare(renderer)
+  frame()
   assert.equal(stored,3)
 })
 

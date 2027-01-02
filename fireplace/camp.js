@@ -927,8 +927,11 @@ export class Evergreen {
     }
   }
 
-  prepare(renderer) {
+  // Check the allocation before the first gas update. A framebuffer
+  // status query after warm-up would wait for all of its slices.
+  beginFrame(renderer) {
     const {gl,viewRevision,detail,surface} = renderer
+    this.cached = false
     const {width,height,resolve} = surface
     // At 1080p the three RGBA8 layers and 16-bit depth cost 28 MiB.
     // Preserve per-sample coverage with MSAA and bound memory on 4K TVs.
@@ -936,9 +939,20 @@ export class Evergreen {
       this.releaseMaterials(gl)
       return
     }
+    // Use the single forward pass during a pinch or trigger zoom.
+    // Refresh the layers on the first frame with a stable projection.
+    const moving = this.lastView != null && this.lastView !== viewRevision
+    this.lastView = viewRevision
+    if (moving) return
     if (!this.materials) this.allocateMaterials(gl,width,height)
+    this.cached = !!this.materials
+  }
+
+  prepare(renderer) {
+    if (!this.cached) return
+    const {gl,viewRevision,detail} = renderer
     const cache = this.materials
-    if (!cache || (cache.view === viewRevision && cache.detail === detail)) return
+    if (cache.view === viewRevision && cache.detail === detail) return
     gl.bindFramebuffer(gl.FRAMEBUFFER,cache.fb)
     gl.clear(gl.DEPTH_BUFFER_BIT)
     gl.enable(gl.DEPTH_TEST)
@@ -965,7 +979,7 @@ export class Evergreen {
 
   draw(renderer) {
     const {gl} = renderer
-    if (this.materials) {
+    if (this.cached) {
       renderer.use(this.relight)
       gl.drawArrays(gl.TRIANGLES,0,3)
       // Live fronds still use their own geometry and depth test.
