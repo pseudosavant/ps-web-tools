@@ -1,0 +1,16 @@
+{
+  "name": "Fireplace",
+  "short_name": "Fireplace",
+  "description": "Relax by a crackling wood fire. Choose a fireplace, add logs and mix in rain, wind or thunder.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#090503",
+  "theme_color": "#090503",
+  "icons": [
+    { "src": "favicon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "favicon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "favicon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

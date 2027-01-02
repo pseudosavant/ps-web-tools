@@ -1,6 +1,8 @@
 # Fireplace
 
-[Open the fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/). The page is public and unlisted. It requires WebGL 2 and runs from static files with no build or third-party service.
+[Open Fireplace](https://pseudosavant.github.io/ps-web-tools/fireplace/) from [ps-web-tools](https://pseudosavant.github.io/ps-web-tools/). It requires WebGL 2 and runs from static files with no build or third-party service.
+
+You can add Fireplace to your home screen. The app opens with your last saved settings. For a specific setup, save the link from **Copy link**. Fireplace needs a connection to load and uses no service worker.
 
 Move the pointer, tap, or press A on a connected gamepad to show the controls. Choose Full screen to fill the display. The button and its shortcuts appear only if the browser allows full screen for the page. Otherwise use the browser’s own viewing controls. Sound begins with the first interaction allowed by the browser. The controls fade when idle. Press **?** for shortcuts.
 
