@@ -391,8 +391,9 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
       const rate = paused ? 'Paused' : !fps && remaining === 0 ? 'Fire out'
         : fps ? fps.toFixed(1) + ' fps' : 'Measuring'
       const perf = `${rate}  ·  ${width} × ${height}  ·  ${Math.round(scale)}%`
-      const timing = fps && p95 ? `\np95 frame time · ${p95.toFixed(1)} ms` : ''
-      setText(stats, `${perf}${timing}\n${renderer}`)
+      const aa = status.smoothing === 'off' ? 'AA off' : status.smoothing === 'fxaa' ? 'FXAA' : status.smoothing
+      const timing = fps && p95 ? `p95 · ${p95.toFixed(1)} ms  ·  ` : ''
+      setText(stats, `${perf}\n${timing}${aa}\n${renderer}`)
       setText(find('#monitor'), perf)
     }
     if (shade.hidden) return

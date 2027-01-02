@@ -204,6 +204,42 @@ test('when smaller targets improve fps, adaptive resolution retains the improvem
   assert.ok(r.scale <= 60)
 })
 
+test('a single pause stays in reported fps without cutting resolution', () => {
+  const meter = new FrameMeter()
+  const r = new Resolution({...defaults})
+  r.sample(60)
+  function pause() {
+    for (let i=0; i<24; i++) meter.sample(1/60)
+    assert.ok(meter.sample(.61))
+    assert.equal(Math.round(meter.fps),25)
+    assert.equal(meter.p95.toFixed(1),'16.7')
+    assert.ok(meter.stall)
+    return r.sample(meter.fps,'off',meter.stall)
+  }
+  assert.equal(pause(),false)
+  assert.equal(r.scale,100)
+  assert.ok(pause())
+  assert.ok(r.scale < 100)
+  meter.reset()
+  assert.equal(meter.stall,false)
+})
+
+test('a slow baseline or multiple stalls still count against Auto', () => {
+  const meter = new FrameMeter()
+  const r = new Resolution({...defaults})
+  r.sample(60)
+  for (let i=0; i<20; i++) meter.sample(1/40)
+  assert.ok(meter.sample(.55))
+  assert.equal(meter.stall,false)
+  assert.equal(r.sample(meter.fps,'fxaa',meter.stall),false)
+  meter.sample(.4)
+  assert.ok(meter.sample(.6))
+  assert.equal(meter.stall,false)
+  assert.ok(r.sample(meter.fps,'fxaa',meter.stall))
+  assert.ok(r.aaLimited)
+  assert.equal(r.scale,100)
+})
+
 test('the frame time percentile reveals stutter and resets across a pause', () => {
   const meter = new FrameMeter()
   for (let i = 0; i < 54; i++) assert.equal(meter.sample(1/60),false)

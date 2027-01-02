@@ -114,6 +114,7 @@ export class Resolution {
 
   reset() {
     this.scale = this.settings.scale
+    this.lastStall = false
     this.aaLimited = false
     this.aaSlow = 0
     this.good = this.slow = this.trial = 0
@@ -125,9 +126,17 @@ export class Resolution {
   // Sample once per second. React to large drops immediately and give
   // smaller dips time to resolve. A failed probe returns to the last
   // stable size, then waits longer before spending more pixels again.
-  sample(fps, smoothing = 'off') {
+  sample(fps, smoothing = 'off', stall = false) {
+    // A lone asset upload or OS pause can dominate an otherwise smooth
+    // second. Count recurring stalls as load, even on very slow devices.
+    const isolated = stall && !this.lastStall
+    this.lastStall = stall
     if (this.cooldown > 0) {
       this.cooldown--
+      return false
+    }
+    if (isolated) {
+      this.good = this.slow = this.aaSlow = 0
       return false
     }
     // Give Auto its own frame budget, even with a fixed pixel count.
@@ -194,6 +203,7 @@ export class FrameMeter {
 
   reset() {
     this.fps = this.p95 = this.elapsed = this.count = 0
+    this.stall = false
   }
 
   sample(delta) {
@@ -203,6 +213,11 @@ export class FrameMeter {
     this.fps = this.count / this.elapsed
     const sorted = this.intervals.subarray(0, this.count).sort()
     this.p95 = sorted[Math.ceil(.95 * this.count) - 1]
+    // Keep the reported statistics raw. Only flag a stall when the
+    // remaining intervals would have met Auto's frame rate target.
+    const longest = sorted[this.count - 1] * .001
+    this.stall = this.fps < 56 && longest > .12 &&
+      (this.count === 1 || this.count - 1 >= 56 * (this.elapsed - longest))
     this.elapsed = this.count = 0
     return true
   }

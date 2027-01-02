@@ -51,6 +51,9 @@ function resize(target = renderer) {
     target.pixelCeiling = maxWidth * maxHeight
     target.aaLimited = resolution.aaLimited || resolution.scale < settings.scale
   }
+  // Changing either dimension can reallocate the drawing buffer. Shrink
+  // first on rotation so it never passes through a full long-side square.
+  if (height < canvas.height) canvas.height = height
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
   dirty = true
@@ -236,7 +239,7 @@ function tick(now) {
     }
   }
   sound.update(fire,settings)
-  if (playing && delta > 0 && meter.sample(delta) && resolution.sample(meter.fps,renderer.smoothing)) {
+  if (playing && delta > 0 && meter.sample(delta) && resolution.sample(meter.fps,renderer.smoothing,meter.stall)) {
     meter.reset()
     resize()
   }

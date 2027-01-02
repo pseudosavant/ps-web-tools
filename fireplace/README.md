@@ -77,13 +77,13 @@ The [default setup](https://pseudosavant.github.io/ps-web-tools/fireplace/?prese
 
 If the browser loses WebGL, the page waits for it to restore the context before rebuilding the fire. The first recovery uses smaller room maps and disables MSAA. A second recovery also limits rendering to Performance and 1280 pixels on the long side. **Settings → Graphics** explains any active limits. Reload to retry your saved settings.
 
-The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period.
+The resolution slider controls pixel count independently of the preset. On a 3840 × 2160 browser surface, 25% gives 1920 × 1080 and 100% gives 3840 × 2160. Adaptive resolution treats the slider as a ceiling. It steps down under load and tries larger sizes after a steady period. One long pause in an otherwise smooth second still appears in the frame rate but leaves resolution and Auto smoothing alone.
 
 **Settings → Graphics → Anti-aliasing** smooths the outlines of the wood, grate and surround. Auto prioritizes resolution. It skips smoothing in Performance mode and above 2.3 million pixels. At smaller sizes it tries up to 4× MSAA or uses FXAA when MSAA is unavailable. After two slow seconds below 56 fps, Auto turns smoothing off and checks performance again at the same size. Only then can adaptive resolution cut the pixel count.
 
 The label beneath the buttons shows the active method. Auto can turn smoothing off even at a fixed resolution. It stays off until you reload or change a graphics setting such as quality. Choosing FXAA, MSAA or Off directly overrides Auto. Bookmarks remember your selection.
 
-The performance overlay reports the actual drawing buffer, frame rate, p95 frame time and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
+The performance overlay reports the actual drawing buffer, frame rate, p95 frame time, active anti-aliasing method and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
 
 For Xbox Edge, start at 100% with Balanced. The browser may supply a 1920 × 1080 surface even on a 4K TV. In that case, 25% gives 960 × 540. Check the dimensions under the slider before reducing the pixel count. The page uses WebGL 2 for rendering. It never requests a WebGPU adapter.
 
