@@ -1,6 +1,6 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project, grids, pressureWeights } from './flow.js'
-import { gasVolume, sliceBatches, sectionFrames, volume, resample } from './volume.js'
+import { gasVolume, sliceBatches, sliceWords, sectionFrames, volume, resample } from './volume.js'
 import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite, antialias } from './composite.js'
@@ -407,7 +407,7 @@ export class Renderer {
     this.lens = new Float32Array(4)
     this.viewRevision = 0
     this.rays = new Int32Array(4)
-    this.lists = new Int32Array(64)
+    this.lists = new Int32Array(32*sliceWords)
     this.boxes = new Float32Array(128)
     this.frames = new Float32Array(pile.length*2*16)
     this.plate = new Float32Array(4)
@@ -1004,7 +1004,7 @@ export class Renderer {
       for (let i=0;i<this.fresh.targets.length;i++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER,this.fresh.targets[i])
         gl.uniform1i(volume.batch,i*4)
-        gl.uniform2iv(volume.listAt,this.lists,i*8,8)
+        gl.uniform2iv(volume.listAt,this.lists,i*4*sliceWords,4*sliceWords)
         gl.uniform4fv(volume.region,this.boxes,i*16,16)
         gl.drawArrays(gl.TRIANGLES,0,3)
       }

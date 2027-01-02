@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { buildGeometry, fractureU, pile, Sections, Supports, tossLog } from '../geometry.js'
 import { architecture, insideOpening, rooms } from '../architecture.js'
 import { Renderer, packObstacles, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
-import { gasVolume, sectionFrames, sliceBatches } from '../volume.js'
+import { gasVolume, sectionFrames, sliceBatches, sliceWords } from '../volume.js'
 import { grids, pressureWeights } from '../flow.js'
 import { Fire } from '../simulation.js'
 import { curlTexture } from '../flames.js'
@@ -754,11 +754,11 @@ test('each gas slice retains only sections within reach, including broken ends',
   logs.axes[8].set([-.3,.1,.28,.005,.3,.1,.25,0])
   logs.axes[13].set([-.3,.1,.27,.06,.3,.1,.32,0])
   for (const depth of [16,24,32]) {
-    const boxes = new Float32Array(4*depth), lists = new Int32Array(2*depth)
+    const boxes = new Float32Array(4*depth), lists = new Int32Array(sliceWords*depth)
     sliceBatches(logs.data,depth,boxes,lists)
     for (let j=0; j<depth; j++) {
       const parts = []
-      for (const list of lists.subarray(j*2,j*2+2)) {
+      for (const list of lists.subarray(j*sliceWords,(j+1)*sliceWords)) {
         for (let word = list; word; word >>>= 4) parts.push((word & 15)-1)
       }
       const z = (j+.5)/depth-.5
@@ -789,20 +789,53 @@ test('each gas slice retains only sections within reach, including broken ends',
 test('a sloped log narrows to just its supported end at the last affected slice', () => {
   const logs = new Sections()
   logs.axes[0].set([-.47,.25,-.31,.065,.48,.51,.23,0])
-  const boxes = new Float32Array(128), lists = new Int32Array(64)
+  const boxes = new Float32Array(128), lists = new Int32Array(32*sliceWords)
   sliceBatches(logs.data,32,boxes,lists)
   // The distant tip of the first log has no influence on the other end.
   assert.ok(boxes[28*4]>.25 && boxes[28*4+2]>.48)
   assert.ok(boxes[4*4+2]<-.05 && boxes[4*4]<-.47)
 })
 
+test('gas tiles cover the entire wake while skipping distant fragments', () => {
+  const logs = new Sections()
+  logs.axes[0].set([-.53,.13,-.17,.056,-.32,.21,.084,0])
+  logs.axes[7].set([.28,.51,-.14,.043,.51,.77,.065,0])
+  const lists = new Int32Array(24*sliceWords)
+  sliceBatches(logs.data,24,new Float32Array(96),lists)
+  const mid = 12*sliceWords
+  assert.equal(lists[mid],1)
+  assert.equal(lists[mid+6],0)
+  assert.equal(lists[mid+24],0)
+  assert.equal(lists[mid+30],8)
+  for (let z=0;z<24;z++) {
+    for (const i of [0,7]) {
+      const axis = logs.axes[i]
+      for (let step=0;step<=32;step++) {
+        const at = k=>axis[k]+step/32*(axis[k+4]-axis[k])
+        const r2 = (axis[3]+.116)**2-((z+.5)/24-.5-at(2))**2
+        if (r2<0) continue
+        for (let a=0;a<32;a++) {
+          const x = at(0)+Math.sqrt(r2)*Math.cos(a*.19635)
+          const y = at(1)+Math.sqrt(r2)*Math.sin(a*.19635)
+          if (Math.abs(x)>=.69 || y>=.81) continue
+          const col = Math.floor(2.8*x+2), row = Math.max(0,Math.min(3,Math.floor(y*5)))
+          const word = lists[z*sliceWords+row*8+col*2]
+          assert.ok((word&15)===i+1 || (word>>4)===i+1)
+        }
+      }
+    }
+  }
+})
+
 test('a full gas slice keeps all fourteen indices in order and clears stale entries', () => {
   const logs = new Sections()
-  const boxes = new Float32Array(96), lists = new Int32Array(48)
+  const boxes = new Float32Array(96), lists = new Int32Array(24*sliceWords)
   for (const axis of logs.axes) axis.set([-.6,.2,-.12,.075,.64,.8,.05,0])
   sliceBatches(logs.data,24,boxes,lists)
-  assert.equal(lists[24],0x7654321)
-  assert.equal(lists[25],0xedcba98)
+  for (let tile=0;tile<16;tile++) {
+    assert.equal(lists[12*sliceWords+tile*2],0x7654321)
+    assert.equal(lists[12*sliceWords+tile*2+1],0xedcba98)
+  }
   assert.equal(boxes[48],Math.fround(-.69))
   assert.equal(boxes[50],Math.fround(.69))
   assert.equal(boxes[51],Math.fround(.81))

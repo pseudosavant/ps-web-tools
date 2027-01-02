@@ -38,10 +38,13 @@ export function sectionFrames(out,logs) {
 }
 
 // Test each section against the slice centers within reach of its wake.
-// Pack the indices + 1 into two words per slice, seven per word. A zero
+// Split each slice into four columns and four rows. A short piece on
+// one side of a broken log cannot deflect gas across the entire fire.
+// Pack indices + 1 into two words per tile, seven per word. A zero
 // nibble ends a list. Traverse backwards to keep the summation order.
+export const sliceWords = 4*4*2
 export function sliceBatches(logs,depth,boxes,lists) {
-  lists.fill(0,0,depth*2)
+  lists.fill(0,0,depth*sliceWords)
   for (let i = 0; i < depth*4; i += 4) {
     boxes[i] = boxes[i+1] = 1
     boxes[i+2] = boxes[i+3] = -1
@@ -72,10 +75,21 @@ export function sliceBatches(logs,depth,boxes,lists) {
       const right = Math.min(.69,x+dx*(dx<0 ? from : to)+pad)
       const bottom = y+dy*(dy<0 ? to : from)-pad
       const top = Math.min(.81,y+dy*(dy<0 ? from : to)+pad)
-      const j = i*2, b = i*4
-      const head = lists[j]
-      lists[j+1] = (lists[j+1] << 4) | (head >>> 24)
-      lists[j] = ((head & 0xffffff) << 4) | (k/8+1)
+      const b = i*4
+      // Same world-space boundaries as evolve. Extend the outer rows
+      // through the floor and the top of the wake.
+      const first = Math.max(0,Math.floor(2.8*left+2))
+      const last = Math.min(3,Math.floor(2.8*right+2))
+      const lower = Math.min(3,Math.max(0,Math.floor(bottom*5)))
+      const upper = Math.min(3,Math.max(0,Math.floor(top*5)))
+      for (let row=lower;row<=upper;row++) {
+        for (let col=first;col<=last;col++) {
+          const j = i*sliceWords+row*8+col*2
+          const head = lists[j]
+          lists[j+1] = (lists[j+1] << 4) | (head >>> 24)
+          lists[j] = ((head & 0xffffff) << 4) | (k/8+1)
+        }
+      }
       boxes[b] = Math.min(boxes[b],left)
       boxes[b+1] = Math.min(boxes[b+1],bottom)
       boxes[b+2] = Math.max(boxes[b+2],right)
@@ -142,7 +156,7 @@ uniform vec4 source[7];
 uniform float dt;
 uniform int batch; // first slice of the current draw
 uniform int lanes;
-uniform ivec2 listAt[4];
+uniform ivec2 listAt[${2*sliceWords}];
 uniform float dz;
 uniform float phase;
 uniform float smokeAmount;
@@ -208,7 +222,8 @@ vec4 evolve(float plane,int row,vec4 wind) {
       + .048*(1.-smoothstep(.03,.22,abs(p.z)));
     // Pull one four-bit index at a time, including the second word
     // when more than seven fragments reach the same depth.
-    int list = listAt[row].x, tail = listAt[row].y;
+    int tile = row*16 + int(2.8*p.x+2.) + 4*clamp(int(p.y*5.),0,3);
+    int list = listAt[tile].x, tail = listAt[tile].y;
     while (list != 0) {
       int part = (list & 15)-1;
       list = (list >> 4) | ((tail & 15) << 24);
