@@ -53,6 +53,7 @@ export function sliceBatches(logs,depth,boxes,lists) {
 export const carrier = windGrid + `
 const float wakeReach = ${wake};
 uniform sampler2D vortices;
+uniform float crosswind;
 vec3 ray(vec2 p,float z) {
   return vec3((p - vec2(0.,.5)) * (1. - z / 3.1) + vec2(0.,.5),z);
 }
@@ -70,6 +71,7 @@ vec3 velocityAt(vec3 p,vec4 flow,out vec4 g) {
   velocity.xy += curl*vec2(.82,.54)*(.67+.91*spin);
   velocity += flow.xyz * vec3(.84,.46,.69);
   velocity.xz -= p.xz * (.13 + p.y*.48);
+  velocity.x += crosswind*smoothstep(.21,.78,p.y);
   return velocity;
 }
 

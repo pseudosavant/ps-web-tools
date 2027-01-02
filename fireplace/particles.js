@@ -249,14 +249,14 @@ function impact(e, logs, bars, dt, x, y, z) {
   }
 }
 
-function drift(e, dt, now, lift, logs, bars, bed) {
+function drift(e, dt, now, lift, logs, scene, bed, crosswind) {
   // A rising eddy is shared by nearby flakes. The lighter pieces turn
   // with it quickly. Chips of charcoal retain momentum and fall back.
   const column = Math.sin(13 * e.y - 5.3 * now + e.z * 7 + 5 * e.x)
   const flutter = Math.sin(e.phase + 23 * e.x + 8.1 * now - 17 * e.y)
   const heavy = e.weight > 0
   const ax = e.ash ? .41 * column + .56 * flutter - 2.9 * e.vx : heavy ? .14 * column - 1.2 * e.vx
-    : .73 * column + .61 * flutter - 1.38 * e.x - 3.4 * e.vx
+    : .73 * column + .61 * flutter - 1.38 * e.x - 3.4 * (e.vx - crosswind * clamp(e.y))
   const ay = e.ash ? .19 * flutter - e.weight - 2.8 * e.vy : heavy ? -e.weight - 1.15 * e.vy
     : 3.5 * (lift - e.vy) + .14 * flutter + .125 * column
   const az = heavy && !e.ash ? -1.14 * e.vz : .41 * flutter - 1.2 * e.z - 2.4 * e.vz
@@ -268,15 +268,16 @@ function drift(e, dt, now, lift, logs, bars, bed) {
   e.vx += dt * ax
   e.vy += dt * ay
   e.vz += dt * az
-  impact(e,logs,bars,dt,x,y,z)
+  const embers = scene !== 'toy'
+  impact(e,logs,embers && scene !== 'evergreen',dt,x,y,z)
   const next = 1 - e.z / 3.1
-  if (heavy && bars) e.bed = .5 + (bedHeight(e.x,e.z) + e.size - .5)/next
+  if (heavy && embers) e.bed = .5 + (bedHeight(e.x,e.z) + e.size - .5)/next
   e.x /= next
   e.y = .5 + (e.y-.5)/next
   if (heavy && e.y <= e.bed) {
     e.y = e.bed
     e.flash = e.ash ? 0 : clamp(-e.vy * .91)
-    if (bars && bed && !e.ash && !e.deposited && e.vy < 0) {
+    if (embers && bed && !e.ash && !e.deposited && e.vy < 0) {
       const heat = e.heat*clamp(1.48*e.life/e.max)
       bed.deposit(e.x*next,e.z,heat*540*e.size*(.24+.76*e.flash))
       e.deposited = true
@@ -294,6 +295,8 @@ function drift(e, dt, now, lift, logs, bars, bed) {
 
 export function stepParticles(r, dt, state) {
   const {particles,vertices} = r
+  const outside = r.scene === 'evergreen'
+  const ceiling = outside ? 1.92 : 1.03
   const fire = state.fire
   const lift = .215 + .22 * state.air + .09 * fire + .09 * (state.boost || 0)
   r.nextSpark -= dt * fire * (.76 + .4 * state.air)
@@ -310,7 +313,7 @@ export function stepParticles(r, dt, state) {
   for (let i = particles.length - 1; i >= 0; i--) {
     const e = particles[i]
     e.life -= dt
-    if (e.life <= 0 || e.y > 1.03) {
+    if (e.life <= 0 || e.y > ceiling) {
       particles.splice(i,1)
       continue
     }
@@ -331,7 +334,7 @@ export function stepParticles(r, dt, state) {
     const mid = h / (.48 * e.shutter + h)
     for (let j = 0; j < steps; j++) {
       e.flash *= decay
-      if (!e.settled) drift(e,h,r.time - dt + j * h,lift,r.sections?.axes ?? r.endpoints,r.scene !== 'toy',r.bed)
+      if (!e.settled) drift(e,h,r.time - dt + j * h,lift,r.sections?.axes ?? r.endpoints,r.scene,r.bed,r.crosswind ?? 0)
       e.tx += (e.x - e.tx) * lag
       e.ty += (e.y - e.ty) * lag
       e.tz += (e.z - e.tz) * lag

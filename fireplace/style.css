@@ -299,6 +299,11 @@ body.hide-pointer { cursor: none }
   box-shadow: inset 0 0 0 1px rgb(255 185 108 / 22%);
 }
 
+#ui [aria-labelledby=label-scene] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 #ui [data-key=scene] {
   flex-direction: column;
   flex-basis: 0;
@@ -318,6 +323,7 @@ body.hide-pointer { cursor: none }
 #ui [data-key=scene][value=steel] { --hearth: url(textures/steel-thumb.webp) }
 #ui [data-key=scene][value=stove] { --hearth: url(textures/stove-thumb.webp) }
 #ui [data-key=scene][value=toy] { --hearth: url(textures/toy-thumb.webp?v=0.121.0) }
+#ui [data-key=scene][value=evergreen] { --hearth: url(textures/evergreen-thumb.webp) }
 
 #ui .toggle {
   min-width: 100%;

@@ -394,3 +394,34 @@ test('a blocked resume retries the same graph on a trusted gesture', async t => 
   assert.equal(await audio.unlock(),true)
   assert.equal(graphs,1)
 })
+
+test('forest calls, stream and open-air reflections follow the active scene', t => {
+  const original = Math.random
+  t.after(()=>{ Math.random = original })
+  Math.random = seeded(77)
+  for (const channels of [2,6]) {
+    const {send,render,synth} = worklet(48000,channels)
+    const mix = {fire:0,coals:0,air:0,boost:0,gain:0,env:.8,master:1,ambience:'quiet'}
+    send({...mix,outdoors:true})
+    for (let i=0;i<40;i++) render()
+    // Bring the owl into the same short sample as the crickets.
+    synth.calls[2].wait = .45
+    const energy = Array(channels).fill(0)
+    let hoot = false, chirp = false
+    for (let i=0;i<900;i++) {
+      const block = render()
+      hoot ||= synth.calls[2].amp > .001
+      chirp ||= synth.calls[0].amp > .001 || synth.calls[1].amp > .001
+      for (let j=0;j<channels;j++) {
+        for (const sample of block[j]) energy[j] += sample*sample
+      }
+    }
+    assert.ok(hoot && chirp)
+    assert.ok(energy.every((v,i)=>Number.isFinite(v) && (i===3 ? v===0 : v>0)))
+    const open = synth.reflection
+    send(mix)
+    for (let i=0;i<2500;i++) render()
+    assert.equal(synth.calls,null)
+    assert.ok(synth.reflection>open)
+  }
+})

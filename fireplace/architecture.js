@@ -19,10 +19,17 @@ export const rooms = {
 // The block fireplace fills the frame from its shelf to the tiled floor.
 rooms.toy = {...rooms.brick,cx:836,floor:777,unit:515,radius:435,top:216,arch:120}
 
+// The clearing shares the hearth's perspective but has no wall, lintel
+// or raised step. The front of the stone ring leaves a path for the mouse.
+export const clearing = {cx:836, floor:759, unit:394, radius:836, top:0, arch:0,
+  sheen:0, step:[0,1672,759,835], ground:.064}
+
+export const spaceFor = scene => scene === 'evergreen' ? clearing : rooms[scene]
+
 // Screen in the unit-square room, then a calibrated perspective crop into
 // hearth space. Use the same transforms for the mesh and shaders.
 export function frame(lens, plate, width, height, settings, scene) {
-  const {cx,floor,unit,radius,top} = rooms[scene]
+  const {cx,floor,unit,radius,top} = spaceFor(scene)
   const w = Math.max(width,height * 16/9) * settings.zoom / 100
   const h = w * 9/16
   const pixels = h * unit / 941

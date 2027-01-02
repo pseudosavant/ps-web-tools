@@ -120,7 +120,7 @@ export class Deposits {
       gl.clear(gl.COLOR_BUFFER_BIT)
     }
     const smoke = settings.smoke ?? 50
-    if (scene === 'toy' || !smoke || state.paused || !(dt > 0)) return
+    if (scene === 'toy' || scene === 'evergreen' || !smoke || state.paused || !(dt > 0)) return
     // Integrate changes in both controls during each sampling interval.
     // Keep the GPU cadence independent of the accelerated burn clock.
     const step = dt*state.speed

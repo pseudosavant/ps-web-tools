@@ -165,7 +165,7 @@ function action(name,key,flush = false) {
       bookmark(settings,flush || name === 'reset')
       break
     case 'log':
-      if (!fire.addLog()) report('The grate is full')
+      if (!fire.addLog()) report(settings.scene === 'evergreen' ? 'The fire ring is full' : 'The grate is full')
       else fire.paused = false
       break
     case 'stoke':

@@ -100,7 +100,7 @@ function markup(canExpand) {
             <div data-row>${button('restart', 'Start a new fire')}</div>
           </div>
           <div id="panel-view" role="tabpanel" aria-labelledby="tab-view">
-            ${choices('scene', 'Fireplace', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove', toy:'Blocks'})}
+            ${choices('scene', 'Scene', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove', toy:'Blocks', evergreen:'Evergreen'})}
             ${choices('design', 'Blocks surround', {lodge:'Lodge', deco:'Art Deco', chateau:'Château'})}
             ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink', cel:'Cel', noir:'Noir', 'flame-noir':'Flame Noir'})}
             ${slider('zoom', 'Zoom', 100, 450)}
@@ -114,7 +114,7 @@ function markup(canExpand) {
             <p>Pinch or scroll to zoom. Drag to frame the fire.${canExpand ? ' Double-click for full screen.' : ''}</p>
             <div>
               ${toggle('mouse', 'Mouse visits')}
-              <p>Watch the floor in Mantel view. A mouse visits after a few seconds, then every 5 to 10 minutes.</p>
+              <p id="mouse-help"></p>
             </div>
           </div>
           <div id="panel-sound" role="tabpanel" aria-labelledby="tab-sound">
@@ -198,10 +198,11 @@ function setButton(button, symbol, label) {
   setText(button.querySelector('span'), label)
 }
 
-const closeupY = { brick: 28, stone: 32, steel: 38, stove: 26, toy: 28 }
+const closeupY = { brick: 28, stone: 32, steel: 38, stove: 26, toy: 28, evergreen: 30 }
 function preset(name, scene) {
+  const camp = scene === 'evergreen'
   return {
-    zoom: name === 'closeup' ? 245 : name === 'hearth' ? 162 : defaults.zoom,
+    zoom: name === 'closeup' ? (camp ? 205 : 245) : name === 'hearth' ? (camp ? 136 : 162) : defaults.zoom,
     frameX: defaults.frameX,
     frameY: name === 'closeup' ? closeupY[scene] : defaults.frameY
   }
@@ -363,14 +364,21 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
         field.tabIndex = field.value === value ? 0 : -1
       }
     }
+    const camp = settings.scene === 'evergreen'
+    document.getElementById('hearth').setAttribute('aria-label', camp ? 'A campfire in an evergreen forest' : 'A wood fire in a fireplace')
+    setText(find('[data-cmd=mantel]'), camp ? 'Campsite' : 'Mantel')
+    setText(find('[data-cmd=hearth]'), camp ? 'Fireside' : 'Hearth')
+    setText(find('#mouse-help'), (camp ? 'Watch the ground in Campsite view.' : 'Watch the floor in Mantel view.') +
+      ' A mouse visits after a few seconds, then every 5 to 10 minutes.')
     find('[data-key=design]').closest('.field').hidden = settings.scene !== 'toy'
     find('[data-key=duration]').parentElement.hidden = settings.mode !== 'wind'
     setText(find('#label-duration'), settings.speed === '10' ? 'Burn duration at 1×' : 'Burn duration')
     find('[data-key=ambientVolume]').parentElement.hidden = settings.ambience === 'off'
+    setText(find('[data-key=ambience][value=quiet]'), camp ? 'Forest' : 'Room')
     setText(find('#soundscape'), {
       off: 'Only the sound of the fire.',
-      quiet: 'Soft room tone behind the crackle of the fire.',
-      wind: 'Gusts of wind outside the house.',
+      quiet: camp ? 'Crickets, a distant owl and a stream in the pines.' : 'Soft room tone behind the crackle of the fire.',
+      wind: camp ? 'Wind through the trees.' : 'Gusts of wind outside the house.',
       rain: 'Steady rainfall outside.',
       storm: 'Rain with occasional distant thunder.'
     }[settings.ambience])

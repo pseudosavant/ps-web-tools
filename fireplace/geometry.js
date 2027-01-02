@@ -69,6 +69,10 @@ export class Supports {
       const u = j / steps
       const x = a[0] + (a[4]-a[0])*u
       const z = a[2] + (a[6]-a[2])*u
+      if (this.onCoals) {
+        h[j] = this.floor[j] = bedHeight(x,z) + .012 + foot * .966
+        continue
+      }
       const rail = Math.min(3, Math.max(-3, Math.round(x/railPitch))) * railPitch
       const d = Math.max(0, Math.abs(x-rail) - .011)
       const cross = Math.max(0, Math.abs(z+.26) - .013)

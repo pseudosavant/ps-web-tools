@@ -32,7 +32,7 @@ export class Visitor {
     const hi = Math.min(lens[3]+lens[1],toe)
     if (hi-lo < .055) return
 
-    const y = toy ? 0 : .5-1.28*(.5-toe)/(3.1*(.5-edge))
+    const y = room.ground ?? (toy ? 0 : .5-1.28*(.5-toe)/(3.1*(.5-edge)))
     const walk = hi-.56*(hi-lo)
     const w = (.5-y)/(.5-walk)
     let dir = this.random() < .5 ? 1 : -1

@@ -78,6 +78,61 @@ class Air {
   }
 }
 
+// A cricket's short stridulations and the longer, descending call across
+// the clearing. Update pitch at the control rate, then rotate the oscillator
+// without trigonometry or new allocations in the sample loop.
+class NightCall {
+  constructor(rate, owl) {
+    this.step = 2 * Math.PI / rate
+    this.owl = owl
+    this.slew = pole(owl ? 11 : 107, rate)
+    this.wait = owl ? between(14, 37) : between(0.15, 2)
+    this.age = this.duration = this.amp = this.target = 0
+    this.pitch = 0
+    this.rear = false
+    this.left = this.right = 0
+  }
+
+  control(dt, level, surround) {
+    this.wait -= dt
+    if (this.wait <= 0) {
+      this.age = 0
+      this.x = 1
+      this.y = 0
+      this.span = this.owl ? between(0.43, 0.58) : between(0.032, 0.045)
+      this.duration = this.span * (this.owl ? 4 : Math.floor(between(3, 7)))
+      this.wait = this.duration + (this.owl ? between(42, 124) : between(0.29, 2.4))
+      this.pitch = this.owl ? between(317, 378) : between(3730, 4720)
+      const pan = between(-0.89, 0.89)
+      this.left = Math.sqrt(1 - pan)
+      this.right = Math.sqrt(1 + pan)
+      this.rear = surround && Math.random() < 0.65
+    }
+    this.age += dt
+    if (this.age >= this.duration) {
+      this.target = 0
+      return
+    }
+    const phase = this.age / this.span
+    const u = phase % 1
+    const envelope = !this.owl || phase < 1 ? 1 : phase < 2 ? 0 : phase < 3 ? 0.5 : 0.85
+    const pulse = Math.sin(Math.PI * u)
+    const pitch = this.pitch * (this.owl ? 1 + 0.09 * pulse - 0.07 * u : 1 + 0.018 * u)
+    this.cos = Math.cos(this.step * pitch)
+    this.sin = Math.sin(this.step * pitch)
+    this.target = level * (this.owl ? 0.053 : 0.016) * envelope * pulse * pulse
+  }
+
+  sample() {
+    if (!this.target && this.amp < 1e-7) return 0
+    this.amp += this.slew * (this.target - this.amp)
+    const x = this.x
+    this.x = x * this.cos - this.y * this.sin
+    this.y = this.y * this.cos + x * this.sin
+    return this.amp * this.y * (1 + 0.12 * this.x)
+  }
+}
+
 // A short, dark room tail. Redistribute the residual energy between four
 // unequal paths after every reflection, losing high frequencies fastest.
 class Reflection {
@@ -127,6 +182,8 @@ class Soundscape {
   }
 
   clearMix() {
+    this.outdoors = this.forest = 0
+    this.calls = null
     this.volume = this.count = this.controlIn = this.dcL = this.dcR = 0
     this.fire = this.coals = this.air = this.boost = this.gain = this.env = 0
     this.quiet = this.wind = this.rain = this.roll = this.surge = this.flare = 0
@@ -201,6 +258,8 @@ class Soundscape {
     this.gain += (t.gain - this.gain) * 0.13
     this.env += (t.env - this.env) * 0.05
     this.quiet += (Number(t.ambience === 'quiet') - this.quiet) * 0.008
+    this.outdoors += (Number(!!t.outdoors) - this.outdoors) * 0.008
+    this.reflection = 0.23 - 0.19 * this.outdoors
     this.wind += (Number(t.ambience === 'wind') - this.wind) * 0.008
     this.rain += (Number(t.ambience === 'rain' || t.ambience === 'storm') - this.rain) * 0.008
     this.surge *= 0.992
@@ -216,6 +275,15 @@ class Soundscape {
     this.high = (burn + 0.45 * this.flare) * this.gain * 0.015
     this.breeze = this.env * (this.wind * clamp(0.68 + 0.23 * this.rustle, 0.16, 1.4) + 0.17 * this.quiet)
     this.shower = this.env * this.rain * clamp(1 + 0.09 * this.rustle, 0.6, 1.5)
+    this.forest = this.outdoors * this.quiet * this.env
+    if (this.forest > 0.0001) {
+      this.calls ??= [new NightCall(this.rate, false), new NightCall(this.rate, false), new NightCall(this.rate, true)]
+      for (const call of this.calls) call.control(dt, this.forest, this.surround)
+      // A soft breeze in the canopy and a stream on the right. Reuse
+      // independent bands of the weather generators for the water.
+      this.breeze += this.forest * clamp(0.17 + 0.085 * this.rustle, 0.02, 0.47)
+      this.stream = this.forest * clamp(0.26 + 0.038 * this.flicker, 0.18, 0.37)
+    } else this.calls = null
 
     // Moisture escaping from one side of a log.
     this.sizzleIn -= dt * burn
@@ -292,6 +360,21 @@ class Soundscape {
       let l = 0.89 * x + 0.45 * y + weatherL
       let r = 0.89 * y + 0.45 * x + weatherR
       let sl = 0, sr = 0
+      if (this.calls) {
+        r += this.stream * (0.39 * this.aR.mid + 0.044 * this.aR.high)
+        l += this.stream * (0.18 * this.aL.mid + 0.021 * this.aL.high)
+        for (let j = 0; j < this.calls.length; j++) {
+          const call = this.calls[j]
+          const sound = call.sample()
+          if (call.rear && spatial) {
+            sl += sound * call.left
+            sr += sound * call.right
+          } else {
+            l += sound * call.left
+            r += sound * call.right
+          }
+        }
+      }
       for (let j = this.count - 1; j >= 0; j--) {
         const v = this.voices[j]
         // A burst can last over half a second. Follow the current fire
@@ -331,6 +414,10 @@ class Soundscape {
         // drops. Thunder swells more slowly as it rolls behind the listener.
         sl += 0.96 * this.sL.outside(this.breeze, this.shower, this.rearRoll)
         sr += 0.96 * this.sR.outside(this.breeze, this.shower, this.rearRoll)
+        if (this.calls) {
+          sl += this.stream * 0.18 * this.sL.mid
+          sr += this.stream * 0.42 * this.sR.mid
+        }
         this.dcSL += this.cut * (sl - this.dcSL)
         this.dcSR += this.cut * (sr - this.dcSR)
         output[4][i] = limit((sl - this.dcSL) * level)
@@ -344,8 +431,8 @@ class Soundscape {
       b.step(r + 0.26 * (diff + side))
       c.step((l + r) * 0.5 + 0.26 * (sum - mid))
       d.step((l - r) * 0.5 + 0.26 * (diff - side))
-      l += 0.23 * (a.out + c.out - d.out)
-      r += 0.23 * (b.out + c.out + d.out)
+      l += this.reflection * (a.out + c.out - d.out)
+      r += this.reflection * (b.out + c.out + d.out)
       this.dcL += this.cut * (l - this.dcL)
       this.dcR += this.cut * (r - this.dcR)
       const frontGain = 1 - 0.13 * this.width
@@ -521,7 +608,7 @@ export class HearthAudio {
     this.idle = this.silent
     this.next = this.idle ? Infinity : this.ctx.currentTime + 0.05
     this.send({
-      fire, coals, air, boost, ambience,
+      fire, coals, air, boost, ambience, outdoors: this.settings.scene === 'evergreen',
       gain: clamp(volume / 100),
       env: clamp(ambientVolume / 100),
       master: this.idle ? 0 : fade
