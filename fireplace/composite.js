@@ -448,13 +448,13 @@ vec3 cel(vec3 color,float key,vec3 flux) {
   float value = max(base.r,max(base.g,base.b));
   float y = key/(.32+key);
   float slope = fwidth(y);
-  float feather = clamp(.48*fwidth(value),.014,.075);
-  vec4 stops = vec4(.118,.31,.544,.805);
-  vec4 fill = smoothstep(stops-feather,stops+feather,vec4(value));
-  float paint = .046+dot(fill,vec4(.154,.219,.251,.303));
+  float feather = clamp(.48*fwidth(value),.009,.064);
+  vec3 stops = vec3(.151,.383,.711);
+  vec3 fill = smoothstep(stops-feather,stops+feather,vec3(value));
+  float paint = .057+dot(fill,vec3(.189,.263,.466));
   float lit = max(smoothstep(.016,.071,flux.r),smoothstep(.56,.71,y));
-  float edge = smoothstep(.086,.25,slope)*(.88-.57*lit);
-  return base*(paint*(1.-edge)/max(.046,value));
+  float edge = smoothstep(.068,.208,slope)*(.946-.57*lit);
+  return base*(paint*(1.-edge)/max(.057,value));
 }
 
 vec3 noir(float key) {
@@ -512,33 +512,45 @@ vec3 sceneColor(vec4 surface,out vec3 flux) {
   // Visibility ends at the first solid. Above the bed an extra
   // layer of rising air persists after the last flames have died.
   vec2 shimmer = vec2(0.);
+  float emberAir = 0.;
   if (distortion > 0. && p.y > .0 && clearance > 0. && abs(p.x)<.724) {
     float bed = 0.;
     if (p.y < .42) {
-      vec4 crust = textureLod(emberBed,vec2(.5+p.x/1.29,.91-1.77*p.y),0.);
+      // Reconstruct the bed below the front rail. The usual depth
+      // cutoff protects the grate but also hides the closest coals.
+      float z = obstruction-.5;
+      float w = 1.-z/3.1;
+      float height = .5+(p.y-.5)*w;
+      float embers = smoothstep(.048,.083,height)*(1.-smoothstep(.136,.16,height));
+      embers *= smoothstep(.05,.22,surface.r-.43*surface.g)*smoothstep(.42,.58,surface.a);
+      vec2 bedUV = mix(vec2(.5+p.x/1.29,.91-1.77*p.y),vec2(.5+p.x*w/1.29,.55-z),embers);
+      vec4 crust = textureLod(emberBed,bedUV,0.);
       bed = coals*sat(.14+1.08*crust.r+.26*crust.b-.31*crust.g);
       bed *= 1.-smoothstep(.092,.42,p.y);
+      emberAir = embers*(.39*coals+.31*bed);
     }
     float roomAir = 1.-smoothstep(.67,.916,obstruction);
     float airHeat = smoothstep(.012,.232,.14*(1.-haze.a)+.46*thermal*roomAir);
     float heat = sat(airHeat+.90*bed*roomAir);
     heat *= clearance*smoothstep(0.,.058,p.y)*(1.-smoothstep(.51,.72,abs(p.x)));
-    // Curling air bends light across the broader temperature gradient.
-    // Drift the smaller eddies up from the coals at a slower speed.
-    vec4 drift = noise4(p*vec2(.93,1.2)-vec2(.019,.29)*t);
-    vec4 wave = noise4(p*vec2(1.98,2.7)+.085*(drift.xy-.5)-vec2(-.037,.74)*t);
-    vec2 eddy = .52*(drift.xy-.5)+.69*(wave.xy-.5)+.31*(drift.zw-.5);
-    shimmer = (.92*eddy-.42*clamp(gradient,vec2(-.5),vec2(.5)))*vec2(1.,.74)*heat*distortion*.021;
+    float path = max(emberAir,heat*(1.-smoothstep(.56,.76,surface.a)));
+    // Skip both noise samples when even the largest eddy falls below
+    // the displacement cutoff. Cool air and iron need no refraction.
+    if (path*distortion > .0012) {
+      vec4 drift = noise4(p*vec2(.93,1.2)-vec2(.019,.29)*t);
+      vec4 wave = noise4(p*vec2(1.98,2.7)+.085*(drift.xy-.5)-vec2(-.037,.74)*t);
+      vec2 eddy = .52*(drift.xy-.5)+.69*(wave.xy-.5)+.31*(drift.zw-.5);
+      shimmer = (.92*eddy-.42*clamp(gradient,vec2(-.5),vec2(.5)))*vec2(1.,.74)*path*distortion*.021;
+    }
   }
   // Preserve the near ironwork and any wood crossing in front. Do not
   // pull a silhouette into the hot air behind it.
-  if (dot(shimmer,shimmer) > 1e-9 && surface.a < .76) {
-    vec2 shift = shimmer*(1.-smoothstep(.56,.76,surface.a));
-    vec4 bent = textureLod(solids,uv+shift/lens.xy,0.);
-    float visible = 1.-smoothstep(.615,.764,bent.a);
+  if (dot(shimmer,shimmer) > 1e-9) {
+    vec4 bent = textureLod(solids,uv+shimmer/lens.xy,0.);
+    float visible = max(1.-smoothstep(.615,.764,bent.a),smoothstep(0.,.09,emberAir));
     visible *= 1.-smoothstep(.047,.14,abs(bent.a-surface.a));
     surface = mix(surface,bent,visible);
-    coords = layer(q+vec2(.34,.54)*shift*visible);
+    coords = layer(q+vec2(.34,.54)*shimmer*visible);
   }
   vec4 rear = textureLod(farLight,coords,0.);
   vec4 middle = textureLod(midLight,coords,0.);

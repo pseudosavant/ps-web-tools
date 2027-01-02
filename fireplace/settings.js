@@ -2,7 +2,7 @@ const storageKey = 'fireplace.room'
 // A full bookmark uses the default room for any omitted fields.
 const preset1 = Object.freeze({
   scene: 'brick', design: 'lodge', look: 'natural', mode: 'endless', speed: '1', duration: 30,
-  intensity: 40, airflow: 5, smoke: 50, distortion: 35, zoom: 100, brightness: 100,
+  intensity: 40, airflow: 5, smoke: 50, distortion: 10, zoom: 100, brightness: 100,
   frameX: 50, frameY: 37, mouse: false,
   muted: false, volume: 20, output: 'auto', ambience: 'quiet', ambientVolume: 5,
   quality: 'balanced', scale: 100, auto: true, aa: 'auto', diagnostics: false, timer: 0

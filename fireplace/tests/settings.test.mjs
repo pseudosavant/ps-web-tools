@@ -94,7 +94,7 @@ test('unknown choices and nonfinite numbers are ignored and ranges are clamped',
 test('the full preset restores the quieter fire without discarding saved preferences', t => {
   const previous = {...defaults,intensity:100,distortion:50,volume:65,ambientVolume:23}
   useStorage(t,{getItem: () => JSON.stringify(previous)})
-  const expected = {...defaults,mode:'endless',speed:'1',intensity:40,airflow:5,smoke:50,distortion:35,
+  const expected = {...defaults,mode:'endless',speed:'1',intensity:40,airflow:5,smoke:50,distortion:10,
     volume:20,ambientVolume:5,output:'auto',quality:'balanced',auto:true,scale:100,aa:'auto',diagnostics:false}
   assert.deepEqual(readSettings(bare+'?preset=1'),expected)
   assert.deepEqual(readSettings(bare),previous)

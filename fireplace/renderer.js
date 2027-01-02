@@ -1217,7 +1217,7 @@ export class Renderer {
     const room = rooms[this.scene]
     const depth = this.scene === 'toy' ? 0 : (room.step[2]-room.floor)/room.unit
     gl.uniform2f(this.composite.slab,depth,room.sheen)
-    gl.uniform1f(this.composite.distortion,(settings.distortion ?? 35)*.01)
+    gl.uniform1f(this.composite.distortion,(settings.distortion ?? 10)*.01)
     gl.uniform1f(this.composite.exposure,settings.brightness * .01 * state.fade)
     gl.uniform1i(this.composite.look,look)
     gl.drawArrays(gl.TRIANGLES,0,3)
