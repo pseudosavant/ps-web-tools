@@ -152,6 +152,25 @@ test('repeated bursts stay bounded, die away and clear on restart', () => {
   assert.equal(r.warm,true)
 })
 
+test('Noir limits spark highlights independently of Flame Noir', () => {
+  const r = scene()
+  const modes = []
+  r.gl = new Proxy({
+    drawingBufferHeight: 1080,
+    uniform1i(location,value) { if (location === 'mono') modes.push(value) }
+  },{get: (object,key) => object[key] ?? (() => {})})
+  r.sparks = {monochrome:'mono'}
+  r.points = {}
+  r.use = () => {}
+  queueBurst(r,'log',.85,0,0)
+  emitSparks(r)
+  for (const look of ['noir','flame-noir','natural','noir']) {
+    r.settings.look = look
+    drawSparks(r,0,normal)
+  }
+  assert.deepEqual(modes,[1,2,0,1])
+})
+
 test('each live particle uses one quad in a single instanced draw', () => {
   const r = scene()
   const attributes = [], draws = []

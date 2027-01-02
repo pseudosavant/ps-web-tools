@@ -363,13 +363,14 @@ export function drawSparks(r, dt, state) {
   if (!n) return
   const {gl,points,sparks,vertices} = r
   r.use(sparks)
-  gl.uniform1i(sparks.monochrome,r.settings.look === 'noir' || r.settings.look === 'flame-noir')
+  const {look} = r.settings
+  gl.uniform1i(sparks.monochrome,look === 'noir' ? 1 : look === 'flame-noir' ? 2 : 0)
   gl.uniform1f(sparks.pixels,gl.drawingBufferHeight)
   gl.bindVertexArray(points.vao)
   gl.bindBuffer(gl.ARRAY_BUFFER,points.data)
   gl.bufferSubData(gl.ARRAY_BUFFER,0,vertices,0,n)
   gl.enable(gl.BLEND)
-  // Sparks have zero alpha and add light. Cool ash has coverage.
+  // Most sparks add light. Ash and regular Noir sparks have coverage.
   gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
   gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n / stride)
   gl.disable(gl.BLEND)
@@ -434,7 +435,7 @@ flat in vec4 shape;
 flat in vec4 energy;
 flat in vec2 depths;
 uniform sampler2D solids;
-uniform bool monochrome;
+uniform int monochrome;
 uniform float arch, opening;
 uniform vec4 plate;
 out vec4 result;
@@ -453,7 +454,8 @@ void main() {
     float alpha = sat(visibility * energy.x * (1.-smoothstep(.15,1.,dot(flake,flake))));
     float tilt = smoothstep(.24,1.49,-energy.w);
     vec3 dust = vec3(.093,.083,.078)+energy.y*mix(vec3(.33,.19,.12),vec3(.79,.58,.34),tilt);
-    if (monochrome) dust = vec3(dot(dust,vec3(.30,.59,.11)));
+    if (monochrome != 0) dust = vec3(dot(dust,vec3(.30,.59,.11)));
+    if (monochrome == 1) dust *= .8;
     result = vec4(dust * alpha,alpha);
     return;
   }
@@ -466,6 +468,13 @@ void main() {
   float halo = exp2(-.33 * radius2 / (1. + 2.3 * energy.z)) * taper;
   vec3 radiance = color * (.77 * core + .59 * head);
   radiance += vec3(1.,.235,.032) * halo * (.142 + .36 * energy.z);
-  if (monochrome) radiance = vec3(dot(radiance,vec3(.30,.59,.11)));
+  if (monochrome != 0) radiance = vec3(dot(radiance,vec3(.30,.59,.11)));
+  if (monochrome == 1) {
+    // Keep even overlapping bursts below the flame highlights.
+    float light = radiance.r * energy.x * visibility;
+    float alpha = light / (.74 + light);
+    result = vec4(vec3(.62*alpha),alpha);
+    return;
+  }
   result = vec4(radiance * energy.x * visibility,0.);
 }`

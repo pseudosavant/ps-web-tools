@@ -243,7 +243,9 @@ void main() {
         : look == 1 ? vec4(.298,.09,.18,.254) : vec4(.302,.076,.117,.091);
       // In Flame Noir only emitted light retains color. Smoke can be
       // bright in front of a dark wall without becoming another flame.
-      vec3 smokeTint = look == 6 ? vec3(.73) : vec3(1.,.601,.357);
+      // Regular Noir reserves green for direct flame emission. Distribute
+      // smoke over red and blue with the same .6/.3/.1 depth weight.
+      vec3 smokeTint = look == 6 ? vec3(.73) : look == 5 ? vec3(1.2,0.,.96) : vec3(1.,.601,.357);
       // Expand just the three depth bands. Constant channel and matrix
       // indices keep the GPU from selecting among all three at each
       // step. Preserve front-to-back transmission and per-ray lengths.
@@ -478,7 +480,18 @@ vec3 tone(vec3 color,vec3 flux) {
     if (look == 3) return ink(key,flux);
     if (look == 4) return cel(color,key,flux);
     vec3 silver = noir(key);
-    if (look == 5) return silver;
+    if (look == 5) {
+      // Only visible fire gets the top of the silver range. Ease into
+      // that curve through translucent edges, even over bright coals.
+      float fire = flux.g / (flux.g + .009);
+      float value = silver.r;
+      float level = value * max(1.,exposure);
+      float hearth = .84*value / (1.+.34*level*level);
+      float flame = value + .72*value*(1.-value);
+      // Leave room for the brightness slider without clipping the folds.
+      flame /= 1. + max(0.,exposure-1.)*flame;
+      return vec3(mix(hearth,flame,fire));
+    }
     // The film curve already includes the light of the flame. Add only
     // its chroma to keep the brightness continuous at translucent edges.
     // Neutral smoke and anything hidden by a log contribute no tint.
