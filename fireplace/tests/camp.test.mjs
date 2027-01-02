@@ -130,6 +130,47 @@ test('MSAA reuses the sample mask while relighting the surface every frame', () 
   assert.equal(lights,5)
 })
 
+test('only the MSAA bake draws fixed terrain again for edge addresses', () => {
+  const camp = Object.assign(Object.create(Evergreen.prototype), {
+    foreground:30,fixed:120,count:135,materials:{edge:{}},flies:{},close:{},land:{},
+    classify:{},neighbors:{},edge:{},copy:{},relight:{},sky:{}
+  })
+  const draws = []
+  let pass, target, mask, resolves = 0
+  const surface = {width:1920,height:1080,resolve:{},stencil:true,fb:{}}
+  const gl = {
+    STENCIL_TEST:1, DRAW_FRAMEBUFFER:2, EQUAL:3, LESS:4,
+    enable(){}, clear(){}, bindVertexArray(){}, colorMask(){}, stencilOp(){},
+    uniform1i(){}, uniform1f(){}, blendFunc(){}, depthMask(){}, activeTexture(){}, bindTexture(){},
+    disable(mode) { if (mode===this.STENCIL_TEST) mask = 0 },
+    bindFramebuffer(_,fb) { target = fb },
+    stencilFunc(_,ref) { mask = ref },
+    depthFunc(mode) { this.depth = mode },
+    drawElements(_,count) { draws.push([pass,count,mask]) },
+    drawArrays(_,start,count) { draws.push([pass,count,mask]) },
+    blitFramebuffer(...args) {
+      assert.equal(target,camp.materials.edge)
+      assert.deepEqual(args.slice(0,8),[0,0,1920,1080,0,0,1920,1080])
+      resolves++
+    }
+  }
+  const renderer = {gl,surface,detail:2,viewRevision:1,settings:{},lens:[1,.5,0,0],
+    use(program) { pass = program }}
+  for (let i=0;i<3;i++) {
+    camp.beginFrame(renderer)
+    camp.prepare(renderer)
+    assert.equal(gl.depth,gl.LESS)
+    camp.draw(renderer)
+    assert.equal(mask,0)
+  }
+  assert.equal(resolves,1)
+  assert.deepEqual(draws.filter(([p])=>p===camp.neighbors),[[camp.neighbors,90,1]])
+  assert.deepEqual(draws.filter(([p])=>p===camp.land).map(d=>d[1]),[90,15,15,15])
+  for (const [program,count,ref] of [[camp.close,30,3],[camp.edge,3,1],[camp.copy,3,2]]) {
+    assert.equal(draws.filter(([p,n,m])=>p===program && n===count && m===ref).length,3)
+  }
+})
+
 test('the indexed camp mesh fits in 16 bits and excludes the ground from the shadow casters', () => {
   const {vertices,indices,casts,foreground,fixed} = campsite()
   const count = vertices.length/12

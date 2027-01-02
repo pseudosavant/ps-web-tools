@@ -637,6 +637,55 @@ void main() {
   result = vec4(0.);
 }`
 
+// A silhouette can cover a sample without covering the pixel center.
+// For terrain edges, find a nearby center on the same triangle plane
+// while its multisample depth is still available. Reuse the location,
+// never its color. Shadows and firelight can change on every frame.
+const neighbors = `
+uniform highp sampler2D campRange;
+out vec4 result;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 size = textureSize(campRange,0);
+  float z = gl_FragCoord.z;
+  vec2 slope = vec2(dFdx(z),dFdy(z));
+  float best = 2.;
+  vec2 offset = vec2(0.);
+  for (int y=-2;y<=2;y++) for (int x=-2;x<=2;x++) {
+    ivec2 q = p+ivec2(x,y);
+    if (any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,size))) continue;
+    float depth = texelFetch(campRange,q,0).r;
+    if (depth==1.) continue;
+    vec2 d = vec2(x,y);
+    float error = abs(depth-z-dot(d,slope))+.00035*dot(d,d);
+    if (error<best) {
+      best = error;
+      offset = d;
+    }
+  }
+  result = vec4((offset+2.)*.25,z,1.);
+}`
+
+const edgeSample = `
+uniform highp sampler2DArray campLayers;
+uniform highp sampler2D campRange;
+uniform sampler2D solids;
+out vec4 result;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 edge = texelFetch(campLayers,ivec3(p,3),0);
+  if (edge.a==0.) discard;
+  // The resolve averaged uncovered samples in as transparent black.
+  // Divide out coverage before snapping to the nearest lit texel.
+  vec3 address = edge.rgb/edge.a;
+  ivec2 q = p+ivec2(round(address.xy*4.))-2;
+  float depth = texelFetch(campRange,q,0).r;
+  if (depth==1.) discard;
+  result = texelFetch(solids,q,0);
+  // Keep thin geometry at its original depth at a discontinuity.
+  gl_FragDepth = abs(depth-address.z)>.01 ? address.z : depth;
+}`
+
 const copySample = `
 uniform highp sampler2D campRange;
 uniform sampler2D solids;
@@ -812,6 +861,8 @@ export class Evergreen {
     this.cast = program(gl,shadowVertex,'void main() {}')
     this.land = program(gl,surfaceVertex,surface(false))
     this.close = program(gl,surfaceVertex,surface(true))
+    this.neighbors = program(gl,surfaceVertex,neighbors)
+    this.edge = program(gl,skyVertex,edgeSample)
     this.copy = program(gl,skyVertex,copySample)
     this.classify = program(gl,surfaceVertex,classify)
     this.relight = program(gl,relightVertex,relight)
@@ -979,13 +1030,14 @@ export class Evergreen {
   releaseMaterials(gl) {
     if (!this.materials) return
     const {fb,layers,range} = this.materials
+    if (this.materials.edge) gl.deleteFramebuffer(this.materials.edge)
     gl.deleteFramebuffer(fb)
     gl.deleteTexture(layers)
     gl.deleteTexture(range)
     this.materials = null
   }
 
-  allocateMaterials(gl,width,height) {
+  allocateMaterials(gl,width,height,stencil) {
     // Reuse texture units without disturbing the flow field (2D on
     // unit 17) or the gas volume (3D on unit 19).
     const fb = gl.createFramebuffer()
@@ -995,7 +1047,7 @@ export class Evergreen {
     gl.activeTexture(gl.TEXTURE17)
     const array = gl.TEXTURE_2D_ARRAY
     gl.bindTexture(array,layers)
-    gl.texStorage3D(array,1,gl.RGBA8,width,height,3)
+    gl.texStorage3D(array,1,gl.RGBA8,width,height,stencil ? 4 : 3)
     gl.texParameteri(array,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
     gl.texParameteri(array,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
     const attachments = [gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]
@@ -1008,7 +1060,14 @@ export class Evergreen {
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,range,0)
     gl.activeTexture(gl.TEXTURE0)
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) {
+    let complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE
+    if (complete && stencil) {
+      this.materials.edge = gl.createFramebuffer()
+      gl.bindFramebuffer(gl.FRAMEBUFFER,this.materials.edge)
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,layers,0,3)
+      complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE
+    }
+    if (!complete) {
       this.releaseMaterials(gl)
       this.directOnly = true
     }
@@ -1021,8 +1080,7 @@ export class Evergreen {
     this.cached = false
     const {width,height,resolve} = surface
     // At 1080p the three RGBA8 layers and 16-bit depth cost 28 MiB.
-    // All three presets reuse these layers. MSAA needs an additional
-    // stencil mask so that samples on silhouettes keep their own color.
+    // Only cached MSAA adds a fourth layer (8 MiB) for edge addresses.
     if ((resolve && !surface.stencil) || renderer.recovery || this.directOnly || width*height>2457600) {
       this.releaseMaterials(gl)
       return
@@ -1032,7 +1090,7 @@ export class Evergreen {
     const moving = this.lastView != null && this.lastView !== viewRevision
     this.lastView = viewRevision
     if (moving) return
-    if (!this.materials) this.allocateMaterials(gl,width,height)
+    if (!this.materials) this.allocateMaterials(gl,width,height,surface.stencil)
     this.cached = !!this.materials
   }
 
@@ -1066,9 +1124,8 @@ export class Evergreen {
     cache.detail = detail
   }
 
-  // The first pass marks every visible static sample as an edge (1).
-  // Only the nearest triangle can promote a sample to cached (2) on
-  // the second pass. Sky stays at zero. Neither pass touches color.
+  // First mark the nearest samples as terrain (1) or rock and wood
+  // (3). Promote matches with the pixel center to (2). Sky stays at 0.
   coverage(renderer) {
     const {gl,surface} = renderer
     gl.bindFramebuffer(gl.FRAMEBUFFER,surface.fb)
@@ -1079,29 +1136,44 @@ export class Evergreen {
     gl.enable(gl.STENCIL_TEST)
     gl.stencilOp(gl.KEEP,gl.KEEP,gl.REPLACE)
     for (let pass=0;pass<2;pass++) {
-      gl.stencilFunc(gl.ALWAYS,pass+1,3)
+      gl.stencilFunc(gl.ALWAYS,pass ? 2 : 3,3)
       if (pass) gl.depthFunc(gl.EQUAL)
       gl.uniform1i(this.classify.compareCenter,pass)
       gl.enable(gl.CULL_FACE)
       gl.drawElements(gl.TRIANGLES,this.foreground,gl.UNSIGNED_SHORT,0)
       gl.disable(gl.CULL_FACE)
+      if (!pass) gl.stencilFunc(gl.ALWAYS,1,3)
       gl.drawElements(gl.TRIANGLES,this.fixed-this.foreground,gl.UNSIGNED_SHORT,this.foreground*2)
     }
-    gl.bindVertexArray(null)
     gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP)
+    // Reuse the multisample color buffer and the exact depth test
+    // above. Only visible terrain edges contribute to the address.
+    gl.stencilFunc(gl.EQUAL,1,3)
+    gl.colorMask(true,true,true,true)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    renderer.use(this.neighbors)
+    gl.drawElements(gl.TRIANGLES,this.fixed-this.foreground,gl.UNSIGNED_SHORT,this.foreground*2)
+    gl.bindVertexArray(null)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,this.materials.edge)
+    const w = surface.width, h = surface.height
+    gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
     gl.disable(gl.STENCIL_TEST)
     gl.depthFunc(gl.LESS)
-    gl.colorMask(true,true,true,true)
   }
 
-  mesh(renderer,bake,end = this.fixed) {
+  drawClose(renderer,bake) {
     const {gl} = renderer
-    gl.bindVertexArray(this.vao)
     renderer.use(this.close)
     gl.uniform1i(this.close.bake,bake)
     gl.enable(gl.CULL_FACE)
     gl.drawElements(gl.TRIANGLES,this.foreground,gl.UNSIGNED_SHORT,0)
     gl.disable(gl.CULL_FACE)
+  }
+
+  mesh(renderer,bake,end = this.fixed) {
+    const {gl} = renderer
+    gl.bindVertexArray(this.vao)
+    this.drawClose(renderer,bake)
     renderer.use(this.land)
     gl.uniform1i(this.land.bake,bake)
     gl.drawElements(gl.TRIANGLES,end-this.foreground,gl.UNSIGNED_SHORT,2*this.foreground)
@@ -1113,10 +1185,15 @@ export class Evergreen {
     if (this.cached) {
       if (renderer.surface.stencil) {
         gl.enable(gl.STENCIL_TEST)
-        // Only edge samples need the full geometry shader. The stencil
-        // remains valid while the wood, plants and light move.
+        // Keep the detailed shader on stone and wood silhouettes.
+        // Their highlights can change within a single pixel.
+        gl.stencilFunc(gl.EQUAL,3,3)
+        gl.bindVertexArray(this.vao)
+        this.drawClose(renderer,false)
+        gl.bindVertexArray(null)
         gl.stencilFunc(gl.EQUAL,1,3)
-        this.mesh(renderer,false)
+        renderer.use(this.edge)
+        gl.drawArrays(gl.TRIANGLES,0,3)
         gl.stencilFunc(gl.EQUAL,2,3)
         renderer.use(this.copy)
         gl.drawArrays(gl.TRIANGLES,0,3)
