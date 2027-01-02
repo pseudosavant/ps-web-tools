@@ -108,7 +108,9 @@ void main() {
   float lux = 0.;
   for (int i=0; i<3; i++) {
     vec4 flame = firelight(i);
-    lux += bounce(hit,normal,flame.xyz,flame.w);
+    // Only indoor walls read red. The clearing has a shadow cube, so
+    // skip its three log visibility walks but keep the smoke channels.
+    if (!openSky) lux += bounce(hit,normal,flame.xyz,flame.w);
 
     // Backlit wisps scatter more light toward the eye. Soften the
     // direction and falloff for the finite extent of each flame.

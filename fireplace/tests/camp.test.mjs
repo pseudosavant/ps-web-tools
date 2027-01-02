@@ -70,14 +70,15 @@ test('the indexed camp mesh fits in 16 bits and excludes the ground from the sha
   }
 })
 
-test('two successive throws settle on supports straddling each midpoint inside the ring', () => {
+function checkLandings(scene) {
+  const settings = {...defaults,scene}
   const {vertices,parts} = buildGeometry()
   const profiles = skinProfiles(vertices,parts,48,112)
   for (let sample=1;sample<=24;sample++) {
     let seed = 837*sample
     const f = new Fire(undefined,()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)
     const r = new Renderer(null,settings)
-    r.scene = 'evergreen'
+    r.scene = scene
     r.camp = {pile:campPile}
     r.profiles = profiles
     assert.ok(f.addLog() && f.addLog())
@@ -96,7 +97,10 @@ test('two successive throws settle on supports straddling each midpoint inside t
     const {supports,axes,beneath} = r.sections
     for (const i of [5,6]) {
       const a = r.endpoints[i]
-      for (const k of [0,4]) assert.ok((a[k]/.59)**2+(a[k+2]/.45)**2<1)
+      for (const k of [0,4]) {
+        if (scene === 'evergreen') assert.ok((a[k]/.59)**2+(a[k+2]/.45)**2<1)
+        else assert.ok(Math.abs(a[k])<.541 && Math.abs(a[k+2])<.304 && a[k+1]+a[3]<.8)
+      }
       supports.setWood(profiles,axes,i,f.logs[i].char)
       supports.profile(a,beneath,beneath.indexOf(axes[i]))
       const touched = []
@@ -107,11 +111,14 @@ test('two successive throws settle on supports straddling each midpoint inside t
         if (gap<.011) touched.push(j)
       }
       assert.ok(touched[0]<steps*.45 && touched.at(-1)>steps*.55)
-      const left = supports.contacts[touched[0]], right = supports.contacts[touched.at(-1)]
-      assert.ok(left<0 || left!==right)
+      const left = supports.contacts[touched[0]]
+      assert.ok(left<0 || touched.some(j=>supports.contacts[j]!==left))
     }
   }
-})
+}
+
+test('two successive throws straddle their supports inside the stone ring', () => checkLandings('evergreen'))
+test('two successive throws straddle their supports on the iron grate', () => checkLandings('brick'))
 
 test('a zoomed view above the old ceiling still shades the outdoor flame tips', () => {
   const box = new Int32Array(4)
@@ -135,7 +142,7 @@ test('Polaris is in the northern catalogue and the sky turns once per sidereal d
   assert.equal(Math.floor(stars[pole+2]/8),402)
 })
 
-test('Blocks can borrow the bark unit without forcing a second decode or losing the next indoor map', () => {
+test('leaving Evergreen releases the bark texture exactly once', () => {
   const camp = Object.create(Evergreen.prototype)
   const uploads = [], freed = []
   let bound
@@ -149,14 +156,10 @@ test('Blocks can borrow the bark unit without forcing a second decode or losing 
   const image = {}
   camp.bindBark(gl,image)
   const fir = bound
-  camp.release(gl,true)
-  bound = null
-  camp.bindBark(gl)
-  assert.equal(bound,fir)
   assert.deepEqual(uploads,[image])
   assert.deepEqual(freed,[])
-  camp.release(gl,false)
-  camp.release(gl,false)
+  camp.release(gl)
+  camp.release(gl)
   assert.deepEqual(freed,[fir])
   assert.equal(camp.bark,null)
 })

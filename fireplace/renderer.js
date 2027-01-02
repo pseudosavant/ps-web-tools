@@ -1,11 +1,11 @@
 import { vertex, shared, advect, windTexture, curlTexture } from './flames.js'
 import { accelerate, project, grids, pressureWeights } from './flow.js'
-import { gasVolume, sliceBatches, volume, resample } from './volume.js'
+import { gasVolume, sliceBatches, sectionFrames, volume, resample } from './volume.js'
 import { solidVertex, solid, roomVertex, room } from './materials.js'
 import { coating } from './wood.js'
 import { occupied, radiance, highlights, composite, antialias } from './composite.js'
 import { sparksVertex, sparks, particleVertices, particleBuffer, queueBurst, emitSparks, drawSparks } from './particles.js'
-import { buildGeometry, fractureU, pile, Sections, skinProfiles, tossLog, turnLog } from './geometry.js'
+import { buildGeometry, fractureU, pile, Sections, separated, skinProfiles, tossLog, turnLog } from './geometry.js'
 import { Combustion, scorch } from './combustion.js'
 import { Relief, reliefPrograms } from './relief.js'
 import { Visitor } from './visitor.js'
@@ -29,7 +29,7 @@ const slots = {
   field: 0, turbulence: 1, charcoal: 2, masonry: 2, blockers: 2, timber: 3, clinker: 4, surround: 5,
   solids: 6, vortices: 7, farLight: 8, midLight: 9, nearLight: 10, irradianceMap: 11,
   exterior: 12, thermal: 13, roomHeight: 14, fir: 14, roomLight: 15, trail: 15, emitters: 16, flowField: 17,
-  scatter: 18, gases: 19, opticsMap: 20, mineral: 21, toyContact: 21, baseline: 22, activity: 23,
+  scatter: 18, gases: 19, opticsMap: 20, mineral: 21, baseline: 22, activity: 23,
   travel: 24, deposits: 24, displayColor: 25, freshGas: 26, campDepth: 26, projectedWind: 27, profiles: 28, outlets: 29,
   emberBed: 30, emberBase: 31
 }
@@ -253,15 +253,15 @@ function sceneMaps(name,shared) {
 // Let the driver link all of the outdoor passes while the CPU builds the
 // clearing and partitions its shadow casters. Check the links only once
 // that geometry has been submitted.
-function buildCamp(gl,{Evergreen}) {
-  const pending = {jobs:[]}
+function buildCamp(gl,{Evergreen},startup) {
+  const pending = startup || {jobs:[]}
   function link(gl,vs,fs) {
     const pass = program(gl,vs,fs,pending)
     gl.linkProgram(pass.handle)
     return pass
   }
   const camp = new Evergreen(gl,link,target)
-  for (const job of pending.jobs) finishProgram(gl,job)
+  if (!startup) for (const job of pending.jobs) finishProgram(gl,job)
   return camp
 }
 
@@ -404,6 +404,7 @@ export class Renderer {
     this.rays = new Int32Array(4)
     this.lists = new Int32Array(64)
     this.boxes = new Float32Array(128)
+    this.frames = new Float32Array(pile.length*2*16)
     this.plate = new Float32Array(4)
     this.env = new Float32Array(4)
     this.source = new Float32Array(4 * pile.length)
@@ -411,7 +412,6 @@ export class Renderer {
     this.endpoints = pile.map((_, i) => this.beams.subarray(i*8,i*8+8))
     this.sections = new Sections()
     this.obstacles = new Float32Array(this.sections.data.length)
-    this.woodSupports = this.sections.supports
     this.burn = new Combustion()
     this.visitor = new Visitor()
     this.bed = new CoalBed()
@@ -426,7 +426,7 @@ export class Renderer {
 
   async init() {
     this.requested = this.scene = this.settings.scene
-    const images = this.pendingImages = new RoomImages(this.scene === 'toy' ? ['char'] :
+    const images = this.pendingImages = new RoomImages(
       ['char','wood','coals',...sceneMaps(this.scene,['mineral'])])
     try {
       await this.initialize(images)
@@ -438,11 +438,12 @@ export class Renderer {
 
   async initialize(images) {
     const gl = this.gl
+    const camp = this.scene === 'evergreen' ? import('./camp.js') : null
+    const parallel = gl.getExtension('KHR_parallel_shader_compile')
     this.depthAttachment = [gl.DEPTH_ATTACHMENT]
     this.colorAttachment = [gl.COLOR_ATTACHMENT0]
     this.samples = this.recovery ? 0 : sampleCount(gl)
     this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
-    const blocks = this.scene === 'toy'
     // Queue all the independent passes before the first blocking link
     // query. The browser can work on several shaders at the same time.
     // The simulation and postprocessing passes share a full-screen triangle.
@@ -483,6 +484,23 @@ export class Renderer {
     for (const job of pending.jobs) gl.linkProgram(job.uniforms.handle)
     gl.flush()
     const { vertices, indices, parts } = buildGeometry()
+    if (camp) {
+      const module = await camp
+      if (gl.isContextLost()) return
+      this.camp = buildCamp(gl,module,pending)
+      gl.flush()
+    }
+    // LINK_STATUS can wait for the entire driver queue. Poll the first
+    // unfinished link without holding up controls or texture decoding.
+    if (parallel) {
+      for (const {uniforms} of pending.jobs) {
+        while (gl.getProgramParameter(uniforms.handle,parallel.COMPLETION_STATUS_KHR) === false) {
+          if (gl.isContextLost()) return
+          await new Promise(resolve => setTimeout(resolve,8))
+        }
+      }
+      if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
+    }
     for (const job of pending.jobs) finishProgram(gl,job,pending.screen)
     gl.deleteShader(pending.screen)
     this.deposits = new Deposits(gl,soot)
@@ -490,6 +508,7 @@ export class Renderer {
     // Cut angles stay fixed in wood coordinates through every refill.
     const planes = new Float32Array(parts.slice(0,pile.length).flatMap(part => part.planes))
     gl.useProgram(this.volume.handle)
+    gl.uniform1i(this.volume.lanes,4)
     gl.uniform4fv(this.volume.planes,planes)
     gl.useProgram(this.scorch.handle)
     gl.uniform4fv(this.scorch.planes,planes)
@@ -504,9 +523,7 @@ export class Renderer {
     texture(gl, true, false)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,noise)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
-    const [loaded,camp] = await Promise.all([
-      images.read(), this.scene === 'evergreen' ? import('./camp.js') : null
-    ])
+    const loaded = await images.read()
     // A restore during image decoding invalidates every previous binding.
     if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
     const mineral = loaded[5]
@@ -521,8 +538,6 @@ export class Renderer {
         this.makeCharcoal(handle,img,coat)
         continue
       }
-      if (i === 1) this.timber = handle
-      if (i === 2) this.clinker = handle
       if (i === 3) this.surround = handle
       if (i === 4) this.exterior = handle
       if (img) this.upload(img)
@@ -561,14 +576,7 @@ export class Renderer {
       }
     }
     gl.activeTexture(gl.TEXTURE13)
-    if (blocks) {
-      const { ToyHearth } = await import('./toy.js')
-      if (gl.isContextLost() || !gl.isProgram(this.plume.handle)) return
-      this.toy = new ToyHearth(gl,program,target,this.settings.design)
-    } else {
-      if (camp) this.camp = buildCamp(gl,camp)
-      this.buildRoom(mineral,loaded[6])
-    }
+    this.buildRoom(mineral,loaded[6])
     gl.activeTexture(gl.TEXTURE15)
     this.bounced = target(gl,768,432,false,null,4)
     gl.activeTexture(gl.TEXTURE16)
@@ -599,20 +607,10 @@ export class Renderer {
   buildRoom(mineral,fir) {
     const gl = this.gl
     this.relief ??= new Relief(gl,this.reliefPasses,mineral)
-    // The room and grate share this texture. Blocks reuses its slot
-    // for the contact shadows between the plastic pieces.
     gl.activeTexture(gl.TEXTURE0+slots.mineral)
     gl.bindTexture(gl.TEXTURE_2D,this.relief.grain)
     if (this.scene === 'evergreen') {
       this.camp.bindBark(gl,fir)
-      this.loadedRoom = this.scene
-      gl.activeTexture(gl.TEXTURE0)
-      return
-    }
-    if (this.loadedRoom === this.scene) {
-      // Blocks borrowed this unit too. The previous mesh is still intact.
-      gl.activeTexture(gl.TEXTURE14)
-      gl.bindTexture(gl.TEXTURE_2D,this.depthMap)
       gl.activeTexture(gl.TEXTURE0)
       return
     }
@@ -636,7 +634,6 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,4)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
     gl.activeTexture(gl.TEXTURE0)
-    this.loadedRoom = this.scene
   }
 
   upload(img,replace = false) {
@@ -656,12 +653,8 @@ export class Renderer {
 
   requestScene(now) {
     const name = this.settings.scene
-    if (name === 'toy' || this.requested === 'toy' || this.scene === 'toy' ||
-        name === 'evergreen' || this.requested === 'evergreen' || this.scene === 'evergreen') {
-      // Swapping Blocks and a masonry room retires tens of MiB of
-      // textures. A driver can still be drawing from several old sets
-      // when the controller cycles back. Keep the first round trip
-      // immediate, then wait for the last selection of a rapid burst.
+    if (name === 'evergreen' || this.requested === 'evergreen' || this.scene === 'evergreen') {
+      // Give the GPU time to retire outdoor maps during rapid round trips.
       const burst = now - this.previousSwap < 1500
       this.previousSwap = this.lastSwap
       this.lastSwap = now
@@ -683,55 +676,26 @@ export class Renderer {
     const name = this.requested = this.settings.scene
     if (name === this.scene) return
     const gl = this.gl
-    const reuse = name === this.loadedRoom
-    let images
+    const outside = name === 'evergreen'
+    const images = this.pendingImages = new RoomImages(sceneMaps(name,[]))
     try {
-      let assets, camp
-      if (name === 'toy') assets = await import('./toy.js')
-      else if (reuse) assets = []
-      else {
-        const names = sceneMaps(name,this.relief ? [] : ['mineral','wood','coals'])
-        images = this.pendingImages = new RoomImages(names)
-        const ready = await Promise.all([
-          images.read(), name === 'evergreen' && !this.camp ? import('./camp.js') : null
-        ])
-        assets = ready[0]
-        camp = ready[1]
-      }
+      const [assets,camp] = await Promise.all([
+        images.read(), outside && !this.camp ? import('./camp.js') : null
+      ])
       if (id !== this.loadId || this.settings.scene !== name || this.requested !== name ||
           gl.isContextLost() || !gl.isTexture(this.surround)) return
-      if (name !== 'evergreen') this.camp?.release(gl,name === 'toy')
-      if (name === 'toy') {
-        this.relief?.release(gl)
-        this.toy ??= new assets.ToyHearth(gl,program,target,this.settings.design)
-        // The relief atlas and the two shadow views share array unit 2.
-        gl.activeTexture(gl.TEXTURE2)
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.toy.occluders)
-        gl.activeTexture(gl.TEXTURE0+slots.toyContact)
-        gl.bindTexture(gl.TEXTURE_2D,this.toy.contact)
-        gl.activeTexture(gl.TEXTURE0)
-      } else {
-        this.toy?.releaseLayers()
-        if (camp) this.camp = buildCamp(gl,camp)
-        if (name === 'evergreen') this.relief?.release(gl)
-        const replace = !!this.loadedRoom && this.loadedRoom !== 'evergreen' && name !== 'evergreen'
-        if (!this.relief) {
-          gl.activeTexture(gl.TEXTURE3)
-          gl.bindTexture(gl.TEXTURE_2D,this.timber)
-          this.upload(assets[3])
-          gl.activeTexture(gl.TEXTURE4)
-          gl.bindTexture(gl.TEXTURE_2D,this.clinker)
-          this.upload(assets[4])
-        }
-        gl.activeTexture(gl.TEXTURE5)
-        gl.bindTexture(gl.TEXTURE_2D, this.surround)
-        if (!reuse) this.upload(assets[0],replace)
-        gl.activeTexture(gl.TEXTURE12)
-        gl.bindTexture(gl.TEXTURE_2D,this.exterior)
-        if (!reuse) this.upload(assets[1],replace)
-      }
+      if (camp) this.camp = buildCamp(gl,camp)
+      if (outside) this.relief.release(gl)
+      else this.camp?.release(gl)
+      const replace = this.scene !== 'evergreen' && !outside
+      gl.activeTexture(gl.TEXTURE5)
+      gl.bindTexture(gl.TEXTURE_2D, this.surround)
+      this.upload(assets[0],replace)
+      gl.activeTexture(gl.TEXTURE12)
+      gl.bindTexture(gl.TEXTURE_2D,this.exterior)
+      this.upload(assets[1],replace)
       this.scene = name
-      if (name !== 'toy') this.buildRoom(assets[2],name === 'evergreen' ? assets[assets.length-1] : null)
+      this.buildRoom(null,assets[2])
       this.dirty = true
     } catch {
       if (id !== this.loadId || this.requested !== name || gl.isContextLost()) return
@@ -753,7 +717,6 @@ export class Renderer {
       this.color = null
     }
     if (resized || !!this.surface.resolve !== (mode === 'msaa')) {
-      if (resized) this.toy?.releaseLayers()
       this.surface?.release(!resized)
       const flat = resized ? target(gl,w,h,false,gl.RGBA8) : this.surface.flat
       this.surface = drawingSurface(gl,flat,mode === 'msaa' ? this.samples : 0)
@@ -801,7 +764,7 @@ export class Renderer {
       gl.bindTexture(gl.TEXTURE_3D,this.gas.tex)
       this.activity = gasProjection(gl,this.gas.width/2,this.gas.height/2)
     }
-    if (this.scene !== 'toy' && this.scene !== 'evergreen') this.relief?.update(gl,this.scene,rooms[this.scene],this.recovery ? 'performance' : this.quality)
+    if (this.scene !== 'evergreen') this.relief?.update(gl,this.scene,rooms[this.scene],this.recovery ? 'performance' : this.quality)
     const scene = this.scene || settings.scene
     const {zoom,frameX,frameY} = settings
     if (resized || this.viewScene !== scene || this.zoom !== zoom ||
@@ -819,7 +782,12 @@ export class Renderer {
     const rows = fields[this.quality][1]
     const projected = h/this.lens[1]
     const top = rows*1.5
-    const active = this.detail === 2
+    // A wide clearing can put considerably less than one screen pixel
+    // behind each ray, especially after an adaptive resize. Keep a small
+    // margin for distortion and never thin out the gas or smoke volume.
+    const active = scene === 'evergreen'
+      ? Math.min(top,Math.max(240+35*this.detail,5*Math.ceil(1.04*projected/5)))
+      : this.detail === 2
       ? Math.min(top,Math.max(400,5*Math.ceil(1.04*projected/5)))
       : Math.min(top,Math.max(rows,rows*.25*Math.ceil(5*projected/rows)))
     // Reserve headroom in three sizes. A zoom gesture can grow once
@@ -861,11 +829,9 @@ export class Renderer {
     const { source, endpoints, sections } = this
     const logs = state.logs
     this.tossing = false
-    const blocks = this.scene === 'toy'
-    sections.supports = blocks ? this.toy.supports : this.woodSupports
     const outside = this.scene === 'evergreen'
-    this.woodSupports.onCoals = outside
-    const layout = blocks ? this.toy.pile : outside ? this.camp.pile : pile
+    sections.supports.onCoals = outside
+    const layout = outside ? this.camp.pile : pile
     let count = 0
     if (this.sequence !== state.sequence) {
       this.order.sort((a,b) => logs[a].order - logs[b].order)
@@ -880,28 +846,21 @@ export class Renderer {
         out[3] = sections.axes[i][3] = sections.axes[i+pile.length][3] = 0
         sections.cuts[i] = 1
         source[k+3] = 0
-        if (blocks && this.toy.jointHeat) this.toy.jointHeat[i] = 0
         continue
       }
-      const settle = blocks ? logs[i].blockSettle : logs[i].settle
-      if (blocks && this.toy.jointHeat) {
-        const delta = fuel-logs[i].joint
-        const warm = Math.max(0,1-Math.abs(delta)*(delta > 0 ? 22 : 6))
-        this.toy.jointHeat[i] = heat*warm*warm*(3-2*warm)
-      }
+      const settle = logs[i].settle
       const [x0,y0,z0,x1,y1,z1,r] = layout[i]
       const wobble = (seed - .5) * .043
-      const scale = blocks ? 1 : logs[i].thickness * (.67 + .33 * Math.sqrt(fuel))
+      const scale = logs[i].thickness * (.67 + .33 * Math.sqrt(fuel))
       const remaining = Math.sqrt(visibility)
       const radius = r * scale * remaining
       // Trim both ends equally about the midpoint.
-      const trim = blocks ? 0 : logs[i].trim
+      const trim = logs[i].trim
       const dx = (x1-x0)*trim, dz = (z1-z0)*trim
-      const shrink = blocks ? 0 : settle
-      out[0] = x0 + dx + wobble + .08 * shrink
+      out[0] = x0 + dx + wobble + .08 * settle
       out[2] = z0 + dz
       out[3] = radius
-      out[4] = x1 - dx + wobble - .075 * shrink
+      out[4] = x1 - dx + wobble - .075 * settle
       out[6] = z1 - dz
       if (flight && i >= 2 && i !== 3) {
         // Shift and turn the landing before fitting it to the pile.
@@ -910,21 +869,23 @@ export class Renderer {
       }
       out[7] = (seed - .5) * .82 + .23 * settle
       const tilt = (y1-y0) * (1 - .66 * settle) + wobble
-      if (!blocks) sections.supports.setWood(this.profiles,sections.axes,i,logs[i].char)
-      if (outside && flight) sections.supports.landing(out,sections.beneath,count,tilt,logs[i])
-      else sections.supports.fit(out,sections.beneath,count,tilt)
-      let pivot = sections.supports.pivot
+      sections.supports.setWood(this.profiles,sections.axes,i,logs[i].char)
+      if (flight) sections.supports.landing(out,sections.beneath,count,tilt,logs[i])
+      // Once the hinge is gone, place() fits the two halves independently.
+      // Fitting the original full-length log as well has no visible effect.
+      else if (settle<separated) sections.supports.fit(out,sections.beneath,count,tilt)
+      let pivot = settle>=separated ? fractureU[i] : sections.supports.pivot
       if (flight && age < flight+.16) {
         if (drop) this.tossing = true
         else {
           // Two supports can trade places as the highest point. Keep the
           // first contact for this rebound so the lifted end cannot flip.
-          if (this.impact?.order !== order || this.impact.blocks !== blocks) {
-            this.impact = {order,blocks,pivot}
+          if (this.impact?.order !== order || this.impact.layout !== layout) {
+            this.impact = {order,layout,pivot}
           }
           pivot = this.impact.pivot
         }
-        tossLog(out,logs[i],pivot,blocks)
+        tossLog(out,logs[i],pivot)
       }
       // Placing a broken log can fit its halves again. Keep the
       // original contact for sparks before the next fit changes it.
@@ -933,9 +894,9 @@ export class Renderer {
       source[k + 2] = settle
       // Once the fuel is spent, the charcoal shortens as it loses
       // thickness. Keep a nonzero axis for the last visible sliver.
-      const length = !blocks && fuel === 0 ? .1+.9*remaining : 1
+      const length = fuel === 0 ? .1+.9*remaining : 1
       count = sections.place(i,out,tilt,count,settle,!drop,length)
-      source[k + 3] = heat * (blocks ? this.toy.sources[i] : sources[i]) * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
+      source[k + 3] = heat * sources[i] * Math.min(1, fuel * 11) * Math.min(1, state.fire * 3)
     }
   }
 
@@ -977,7 +938,6 @@ export class Renderer {
       if (pass.lining) gl.uniform1f(pass.lining,space.lining)
       if (pass.polish) gl.uniform1f(pass.polish,space.sheen)
       if (pass.arch) gl.uniform1f(pass.arch,space.arch / space.unit)
-      if (pass.blocks) gl.uniform1i(pass.blocks,this.scene === 'toy')
       if (pass.openSky) gl.uniform1i(pass.openSky,this.scene === 'evergreen')
     }
     if (pass.gridDetail !== this.detail) {
@@ -1020,7 +980,7 @@ export class Renderer {
     const {gl,volume} = this
     gl.activeTexture(gl.TEXTURE19)
     this.use(volume)
-    gl.uniform4fv(volume.logs,this.sections.data)
+    gl.uniform4fv(volume.frames,this.frames)
     gl.uniform4fv(volume.source,this.source)
     gl.uniform1f(volume.dz,1/this.gas.depth)
     gl.viewport(0,0,this.gas.width,this.gas.height)
@@ -1054,22 +1014,18 @@ export class Renderer {
     const {gl, burn, scorch} = this
     const start = burn.time
     const bed = this.bed
-    const blocks = this.scene === 'toy'
-    if (blocks) bed.ready = false
-    else if (bed.ready && this.bursts.length) {
+    if (bed.ready && this.bursts.length) {
       for (const burst of this.bursts) {
         const {type,index,strength} = burst
         if (type === 'log') burst.dust = bed.scatter(this.endpoints[index],this.source[index*4],strength)
         if (type === 'collapse') bed.scatter(this.endpoints[index],fractureU[index],strength)
       }
     }
-    if (!burn.update(dt,state,this.sections.axes,this.sections.cuts,!blocks && !bed.ready)) return
+    if (!burn.update(dt,state,this.sections.axes,this.sections.cuts,!bed.ready)) return
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
-    if (!blocks) {
-      bed.update(burn,state,burn.time-start)
-      gl.activeTexture(gl.TEXTURE31)
-      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,bed.width,bed.height,gl.RGBA,gl.UNSIGNED_BYTE,bed.data)
-    }
+    bed.update(burn,state,burn.time-start)
+    gl.activeTexture(gl.TEXTURE31)
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,bed.width,bed.height,gl.RGBA,gl.UNSIGNED_BYTE,bed.data)
     gl.activeTexture(gl.TEXTURE22)
     gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,burn.width,burn.height,gl.RGBA,gl.UNSIGNED_BYTE,burn.data)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true)
@@ -1131,7 +1087,10 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
     this.use(plume)
     gl.viewport(0,0,this.next.width,this.next.height)
-    const steps = this.warm ? 23 : Math.ceil(dt * 36)
+    // Missing one refresh on a 60 Hz display should not double the work
+    // of the next frame. The tracer already samples the jet halfway along
+    // its path for the 34 ms warm-up step.
+    const steps = this.warm ? 23 : Math.ceil(dt / .034)
     const step = this.warm ? .034 : dt / Math.max(1, steps)
     gl.uniform1f(plume.dt, step)
     for (let i = 0; i < steps; i++) {
@@ -1180,7 +1139,7 @@ export class Renderer {
       gl.drawElements(gl.TRIANGLES,bars.count,gl.UNSIGNED_SHORT,bars.offset)
     }
     this.use(solid)
-    gl.uniform4fv(solid.logs,this.sections.data)
+    gl.uniform4fv(solid.frames,this.frames)
     for (const i of woodOrder) {
       const part = this.parts[i]
       const log = state.logs[i]
@@ -1205,15 +1164,12 @@ export class Renderer {
   drawSurfaces(state) {
     const {gl, surface, lens, rays} = this
     const {width:w,height:h,resolve} = surface
-    // Only triangle silhouettes need multiple coverage samples. Blocks
-    // has geometry over the whole image, including the mantel and tiles.
-    // A tossed log crosses the foreground below the hearth.
-    const crop = resolve && !this.tossing && !this.crossing && this.scene !== 'toy' &&
+    // A tossed log can cross the foreground below the hearth.
+    const crop = resolve && !this.tossing && !this.crossing &&
       this.scene !== 'evergreen' && hearthWindow(rays,lens,w,h,this.sections.axes)
     gl.viewport(0,0,w,h)
     gl.bindFramebuffer(gl.FRAMEBUFFER,surface.fb)
-    if (this.scene === 'toy') this.toy.draw(this)
-    else this.drawWood(state,crop)
+    this.drawWood(state,crop)
     if (crop) gl.disable(gl.SCISSOR_TEST)
     if (this.crossing) this.mouse.draw(this,this.crossing)
     // Surface alpha already contains optical depth for the later passes.
@@ -1237,6 +1193,7 @@ export class Renderer {
     this.dirty = false
     if (settings.scene !== this.requested) this.requestScene(performance.now())
     this.resize()
+    if (this.scene === 'evergreen' && settings.smoke && !this.camp.trail) this.camp.prepareSmoke(gl)
     this.time += dt
     const now = this.time
     // Keep sub-frame precision after long sessions. Every texture drift
@@ -1250,6 +1207,7 @@ export class Renderer {
     this.crosswind = this.scene === 'evergreen' ? (.09+.16*state.air) *
       (.41+.77*Math.sin(now*.57)+.38*Math.sin(now*1.63)) : 0
     this.position(state)
+    sectionFrames(this.frames,this.sections.data)
     packObstacles(this.obstacles,this.sections.data)
     this.heatWood(dt,state)
     this.emitSparks()
@@ -1267,12 +1225,12 @@ export class Renderer {
     gl.viewport(0,0,this.shadow.width,this.shadow.height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.shadow.fb)
     this.use(this.illumination)
-    gl.uniform4fv(this.illumination.logs,this.obstacles)
+    if (this.scene !== 'evergreen') gl.uniform4fv(this.illumination.logs,this.obstacles)
     gl.drawArrays(gl.TRIANGLES,0,3)
     if (this.scene === 'evergreen') {
       this.camp.shadows(this)
       this.camp.smoke(this,dt)
-    } else if (this.scene !== 'toy' && !insideOpening(this.lens,this.plate,this.opening,this.scene)) this.lightRoom()
+    } else if (!insideOpening(this.lens,this.plate,this.opening,this.scene)) this.lightRoom()
     if (settings.mouse && !this.mouse) this.mouse = new Mouse(gl,program)
     if (this.mouse) {
       const active = settings.mouse && (state.remaining > 0 || this.crossing)
@@ -1309,7 +1267,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
     this.use(this.composite)
     const room = spaceFor(this.scene)
-    const depth = this.scene === 'toy' || this.scene === 'evergreen' ? 0 : (room.step[2]-room.floor)/room.unit
+    const depth = this.scene === 'evergreen' ? 0 : (room.step[2]-room.floor)/room.unit
     gl.uniform2f(this.composite.slab,depth,room.sheen)
     gl.uniform1f(this.composite.distortion,(settings.distortion ?? 10)*.01)
     gl.uniform1f(this.composite.exposure,settings.brightness * .01 * state.fade)

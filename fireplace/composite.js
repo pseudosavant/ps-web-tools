@@ -24,12 +24,12 @@ vec3 wakeAt(vec3 p,vec3 velocity) {
     if (head.w<.006) continue;
     vec3 axis = logs[i*2+1].xyz;
     vec3 r = p-head.xyz;
-    float axis2 = logs[i*2+1].w;
-    vec3 radial = r-axis*sat(dot(r,axis)/axis2);
+    float invAxis2 = 1./logs[i*2+1].w;
+    vec3 radial = r-axis*sat(dot(r,axis)*invAxis2);
     float dist = length(radial)-head.w;
     if (dist > wakeReach) continue;
     vec3 normal;
-    delta += bendAround(velocity,axis,axis2,radial,dist,head.w,normal);
+    delta += bendAround(velocity,axis,invAxis2,radial,dist,head.w,normal);
   }
   return limitBend(delta);
 }
@@ -606,7 +606,6 @@ export const antialias = `
 in vec2 uv;
 out vec4 result;
 uniform sampler2D displayColor;
-uniform bool blocks;
 
 float luma(vec4 c) {
   return dot(c.rgb,vec3(.30,.59,.11));
@@ -639,17 +638,15 @@ void main() {
   float lightest = max(mid,max(max(left,right),max(up,down)));
   float darkest = min(mid,min(min(left,right),min(up,down)));
   float contrast = lightest-darkest;
-  float limit = blocks ? max(.067,.2*lightest) : max(.042,.12*lightest);
+  float limit = max(.042,.12*lightest);
   if (contrast < limit) {
     result = vec4(here.rgb,1.);
     return;
   }
-  if (!blocks) {
-    vec4 dz = abs(vec4(west.a,east.a,north.a,south.a)-here.a);
-    if (max(max(dz.x,dz.y),max(dz.z,dz.w)) < .012 && contrast < .61) {
-      result = vec4(here.rgb,1.);
-      return;
-    }
+  vec4 dz = abs(vec4(west.a,east.a,north.a,south.a)-here.a);
+  if (max(max(dz.x,dz.y),max(dz.z,dz.w)) < .012 && contrast < .61) {
+    result = vec4(here.rgb,1.);
+    return;
   }
   float nw = luma(textureLodOffset(displayColor,uv,0.,ivec2(-1,1)));
   float ne = luma(textureLodOffset(displayColor,uv,0.,ivec2(1,1)));
@@ -672,7 +669,7 @@ void main() {
   // Thin highlights can have the same luma on both sides. Give them a
   // small coverage correction without softening the entire texture.
   float mean = (2.*(left+right+up+down)+nw+ne+sw+se)/12.;
-  float subpixel = (blocks ? .31 : .38)*sq(smoothstep(.0,1.,abs(mean-mid)/contrast));
+  float subpixel = .38*sq(smoothstep(.0,1.,abs(mean-mid)/contrast));
   vec2 pos = uv+normal*max(shift,subpixel);
   result = vec4(textureLod(displayColor,pos,0.).rgb,1.);
 }`

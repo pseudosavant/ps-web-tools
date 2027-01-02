@@ -22,12 +22,27 @@ vec4 heart() {
 }
 `
 
-// Perspective depth for a near plane at .2 and a far plane at 10.
-const shadowVertex = light + `
+// Keep the displaced rim identical in the shadow cube and the visible
+// mesh. The power weights wrap the height field around all three axes.
+const stoneRelief = `
 layout(location=0) in vec3 point;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec3 tint;
+layout(location=3) in vec3 st;
+uniform sampler2D mineral;
+vec3 rockPoint() {
+  vec3 p = point*1.48+tint.zxy*4.;
+  vec3 w = normal*normal;
+  vec3 height = vec3(textureLod(mineral,p.yz,4.).r,textureLod(mineral,p.zx,4.).r,
+    textureLod(mineral,p.xy,4.).r);
+  return point+normal*(.024*(dot(w*w,height)/dot(w,w)-.43));
+}`
+
+// Perspective depth for a near plane at .2 and a far plane at 10.
+const shadowVertex = light + stoneRelief + `
 uniform int face;
 void main() {
-  vec3 d = point - heart().xyz;
+  vec3 d = (int(st.z)==${material.granite} ? rockPoint() : point) - heart().xyz;
   vec3 v;
   if (face == 0) v = vec3(-d.z,-d.y,d.x);
   else if (face == 1) v = vec3(d.z,-d.y,-d.x);
@@ -48,11 +63,7 @@ vec2 soilUV(vec2 xz) {
 vec2 mirrorUV(vec2 st) { return 1.-abs(mod(st,2.)-1.); }
 `
 
-const surfaceVertex = light + relief + `
-layout(location=0) in vec3 point;
-layout(location=1) in vec3 normal;
-layout(location=2) in vec3 tint;
-layout(location=3) in vec3 st;
+const surfaceVertex = light + relief + stoneRelief + `
 out vec3 world;
 out vec3 base;
 out vec3 n;
@@ -65,7 +76,9 @@ void main() {
   kind = int(st.z);
   world = point;
   uv = st.xy;
-  if (kind == ${material.trunk}) {
+  if (kind == ${material.granite}) {
+    world = rockPoint();
+  } else if (kind == ${material.trunk}) {
     // A coarse height field moves the silhouette. The fragment pass
     // continues the same furrows down to individual flakes.
     uv = vec2(st.x+7.3*tint.r,.748*point.y+22.*tint.r);
@@ -77,11 +90,24 @@ void main() {
     world.y += .021*grain*smoothstep(.82,1.,length(point.xz));
   }
   if (kind == ${material.foliage} || kind == ${material.grass}) {
-    float gust = sin(4.3*world.x+1.9*world.z+t*2.8)+.45*sin(t*5.6-world.z);
-    world.x += (.33*crosswind+(.029+.043*air)*gust)*(world.y-.064);
-    world.y += .002*gust*st.y;
+    // A passing gust is shared locally. Each blade or fern frond has
+    // one tint, so its own flex and lag stay continuous across leaflets.
+    vec2 seed = fract(tint.rg*vec2(171.71,293.53));
+    float phase = dot(point.xz,vec2(3.8,2.6));
+    float wave = sin(phase+2.36*t)+.39*cos(4.1*t-3.6*point.z);
+    float tip = kind==${material.grass} ? st.y*st.y : smoothstep(.053,.32,point.y);
+    float flex = kind==${material.grass} ? .077*tip : max(0.,point.y-.054)*(.49+.51*tip);
+    float sway = sin(6.283*seed.x+(2.2+2.7*seed.y)*t-1.6*tip+phase);
+    float flutter = sin(19.*point.x-13.*point.z+t*(4.3+2.3*seed.x)+seed.y*6.283);
+    float force = (.042+.069*air)*(.62+.78*seed.x);
+    vec2 bend = vec2(.23*crosswind,0.)+force*vec2(.61*wave+.86*sway+.3*tip*flutter,
+      .52*flutter+.25*sway);
+    world.xz += flex*bend;
+    world.y -= flex*(.6*dot(bend,bend)+.012*tip*flutter);
+    n = normal-vec3(0.,tip*dot(bend,normal.xz),0.);
+  } else {
+    n = normal;
   }
-  n = normal;
   base = tint;
   float w = 1.-world.z/3.1;
   vec2 p = world.xy-vec2(0.,.5)+vec2(0.,.5)*w;
@@ -292,25 +318,42 @@ const foreground = `
     w = w*w/dot(w,w);
     vec3 st = world*1.48+base.zxy*4.;
     float layer = dot(granite(st*.259),w);
-    if (detail>0) st += (V-normal*dot(V,normal))*(.03*(layer-.44)/max(.32,dot(V,normal)));
+    vec3 sight = (V-normal*dot(V,normal))/max(.32,dot(V,normal));
+    if (detail>0) st += sight*(.019*(layer-.44));
     vec3 grains = granite(st);
     float stone = dot(grains,w);
-    vec2 du = vec2(.0038,0.);
-    vec3 u = vec3(texture(mineral,st.yz+du).r,texture(mineral,st.zx+du).r,texture(mineral,st.xy+du).r);
-    vec3 v = vec3(texture(mineral,st.yz+du.yx).r,texture(mineral,st.zx+du.yx).r,texture(mineral,st.xy+du.yx).r);
-    vec3 slope = ((u-grains)*w).zxy + ((v-grains)*w).yzx;
+    vec3 slope = graniteSlope(st,.0038,grains,w);
+    // Fine pits sit in the larger plates. Fade their contrast as they
+    // get smaller than a pixel, and let the mip filter integrate the rest.
+    float flecks = 0.;
+    if (detail>0 && lens.y<2.32) {
+      float zoom = 1.-smoothstep(1.07,2.32,lens.y);
+      vec3 fine = 3.23*(st+sight*(.007*(stone-.44)))+.47;
+      vec3 chips = granite(fine);
+      flecks = zoom*(dot(w,chips)-.433);
+      slope += zoom*.79*graniteSlope(fine,.0046,chips,w);
+    }
+    // Thin mineral seams follow a crooked bedding plane through each
+    // rock. A recessed seam catches firelight on just one of its lips.
+    vec3 strata = normalize(vec3(.51*sin(43.*base.g),1.,.6*sin(64.*base.r)));
+    float band = 14.*dot(st,strata)+2.6*(layer-.42)+.59*(stone-.44);
+    float width = max(.034,.47*fwidth(band));
+    float edge = abs(fract(band+.5)-.5);
+    float fissure = (1.-smoothstep(.0,width+.036,edge))*(1.-smoothstep(.07,.22,width));
+    fissure *= smoothstep(.41,.58,layer-.42*flecks);
+    slope += .102*fissure*strata*sign(fract(band+.5)-.5);
     if (detail>0) {
       vec3 ray = L-normal*dot(L,normal);
       float lip = dot(granite(st+.014*ray),w)-stone;
-      microShadow = 1.-.74*smoothstep(.027,.23,lip-.18*max(0.,dot(L,normal)));
+      microShadow = 1.-.82*smoothstep(.021,.213,lip-.38*flecks-.18*max(0.,dot(L,normal)));
     }
-    normal = normalize(mix(normal,face,.09)-3.7*(slope-normal*dot(slope,normal)));
+    normal = normalize(mix(normal,face,.09)-3.88*(slope-normal*dot(slope,normal)));
     float scorch = 1.-smoothstep(.52,.82,length(xz)+.15*(layer-.5));
-    float pits = smoothstep(.21,.45,stone);
-    float quartz = smoothstep(.537,.71,stone+.43*(layer-.42));
-    contact = (.36+.64*smoothstep(.05,.144,world.y))*(.57+.43*pits);
-    albedo *= (.09+1.18*stone+.81*layer+.25*quartz)*(1.-.73*scorch);
-    rough = .82-.24*quartz;
+    float pits = smoothstep(.21,.45,stone+.58*flecks);
+    float quartz = smoothstep(.538,.646,stone+.43*(layer-.42)+.85*flecks);
+    contact = (.36+.64*smoothstep(.05,.144,world.y))*(.52+.48*pits)*(1.-.51*fissure);
+    albedo *= max(.09,1.08*stone+.84*layer+.86*flecks+.22*quartz)*(1.-.73*scorch);
+    rough = .82-.266*quartz;
   } else if (kind == ${material.firewood}) {
     const bool cutWood = true;
     mat2x3 axes = grainAxes(normal);
@@ -469,6 +512,12 @@ out vec4 result;
 // Keep mineral grains round where the top rolls into a vertical face.
 vec3 granite(vec3 p) {
   return vec3(texture(mineral,p.yz).r,texture(mineral,p.zx).r,texture(mineral,p.xy).r);
+}
+vec3 graniteSlope(vec3 p,float stepSize,vec3 heights,vec3 weights) {
+  vec2 du = vec2(stepSize,0.);
+  vec3 u = vec3(texture(mineral,p.yz+du).r,texture(mineral,p.zx+du).r,texture(mineral,p.xy+du).r);
+  vec3 v = vec3(texture(mineral,p.yz+du.yx).r,texture(mineral,p.zx+du.yx).r,texture(mineral,p.xy+du.yx).r);
+  return ((u-heights)*weights).zxy + ((v-heights)*weights).yzx;
 }
 
 // Tangent directions follow the log around the stack and up the block.
@@ -641,22 +690,31 @@ export class Evergreen {
     gl.activeTexture(gl.TEXTURE14)
     if (!this.bark) this.bark = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D,this.bark)
-    if (!image) return
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.MIRRORED_REPEAT)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,gl.RED,gl.UNSIGNED_BYTE,image)
     gl.generateMipmap(gl.TEXTURE_2D)
   }
 
-  release(gl,keepMaps) {
+  release(gl) {
     this.releaseShadow(gl)
-    if (!keepMaps && this.bark) {
+    if (this.bark) {
       gl.deleteTexture(this.bark)
       this.bark = null
     }
     this.trail?.release()
     this.next?.release()
     this.trail = this.next = null
+  }
+
+  // Allocate and check both framebuffers before the warm-up simulation.
+  // A status query afterwards can stall until every gas slice is drawn.
+  prepareSmoke(gl) {
+    gl.activeTexture(gl.TEXTURE15)
+    this.trail = this.target(gl,288,176,false,gl.R8)
+    this.next = this.target(gl,288,176,false,gl.R8)
+    this.clear = true
+    gl.activeTexture(gl.TEXTURE0)
   }
 
   smoke(renderer,dt) {
@@ -668,11 +726,6 @@ export class Evergreen {
     // The room lighting sampler is idle outdoors. Return its binding
     // after drawing the plume. Both R8 images together use 99 KiB.
     gl.activeTexture(gl.TEXTURE15)
-    if (!this.trail) {
-      this.trail = this.target(gl,288,176,false,gl.R8)
-      this.next = this.target(gl,288,176,false,gl.R8)
-      this.clear = true
-    }
     if (this.clear) {
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.trail.fb)
       gl.clear(gl.COLOR_BUFFER_BIT)

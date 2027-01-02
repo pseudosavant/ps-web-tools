@@ -1,5 +1,3 @@
-import { rooms } from './architecture.js'
-
 const stride = .12
 const brake = .24
 const ease = u => u*u*(3-2*u)
@@ -23,16 +21,15 @@ export class Visitor {
 
   enter(room, lens) {
     // Invert the floor intersection in architecture.surface. The raised
-    // hearth ends at step[3]. In Blocks, clear the stand 13.5 studs deep.
+    // hearth ends at step[3].
     const {floor,unit,step} = room
-    const toy = room === rooms.toy
     const edge = (floor-step[2])/unit
-    const toe = toy ? .5-.5/(1-13.5*.074/3.1) : (floor-step[3])/unit
+    const toe = (floor-step[3])/unit
     const lo = Math.max(lens[3],(floor-941)/unit)
     const hi = Math.min(lens[3]+lens[1],toe)
     if (hi-lo < .055) return
 
-    const y = room.ground ?? (toy ? 0 : .5-1.28*(.5-toe)/(3.1*(.5-edge)))
+    const y = room.ground ?? (.5-1.28*(.5-toe)/(3.1*(.5-edge)))
     const walk = hi-.56*(hi-lo)
     const w = (.5-y)/(.5-walk)
     let dir = this.random() < .5 ? 1 : -1

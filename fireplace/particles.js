@@ -94,7 +94,7 @@ function shed(r, index, pan, strength, type, heavy, ash = false, origin) {
     const lo = clamp(pivot-.115)
     along = lo+(clamp(pivot+.115)-lo)*Math.random()
   } else if (type === 'collapse') {
-    const broken = cut < 1 ? cut : (r.sections?.supports?.cuts?.[index] ?? fractureU[index])
+    const broken = cut < 1 ? cut : fractureU[index]
     if (ash && r.burn) {
       patch = hotPatch(r.burn,index,r.endpoints.length,broken,.085,Math.random,true)
       if (!patch) ash = false
@@ -117,7 +117,7 @@ function shed(r, index, pan, strength, type, heavy, ash = false, origin) {
   const horizontal = Math.hypot(dx,dz), length = Math.hypot(horizontal,dy)
   const angle = patch ? patch.angle + beam[7] : type === 'log'
     ? 3.72 + .83*Math.random() : 1.73 + 2.12*Math.random()
-  const radius = r.profiles && r.scene !== 'toy' ? launchRadius(r,index,angle-beam[7],along) : 1.04
+  const radius = r.profiles ? launchRadius(r,index,angle-beam[7],along) : 1.04
   const up = Math.sin(angle)*beam[3]*radius, front = -Math.cos(angle)*beam[3]*radius
   const z = beam[2] + u*dz + (dx*front - dz*up*dy/length)/horizontal
   const x = beam[0] + u*dx - (dz*front + dx*up*dy/length)/horizontal
@@ -164,7 +164,7 @@ export function emitSparks(r) {
     for (let i = 0; i < count && r.particles.length < limit; i++) {
       // A landing can dislodge ash from the coals beneath the grate.
       // Replace sparks in the burst to keep the draw budget unchanged.
-      if (dust?.[i] && r.scene !== 'toy') {
+      if (dust?.[i]) {
         const {x,y,z} = dust[i]
         launch(r,x,y,z,type,strength,false,true,Math.PI)
         continue
@@ -268,16 +268,15 @@ function drift(e, dt, now, lift, logs, scene, bed, crosswind) {
   e.vx += dt * ax
   e.vy += dt * ay
   e.vz += dt * az
-  const embers = scene !== 'toy'
-  impact(e,logs,embers && scene !== 'evergreen',dt,x,y,z)
+  impact(e,logs,scene !== 'evergreen',dt,x,y,z)
   const next = 1 - e.z / 3.1
-  if (heavy && embers) e.bed = .5 + (bedHeight(e.x,e.z) + e.size - .5)/next
+  if (heavy) e.bed = .5 + (bedHeight(e.x,e.z) + e.size - .5)/next
   e.x /= next
   e.y = .5 + (e.y-.5)/next
   if (heavy && e.y <= e.bed) {
     e.y = e.bed
     e.flash = e.ash ? 0 : clamp(-e.vy * .91)
-    if (embers && bed && !e.ash && !e.deposited && e.vy < 0) {
+    if (bed && !e.ash && !e.deposited && e.vy < 0) {
       const heat = e.heat*clamp(1.48*e.life/e.max)
       bed.deposit(e.x*next,e.z,heat*540*e.size*(.24+.76*e.flash))
       e.deposited = true

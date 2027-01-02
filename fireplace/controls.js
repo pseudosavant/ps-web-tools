@@ -1,6 +1,12 @@
-import { defaults, dimensions, framePercent } from './settings.js'
+import { defaults, dimensions, framePercent, scenes } from './settings.js'
+
+const sceneOrder = Object.keys(scenes)
+function nextScene(current) {
+  return sceneOrder[(sceneOrder.indexOf(current)+1)%sceneOrder.length]
+}
 
 const paths = {
+  scene: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm-2 12 5-5 4 4 5-6 6 7M13 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z',
   log: 'M10 4 4 10.5C.4 14 5.5 23 10 20l10-9c.7-.7 1-1.6 1-2.5M4 10.5c4-3 10 5 6 9.5m-4-6c1.1-.9 3 2 2 2.9M10 12l3-3m4-7v6m-3-3h6',
   stoke: 'M9 21c-6-2.8-5.2-9.7-1.4-13.3C7 11 9 12 9 12c4.6-3 0-7 3-10 1 5 8 7 8 13 0 3-2 5.1-5 6 2.5-4.5-2.5-5.4-2-8-1.5 2-5 4-4 8Z',
   pause: 'M8 5v14m8-14v14',
@@ -47,6 +53,7 @@ const help = [
   ['Back', 'Esc', 'B'],
   ['Add log', 'L', 'X'],
   ['Stoke', 'S', 'Y'],
+  ['Next scene', 'C', ''],
   ['Full screen', 'F', 'View'],
   ['Settings', ',', 'Menu'],
   ['Switch tab', '← →', 'LB / RB'],
@@ -65,6 +72,7 @@ function markup(canExpand) {
     <div class="dock" role="group" aria-label="Fireplace controls" data-row>
       ${button('log', 'Add log')}
       ${button('stoke', 'Stoke')}
+      ${button('scene', 'Next scene')}
       <i></i>
       ${button('pause', 'Pause', 'pause', false)}
       ${button('sound', 'Enable sound', 'muted', false)}
@@ -100,8 +108,7 @@ function markup(canExpand) {
             <div data-row>${button('restart', 'Start a new fire')}</div>
           </div>
           <div id="panel-view" role="tabpanel" aria-labelledby="tab-view">
-            ${choices('scene', 'Scene', {brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove', toy:'Blocks', evergreen:'Evergreen'})}
-            ${choices('design', 'Blocks surround', {lodge:'Lodge', deco:'Art Deco', chateau:'Château'})}
+            ${choices('scene', 'Scene', scenes)}
             ${choices('look', 'Look', {natural:'Natural', cinema:'Cinema', vivid:'Vivid', ink:'Ink', cel:'Cel', noir:'Noir', 'flame-noir':'Flame Noir'})}
             ${slider('zoom', 'Zoom', 100, 450)}
             <div class="choices framing" data-row role="group" aria-label="Framing presets">
@@ -198,7 +205,7 @@ function setButton(button, symbol, label) {
   setText(button.querySelector('span'), label)
 }
 
-const closeupY = { brick: 28, stone: 32, steel: 38, stove: 26, toy: 28, evergreen: 30 }
+const closeupY = { brick: 28, stone: 32, steel: 38, stove: 26, evergreen: 30 }
 function preset(name, scene) {
   const camp = scene === 'evergreen'
   return {
@@ -370,7 +377,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     setText(find('[data-cmd=hearth]'), camp ? 'Fireside' : 'Hearth')
     setText(find('#mouse-help'), (camp ? 'Watch the ground in Campsite view.' : 'Watch the floor in Mantel view.') +
       ' A mouse visits after a few seconds, then every 5 to 10 minutes.')
-    find('[data-key=design]').closest('.field').hidden = settings.scene !== 'toy'
+    find('[data-cmd=scene]').setAttribute('aria-label','Next scene, '+scenes[nextScene(settings.scene)])
     find('[data-key=duration]').parentElement.hidden = settings.mode !== 'wind'
     setText(find('#label-duration'), settings.speed === '10' ? 'Burn duration at 1×' : 'Burn duration')
     find('[data-key=ambientVolume]').parentElement.hidden = settings.ambience === 'off'
@@ -516,6 +523,10 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
       case 'settings': return shade.hidden ? openPanel() : closePanel()
       case 'help': return guide.hidden ? openPanel(true) : back()
       case 'close': return back()
+      case 'scene':
+        change('scene',nextScene(settings.scene))
+        if (shade.hidden) action('announce',scenes[settings.scene])
+        return
       case 'sound':
         if (!soundSupported) return action('unavailable')
         if (settings.muted || status.sound) change('muted', !settings.muted)
@@ -615,7 +626,7 @@ export function createControls(settings, action, canExpand = !!fullscreenAPI(doc
     return true
   }
 
-  const shortcuts = {f:'fullscreen', m:'sound', d:'diagnostics', l:'log', s:'stoke', r:'restart', ',':'settings', '?':'help', ' ':'pause'}
+  const shortcuts = {f:'fullscreen', m:'sound', d:'diagnostics', l:'log', s:'stoke', c:'scene', r:'restart', ',':'settings', '?':'help', ' ':'pause'}
   window.addEventListener('keydown', event => {
     if (event.ctrlKey || event.metaKey) commit()
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return

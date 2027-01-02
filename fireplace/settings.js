@@ -1,13 +1,17 @@
 const storageKey = 'fireplace.room'
 // A full bookmark uses the default room for any omitted fields.
 const preset1 = Object.freeze({
-  scene: 'brick', design: 'lodge', look: 'natural', mode: 'endless', speed: '1', duration: 30,
+  scene: 'brick', look: 'natural', mode: 'endless', speed: '1', duration: 30,
   intensity: 40, airflow: 5, smoke: 50, distortion: 10, zoom: 100, brightness: 100,
   frameX: 50, frameY: 37, mouse: false,
   muted: false, volume: 20, output: 'auto', ambience: 'quiet', ambientVolume: 5,
   quality: 'balanced', scale: 100, auto: true, aa: 'auto', diagnostics: false, timer: 0
 })
-export const defaults = preset1
+// Preserve links where the original Brick scene was implicit.
+export const defaults = Object.freeze({...preset1,scene:'evergreen'})
+export const scenes = Object.freeze({
+  evergreen:'Evergreen', brick:'Brick', stone:'Stone', steel:'Steel', stove:'Stove'
+})
 
 const ranges = {
   duration: [5, 180], intensity: [0, 100], airflow: [0, 100], smoke: [0, 100], distortion: [0, 100],
@@ -15,8 +19,7 @@ const ranges = {
   ambientVolume: [0, 100], scale: [25, 100], timer: [0, 240]
 }
 const choices = {
-  scene: ['brick', 'stone', 'steel', 'stove', 'toy', 'evergreen'],
-  design: ['lodge', 'deco', 'chateau'],
+  scene: Object.keys(scenes),
   look: ['natural', 'cinema', 'vivid', 'ink', 'cel', 'noir', 'flame-noir'],
   mode: ['endless', 'realistic', 'wind'],
   speed: ['1', '10'],

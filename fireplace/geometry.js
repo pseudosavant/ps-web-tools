@@ -11,6 +11,7 @@ export const pile = [
 ]
 
 const railPitch = .158
+export const separated = .57
 const up = Float32Array.from({length:15}, (_,j) => Math.sin(2*Math.PI*j/15))
 const side = Float32Array.from({length:15}, (_,j) => Math.cos(2*Math.PI*j/15))
 
@@ -21,11 +22,8 @@ export class Supports {
     this.heights = new Float32Array(21)
     this.contacts = new Int8Array(this.heights.length)
     this.landings = []
-    this.base = .191
     this.rises = new Float32Array(pile.length*2)
     this.floor = new Float32Array(this.heights.length)
-    this.cuts = fractureU
-    this.rigid = false
   }
 
   setWood(profiles,axes,piece,char) {
@@ -43,7 +41,7 @@ export class Supports {
   bearing(a,count) {
     const id = this.piece
     const second = a === this.axes[id+pile.length]
-    const cut = this.cuts[id]
+    const cut = fractureU[id]
     const mid = second ? (.5+.5*cut) : a === this.axes[id] ? .5*cut : .5
     const x = Math.round(47*mid)
     const sin = Math.sin(a[7]), cos = Math.cos(a[7])
@@ -66,13 +64,15 @@ export class Supports {
     const foot = this.profiles ? this.bearing(a,count) : a[3] * .87
     // Let short pieces settle between the iron rails. The rear
     // crossbar and the coal bed limit the distance they can drop.
-    const floor = this.base + foot * .966
+    const floor = .191 + foot * .966
+    const left = Math.min(a[0],a[4]), right = Math.max(a[0],a[4])
+    const back = Math.min(a[2],a[6]), front = Math.max(a[2],a[6])
     for (let j = 0; j <= steps; j++) {
       const u = j / steps
       const x = a[0] + (a[4]-a[0])*u
       const z = a[2] + (a[6]-a[2])*u
+      this.contacts[j] = -1
       if (this.onCoals) {
-        this.contacts[j] = -1
         h[j] = this.floor[j] = bedHeight(x,z) + .012 + foot * .966
         continue
       }
@@ -85,19 +85,24 @@ export class Supports {
     }
     for (let i = 0; i < count; i++) {
       const b = beneath[i]
+      const radius = this.profiles ? .94 * (foot + this.rises[i]) : .91 * (a[3] + b[3])
+      // Short fragments often miss one another entirely. Reject the
+      // pair before walking all 21 possible points of contact.
+      if (Math.max(b[0],b[4])+radius<left || Math.min(b[0],b[4])-radius>right ||
+          Math.max(b[2],b[6])+radius<back || Math.min(b[2],b[6])-radius>front) continue
       const dx = b[4] - b[0], dz = b[6] - b[2]
       const length2 = dx * dx + dz * dz
-      const radius = this.profiles ? .94 * (foot + this.rises[i]) : .91 * (a[3] + b[3])
+      const inv = 1/length2
       for (let j = 0; j <= steps; j++) {
         const u = j / steps
         const x = a[0] - b[0] + (a[4] - a[0]) * u
         const z = a[2] - b[2] + (a[6] - a[2]) * u
         // A sawn end supports less overhang than a rounded capsule.
         const along = x * dx + z * dz
-        const v = Math.max(0, Math.min(1, along / length2))
+        const v = Math.max(0, Math.min(1, along * inv))
         const overhang = along - v * length2
         const clearance = radius * radius - (x - v * dx) ** 2 - (z - v * dz) ** 2
-          - .57*overhang*overhang/length2
+          - .57*overhang*overhang*inv
         if (clearance <= 0) continue
         const y = b[1] + (b[5] - b[1]) * v + Math.sqrt(clearance)
         // Ease the final contact instead of popping when the last sliver of
@@ -107,7 +112,7 @@ export class Supports {
         const height = support + (y - support) * load
         if (height > h[j]) {
           h[j] = height
-          if (this.onCoals) this.contacts[j] = i
+          this.contacts[j] = i
         }
       }
     }
@@ -145,7 +150,8 @@ export class Supports {
   // once at release, before aiming the throw. Refit the chosen footprint
   // to the changing pile every frame like the starting wood.
   landing(a,beneath,count,tilt,log) {
-    const id = this.piece
+    // The same billet can be viewed on a grate or in the stone ring.
+    const id = this.piece + (this.onCoals ? pile.length : 0)
     let rest = this.landings[id]
     if (!rest || rest.order !== log.order || rest.log !== log) {
       const trial = a.slice()
@@ -153,13 +159,17 @@ export class Supports {
       let best = Infinity
       rest = this.landings[id] = {order:log.order,log,x:0,z:0,angle:0}
       // Sample a disk around the intended throw. Keep the ends inside
-      // the elliptical stone ring, even on the narrow side of the pit.
-      for (let i=0;i<=96;i++) {
+      // the stone ring outdoors or between the fireback and grate bars.
+      const samples = this.onCoals ? 96 : 192
+      for (let i=0;i<=samples;i++) {
         const radius = .026*Math.sqrt(i)
         const angle = i ? .55*Math.sin(i*1.78+log.seed*9) : 0
         const x = radius*Math.cos(i*2.4), z = radius*Math.sin(i*2.4)
         turnLog(trial,a,x,z,angle)
-        if (ringEdge(trial,0)>1 || ringEdge(trial,4)>1) continue
+        if (this.onCoals) {
+          if (ringEdge(trial,0)>1 || ringEdge(trial,4)>1) continue
+        } else if (Math.max(Math.abs(trial[0]),Math.abs(trial[4])) > .54 ||
+          Math.max(Math.abs(trial[2]),Math.abs(trial[6])) > .303) continue
         this.fit(trial,beneath,count,tilt,true)
         let first = steps, last = 0
         const slope = trial[5]-trial[1]
@@ -171,8 +181,19 @@ export class Supports {
         // Favor a wide base straddling the center of mass. A single
         // round bearer is liable to roll even at the exact midpoint.
         const span = Math.min(steps/2-first,last-steps/2)/steps
-        const perch = this.contacts[first]>=0 && this.contacts[first]===this.contacts[last]
-        const cost = .5*(trial[1]+trial[5]) + .21*radius + .055*Math.abs(angle)
+        let perch = this.contacts[first]>=0 && this.contacts[first]===this.contacts[last]
+        if (!this.onCoals && !perch && this.contacts[first]>=0 && this.contacts[last]>=0) {
+          // A long nearly parallel contact can lift the second end
+          // clear as the previous log finishes rocking. Prefer crossings.
+          const dx = trial[4]-trial[0], dz = trial[6]-trial[2]
+          for (let k=0;k<2;k++) {
+            const support = beneath[this.contacts[k ? last : first]]
+            const sx = support[4]-support[0], sz = support[6]-support[2]
+            if (Math.abs(sx*dz-sz*dx)<.19*Math.abs(sx*dx+sz*dz)) perch = true
+          }
+        }
+        const high = this.onCoals ? 0 : Math.max(0,Math.max(trial[1],trial[5])+a[3]-.77)
+        const cost = .5*(trial[1]+trial[5]) + .21*radius + .055*Math.abs(angle) + 3*high
           + .21*Math.abs(slope) + 1.6*Math.max(0,.18-span) + (perch ? .16 : 0)
         if (cost < best) {
           best = cost
@@ -183,6 +204,7 @@ export class Supports {
       }
     }
     turnLog(a,a,rest.x,rest.z,rest.angle)
+    if (log.settle>=separated) return
     const elapsed = Math.max(0,log.age-log.flight)
     const rock = Math.max(0,1-elapsed/.38)**2
     this.fit(a,beneath,count,tilt,true)
@@ -225,7 +247,7 @@ export function turnLog(out,a,x,z,angle) {
 
 // Start with the fitted resting pose and move the whole billet from the
 // viewer's side. Work in world space so zooming never changes the throw.
-export function tossLog(a, log, pivot, blocks = false) {
+export function tossLog(a, log, pivot) {
   const elapsed = log.age-log.flight
   if (!log.flight) return
   const t = Math.min(1,log.age/log.flight), q = 1-t
@@ -245,15 +267,14 @@ export function tossLog(a, log, pivot, blocks = false) {
   const yaw = Math.atan2(dz,dx)*t + side*(1.25+.18*swing)*q
   // A shallow ballistic arc above the grate. Leave headroom for the
   // lintel on a full pile. The trailing end starts closest to the eye.
-  const apex = Math.max(y+(blocks ? .076 : .018),(blocks ? .727 : .65)+.012*pace)
+  const apex = Math.max(y+.018,.65+.012*pace)
   const lift = (Math.sqrt(apex+.32) + Math.sqrt(apex-y))**2
   const px = x*t + side*(.54+.075*swing-.71*Math.max(0,side*x))*q
   // A little extra lift before release clears the near edge of the pile.
   const py = y*t - .32*q + (lift+(.68+.12*grip)*q*q)*t*q
   // Let the log level out as it clears the opening. For a low resting
   // position behind other logs, get over the stack before descending.
-  const low = blocks ? Math.min(1,Math.max(0,(.57-y)*4)) : 1
-  const pz = z + (1.42+.042*pace-z)*q*(1-low*t*t*(blocks ? 1+1.5*q : 1))
+  const pz = z + (1.42+.042*pace-z)*q*(1-t*t)
   // Differentiate the arc at contact. A deeper landing has more speed
   // to lift the free end. Let the spin slow and reverse during the rock.
   const speed = (lift-y-.32)/log.flight
@@ -323,11 +344,11 @@ export class Sections {
       this.beneath[count++] = left
       return count
     }
-    const f = Math.min(1,(settle-.245)/.325)
+    const f = Math.min(1,(settle-.245)/(separated-.245))
     const split = f*f*(3-2*f)
-    const u = this.cuts[i] = this.supports.cuts[i]
+    const u = this.cuts[i] = fractureU[i]
     const dx = beam[4]-beam[0], dz = beam[6]-beam[2]
-    const opening = this.supports.rigid ? .095 + .17*settle : .105 + .14*settle
+    const opening = .105 + .14*settle
     const gap = opening*beam[3]*split / Math.hypot(dx,dz)
     right.set(beam)
     left[4] = beam[0] + dx*(u-gap)
@@ -338,13 +359,7 @@ export class Sections {
     right[7] += .22*split
     // The broken ends shed some of the original cross section. Fit both
     // before adding either to the support list to avoid stacking siblings.
-    if (this.supports.rigid) {
-      // Slide the round bricks apart without shortening either section.
-      left[0] -= dx*gap
-      left[2] -= dz*gap
-      right[4] += dx*gap
-      right[6] += dz*gap
-    } else left[3] = right[3] = beam[3]*(1-.078*split)
+    left[3] = right[3] = beam[3]*(1-.078*split)
     const y = beam[1] + (beam[5]-beam[1])*u
     if (length < 1) {
       const trim = .5*(1-length)
@@ -353,10 +368,12 @@ export class Sections {
     }
     this.supports.fit(left,this.beneath,count,length*(tilt*u-.034))
     this.supports.fit(right,this.beneath,count,length*(tilt*(1-u)+.034))
-    left[1] = beam[1] + (left[1]-beam[1])*split
-    left[5] = y + (left[5]-y)*split
-    right[1] = y + (right[1]-y)*split
-    right[5] = beam[5] + (right[5]-beam[5])*split
+    if (split<1) {
+      left[1] = beam[1] + (left[1]-beam[1])*split
+      left[5] = y + (left[5]-y)*split
+      right[1] = y + (right[1]-y)*split
+      right[5] = beam[5] + (right[5]-beam[5])*split
+    }
     beam[1] = left[1]
     beam[5] = right[5]
     this.beneath[count++] = left

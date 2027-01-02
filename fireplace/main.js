@@ -20,6 +20,7 @@ fire.fade = 1
 fire.update(0,settings)
 
 const canvas = document.getElementById('hearth')
+const lighting = document.getElementById('lighting')
 let gl, renderer, ui, lock, recovery
 let losses = 0
 let maxSide = 8192
@@ -87,13 +88,13 @@ function allowSleep() {
 }
 
 function updateUI() {
-  const width = gl.drawingBufferWidth
-  const height = gl.drawingBufferHeight
+  const width = renderer ? gl.drawingBufferWidth : canvas.width
+  const height = renderer ? gl.drawingBufferHeight : canvas.height
   ui?.update({
-    maxSide, smoothing: renderer.smoothing, recovery: renderer.recovery,
+    maxSide, smoothing: renderer?.smoothing || 'off', recovery: renderer?.recovery || 0,
     fps: fire.paused || lost || atRest() ? 0 : meter.fps, p95: meter.p95, width, height,
     scale: 100 * width * height / (innerWidth * innerHeight * (devicePixelRatio || 1) ** 2),
-    renderer: 'WebGL 2 · ' + (renderer.quality || settings.quality) + ' · v' + version,
+    renderer: 'WebGL 2 · ' + (renderer?.quality || settings.quality) + ' · v' + version,
     remaining: fire.remaining, paused: fire.paused, sound: sound.active, channels: sound.channels,
     full: !!fullscreen?.active,
     sleep: Math.max(0,(bedtime - Date.now()) / 1000), asleep
@@ -130,6 +131,7 @@ function action(name,key,flush = false) {
     return
   }
   switch (name) {
+    case 'announce': return report(key,1200)
     case 'unavailable':
       report('This browser has no Web Audio support')
       return
@@ -264,6 +266,7 @@ function interrupt() {
   ++generation
   clearTimeout(recovery)
   lost = true
+  lighting.hidden = true
   renderer?.cancelSceneLoad()
   sound.suspend()
   allowSleep()
@@ -279,6 +282,7 @@ function fail(error) {
 async function startGL() {
   // Context loss may interrupt initial texture decoding or a previous restore.
   const attempt = ++generation
+  const first = !renderer
   try {
     maxSide = Math.min(8192,gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
       ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))
@@ -298,16 +302,17 @@ async function startGL() {
   }
   clearTimeout(recovery)
   lost = false
+  lighting.hidden = true
   document.getElementById('notice').classList.remove('visible')
   document.getElementById('ui').hidden = false
   if (losses) report(losses > 1
     ? 'Fire restored in Performance mode. Resolution is temporarily limited.'
     : 'Fire restored using less graphics memory.',5000)
-  if (!ui) {
+  if (first) {
     // Remember even a linked scene opened without changing a control.
     // Wait for a successful first frame before replacing a working setup.
     saveSettings(settings)
-    ui = createControls(settings,action,!!fullscreen)
+    ui.reveal()
     requestAnimationFrame(tick)
   }
   resumePlayback()
@@ -344,6 +349,11 @@ async function start() {
   window.addEventListener('resize',() => resize())
   document.addEventListener('fullscreenchange',updateUI)
   document.addEventListener('webkitfullscreenchange',updateUI)
+  // Full screen, audio and settings can respond while shaders compile.
+  lighting.hidden = false
+  ui = createControls(settings,action,!!fullscreen)
+  resize()
+  updateUI()
   return startGL()
 }
 

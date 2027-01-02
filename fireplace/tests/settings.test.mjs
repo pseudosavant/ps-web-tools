@@ -5,7 +5,7 @@ import { defaults, dimensions, readSettings, saveSettings, sceneURL, Resolution,
 const bare = 'https://example.org/tools/fireplace/'
 const address = bare + '?unrelated=1#old'
 const custom = {
-  scene: 'stone', design: 'deco', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
+  scene: 'stone', look: 'cinema', mode: 'wind', speed: '10', duration: 90,
   intensity: 32, airflow: 94, smoke: 76, distortion: 83, zoom: 171, frameX: 29, frameY: 81, brightness: 89, mouse: true,
   muted: true, volume: 32, output: 'surround', ambience: 'storm', ambientVolume: 48,
   quality: 'quality', scale: 45, auto: false, aa: 'off', diagnostics: true, timer: 30
@@ -26,7 +26,9 @@ test('links restore every setting and preserve the host and tool path', () => {
     assert.deepEqual(readSettings(saved), custom)
     assert.equal(sceneURL(readSettings(saved),saved),url)
   }
-  assert.equal(sceneURL(defaults,address),'https://example.org/tools/fireplace/?preset=1')
+  assert.equal(defaults.scene,'evergreen')
+  assert.equal(sceneURL(defaults,address),bare+'?preset=1&scene=evergreen')
+  assert.equal(sceneURL({...defaults,scene:'brick'},address),bare+'?preset=1')
 })
 
 function useStorage(t,storage) {
@@ -58,7 +60,7 @@ test('plain visits remember the last linked or edited scene without restarting a
   saveSettings(next)
   assert.deepEqual(readSettings(bare),next)
   saveSettings(readSettings(bare + '?preset=1'))
-  assert.deepEqual(readSettings(bare),defaults)
+  assert.deepEqual(readSettings(bare),{...defaults,scene:'brick'})
 })
 
 test('valid partial overrides win while omitted and invalid fields keep saved preferences', t => {
@@ -94,7 +96,7 @@ test('unknown choices and nonfinite numbers are ignored and ranges are clamped',
 test('the full preset restores the quieter fire without discarding saved preferences', t => {
   const previous = {...defaults,intensity:100,distortion:50,volume:65,ambientVolume:23}
   useStorage(t,{getItem: () => JSON.stringify(previous)})
-  const expected = {...defaults,mode:'endless',speed:'1',intensity:40,airflow:5,smoke:50,distortion:10,
+  const expected = {...defaults,scene:'brick',mode:'endless',speed:'1',intensity:40,airflow:5,smoke:50,distortion:10,
     volume:20,ambientVolume:5,output:'auto',quality:'balanced',auto:true,scale:100,aa:'auto',diagnostics:false}
   assert.deepEqual(readSettings(bare+'?preset=1'),expected)
   assert.deepEqual(readSettings(bare),previous)

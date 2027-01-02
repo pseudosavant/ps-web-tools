@@ -4,6 +4,8 @@
 
 You can add Fireplace to your home screen. The app opens with your last saved settings. For a specific setup, save the link from **Copy link**. Fireplace needs a connection to load and uses no service worker.
 
+New visitors start at the Evergreen campsite. **Next scene** cycles through Brick, Stone, Steel, Stove and Evergreen without restarting the fire. Choose a specific scene in **Settings → View**.
+
 Move the pointer, tap, or press A on a connected gamepad to show the controls. Choose Full screen to fill the display. The button and its shortcuts appear only if the browser allows full screen for the page. Otherwise use the browser’s own viewing controls. Sound begins with the first interaction allowed by the browser. The controls fade when idle. Press **?** for shortcuts.
 
 | Action | Keyboard | Standard gamepad |
@@ -15,6 +17,7 @@ Move the pointer, tap, or press A on a connected gamepad to show the controls. C
 | Back | Escape | B |
 | Add wood | L | X |
 | Stoke | S | Y |
+| Next scene | C | Select Next scene |
 | Pause | Space | Select Pause |
 | Sound | M | Select the speaker |
 | Performance overlay | D | Settings, Graphics |
@@ -25,7 +28,7 @@ Choose **Evergreen** in **Settings → View → Scene** for an outdoor fire. [Ca
 
 When you add wood or Endless replenishes the fire, each log comes from the viewer’s side. Its arc, spin and rebound vary with the throw and the pile. When you request several logs, each lands before the next enters. [Try a toss at Hearth zoom](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162) with **L** or **X** on a controller.
 
-Added wood varies in thickness and length. A log starts using its fuel when it lands. A thicker log takes longer to dry and lasts longer at the same draft. Endless spaces out automatic replacements to keep the fire going. Switching to Blocks preserves the fuel clock and fits the wood to the size of the round bricks.
+Added wood varies in thickness and length. A log starts using its fuel when it lands. A thicker log takes longer to dry and lasts longer at the same draft. Endless spaces out automatic replacements to keep the fire going.
 
 In **Settings → Fire**, move **Smoke** from **Clean** to **Smoky** to change how much light the wisps catch and how long they linger. A new fire uses Endless at 1× with 40% intensity, 5% airflow and 50% smoke. Lowering airflow below 5% closes the damper further, slowing the rise of the flames and the burn. Smoke gradually leaves a faint film on the firebox and under the arch. Clean stops further buildup. Restart the fire or change scenes to start with clean surfaces. [Compare a clean fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=0) with [a smoky fire](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&zoom=162&smoke=90).
 
@@ -79,9 +82,9 @@ With 5.1 enabled, the hearth stays in front. Independent rain and wind fill the 
 
 The velocity grid models buoyancy and air moving around the wood. Pressure redirects the draft and vorticity confinement helps preserve small curls. Three finer tracers start where fresh wood gas enters the volume at different depths. Each follows the projected flow at the local center of heat. Stronger vortices add smaller folds. The same pass marks empty space the renderer can skip. Each ray samples up to 18, 27 or 36 points depending on the preset.
 
-Quality adjusts the number of rays to the size of the fire on screen. The lighting pass ranges from 640 × 400 to 1248 × 780 before cropping. Zooming in or raising the resolution adds more rays while keeping the same 32 gas layers and up to 36 samples per ray.
+Quality adjusts the number of rays to the size of the fire on screen. The lighting pass starts at 640 × 400 indoors and 496 × 310 outdoors. It reaches 1248 × 780 before cropping. Zooming in or raising the resolution adds more rays while keeping the same 32 gas layers and up to 36 samples per ray.
 
-The [default setup](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1) uses Balanced, Auto anti-aliasing and adaptive resolution up to 100%. The performance overlay starts off. Changing quality transfers the live flame and gas to the new grids.
+The [default setup](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=evergreen) uses Balanced, Auto anti-aliasing and adaptive resolution up to 100%. The performance overlay starts off. Changing quality transfers the live flame and gas to the new grids.
 
 If the browser loses WebGL, the page waits for it to restore the context before rebuilding the fire. The first recovery uses smaller room maps and disables MSAA. A second recovery also limits rendering to Performance and 1280 pixels on the long side. **Settings → Graphics** explains any active limits. Reload to retry your saved settings.
 
@@ -94,14 +97,6 @@ The label beneath the buttons shows the active method. Auto can turn smoothing o
 The performance overlay reports the actual drawing buffer, frame rate, p95 frame time, active anti-aliasing method and build version. In each one-second sample, 95% of frame intervals were at or below the displayed time. About 16.7 ms per frame corresponds to 60 FPS. Try **Balanced** with adaptive resolution first. For a fixed size, turn adaptive resolution off. The console browser determines the maximum available surface and whether it exposes direct gamepad input, audio and full screen.
 
 For Xbox Edge, start at 100% with Balanced. The browser may supply a 1920 × 1080 surface even on a 4K TV. In that case, 25% gives 960 × 540. Check the dimensions under the slider before reducing the pixel count. The page uses WebGL 2 for rendering. It never requests a WebGPU adapter.
-
-## Toy bricks
-
-Choose **Settings → View → Blocks** and pick a surround. [Lodge](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy&design=lodge) has warm brickwork and timber brackets. [Art Deco](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy&design=deco) has dark teal tiles, gold chevrons and a rising sun. [Château](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy&design=chateau) has fluted columns and a green mosaic. Try the Mantel framing to see the whole build. Switching surrounds keeps the same fire burning.
-
-Each mantel uses a 30-stud span. The [parts guide](PARTS.md) lists the catalog shapes and colors. Tests check the fit of the bricks, the supports and the attachment points for the trim. These are visual models. They have not been assembled in physical bricks.
-
-The firebox, grate, logs and coals are built from individual pieces. Translucent round studs brighten with the flames and reflect in the glossy floor. The logs on the fire and the shorter spares use the same diameter of round brick. The same volumetric flames flow around them as in the other scenes. Heat darkens the round bricks and lights their rims. A joint glows more brightly just before the log breaks. Each half settles against the remaining wood or the grate. The joints open earlier than natural timber splits. [Watch a 10× burn](https://pseudosavant.github.io/ps-web-tools/fireplace/?preset=1&scene=toy&zoom=190&speed=10). You can add logs, stoke the fire and bookmark this scene just like the other fireplaces.
 
 ## Local checks
 

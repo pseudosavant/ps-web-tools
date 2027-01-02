@@ -273,7 +273,7 @@ uniform vec4 wood;
 uniform sampler2D charcoal;
 uniform sampler2D clinker;
 uniform sampler2D emberBase;
-uniform vec4 logs[28];
+uniform vec4 frames[56];
 uniform float cuts[7];
 uniform int piece;
 out vec3 world;
@@ -309,11 +309,12 @@ vec2 nearby(vec3 p,vec3 n,vec3 axis) {
 float contact(vec3 p,vec3 normal,int id,float broken) {
   float cover = 0.;
   for (int i = 0; i < 14; i++) {
-    if (i == id || logs[i*2].w == 0.) continue;
-    vec3 toA = logs[i*2].xyz - p;
-    vec3 axis = logs[i*2+1].xyz - logs[i*2].xyz;
-    float r = logs[i*2].w;
-    vec3 d = toA + axis * sat(-dot(toA,axis) / dot(axis,axis));
+    vec4 head = frames[i*4+3];
+    if (i == id || head.w == 0.) continue;
+    vec3 toA = head.xyz - p;
+    vec4 axis = frames[i*4];
+    float r = head.w;
+    vec3 d = toA + axis.xyz * sat(-dot(toA,axis.xyz)*axis.w);
     float inv = inversesqrt(max(1e-8,dot(d,d)));
     float attenuation = r * inv;
     float cosine = sat(dot(d,normal) * inv);
@@ -356,13 +357,10 @@ void main() {
     float cut = cuts[piece];
     bool second = tex.x > cut;
     int id = piece + (second ? 7 : 0);
-    vec4 head = logs[2*id], end = logs[2*id+1];
-    vec3 axis = normalize(end.xyz - head.xyz);
-    vec3 toward = normalize(cross(axis, vec3(0.,1.,0.)));
-    vec3 up = cross(toward, axis);
-    float roll = end.w;
-    vec2 v = mat2(cos(roll),sin(roll),-sin(roll),cos(roll)) * pos.yz;
-    vec3 delta = v.x * up + v.y * toward;
+    int k = 4*id;
+    vec4 head = frames[k+3];
+    vec3 axis = frames[k].xyz / frames[k+1].w;
+    vec3 delta = pos.y * frames[k+1].xyz + pos.z * frames[k+2].xyz;
     radial = abs(tex.z) > .5 ? axis * sign(tex.z) : delta;
     // The two lips of the fracture share material coordinates until
     // the log parts. Keep the rim and the exposed interior watertight.
@@ -386,7 +384,7 @@ void main() {
     float joint = 1. - smoothstep(.0,.114,abs(local.x-wood.x));
     float radius = barkRadius(plate,edge,carbon.g,broken,joint);
     float axial = second ? (pos.x-cut)/(1.-cut) : pos.x/cut;
-    world = mix(head.xyz, end.xyz, axial) + delta * head.w * radius;
+    world = head.xyz + frames[k].xyz*axial + delta * head.w * radius;
     // Recess the saw cut as the end chars. Use the same expression
     // on the side and the end so that their common rim stays sealed.
     float endLoss = (1.-smoothstep(.0,.063,min(local.x,1.-local.x)))

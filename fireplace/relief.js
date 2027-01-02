@@ -158,7 +158,7 @@ void main() {
 
 const finishes = ['brick','stone','steel','stove']
 
-// Link these alongside the fire passes even when Blocks is selected.
+// Link these alongside the fire passes while the images load.
 // The first transition to a brick room only needs the material data.
 export function reliefPrograms(link) {
   return {shape:link(vertex,shape), normals:link(vertex,normals)}

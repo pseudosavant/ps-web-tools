@@ -47,8 +47,7 @@ test('each visit starts after five active seconds and resets on disable or room 
 
 test('feet follow the modeled floor beyond each hearth on TV and phone', () => {
   for (const [scene,room] of Object.entries(rooms)) {
-    const toy = scene === 'toy'
-    const y = toy ? 0 : architecture(scene).vertices[1]
+    const y = architecture(scene).vertices[1]
     for (const lens of [camera(scene),camera(scene,100,390,844)]) {
       for (const seed of [.25,.9]) {
         const visitor = new Visitor(() => seed)
@@ -57,8 +56,7 @@ test('feet follow the modeled floor beyond each hearth on TV and phone', () => {
         const row = room.floor-room.unit*(.5+(enter.y-.5)/w)
         assert.ok(Math.abs(enter.y-y)<1e-6)
         assert.ok(row < 941)
-        if (toy) assert.ok(enter.z > 13.5*.074+.03)
-        else assert.ok(row > room.step[3])
+        assert.ok(row > room.step[3])
         const left = lens[2]*w, right = left+lens[0]*w
         assert.equal(enter.dir,seed < .5 ? 1 : -1)
         assert.ok(enter.dir > 0 ? enter.x < left : enter.x > right)

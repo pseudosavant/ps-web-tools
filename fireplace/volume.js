@@ -2,6 +2,41 @@ import { windGrid } from './flow.js'
 
 const wake = .116
 
+// Cache the frame of each log section once per display frame. Both halves
+// have their own axis, roll and cut length after a log breaks.
+export function sectionFrames(out,logs) {
+  for (let i=0;i<logs.length;i+=8) {
+    const j = i*2
+    if (!logs[i+3]) {
+      out[j+15] = 0
+      continue
+    }
+    const x = logs[i+4]-logs[i], y = logs[i+5]-logs[i+1], z = logs[i+6]-logs[i+2]
+    const span = Math.sqrt(x*x+y*y+z*z)
+    const inv = 1/Math.sqrt(x*x+z*z)
+    out[j] = x
+    out[j+1] = y
+    out[j+2] = z
+    out[j+3] = 1/(span*span)
+    const s = Math.sin(logs[i+7]), c = Math.cos(logs[i+7])
+    // Rotate the two transverse basis vectors by the same roll that
+    // maps the cross section into the scene. Gas takes the transpose.
+    const ux = -x*inv*y/span, uy = 1/(inv*span), uz = -z*inv*y/span
+    out[j+4] = c*ux-s*z*inv
+    out[j+5] = c*uy
+    out[j+6] = c*uz+s*x*inv
+    out[j+7] = span
+    out[j+8] = -s*ux-c*z*inv
+    out[j+9] = -s*uy
+    out[j+10] = -s*uz+c*x*inv
+    out[j+11] = 1/logs[i+3]
+    out[j+12] = logs[i]
+    out[j+13] = logs[i+1]
+    out[j+14] = logs[i+2]
+    out[j+15] = logs[i+3]
+  }
+}
+
 // Test each section against the slice centers within reach of its wake.
 // Pack the indices + 1 into two words per slice, seven per word. A zero
 // nibble ends a list. Traverse backwards to keep the summation order.
@@ -75,12 +110,12 @@ vec3 velocityAt(vec3 p,vec4 flow,out vec4 g) {
   return velocity;
 }
 
-vec3 bendAround(vec3 velocity,vec3 axis,float axis2,vec3 radial,float dist,float radius,out vec3 normal) {
+vec3 bendAround(vec3 velocity,vec3 axis,float invAxis2,vec3 radial,float dist,float radius,out vec3 normal) {
   // Potential flow around the cross section. Split the updraft on
   // the underside and bring it back together in the wake. Keep the
   // component parallel to the grain, including on a sloping log.
   normal = radial / max(.0001,dist+radius);
-  vec3 crossflow = velocity - axis * (dot(axis,velocity)/axis2);
+  vec3 crossflow = velocity - axis * (dot(axis,velocity)*invAxis2);
   float influence = sq(radius / max(radius,radius+dist))
     * (1. - smoothstep(.041,wakeReach,dist));
   return influence * (crossflow - 2. * normal * dot(normal,crossflow));
@@ -100,13 +135,13 @@ layout(location=2) out vec4 c;
 layout(location=3) out vec4 d;
 uniform highp sampler3D gases;
 uniform sampler2D outlets;
-uniform vec4 logs[28];
+uniform vec4 frames[56];
 uniform vec4 planes[7];
 uniform float cuts[7];
 uniform vec4 source[7];
 uniform float dt;
-uniform bool blocks;
 uniform int batch; // first slice of the current draw
+uniform int lanes;
 uniform ivec2 listAt[4];
 uniform float dz;
 uniform float phase;
@@ -168,71 +203,65 @@ vec4 evolve(float plane,int row,vec4 wind) {
     // Balance the three depths here so partially hidden tongues
     // can still light the brickwork. Each slice shares one weight.
     float mouth = smoothstep(.12,.38,p.z);
-    float sheltered = 1. + (blocks ? .37 : .275)*mouth;
-    if (!blocks) {
-      sheltered += .48*(1.-smoothstep(-.26,-.02,p.z))
-        + .048*(1.-smoothstep(.03,.22,abs(p.z)));
-    }
-    int list = listAt[row].x;
-    for (int j=0;j<14;j++) {
-      if (j == 7) list = listAt[row].y;
-      if (list == 0) break;
+    float sheltered = 1. + .275*mouth;
+    sheltered += .48*(1.-smoothstep(-.26,-.02,p.z))
+      + .048*(1.-smoothstep(.03,.22,abs(p.z)));
+    // Pull one four-bit index at a time, including the second word
+    // when more than seven fragments reach the same depth.
+    int list = listAt[row].x, tail = listAt[row].y;
+    while (list != 0) {
       int part = (list & 15)-1;
-      list >>= 4;
-      vec4 head = logs[part*2];
+      list = (list >> 4) | ((tail & 15) << 24);
+      tail >>= 4;
+      int k = part*4;
+      vec4 head = frames[k+3];
       int i = part%7;
-      vec3 axis = logs[part*2+1].xyz - head.xyz;
+      vec3 axis = frames[k].xyz;
       vec3 r = p - head.xyz;
-      float axis2 = dot(axis,axis);
-      float axial = dot(r,axis)/axis2;
+      float invAxis2 = frames[k].w;
+      float axial = dot(r,axis)*invAxis2;
       float u = sat(axial);
       vec3 radial = r - u*axis;
       float dist = length(radial) - head.w;
       if (dist > wakeReach) continue;
       vec3 normal;
-      diversion += bendAround(velocity,axis,axis2,radial,dist,head.w,normal);
+      diversion += bendAround(velocity,axis,invAxis2,radial,dist,head.w,normal);
       // Reverse the slope and roll into the same section as the mesh.
       // A capsule keeps the wake smooth. Each cut clips the fuel.
-      float span = sqrt(axis2);
+      float span = frames[k+1].w;
       float cutPlane = (abs(axial-.5)-.5)*span;
       if (dist > .052+.19*head.w || cutPlane > .103) continue;
-      vec3 toward = normalize(cross(axis,vec3(0.,1.,0.)));
-      vec3 up = cross(toward,axis/span);
-      vec2 yz = vec2(dot(radial,up),dot(radial,toward));
-      float roll = logs[part*2+1].w;
-      float theta = fract((atan(yz.x,-yz.y+.0001)-roll)*.15915494);
+      vec2 yz = vec2(dot(radial,frames[k+1].xyz),dot(radial,frames[k+2].xyz));
+      float invRadius = frames[k+2].w;
       float begin = part < 7 ? 0. : cuts[i];
       float end = part < 7 ? cuts[i] : 1.;
-      u = mix(begin,end,u);
-      if (!blocks) {
-        // The saw faces are tilted in wood coordinates. Bound the
-        // radial distance so the tilt stops growing outside the bark.
-        float s = sin(roll), c = cos(roll);
-        float rho = length(yz);
-        vec2 local = mat2(c,-s,s,c)*yz/max(.87*head.w,rho);
-        vec4 saw = planes[i];
-        float left = dot(local,saw.xy);
-        float right = dot(local,saw.zw);
-        float along = mix(begin,end,axial);
-        if (cuts[i]<1.) {
-          // As the core breaks, its two exposed faces tilt apart and
-          // are slightly hollow. This mirrors the joint in solidVertex.
-          float opening = smoothstep(.245,.57,source[i].z);
-          float taper = .14*head.w/span*local.y*opening + .011*(1.-min(1.,rho/head.w));
-          if (part<7) right -= taper;
-          else left += taper;
-        }
-        // Invert along = u + mix(left,right,u) before sampling the grain.
-        float skew = 1.+right-left;
-        float cut = max(begin*skew+left-along,along-end*skew-left);
-        cutPlane = cut*span/(end-begin);
-        u = clamp((along-left)/skew,begin,end);
-        dist = rho - head.w;
+      // The saw faces are tilted in wood coordinates. Bound the
+      // radial distance so the tilt stops growing outside the bark.
+      float rho = length(yz);
+      vec2 local = yz/max(.87*head.w,rho);
+      vec4 saw = planes[i];
+      float left = dot(local,saw.xy);
+      float right = dot(local,saw.zw);
+      float along = mix(begin,end,axial);
+      if (cuts[i]<1.) {
+        // As the core breaks, its two exposed faces tilt apart and
+        // are slightly hollow. This mirrors the joint in solidVertex.
+        float opening = smoothstep(.245,.57,source[i].z);
+        float taper = .14*head.w/span*local.y*opening + .011*(1.-min(1.,rho*invRadius));
+        if (part<7) right -= taper;
+        else left += taper;
       }
+      // Invert along = u + mix(left,right,u) before sampling the grain.
+      float skew = 1.+right-left;
+      float cut = max(begin*skew+left-along,along-end*skew-left);
+      cutPlane = cut*span/(end-begin);
+      u = clamp((along-left)/skew,begin,end);
+      dist = rho - head.w;
       if (cutPlane > .052) continue;
+      float theta = fract(atan(yz.x,-yz.y+.0001)*.15915494);
       float column = timberColumn(u,cuts[i],part>=7);
       vec4 outlet = textureLod(outlets,vec2((.5+column)/48.,(16.*float(i)+.5+15.*theta)/112.),0.);
-      if (!blocks) dist += head.w*(1.-1.25*outlet.g);
+      dist += head.w*(1.-1.25*outlet.g);
       dist = max(dist,cutPlane);
       if (dist > .052) continue;
       solid = max(solid,1. - smoothstep(-.042,-.004,dist));
@@ -246,25 +275,22 @@ vec4 evolve(float plane,int row,vec4 wind) {
       float streak = noise4(vec2(p.x*1.03+float(i)*.21,t*.15+p.z*.48)).x;
       // Even between bursts, a hot face keeps releasing volatiles.
       float seam = (.12+.88*smoothstep(.23,.675,streak)) * (.29+.76*jet);
-      float facing = smoothstep(.21,.91,radial.z / head.w);
+      float facing = smoothstep(.21,.91,radial.z*invRadius);
       seam += .63 * facing * smoothstep(.36,.65,pores.y) * smoothstep(.28,.83,streak);
-      if (blocks) seam += .24 * (1.-smoothstep(-.19,.06,p.z));
-      else {
-        // Pyrolysis gas vents through the same heated fissures as the
-        // luminous bark. Let bursts vary without sliding the cracks.
-        float pulse = smoothstep(.21,.69,.63*streak+.37*pores.y);
-        // Uncharred wood can smoke on the cooler side of the
-        // ignition front. Carry that trail separately from heat.
-        float drying = (1.-outlet.a)*hot*(1.-hot)*shape;
-        mist = max(mist,drying*min(1.,5.*source[i].w)*(1.48+2.14*pulse));
-        float vent = outlet.b*pulse;
-        // Sustain the sheet between pulses, then let the strongest
-        // jets come from cracks as the surface carbonizes.
-        float sheet = (.36+.22*facing)*(.58+.42*hot);
-        sheet *= (1.-.51*smoothstep(.96,1.47,power))*(1.-.38*smoothstep(.38,1.22,seam));
-        seam = mix(seam+sheet,.61*seam,outlet.a)+.89*vent*(.27+1.66*facing);
-        diversion += normal*(.3*outflow*vent);
-      }
+      // Pyrolysis gas vents through the same heated fissures as the
+      // luminous bark. Let bursts vary without sliding the cracks.
+      float pulse = smoothstep(.21,.69,.63*streak+.37*pores.y);
+      // Uncharred wood can smoke on the cooler side of the
+      // ignition front. Carry that trail separately from heat.
+      float drying = (1.-outlet.a)*hot*(1.-hot)*shape;
+      mist = max(mist,drying*min(1.,5.*source[i].w)*(1.48+2.14*pulse));
+      float vent = outlet.b*pulse;
+      // Sustain the sheet between pulses, then let the strongest
+      // jets come from cracks as the surface carbonizes.
+      float sheet = (.36+.22*facing)*(.58+.42*hot);
+      sheet *= (1.-.51*smoothstep(.96,1.47,power))*(1.-.38*smoothstep(.38,1.22,seam));
+      seam = mix(seam+sheet,.61*seam,outlet.a)+.89*vent*(.27+1.66*facing);
+      diversion += normal*(.3*outflow*vent);
       fuel = max(fuel, outflow * seam);
     }
   }
@@ -353,10 +379,15 @@ void main() {
   vec4 y = mix(z.y<1. ? l : m,z.y<1. ? m : n,fract(z.y));
   vec4 u = mix(z.z<2. ? m : n,z.z<2. ? n : o,fract(z.z));
   vec4 v = mix(n,o,z.w-2.);
-  a = evolve(slice,0,2.*(x-neutral));
-  b = evolve(slice+1.,1,2.*(y-neutral));
-  c = evolve(slice+2.,2,2.*(u-neutral));
-  d = evolve(slice+3.,3,2.*(v-neutral));
+  // Share one copy of the transport shader across the four targets.
+  mat4 winds = mat4(x,y,u,v);
+  for (int lane=0;lane<lanes;lane++) {
+    vec4 result = evolve(slice+float(lane),lane,2.*(winds[lane]-neutral));
+    if (lane==0) a = result;
+    else if (lane==1) b = result;
+    else if (lane==2) c = result;
+    else d = result;
+  }
 }`
 
 // A quality switch changes the grid spacing, not the physical dimensions

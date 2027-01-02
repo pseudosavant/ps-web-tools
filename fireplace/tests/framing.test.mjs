@@ -73,9 +73,9 @@ test('trackpad deltas accumulate like a mouse wheel notch and respect zoom limit
 test('bookmarks keep fractional framing without adding trailing zeros or numeric noise', () => {
   const base = 'https://example.org/fireplace/'
   const url = sceneURL({ ...defaults, frameX: 53.246, frameY: 28 }, base)
-  assert.equal(url, base + '?preset=1&frameX=53.25&frameY=28')
+  assert.equal(url, base + '?preset=1&scene=evergreen&frameX=53.25&frameY=28')
   assert.deepEqual(readSettings(url), { ...defaults, frameX: 53.25, frameY: 28 })
-  assert.equal(sceneURL({ ...defaults, frameY: 36.99999 }, base), base + '?preset=1')
+  assert.equal(sceneURL({ ...defaults, frameY: 36.99999 }, base), base + '?preset=1&scene=evergreen')
   assert.deepEqual(readSettings(base + '?preset=1&frameX=-3&frameY=101&zoom=143.9'),
-    { ...defaults, frameX: 0, frameY: 100, zoom: 144 })
+    { ...defaults, scene:'brick', frameX: 0, frameY: 100, zoom: 144 })
 })

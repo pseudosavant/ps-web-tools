@@ -25,6 +25,30 @@ body.hide-pointer { cursor: none }
   touch-action: none;
 }
 
+#lighting {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  text-align: center;
+  pointer-events: none;
+  font-size: clamp(15px, 1.8vmin, 32px);
+  color: #ffdab2;
+}
+#lighting::before {
+  content: "";
+  display: block;
+  width: 3.5em;
+  height: 3.5em;
+  margin: 0 auto .85em;
+  border-radius: 24%;
+  background: url("flame.svg?v=2") center / cover;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #lighting::before { animation: kindle 1.1s ease-in-out infinite alternate }
+  @keyframes kindle { from { opacity: .55; transform: scale(.95) } }
+}
+
 #ui {
   --highlight: #ffc484;
   --cream: #fff4e5;
@@ -122,7 +146,7 @@ body.hide-pointer { cursor: none }
   border-left: 1px solid rgb(255 229 197 / 20%);
 }
 
-#ui .dock [data-cmd=log], #ui .dock [data-cmd=stoke] { padding-inline: .85em }
+#ui .dock :is([data-cmd=log], [data-cmd=stoke], [data-cmd=scene]) { padding-inline: .85em }
 #ui .dock [data-cmd=fullscreen] {
   padding-inline: 1em;
   margin-left: .35em;
@@ -301,14 +325,17 @@ body.hide-pointer { cursor: none }
 
 #ui [aria-labelledby=label-scene] {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 
 #ui [data-key=scene] {
+  grid-column: span 2;
   flex-direction: column;
   flex-basis: 0;
   padding: .36em .36em .5em;
 }
+#ui [data-key=scene]:nth-child(-n+2) { grid-column: span 3 }
+#ui [data-key=scene]:nth-child(-n+2)::before { aspect-ratio: 5 / 2 }
 
 #ui [data-key=scene]::before {
   content: "";
@@ -322,7 +349,6 @@ body.hide-pointer { cursor: none }
 #ui [data-key=scene][value=stone] { --hearth: url(textures/stone-thumb.webp) }
 #ui [data-key=scene][value=steel] { --hearth: url(textures/steel-thumb.webp) }
 #ui [data-key=scene][value=stove] { --hearth: url(textures/stove-thumb.webp) }
-#ui [data-key=scene][value=toy] { --hearth: url(textures/toy-thumb.webp?v=0.121.0) }
 #ui [data-key=scene][value=evergreen] { --hearth: url(textures/evergreen-thumb.webp?v=0.138.0) }
 
 #ui .toggle {
@@ -437,7 +463,7 @@ body.hide-pointer { cursor: none }
   #ui .dock button:hover::after { content: var(--tip, attr(aria-label)) }
 }
 
-@media (min-width: 651px) {
+@media (min-width: 691px) {
   #ui .dock :is([data-cmd=log], [data-cmd=stoke]) { --tip: none }
 }
 
@@ -445,11 +471,16 @@ body.hide-pointer { cursor: none }
   #ui .dock [data-cmd=fullscreen] { --tip: none }
 }
 
-@media (max-width: 650px) {
+@media (max-width: 690px) {
   #ui .dock :is([data-cmd=log], [data-cmd=stoke]) span { display: none }
   #ui .dock :is([data-cmd=log], [data-cmd=stoke]) { padding: .45em }
   #ui .dock [data-cmd=log]::after { left: 0 }
   #ui .dock [data-cmd=fullscreen]::after { right: 0 }
+}
+
+@media (max-width: 559px) {
+  #ui .dock [data-cmd=scene] { padding: .45em }
+  #ui .dock [data-cmd=scene] span { display: none }
 }
 
 @media (max-width: 480px) {
@@ -463,6 +494,7 @@ body.hide-pointer { cursor: none }
 @media (max-width: 370px) {
   #ui { font-size: 14px; --space: 6px }
   #ui .dock { gap: 0 }
+  #ui .dock button { min-width: min(44px, 12.5vw) }
   #ui .dock i { margin: 0 .15em }
   #ui section { --pad: .92em }
   #ui [role=radio] { padding-inline: .25em }

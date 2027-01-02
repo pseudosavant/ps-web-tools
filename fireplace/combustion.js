@@ -228,7 +228,6 @@ uniform float dt;
 uniform float burnStep;
 uniform float rounding;
 uniform vec4 source[7]; // contact, grain seed, settling, fuel
-uniform bool blocks;
 uniform sampler2D charcoal;
 uniform sampler2D profiles;
 uniform sampler2D emberBed;
@@ -241,20 +240,16 @@ vec4 releaseAt(vec4 skin, vec2 shape, vec4 plate, float edge, vec3 fracture) {
   float hot = sat(.25+.72*skin.r+.44*skin.a-.3*skin.b);
   // Newly placed wood gives off gas first on the faces nearest the
   // fire and coals. Once charred, the existing cracks stay open.
-  if (!blocks) {
-    float raw = 1.-smoothstep(.065,.39,skin.g);
-    float lit = smoothstep(.23,.76,skin.r+.22*skin.a);
-    // A lone log on a cold grate relies on its initial ignition.
-    hot *= 1.-.93*smoothstep(.44,.72,power)*raw*(1.-lit);
-  }
+  float raw = 1.-smoothstep(.065,.39,skin.g);
+  float lit = smoothstep(.23,.76,skin.r+.22*skin.a);
+  // A lone log on a cold grate relies on its initial ignition.
+  hot *= 1.-.93*smoothstep(.44,.72,power)*raw*(1.-lit);
   float radius = barkRadius(plate,edge,skin.g,fracture.x,fracture.y);
   float vent = smoothstep(.115,.37,plate.r)*edge;
-  if (!blocks) {
-    // Gas can escape along the hot check before the two ends part.
-    // Keep it narrow and let the fuel switch to the exposed faces.
-    float check = sq(sq(sq(fracture.y)))*fracture.z*smoothstep(.47,.85,skin.g);
-    vent = max(vent,check*(.34+.44*skin.r)*(1.-.47*fracture.x));
-  }
+  // Gas can escape along the hot check before the two ends part.
+  // Keep it narrow and let the fuel switch to the exposed faces.
+  float check = sq(sq(sq(fracture.y)))*fracture.z*smoothstep(.47,.85,skin.g);
+  vent = max(vent,check*(.34+.44*skin.r)*(1.-.47*fracture.x));
   // A fresh face releases gas over a broad area. As it chars, the
   // supply concentrates in the open checks between shrinking plates.
   float charred = smoothstep(.48,.91,skin.g);
@@ -303,24 +298,22 @@ void main() {
   float angle = v*6.2831853 + tail.w;
   vec3 n = sin(angle)*up - cos(angle)*front;
   float axial = second ? (u-cut)/(1.-cut) : u/cut;
-  float radius = blocks ? 1. : 1.25*shape.r*barkRadius(plate,edge,previous.g,fracture.x,fracture.y);
-  if (!blocks) {
-    vec4 cutsAt = planes[logIndex];
-    vec2 local = (1.25*shape.r)*vec2(sin(v*6.2831853),-cos(v*6.2831853));
-    float cant = dot(mix(cutsAt.xy,cutsAt.zw,u),local);
-    float fraction = second ? 1.-cut : cut;
-    axial += cant/fraction;
-    float lever = second ? (1.-u)/fraction : u/fraction;
-    float cantOpen = .14*head.w*fracture.x*lever*local.y;
-    axial += (second ? cantOpen : -cantOpen)/length(tail.xyz-head.xyz);
-  }
+  float radius = 1.25*shape.r*barkRadius(plate,edge,previous.g,fracture.x,fracture.y);
+  vec4 cutsAt = planes[logIndex];
+  vec2 local = (1.25*shape.r)*vec2(sin(v*6.2831853),-cos(v*6.2831853));
+  float cant = dot(mix(cutsAt.xy,cutsAt.zw,u),local);
+  float fraction = second ? 1.-cut : cut;
+  axial += cant/fraction;
+  float lever = second ? (1.-u)/fraction : u/fraction;
+  float cantOpen = .14*head.w*fracture.x*lever*local.y;
+  axial += (second ? cantOpen : -cantOpen)/length(tail.xyz-head.xyz);
   vec3 p = mix(head.xyz,tail.xyz,axial) + n*(head.w*radius);
   vec3 side = .028*cross(axis,n);
   float heat = .42*received(p+.018*n) + .2*received(p+.075*n);
   heat += .19*(received(p+.04*n+side) + received(p+.04*n-side));
   // The CPU model supplies the mean glow. Resolve a locally exposed
   // patch of embers on the underside as the wood shifts above it.
-  if (!blocks && p.y < .42) {
+  if (p.y < .42) {
     vec4 bed = textureLod(emberBed,vec2(p.x/1.29+.5,.55-p.z),0.);
     float facing = sat(.24-.91*n.y)*(1.-smoothstep(.17,.42,p.y));
     float delta = .45*(bed.r-.54)+.19*(.48-bed.g)+.56*bed.b;

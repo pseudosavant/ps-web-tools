@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { buildGeometry, fractureU, pile, Sections, Supports, tossLog } from '../geometry.js'
 import { architecture, insideOpening, rooms } from '../architecture.js'
 import { Renderer, packObstacles, hearthWindow, rayWindow, sampleCount, smoothingMode } from '../renderer.js'
-import { gasVolume, sliceBatches } from '../volume.js'
+import { gasVolume, sectionFrames, sliceBatches } from '../volume.js'
 import { grids, pressureWeights } from '../flow.js'
 import { Fire } from '../simulation.js'
 import { curlTexture } from '../flames.js'
@@ -39,7 +39,7 @@ test('the startup passes link together and report a failed shader before drawing
     getShaderInfoLog: () => 'shader error',
     getProgramInfoLog: () => 'link error'
   }
-  const r = new Renderer(gl,defaults)
+  const r = new Renderer(gl,{...defaults,scene:'brick'})
   await assert.rejects(r.init(),/shader error[\s\S]*link error/)
   const screen = vertices.get(r.plume.handle)
   assert.ok(screen)
@@ -49,9 +49,27 @@ test('the startup passes link together and report a failed shader before drawing
   for (const pass of [r.room,r.solid,r.cinders,r.sparks]) {
     assert.notEqual(vertices.get(pass.handle),screen)
   }
+  // With parallel linking a pending shader should yield, not request
+  // LINK_STATUS until the driver reports all programs are ready.
+  const status = gl.getProgramParameter
+  let ready = false, polls = 0
+  gl.isContextLost = () => false
+  gl.isProgram = handle => linked.has(handle)
+  gl.getExtension = name => name === 'KHR_parallel_shader_compile' ? {COMPLETION_STATUS_KHR:9} : null
+  gl.getProgramParameter = (handle,query) => {
+    if (query !== 9) {
+      assert.ok(ready)
+      return status(handle)
+    }
+    if (!polls++) setTimeout(()=>{ ready=true },0)
+    return ready
+  }
+  const count = linked.size
+  await assert.rejects(r.init(),/shader error[\s\S]*link error/)
+  assert.equal(polls,count+1)
 })
 
-test('rapid Blocks round trips cancel transient selections and honor the last one', t => {
+test('rapid Evergreen round trips cancel transient selections and honor the last one', t => {
   t.mock.timers.enable({apis:['setTimeout']})
   const settings = {...defaults}
   const r = new Renderer({isContextLost:()=>false},settings)
@@ -69,26 +87,26 @@ test('rapid Blocks round trips cancel transient selections and honor the last on
     settings.scene = name
     r.requestScene(now)
   }
-  select('toy',0)
+  select('evergreen',0)
   select('stove',280)
-  assert.deepEqual(shown,['toy','stove'])
+  assert.deepEqual(shown,['evergreen','stove'])
   for (let i=0; i<4; i++) {
-    select('toy',300)
+    select('evergreen',300)
     select('stove',300)
   }
-  assert.deepEqual(shown,['toy','stove'])
-  select('toy',600)
+  assert.deepEqual(shown,['evergreen','stove'])
+  select('evergreen',600)
   t.mock.timers.tick(649)
   assert.equal(r.scene,'stove')
   t.mock.timers.tick(1)
-  assert.deepEqual(shown,['toy','stove','toy'])
+  assert.deepEqual(shown,['evergreen','stove','evergreen'])
   select('brick',2000)
   assert.equal(r.scene,'brick')
-  select('toy',120)
+  select('evergreen',120)
   select('stone',120)
   r.cancelSceneLoad()
   t.mock.timers.tick(1000)
-  assert.equal(r.scene,'toy')
+  assert.equal(r.scene,'evergreen')
 })
 
 test('stale and failed image loads preserve the last displayed hearth and allow retry', async t => {
@@ -148,13 +166,6 @@ test('stale and failed image loads preserve the last displayed hearth and allow 
   loads['steel.webp'].resolve()
   loads['steel-wide.webp'].resolve()
   await fresh
-  assert.equal(uploads,4)
-
-  // Blocks leaves the previous room's color maps available for reuse.
-  r.loadedRoom = 'steel'
-  r.scene = r.requested = 'toy'
-  await r.changeScene()
-  assert.equal(r.scene,'steel')
   assert.equal(uploads,4)
 })
 
@@ -393,14 +404,21 @@ test('the first new piece can arrive from either side and land at different angl
     f.update(log.flight+.1599,defaults)
     r.position(f)
     const pose = a.slice()
-    // At .16 the renderer skips the rebound calculation completely.
+    // The rebound ends at .16, while the log is still rolling into place.
     log.age = log.flight+.16
+    r.position(f)
+    assert.ok(a.every((v,i)=>Math.abs(v-pose[i])<.0001))
+    log.age = log.flight+.38
+    r.position(f)
+    pose.set(a)
+    log.age++
     r.position(f)
     assert.deepEqual(a,pose)
     const [x0,,z0,x1,,z1] = pile[5]
     const x = .5*(a[0]+a[4]-x0-x1), z = .5*(a[2]+a[6]-z0-z1)
     const angle = Math.atan2(a[6]-a[2],a[4]-a[0]) - Math.atan2(z1-z0,x1-x0)
-    assert.ok(Math.abs(x) < .051 && Math.abs(z) < .011 && Math.abs(angle) < .075)
+    assert.ok(Math.hypot(x,z)<.31 && Math.abs(angle)<.63)
+    for (const k of [0,4]) assert.ok(Math.abs(a[k])<=.54 && Math.abs(a[k+2])<=.304)
     return { x, angle }
   })
   assert.ok(Math.abs(poses[0].x-poses[1].x) > .035)
@@ -411,7 +429,7 @@ test('a rebound keeps its first contact if two supports trade places', () => {
   const r = new Renderer(null,defaults)
   const f = new Fire(undefined, () => .5)
   let pivot = .1
-  const solver = r.woodSupports
+  const solver = r.sections.supports
   const fit = solver.fit.bind(solver)
   solver.fit = (...args) => {
     fit(...args)
@@ -434,18 +452,14 @@ test('a rebound keeps its first contact if two supports trade places', () => {
 })
 
 test('a toss to the rear clears the front crosspiece and stays under the lintel', () => {
-  for (const [blocks,rest] of [
-    [false,[-.071,.295,-.306,.106,.531,.295,-.276,0]],
-    [true,[-.509,.224,-.316,.073,-.065,.224,-.316,0]]
-  ]) {
-    for (let frame=0;frame<=50;frame++) {
-      const a = rest.slice()
-      tossLog(a,{age:frame/50,flight:1,seed:.5},.1,blocks)
-      for (let u=0;u<=1;u+=.125) {
-        const y = a[1]+u*(a[5]-a[1]), z = a[2]+u*(a[6]-a[2])
-        if (Math.abs(z-.12)<.1) assert.ok(y-a[3]>.47)
-        assert.ok(.5+(y+a[3]-.5)/(1-z/3.1) < .87)
-      }
+  const rest = [-.071,.295,-.306,.106,.531,.295,-.276,0]
+  for (let frame=0;frame<=50;frame++) {
+    const a = rest.slice()
+    tossLog(a,{age:frame/50,flight:1,seed:.5},.1)
+    for (let u=0;u<=1;u+=.125) {
+      const y = a[1]+u*(a[5]-a[1]), z = a[2]+u*(a[6]-a[2])
+      if (Math.abs(z-.12)<.1) assert.ok(y-a[3]>.47)
+      assert.ok(.5+(y+a[3]-.5)/(1-z/3.1) < .87)
     }
   }
 })
@@ -704,6 +718,35 @@ test('each four-plane gas draw fits the same four sampled wind rows', () => {
   }
 })
 
+test('wood vertices and gas use the same rolled frame for each broken end', () => {
+  const sections = new Sections()
+  const out = new Float32Array(14*16)
+  sections.axes[0].set([-.33,.2,-.1,.09,.03,.28,.12,-.27])
+  sections.axes[7].set([.03,.28,.12,.08,.36,.26,.05,.61])
+  sectionFrames(out,sections.data)
+  for (const i of [0,7]) {
+    const a = sections.axes[i], k = i*16
+    const x = a[4]-a[0], y = a[5]-a[1], z = a[6]-a[2]
+    const length = Math.hypot(x,y,z), h = Math.hypot(x,z)
+    const up = [-x*y/(h*length),h/length,-z*y/(h*length)]
+    const side = [-z/h,0,x/h]
+    for (const theta of [-.6,0,1.4,Math.PI]) {
+      const local = [Math.sin(theta),-Math.cos(theta)]
+      for (let d=0;d<3;d++) {
+        const expected = up[d]*Math.sin(theta+a[7])-side[d]*Math.cos(theta+a[7])
+        assert.ok(Math.abs(out[k+4+d]*local[0]+out[k+8+d]*local[1]-expected)<1e-6)
+      }
+    }
+    assert.ok(Math.abs(out[k+7]-length)<1e-6)
+    assert.ok(Math.abs(out[k+3]*length*length-1)<1e-6)
+    assert.deepEqual(out.slice(k+12,k+16),a.slice(0,4))
+  }
+  sections.axes[7][3] = 0
+  sectionFrames(out,sections.data)
+  assert.equal(out[7*16+15],0)
+  assert.ok(out.every(Number.isFinite))
+})
+
 test('each gas slice retains only sections within reach, including broken ends', () => {
   const logs = new Sections()
   logs.axes[0].set([-.3,.1,-.39,.08,.3,.1,-.29,0])
@@ -805,7 +848,7 @@ test('Quality reduces the ray budget under pixel pressure without resizing the g
   const gl = new Proxy({FRAMEBUFFER_COMPLETE:1,checkFramebufferStatus:()=>1}, {
     get(object,name) { return object[name] ?? (() => {}) }
   })
-  const settings = {...defaults,quality:'quality',zoom:162}
+  const settings = {...defaults,scene:'brick',quality:'quality',zoom:162}
   const r = new Renderer(gl,settings)
   function render(w,h) {
     gl.drawingBufferWidth = w
@@ -823,6 +866,27 @@ test('Quality reduces the ray budget under pixel pressure without resizing the g
   assert.equal(render(660,1434),655)
   assert.equal(r.gas,gas)
   assert.equal(r.current,current)
+})
+
+test('wide campsite rays track display pixels without resizing the simulation', () => {
+  const gl = new Proxy({FRAMEBUFFER_COMPLETE:1,checkFramebufferStatus:()=>1}, {
+    get(object,name) { return object[name] ?? (() => {}) }
+  })
+  for (const quality of ['balanced','quality']) {
+    const settings = {...defaults,scene:'evergreen',quality}
+    const r = new Renderer(gl,settings)
+    gl.drawingBufferWidth = 1920
+    gl.drawingBufferHeight = 1080
+    r.resize()
+    const {gas,current,rayHeight} = r
+    assert.ok(rayHeight>=1080/r.lens[1] && rayHeight<500)
+    gl.drawingBufferWidth = 960
+    gl.drawingBufferHeight = 540
+    r.resize()
+    assert.ok(r.rayHeight>=540/r.lens[1] && r.rayHeight<360)
+    assert.equal(r.gas,gas)
+    assert.equal(r.current,current)
+  }
 })
 
 test('a cropped ray pass preserves filter taps, including the clamped boundary', () => {
@@ -946,7 +1010,6 @@ test('the grate, coal bed and largest split billets fit the multisampled area', 
     assert.ok(.5+(minY-.5)/w > 0)
   }
   for (const room of Object.values(rooms)) {
-    if (room === rooms.toy) continue
     assert.ok((room.floor-room.top)/room.unit <= 1)
   }
 })
@@ -989,7 +1052,7 @@ test('camera and grid uniforms refresh on demand even when a pass sat out a scen
   },{get(object,name) { return object[name] ?? (() => {}) }})
   const settings = {...defaults,aa:'off'}
   const r = new Renderer(gl,settings)
-  const pass = {lens:'view',blocks:'plastic',detail:'level',cells:'grid',env:'time'}
+  const pass = {lens:'view',openSky:'sky',detail:'level',cells:'grid',env:'time'}
   function draw(program = pass) {
     r.resize()
     writes.length = 0
@@ -997,19 +1060,19 @@ test('camera and grid uniforms refresh on demand even when a pass sat out a scen
     return writes.map(row=>row[0])
   }
   r.scene = 'brick'
-  assert.deepEqual(draw(),['time','view','plastic','level','grid'])
+  assert.deepEqual(draw(),['time','view','sky','level','grid'])
   assert.deepEqual(draw(),['time'])
   for (const [key,value] of [['zoom',190],['frameX',18],['frameY',46]]) {
     settings[key] = value
-    assert.deepEqual(draw(),['time','view','plastic'])
+    assert.deepEqual(draw(),['time','view','sky'])
     assert.deepEqual(writes[1].slice(1),Array.from(r.lens))
   }
   gl.drawingBufferWidth = 980
-  assert.deepEqual(draw(),['time','view','plastic'])
-  r.scene = 'toy'
+  assert.deepEqual(draw(),['time','view','sky'])
+  r.scene = 'evergreen'
   settings.quality = 'quality'
   draw({lens:'other'})
-  assert.deepEqual(draw(),['time','view','plastic','level','grid'])
+  assert.deepEqual(draw(),['time','view','sky','level','grid'])
   assert.equal(writes[2][1],true)
   assert.equal(writes[3][1],2)
   assert.deepEqual(draw(),['time'])
@@ -1022,7 +1085,7 @@ test('empty slots no longer fit supports and clear both pieces after a split', (
   r.position(fire)
   assert.ok(r.sections.axes[8][3] > 0)
   for (const log of fire.logs) log.visibility = 0
-  r.woodSupports.fit = () => assert.fail('empty slot fitted')
+  r.sections.supports.fit = () => assert.fail('empty slot fitted')
   r.position(fire)
   assert.ok(r.sections.axes.every(a=>a[3] === 0))
   assert.ok(r.sections.cuts.every(u=>u === 1))
@@ -1141,13 +1204,29 @@ test('moving coals use fresh history on restart or scene change and stay still o
   r.lightCoals(0)
   assert.equal(r.bedPhase,phase)
   r.lightCoals(1/60)
-  r.scene = 'toy'
+  r.scene = 'evergreen'
   r.lightCoals(0)
   r.event('restart',1,0,2)
   r.lightCoals(1/60)
   assert.deepEqual(calls,[[2,'a',true],[1,'b',false],[2,'a',true],[1,'b',true]])
   assert.equal(gl.tex,r.liveBed.tex)
   assert.equal(gl.slot,gl.TEXTURE0)
+})
+
+test('one missed refresh on a TV still needs only one tracer step', () => {
+  const steps = []
+  const gl = new Proxy({
+    uniform1f(key,value) { if (key === 'step') steps.push(value) }
+  },{get(object,name) { return object[name] ?? (()=>{}) }})
+  const r = new Renderer(gl,defaults)
+  r.warm = false
+  r.activity = r.current = r.next = r.occupied = {}
+  r.currents = r.transport = () => {}
+  r.plume = {dt:'step'}
+  r.simulate(1/60)
+  r.simulate(2/60)
+  r.simulate(3/60)
+  assert.deepEqual(steps,[1/60,2/60,.025])
 })
 
 test('a paused resize rebinds the tracer texture without stepping the gas', () => {
@@ -1214,6 +1293,9 @@ test('thicker refills last longer and a new cut changes length around a fixed mi
     // The flight time depends on the cut. Compare both logs a quarter
     // of a second after their own impact so the fuel age is identical.
     f.update(f.logs[5].flight+.25,{mode:'realistic'})
+    // Isolate the saw cut on a bare grate. Different lengths can now
+    // find different resting places when there is a pile underneath.
+    for (let i=0;i<5;i++) f.logs[i].visibility = 0
     r.position(f)
     const a = r.endpoints[5]
     assert.equal(f.remaining,Math.max(...f.logs.map(log => log.left)) / f.rate)

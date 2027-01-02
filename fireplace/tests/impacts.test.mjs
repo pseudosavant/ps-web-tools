@@ -57,13 +57,13 @@ test('a log intercepts the falling chip only at its actual depth and within its 
 test('a high speed crossing cannot tunnel through a thin bar or bounce in a grate gap', () => {
   const iron = scene(0,.196,0,{vy:-3},[])
   const gap = scene(.075,.196,0,{vy:-3},[])
-  const toy = scene(0,.196,0,{vy:-3},[])
-  toy.r.scene = 'toy'
-  for (const sample of [iron,gap,toy]) sample.tick()
+  const camp = scene(0,.196,0,{vy:-3},[])
+  camp.r.scene = 'evergreen'
+  for (const sample of [iron,gap,camp]) sample.tick()
   assert.ok(iron.e.y > .191 && iron.e.vy > 1 && iron.e.vy < 1.5)
   assert.ok(iron.e.flash > 0)
   assert.ok(gap.e.y < .17 && gap.e.vy < 0)
-  assert.ok(toy.e.y < .17 && toy.e.vy < 0)
+  assert.ok(camp.e.y < .17 && camp.e.vy < 0)
 })
 
 test('a hot chip transfers heat once at its world position even if it rebounds', () => {
@@ -80,12 +80,10 @@ test('a hot chip transfers heat once at its world position even if it rebounds',
   }
 })
 
-test('ash, iron rebounds and Blocks leave the natural coal bed undisturbed', () => {
+test('ash and iron rebounds leave the coal bed undisturbed', () => {
   const ash = scene(.075,.153,.025,{vy:-1,ash:true},[])
   const iron = scene(0,.196,0,{vy:-3},[])
-  const toy = scene(.075,.062,.025,{vy:-1},[])
-  toy.r.scene = 'toy'
-  for (const {r,tick,e} of [ash,iron,toy]) {
+  for (const {r,tick,e} of [ash,iron]) {
     r.bed = {deposit() { assert.fail('unexpected heat transfer') }}
     tick()
     assert.ok(e.vy>=0)
@@ -135,9 +133,6 @@ test('a tossed log lifts dust only from displaced patches of natural coals', () 
   assert.deepEqual(r.vertices,before)
   for (let i=0;i<26;i++) tick(.1)
   assert.equal(r.particles.length,0)
-  r.scene = 'toy'
-  bed.ash.fill(1)
-  assert.equal(land().length,0)
 })
 
 test('a split lifts ash near the fracture and a draft lifts it from an upper face', t => {

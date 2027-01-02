@@ -83,7 +83,7 @@ test('restart and changing the displayed hearth clear even a paused fire', () =>
   assert.equal(clears[1],film.current.tex)
   update(.1)
   assert.equal(draws.length,1)
-  renderer.scene = 'toy'
+  renderer.scene = 'evergreen'
   update(1)
   renderer.scene = 'steel'
   update(0)

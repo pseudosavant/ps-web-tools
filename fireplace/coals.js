@@ -23,7 +23,6 @@ uniform highp sampler3D gases;
 uniform float dt;
 uniform float rounding;
 uniform bool resetBed;
-uniform bool blocks;
 
 float radiation(vec3 p) {
   vec2 projected = (p.xy-vec2(0.,.5))/(1.-p.z/3.1) + vec2(0.,.5);
@@ -42,8 +41,8 @@ void main() {
   float high = radiation(vec3(.79*x,.475,z*.47));
   float light = .49*low+.48*above+.22*side+.29*high;
   float flame = 1.-exp(-1.49*light);
-  vec4 base = blocks ? vec4(.57,.4,0.,.5) : textureLod(emberBase,uv,0.);
-  if (!blocks && power < .36) {
+  vec4 base = textureLod(emberBase,uv,0.);
+  if (power < .36) {
     // Charcoal still glows after the flames die. Sample the draft
     // just above each patch and fade out as the last carbon cools.
     vec2 q = toUV(vec2(x,-.31)/(1.-z/3.1)+vec2(0.,.5));

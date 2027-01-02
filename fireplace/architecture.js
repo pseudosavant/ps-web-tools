@@ -16,9 +16,6 @@ export const rooms = {
       [452,1215,306,787,.59],[733,940,17,139,.65]]}
 }
 
-// The block fireplace fills the frame from its shelf to the tiled floor.
-rooms.toy = {...rooms.brick,cx:836,floor:777,unit:515,radius:435,top:216,arch:120}
-
 // The clearing shares the hearth's perspective but has no wall, lintel
 // or raised step. The front of the stone ring leaves a path for the mouse.
 export const clearing = {cx:836, floor:759, unit:394, radius:836, top:0, arch:0,
