@@ -192,6 +192,14 @@ test('stationary Blocks reuse geometry and keep lighting and logs live in both v
   assert.equal(copies,3)
   assert.equal(live,7)
   assert.deepEqual(draw(1),[2,2,0])
+  // A new MSAA target at the same size needs no new cache allocations.
+  fail = true
+  r.surface = {width:1920,height:1080}
+  draw(5)
+  assert.equal(copies,3)
+  assert.equal(live,7)
+  assert.deepEqual(draw(1),[2,2,0])
+  fail = false
   r.surface = {width:960,height:540}
   draw(1)
   assert.equal(live,1)

@@ -961,28 +961,36 @@ test('empty slots no longer fit supports and clear both pieces after a split', (
 
 test('switching anti-aliasing releases attachments and reuses the fire simulation', () => {
   const buffers = new Set()
+  const deleted = new Set()
+  let rejectMSAA = false
   const gl = new Proxy({
     FRAMEBUFFER_COMPLETE: 1, drawingBufferWidth:1920, drawingBufferHeight:1080,
     createFramebuffer: () => ({}),
+    createTexture: () => ({}),
+    deleteTexture(tex) { assert.ok(!deleted.has(tex)); deleted.add(tex) },
     createRenderbuffer() {
       const buffer = {}
       buffers.add(buffer)
       return buffer
     },
     deleteRenderbuffer(buffer) { assert.ok(buffers.delete(buffer)) },
-    checkFramebufferStatus: () => 1
+    checkFramebufferStatus: () => rejectMSAA && buffers.size === 2 ? 0 : 1
   }, { get(object,name) { return object[name] ?? (() => {}) } })
   const settings = {...defaults}
   const r = new Renderer(gl,settings)
   r.samples = 4
   r.resize()
   const original = r.gas
+  const pixels = r.surface.tex
+  const resolve = r.surface.resolve
   assert.equal(buffers.size,2)
   assert.ok(r.surface.resolve)
   r.pixelCeiling = 3840*2160
   r.resize()
   assert.equal(buffers.size,1)
   assert.equal(r.smoothing,'off')
+  assert.equal(r.surface.fb,resolve)
+  assert.equal(r.surface.tex,pixels)
   assert.ok(!r.color)
   settings.aa = 'fxaa'
   r.resize()
@@ -995,6 +1003,21 @@ test('switching anti-aliasing releases attachments and reuses the fire simulatio
   r.resize()
   assert.equal(buffers.size,2)
   assert.equal(r.gas,original)
+  assert.equal(r.surface.tex,pixels)
+  assert.ok(!deleted.has(pixels))
+  settings.aa = 'off'
+  r.resize()
+  rejectMSAA = true
+  settings.aa = 'msaa'
+  r.resize()
+  assert.equal(r.smoothing,'fxaa')
+  assert.equal(r.surface.tex,pixels)
+  assert.equal(buffers.size,1)
+  assert.ok(!deleted.has(pixels))
+  gl.drawingBufferWidth = 1536
+  r.resize()
+  assert.notEqual(r.surface.tex,pixels)
+  assert.ok(deleted.has(pixels))
   r.surface.release()
   assert.equal(buffers.size,0)
 })

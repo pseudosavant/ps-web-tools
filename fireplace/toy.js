@@ -1251,7 +1251,11 @@ export class ToyHearth {
     if (this.castShadows) this.shadows(renderer)
     const lens = renderer.lens
     if (renderer.surface !== this.surface) {
-      this.releaseLayers()
+      // Changing coverage samples only invalidates the visible capture.
+      // Refill the existing textures and leave the fixed mirror alone.
+      if (this.surface && this.surface.width === renderer.surface.width && this.surface.height === renderer.surface.height) {
+        this.still = 0
+      } else this.releaseLayers()
       this.surface = renderer.surface
       this.direct = this.surface.width*this.surface.height > 4194304
       this.lowMemory = false

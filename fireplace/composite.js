@@ -260,58 +260,67 @@ ${[2,1,0].map(band => `      if (smokeLight[${band}]>0.) {
         float moment = 0.;
         int count = (band+1)*n-covered;
         int steps = min(n,count);
-        for(int i=0; i<steps; i++) {
-          float z = (float((band+1)*n-i)-.5)*stride;
-          vec2 address = origin + drift*z
-            + .009*(turbulenceMap.xy-.5)*twist;
+        // Issue two independent gas reads before integrating the nearer
+        // cell. The second sample is ignored if the wood cuts a pair short.
+        vec2 swing = .009*(turbulenceMap.xy-.5);
+        for (int pair=0; pair<steps; pair+=2) {
+          float index = float((band+1)*n-pair);
+          float nearZ = (index-.5)*stride, farZ = (index-1.5)*stride;
           float next = turn*twist-last;
-          last = twist;
-          twist = next;
-          vec4 cell = textureLod(gases,vec3(address,z),0.);
-          if (cell.b <= .021 && cell.a <= .14) continue;
-          vec3 fold = mix(start,end,3.*z-float(band));
-          float span = i+1 == count ? stepSize*lastFraction : stepSize;
-          // Fresh vapour carries little hot soot. The brighter sheets
-          // form as air mixes into the gas and the carbon incandesces.
-          float haze = max(0.,cell.a-.14)*(1.-smoothstep(.165,.48,cell.r))*mix(strands.x,strands.y,z);
-          // Bound the optical depth even at the smokiest setting.
-          haze = min(haze,2.16);
-          // A fold can screen a hotter sheet behind it even before
-          // all of its soot is bright enough to emit visible light.
-          float sootMass = max(0.,cell.b-.021)*(.64+.12*fold.y+.93*fold.z);
-          float carbon = sootMass*(1.-smoothstep(.105,.41,cell.g));
-          float hot = .8*cell.r+.255*cell.b-.5*cell.g-.05+fold.x*smoothstep(.026,.35,cell.b);
-          // Compress the hottest folds before converting to color so
-          // that neighboring sheets keep structure during a flare.
-          hot = max(0.,hot-.68*max(0.,hot-.91));
-          // Approximate hot soot with Wien's law at 620, 550 and 460 nm.
-          // Temperature is a visual proxy. Normalize each channel at
-          // 1920 K before applying exposure and white balance below.
-          float temperature = 1085.+683.*hot+165.*cell.r;
-          vec3 spectrum = exp2(vec3(33480.,37740.,45125.)*(1./1920.-1./temperature));
-          // A faint blue reaction zone sits at the edge of a fresh
-          // fold. Let luminous soot overwhelm it as the fuel burns.
-          float fringe = sat(1. - abs(12.*cell.g-1.17));
-          float fresh = sat(min(20.*(cell.b-.021),1.-2.88*cell.b));
-          float skin = fold.y*(1.-fold.y);
-          float root = sq(fringe)*fresh*sat(4.8*cell.r-.58)*(.056*fold.y+11.*sq(skin));
-          // Integrate from the viewer into the hearth. The midpoint
-          // approximation to Beer extinction is (1 - tau/2)/(1 + tau/2).
-          // Even a full cell at maximum density has tau below 1.
-          float tau = span*(6.12*sootMass+3.8*haze);
-          float stepVisibility = transmission/(1.+.5*tau);
-          float glow = 35.*carbon*(.021+.305*fold.y+1.49*fold.z);
-          // Retain amber in translucent folds without tinting the
-          // near-white highlights at the hottest part of a sheet.
-          float white = sat((temperature-1850.)*.0028);
-          vec3 luminous = glow*spectrum*vec3(1.,balance.xy+white*balance.zw);
-          luminous += vec3(.26,4.27,9.24)*root*lookBlue;
-          luminous += smokeTint*(smokeLight[band]*haze);
-          luminous *= span*stepVisibility;
-          float mass = dot(luminous,vec3(.6,.3,.1));
-          moment += z*mass;
-          color += luminous;
-          transmission -= tau*stepVisibility;
+          vec4 a = textureLod(gases,vec3(origin+drift*nearZ+swing*twist,nearZ),0.);
+          vec4 b = textureLod(gases,vec3(origin+drift*farZ+swing*next,farZ),0.);
+          last = next;
+          twist = turn*next-twist;
+          for (int j=0; j<2; j++) {
+            int i = pair+j;
+            if (i>=steps) break;
+            vec4 cell = j==0 ? a : b;
+            float z = j==0 ? nearZ : farZ;
+            if (cell.b <= .021 && cell.a <= .14) continue;
+            vec3 fold = mix(start,end,3.*z-float(band));
+            float span = i+1 == count ? stepSize*lastFraction : stepSize;
+            // Fresh vapour carries little hot soot. The brighter sheets
+            // form as air mixes into the gas and the carbon incandesces.
+            float haze = max(0.,cell.a-.14)*(1.-smoothstep(.165,.48,cell.r))*mix(strands.x,strands.y,z);
+            // Bound the optical depth even at the smokiest setting.
+            haze = min(haze,2.16);
+            // A fold can screen a hotter sheet behind it even before
+            // all of its soot is bright enough to emit visible light.
+            float sootMass = max(0.,cell.b-.021)*(.64+.12*fold.y+.93*fold.z);
+            float carbon = sootMass*(1.-smoothstep(.105,.41,cell.g));
+            float hot = .8*cell.r+.255*cell.b-.5*cell.g-.05+fold.x*smoothstep(.026,.35,cell.b);
+            // Compress the hottest folds before converting to color so
+            // that neighboring sheets keep structure during a flare.
+            hot = max(0.,hot-.68*max(0.,hot-.91));
+            // Approximate hot soot with Wien's law at 620, 550 and 460 nm.
+            // Temperature is a visual proxy. Normalize each channel at
+            // 1920 K before applying exposure and white balance below.
+            float temperature = 1085.+683.*hot+165.*cell.r;
+            vec3 spectrum = exp2(vec3(33480.,37740.,45125.)*(1./1920.-1./temperature));
+            // A faint blue reaction zone sits at the edge of a fresh
+            // fold. Let luminous soot overwhelm it as the fuel burns.
+            float fringe = sat(1. - abs(12.*cell.g-1.17));
+            float fresh = sat(min(20.*(cell.b-.021),1.-2.88*cell.b));
+            float skin = fold.y*(1.-fold.y);
+            float root = sq(fringe)*fresh*sat(4.8*cell.r-.58)*(.056*fold.y+11.*sq(skin));
+            // Integrate from the viewer into the hearth. The midpoint
+            // approximation to Beer extinction is (1 - tau/2)/(1 + tau/2).
+            // Even a full cell at maximum density has tau below 1.
+            float tau = span*(6.12*sootMass+3.8*haze);
+            float stepVisibility = transmission/(1.+.5*tau);
+            float glow = 35.*carbon*(.021+.305*fold.y+1.49*fold.z);
+            // Retain amber in translucent folds without tinting the
+            // near-white highlights at the hottest part of a sheet.
+            float white = sat((temperature-1850.)*.0028);
+            vec3 luminous = glow*spectrum*vec3(1.,balance.xy+white*balance.zw);
+            luminous += vec3(.26,4.27,9.24)*root*lookBlue;
+            luminous += smokeTint*(smokeLight[band]*haze);
+            luminous *= span*stepVisibility;
+            float mass = dot(luminous,vec3(.6,.3,.1));
+            moment += z*mass;
+            color += luminous;
+            transmission -= tau*stepVisibility;
+          }
         }
         float weight = dot(color,vec3(.6,.3,.1));
         center[band] = (moment + .0001*center[band]) / (weight+.0001);

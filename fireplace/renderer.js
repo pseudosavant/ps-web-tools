@@ -132,30 +132,42 @@ export function smoothingMode(settings, pixels, samples, limited = false) {
   return samples ? 'msaa' : 'fxaa'
 }
 
-function multisampleSurface(gl, width, height, samples) {
-  const surface = target(gl,width,height,false,gl.RGBA8)
-  const fb = gl.createFramebuffer()
+// Keep the resolved color texture through AA changes. Only the depth
+// buffer and multisample storage depend on the number of samples.
+function drawingSurface(gl, flat, samples) {
+  const { width, height } = flat
+  const fb = samples ? gl.createFramebuffer() : flat.fb
   gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
   function attach(format,slot) {
     const buffer = gl.createRenderbuffer()
     gl.bindRenderbuffer(gl.RENDERBUFFER,buffer)
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,format,width,height)
+    if (samples) gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,format,width,height)
+    else gl.renderbufferStorage(gl.RENDERBUFFER,format,width,height)
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER,slot,gl.RENDERBUFFER,buffer)
     return buffer
   }
-  const color = attach(gl.RGBA8,gl.COLOR_ATTACHMENT0)
+  const color = samples ? attach(gl.RGBA8,gl.COLOR_ATTACHMENT0) : null
   const depth = attach(gl.DEPTH_COMPONENT16,gl.DEPTH_ATTACHMENT)
-  function release() {
-    gl.deleteFramebuffer(fb)
-    gl.deleteRenderbuffer(color)
+  function release(keepColor = false) {
+    if (samples) {
+      gl.deleteFramebuffer(fb)
+      gl.deleteRenderbuffer(color)
+    } else if (keepColor) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,null)
+    }
     gl.deleteRenderbuffer(depth)
-    surface.release()
+    if (!keepColor) flat.release()
   }
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    if (samples) {
+      release(true)
+      return drawingSurface(gl,flat,0)
+    }
     release()
-    return null
+    throw Error('Could not allocate surface depth')
   }
-  return {width,height,fb,resolve:surface.fb,tex:surface.tex,release}
+  return {width,height,fb,resolve:samples ? flat.fb : null,tex:flat.tex,flat,release}
 }
 
 // The activity mask needs mips for conservative ray rejection. The other
@@ -651,13 +663,11 @@ export class Renderer {
       this.color = null
     }
     if (resized || !!this.surface.resolve !== (mode === 'msaa')) {
-      this.toy?.releaseLayers()
-      this.surface?.release()
-      this.surface = mode === 'msaa' ? multisampleSurface(gl,w,h,this.samples) : null
-      if (!this.surface) {
-        if (mode === 'msaa') this.samples = 0
-        this.surface = target(gl,w,h,true)
-      }
+      if (resized) this.toy?.releaseLayers()
+      this.surface?.release(!resized)
+      const flat = resized ? target(gl,w,h,false,gl.RGBA8) : this.surface.flat
+      this.surface = drawingSurface(gl,flat,mode === 'msaa' ? this.samples : 0)
+      if (mode === 'msaa' && !this.surface.resolve) this.samples = 0
     }
     if (!this.surface.resolve && mode !== 'off' && !this.color) {
       gl.activeTexture(gl.TEXTURE25)
